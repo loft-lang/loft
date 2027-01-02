@@ -31,6 +31,7 @@ use scope_rebind_place;
 use scope_view_walk;
 use scope_fn;
 use unseen_code;
+use scope_state;
 
 pub const FACT_SUB_RULE_PURE = "sub_rule_pure";
 pub const FACT_APPENDS_ONLY = "appends_only";
@@ -328,7 +329,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   if scope_par_safety::sub_rule_is_pure(b, d) {
     out += [FactPair { name: FACT_SUB_RULE_PURE, answer: "" }];
   }
-  seen: vector<scope_link_reaim::SeenCallee> = [];
+  seen: vector<scope_state::SeenCallee> = [];
   if scope_link_reaim::callee_appends_only(b, d, seen) {
     out += [FactPair { name: FACT_APPENDS_ONLY, answer: "" }];
   }

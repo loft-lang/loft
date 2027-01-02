@@ -34,20 +34,18 @@ use ir_buffer_guards;
 use ir_vr_shape;
 use ir_loop_records;
 use ir_ctor_literal;
-use scope_witness;
 use scope_displaced_closure;
 use scope_held_answer;
-use scope_wrapper_chains;
-use scope_capture_builds;
 use scope_closure_copy;
 use scope_closure_depth;
 use scope_wrapped_builds;
 use scope_exit_owner;
-use scope_by_value;
+use scope_inline_returns;
+use scope_phase;
 
-const NONE = 65535;
+pub const NONE = 65535;
 const MARK = 1000000;
-const MAX_BIT = 62;
+pub const MAX_BIT = 62;
 
 // From here up a dep names a local of the callee's own frame (`Deps::callee_frame1`), no parameter.
 const CALLEE_FRAME = 32768;
@@ -57,7 +55,7 @@ fn switch_set(nm: text) -> boolean {
   env_variable(nm) != null
 }
 
-fn moved_variant_off() -> boolean {
+pub fn moved_variant_off() -> boolean {
   switch_set("LOFT_NO_MOVED_VARIANT")
 }
 
@@ -97,7 +95,7 @@ fn taken(callee: integer, mask: integer, let_go: vector<integer>, copy: boolean)
   Dec { why: "", callee: callee, mask: mask, let_go: let_go, copy: copy, after: 0 }
 }
 
-fn bit(i: integer) -> integer {
+pub fn bit(i: integer) -> integer {
   1 << i
 }
 
@@ -106,19 +104,19 @@ fn has_bit(mask: integer, i: integer) -> boolean {
 }
 
 // What every site of one caller is decided against, and the decisions made so far.
-struct Cx {
-  caller: integer,
-  kept: vector<integer>,
-  out: vector<Dec>,
+pub struct Cx {
+  pub caller: integer,
+  pub kept: vector<integer>,
+  pub out: vector<Dec>,
   // The `Set`s met so far, in pre-order: a bound move's statement is marked by its number.
-  setk: integer,
+  pub setk: integer,
   // The caller's definitions, walked once per function: every site's ownership question
   // reads them (the Rust pass opens the defs memo over the deciding walk for the same reason).
-  defs: own::Defs,
+  pub defs: own::Defs,
   // The caller's locals whose binds mix ownership, read by the first site that asks
   // (`mixes_ownership`).
-  mixed: vector<integer>,
-  mixed_read: boolean
+  pub mixed: vector<integer>,
+  pub mixed_read: boolean
 }
 
 // `@FR-O-Witness`: some bind of `v` hands it a
@@ -131,7 +129,7 @@ fn mixes_ownership(b: ir::Bundle, cx: Cx, f: ir::Function, v: integer) -> boolea
     return false;
   }
   if !cx.mixed_read {
-    cx.mixed = scope_witness::witnessed_mix_locals(b, cx.caller, b.data.bodies[cx.caller]!.code[0]!, f);
+    cx.mixed = scope_phase::witnessed_mix_locals(b, cx.caller, b.data.bodies[cx.caller]!.code[0]!, f);
     cx.mixed_read = true;
   }
   contains(cx.mixed, v)
@@ -148,100 +146,11 @@ pub struct Built {
   pub def: integer
 }
 
-// Retarget every site of the functions from `from` on
-// (and of the variants this builds, closed under their own calls) where the move or the copy
-// cannot be observed.
-pub fn rewrite_program(b: ir::Bundle, from: integer) {
-  if moved_variant_off() {
-    return;
-  }
-  ops = own::ops_of(b);
-  built: vector<Built> = [];
-  queue: vector<integer> = [];
-  handed: vector<integer> = if b.per_file { scope_by_value::masks_taken(b, from) } else { [] };
-  for d in b.data.definitions {
-    d_body = &b.data.bodies[d#index]!;
-    if d#index >= from && d.def_type == 1 && len(d_body.code) > 0 {
-      queue += [d#index];
-    }
-  }
-  at = 0;
-  #ends "each (callee, mask, copy) variant is built and queued once (built remembers it), and at steps through queue"
-  while at < len(queue) || len(handed) > 0 {
-    // The first call that hands a closure over through a value asks for the owning versions,
-    // and each of those is a caller of its own.
-    if at == len(queue) {
-      scope_by_value::owning_versions(b, ops, from, handed, built, queue);
-      handed.clear();
-      continue;
-    }
-    caller = queue[at]!;
-    at += 1;
-    settle_exits(b, caller);
-    scope_wrapper_chains::call_by_name(b, caller);
-    scope_wrapper_chains::name_inner_calls(b, caller);
-    scope_wrapped_builds::name_built_arguments(b, caller);
-    lend_kept_deep(b, ops, from, caller, queue);
-    lend_copies(b, ops, from, caller, queue);
-    hand_over_closures(b, ops, from, caller, built, queue);
-    scope_by_value::hand_over(b, ops, from, caller, handed, queue);
-    f = b.data.bodies[caller]!.variables;
-    body = b.data.bodies[caller]!.code[0]!;
-    cx = Cx { caller: caller, kept: loop_kept(b, caller, from), out: [], setk: 0, defs: own::function_defs(b, caller, ops), mixed: [], mixed_read: false };
-    own::share(ops, caller);
-    sites(b, ops, from, cx, f, body);
-    own::unshare(ops);
-    any = false;
-    for dd in cx.out {
-      if dd.why == "" {
-        any = true;
-      }
-    }
-    if !any {
-      continue;
-    }
-    targets: vector<integer> = [];
-    let_go: vector<vector<integer>> = [];
-    after = [for dd in cx.out { dd.after }];
-    for dd in cx.out {
-      if dd.why != "" {
-        targets += [-1];
-        let_go += [[]];
-        continue;
-      }
-      v = -1;
-      for bt in built {
-        if bt.callee == dd.callee && bt.mask == dd.mask && bt.copy == dd.copy {
-          v = bt.def;
-        }
-      }
-      if v < 0 {
-        v = if dd.copy { copy_variant(b, ops, dd.callee, dd.mask) } else { variant(b, dd.callee, dd.mask) };
-        built += [Built { callee: dd.callee, mask: dd.mask, copy: dd.copy, def: v }];
-        queue += [v];
-      }
-      targets += [v];
-      let_go += [dd.let_go];
-    }
-    rt = Retarget { k: 0, owners: [], after: after };
-    code = retarget(b, body, targets, let_go, rt);
-    // The local's dep on itself was the shared callee's borrowed answer; the moved one answers a
-    // store the local owns, as the shared bind's join leaves it once placed.
-    for w in rt.owners {
-      t = b.data.bodies[caller]!.variables.variables[w]!.type_def[0] ?? ir::TyVoid;
-      b.data.bodies[caller].variables.variables[w].type_def = [ir_pass_tree::without_deps(t)];
-    }
-    // Where the walks disagree, a decision lands on another call: stop rather than miscompile.
-    assert(rt.k == len(targets), "the variant pass's two walks met another number of sites in {b.data.definitions[caller]!.name}");
-    b.data.bodies[caller].code = [code];
-  }
-}
-
 // ---- A closure nothing names ----------------------------------------------------------------
 
 // Give each call that hands back a closure at an exit of `caller` that exit to itself: an answer held in
 // a local is written where it is given, and a branch is one exit per arm.
-fn settle_exits(b: ir::Bundle, caller: integer) {
+pub fn settle_exits(b: ir::Bundle, caller: integer) {
   if !is_fn_ref(b.data.definitions[caller]!.returned[0] ?? ir::TyVoid) {
     return;
   }
@@ -273,7 +182,7 @@ fn given_at_exit(b: ir::Bundle, ops: own::Ops, x: Exits, f: ir::Function, call: 
     }
     if env_variable("LOFT_NO_WITNESS_MOVE_DECLINE") == null {
       if !x.mixed_read {
-        x.mixed = scope_witness::witnessed_mix_locals(b, x.caller, b.data.bodies[x.caller]!.code[0]!, f);
+        x.mixed = scope_phase::witnessed_mix_locals(b, x.caller, b.data.bodies[x.caller]!.code[0]!, f);
         x.mixed_read = true;
       }
       if contains(x.mixed, v) {
@@ -304,7 +213,7 @@ fn vars_read(n: ir::Node, out: vector<integer>) {
 // nothing else names (`same(made(6))`, `f = made(6); same(f)` at an exit), the moved variant of its callee: the closure is the callee's,
 // which answers it or releases it, and the answer is the caller's own.  On the shared body the answer
 // and the argument's temporary are two names for one closure, and each released it.
-fn hand_over_closures(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, built: vector<Built>, queue: vector<integer>) {
+pub fn hand_over_closures(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, built: vector<Built>, queue: vector<integer>) {
   f = b.data.bodies[caller]!.variables;
   body = b.data.bodies[caller]!.code[0]!;
   calls: vector<ir::Node> = [];
@@ -413,7 +322,7 @@ fn fn_calls(b: ir::Bundle, ops: own::Ops, x: Exits, f: ir::Function, n: ir::Node
 // `@FR-L-CapOwn`, loft#2929 — `f = made(4); either(c, f)()`: give each call whose answer nothing names,
 // and may be `f`'s closure on one run and one of the callee's on another, a copy of `f`'s
 // (`scope_closure_copy`), where the callee may then own it: the answer is the caller's.
-fn lend_copies(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, queue: vector<integer>) {
+pub fn lend_copies(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, queue: vector<integer>) {
   if scope_closure_copy::off() || env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") != null {
     return;
   }
@@ -533,7 +442,7 @@ pub fn moved_closures(b: ir::Bundle, ops: own::Ops, from: integer, caller: integ
   mask = 0;
   for a in args {
     i = a#index;
-    if !scope_displaced_closure::value_may_carry(b, a, f) {
+    if !scope_inline_returns::value_may_carry(b, a, f) {
       continue;
     }
     if !unnamed(b, ops, from, caller, f, a, given, open) || i >= len(attrs) || i > MAX_BIT || attrs[i]!.hidden || !is_fn_ref(attrs[i]!.typedef[0] ?? ir::TyVoid) {
@@ -671,7 +580,7 @@ fn var_name(f: ir::Function, v: integer) -> text {
 
 // One decision per `Set` and per argument site, in the order
 // `retarget` meets them.
-fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, node: ir::Node) {
+pub fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, node: ir::Node) {
   // `@FR-O-Move` — the parser's `return_source` block copies a call's answer into the buffer it
   // handed that call (re-minted first): the call there stays shared.
   if is_return_source(node) {
@@ -789,10 +698,10 @@ fn answers_no_store(b: ir::Bundle, p: integer) -> boolean {
 
 // ---- The retarget walk ---------------------------------------------------------------------
 
-struct Retarget {
-  k: integer,
-  owners: vector<integer>,
-  after: vector<integer>
+pub struct Retarget {
+  pub k: integer,
+  pub owners: vector<integer>,
+  pub after: vector<integer>
 }
 
 // Slots to let go after the statement `due` of a list.
@@ -808,7 +717,7 @@ fn retarget_call(n: ir::Node, t: integer) -> ir::Node {
 
 // The same walk as `sites`, writing each taken decision's
 // callee into its call and placing a bound move's let-go after its statement.
-fn retarget(b: ir::Bundle, node: ir::Node, targets: vector<integer>, let_go: vector<vector<integer>>, rt: Retarget) -> ir::Node {
+pub fn retarget(b: ir::Bundle, node: ir::Node, targets: vector<integer>, let_go: vector<vector<integer>>, rt: Retarget) -> ir::Node {
   if is_return_source(node) {
     rt.k += count_sets(node);
     return node;
@@ -1305,7 +1214,7 @@ fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p:
     // with it.
     NdFnRef => if is_fn_ref(tp(vars, p)) { return true; },
     // A call through a value is handed the parameter in its turn (`scope_by_value`).
-    NdCallRef => if is_fn_ref(tp(vars, p)) && scope_by_value::hands_on(b, ops, from, g, vars, u, read_once(u, given)) { return true; },
+    NdCallRef => if is_fn_ref(tp(vars, p)) && hands_on(b, ops, from, g, vars, u, read_once(u, given)) { return true; },
     // A call handed the parameter answers the callee's view of it, or its own; one handed only
     // closures nothing names is moved in its turn.
     NdCall => if is_fn_ref(tp(vars, p)) && answers_fn(b, u) && (scope_displaced_closure::released_here(b, u, vars) || moved_closures(b, ops, from, g, vars, u, if whole { read_once(u, given) } else { [] }, open) >= 0) {
@@ -1528,7 +1437,7 @@ fn takes_over_each(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::F
 
 fn any_carries(b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> boolean {
   for a in args {
-    if scope_displaced_closure::value_may_carry(b, a, f) {
+    if scope_inline_returns::value_may_carry(b, a, f) {
       return true;
     }
   }
@@ -1668,7 +1577,7 @@ fn stays(n: ir::Node, t: integer, u: integer) -> boolean {
 // `@FR-L-CapOwn` — `a = nest(f); f()`: the closure `nest` answers holds `f`'s deep, and `f` cannot let
 // its own go there (it is read again, has another name, or is handed twice).  The call is given
 // a copy of `f`'s (`scope_closure_copy`), which the answer owns, and `f` keeps its closure.
-fn lend_kept_deep(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, queue: vector<integer>) {
+pub fn lend_kept_deep(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, queue: vector<integer>) {
   if scope_closure_copy::off() {
     return;
   }
@@ -1941,7 +1850,7 @@ fn record_candidate(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
 // `@FR-R-LoopRecord`'s candidates on the parser's body: each
 // record local every mention of which lies inside one outermost loop, minted in place by a
 // record literal or bound once from a constructor `@FR-R-CtorLiteral` turns into its literal.
-fn loop_kept(b: ir::Bundle, caller: integer, from: integer) -> vector<integer> {
+pub fn loop_kept(b: ir::Bundle, caller: integer, from: integer) -> vector<integer> {
   kept: vector<integer> = [];
   body = body_of(b, caller);
   if has_yield_or_par(body) {
@@ -2277,24 +2186,6 @@ pub fn read_after_move(b: ir::Bundle, f: ir::Function, marked: ir::Node, t: inte
 }
 
 // ---- S5b / S6b: the copy variant -----------------------------------------------------------
-
-// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `t` answer a
-// store its caller owns, whichever function the value holds?  A record or a vector answer of a
-// non-place, non-keyed function type does: every function made a value answers one
-// (`fill_value_bodies`: its copy body, or its own body where no exit borrows).  Off with
-// `LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH=1`, or with the value bodies it rests on.
-pub fn value_call_answers_owned(t: ir::TypeT) -> boolean {
-  if !(scope_fn::base(t) is TyFunction) {
-    return false;
-  }
-  fr = match scope_fn::base(t) { TyFunction { result } => result, _ => ir::TyVoid };
-  fc = match scope_fn::base(t) { TyFunction { consts } => consts, _ => 0 };
-  if (fc / 4294967296) % 2 == 1 || env_variable("LOFT_NO_VALUE_BODY") != null || env_variable("LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH") != null {
-    return false;
-  }
-  answer = match fr { TyOptional { inner } => inner, _ => fr };
-  !scope_fn::is_keyed(answer) && own::answers_a_store(scope_fn::base(answer))
-}
 
 fn retbuf_var(b: ir::Bundle, g: integer) -> integer {
   def = b.data.definitions[g]!;
@@ -2676,7 +2567,7 @@ fn copy_leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, val: 
       return (c != g && !binds::may_return_a_borrow(b, ops, c)) || (whole && copies_call_leaf(b, g, c, args, lv.copied));
     },
     // A call through a function value answers a store this body owns (S7's premise).
-    NdCallRef { var: fv } => return value_call_answers_owned(tp(b.data.bodies[g]!.variables, fv)),
+    NdCallRef { var: fv } => return scope_inline_returns::value_call_answers_owned(tp(b.data.bodies[g]!.variables, fv)),
     _ => {}
   }
   vars = b.data.bodies[g]!.variables;
@@ -3085,7 +2976,7 @@ fn kept_deps(t: ir::TypeT, mask: integer) -> ir::TypeT {
 
 // `g`'s copy variant for the parameters in `mask`: each
 // exit answering one of them answers a copy of it in the return buffer.
-fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> integer {
+pub fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> integer {
   v = add_twin(b, g, "{def_name(b, g)}@cp{mask}", "a parameter answered by a copy (@PLN239 P4 S5)");
   copy_body(b, ops, v, mask, g);
   v
@@ -3556,4 +3447,46 @@ pub fn variant(b: ir::Bundle, g: integer, mask: integer) -> integer {
   b.data.bodies[v].code = [code];
   b.data.definitions[v].returned = [new_returned];
   v
+}
+
+pub fn off() -> boolean {
+  env_variable("LOFT_NO_VALUE_HAND_OVER") != null
+}
+
+// Would the call `n` through a value, an exit of a function of locals `f`, hand over the parameters
+// `given`?
+pub fn hands_on(b: ir::Bundle, ops: own::Ops, from: integer, d: integer, f: ir::Function, n: ir::Node, given: vector<integer>) -> boolean {
+  if off() {
+    return false;
+  }
+  match scope_fn::unspan(n) {
+    NdCallRef { var, args } => {
+      taken = binds::taken_through(f, var);
+      let_go: vector<integer> = [];
+      for a in args {
+        if a#index > MAX_BIT || (taken & bit(a#index)) == 0 {
+          continue;
+        }
+        fine = match scope_fn::unspan(a) {
+          NdVar { n: t } => if scope_fn::has(given, t) {
+            free = t != var && !scope_fn::has(let_go, t);
+            let_go += [t];
+            free
+          } else {
+            scope_fn::is_argument(f, t)
+          },
+          NdInt => true,
+          NdFnRef { var: held } => held == NONE,
+          NdCallRef { var: inner } => if binds::taken_through(f, inner) != 0 { hands_on(b, ops, from, d, f, a, given) } else { scope_displaced_closure::released_here(b, a, f) },
+          NdCall => scope_displaced_closure::released_here(b, a, f) || moved_closures(b, ops, from, d, f, a, [], []) >= 0,
+          _ => false
+        };
+        if !fine {
+          return false;
+        }
+      }
+      taken != 0
+    },
+    _ => false
+  }
 }

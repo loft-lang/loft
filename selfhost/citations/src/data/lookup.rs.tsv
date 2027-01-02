@@ -44,6 +44,7 @@ port	selfhost/src/scope_place_result.loft
 port	selfhost/src/scope_pure_reuse.loft
 port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_scan.loft
+port	selfhost/src/scope_state.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	loft#907	The remap is filled from the cdylibs the Rust host loads (`extensions::resolve_native_impl_symbols`); the port loads no cdylib, and its C writer forwards only loft's own in-binary natives (`cgen_clibs::in_binary`).
 registered	loft#1519	Cited by the Rust unit tests of a vector wrapper's naming (`vector_wrapper_is_per_element_def_not_per_spelling`); the port has no unit tests.

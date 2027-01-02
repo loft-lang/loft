@@ -479,3 +479,33 @@ fn main() {
 [materialise] w08 
 [materialise] w10 
 [materialise] w16 
+=== a_native_of_the_standard_library_runs_no_function_value
+--- file p.loft
+struct Leaf { w: integer }
+struct Node { kids: vector<Leaf> }
+struct S { up: fn(S, Node) -> integer, x: integer }
+fn asks(s: S) -> boolean { env_variable("NOT_SET") == null && s.x > 0 }
+fn runs(s: S, n: Node) -> boolean { s.up(s, n) > 0 }
+fn past_a_native(s: S, args: vector<Node>) -> integer {
+  n = args[0]!;
+  if asks(s) { len(n.kids) } else { 0 }
+}
+fn past_a_function_value(s: S, args: vector<Node>) -> integer {
+  n = args[0]!;
+  if runs(s, args[1]!) { len(n.kids) } else { 0 }
+}
+fn main() {
+  s = S { up: fn(s: S, n: Node) -> integer { s.x + len(n.kids) }, x: 1 };
+  a = [Node { kids: [Leaf { w: 1 }, Leaf { w: 2 }] }, Node { kids: [] }];
+  print("{past_a_native(s, a)} {past_a_function_value(s, a)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_DISTURB=1 --interpret p.loft 2>err
+2 2
+--- has err
+[materialise] past_a_function_value `n` 
+--- lacks err
+[materialise] past_a_native `n` 
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_QUIET_NATIVES=1 LOFT_TRACE_DISTURB=1 --interpret p.loft 2>err
+2 2
+--- has err
+[materialise] past_a_native `n` 

@@ -8,8 +8,8 @@
 // What a function value or a generator writes is no fact of any body, so whatever was handed to
 // one may change where it runs.  A function runs such code itself by a call through a function
 // value, a step of a generator or a `par` block; and it does by each function it calls that does,
-// and by each drop hook that does and that it may run.  A native, and a function whose body and
-// header are not at hand, may do anything with what they are handed.
+// and by each drop hook that does and that it may run.  A native of a library, and a function whose
+// body and header are not at hand, may do anything with what they are handed.
 //
 // A function that only keeps a function value or hands it on answers no: the later call that runs
 // it answers yes.
@@ -21,6 +21,7 @@
 // The twin of `unseen_code`; a header carries the answer (`scope_placed_facts::FACT_RUNS_UNSEEN`).
 
 use ir;
+use ir_base_names;
 use own;
 use scope_fn;
 use type_hooks;
@@ -69,7 +70,7 @@ pub fn of_program(b: ir::Bundle, kids: scope_fn::Kids) -> Answers {
     if says != null {
       yes[d] = says! != own::ABSENT;
     } else if len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
-      yes[d] = def.def_type == 1 && !def.name.starts_with("Op");
+      yes[d] = def.def_type == 1 && !def.name.starts_with("Op") && !is_quiet_native(def);
     } else {
       bodied[d] = true;
       callers += [d];
@@ -105,6 +106,13 @@ pub fn of_program(b: ir::Bundle, kids: scope_fn::Kids) -> Answers {
     }
   }
   Answers { runs: yes, dropped: dropped }
+}
+
+// Is `def`, which has no body here and no header, a native of the standard library that runs no function of the
+// program (loft#3790)?  None of them takes a function value; the `parallel_*` ones take a function by its number.
+// `LOFT_NO_QUIET_NATIVES=1` finds none.
+fn is_quiet_native(def: const ir::Definition) -> boolean {
+  def.source == ir_base_names::STD_SOURCE && !def.name.starts_with("n_parallel_") && env_variable("LOFT_NO_QUIET_NATIVES") == null
 }
 
 // Every body with a variable that may hold a value of type `of` answers yes: the scope pass puts

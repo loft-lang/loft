@@ -10,8 +10,8 @@
 
 use ir;
 use scope_fn;
-use scope_args;
 use opt_decode_view;
+use scope_ask;
 
 // A node of `n` names `v`: a `Var`, and the targets of a
 // `Set`, `TupleGet`, `TuplePut`, `FnRefDnr`, `CallRef`, `Iter` and `FnRef`.
@@ -42,7 +42,7 @@ fn names_var(n: ir::Node, v: integer) -> boolean {
 fn freed_vars(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
   match n {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if (nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct") && len(args) > 0 {
         match scope_fn::unspan(args[0]!) {
           NdVar { n: w } => if !scope_fn::has(out, w) { out += [w]; },
@@ -79,7 +79,7 @@ fn owner_takes_buffer(b: ir::Bundle, n: ir::Node, f: ir::Function) -> integer {
     NdSet { var: w, inner } => {
       match scope_fn::unspan(inner) {
         NdCall { def_nr, args } => {
-          if scope_args::def_name(b, def_nr) != "OpGetField" || len(args) < 2 {
+          if scope_ask::def_name(b, def_nr) != "OpGetField" || len(args) < 2 {
             return -1;
           }
           bv = match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 };

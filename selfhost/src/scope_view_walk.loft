@@ -38,14 +38,12 @@
 use scope_view_tree;
 use ir;
 use scope_fn;
-use scope_args;
 use binds;
 use opt_vr_disturb;
 use opt_vr_fnvalue;
 use opt_vr_shape;
 use opt_names;
 use own;
-use scope_value_struct;
 use ir_same_read;
 use scope_index_proof;
 use scope_link_reaim;
@@ -57,7 +55,9 @@ use vp_census;
 use scope_call_writes;
 use scope_view_places;
 use scope_copy_events;
-use scope_call_writes::(Env, StepPlace);
+use scope_ask;
+use scope_state;
+use scope_capture_leave;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -110,7 +110,7 @@ pub struct VWCache {
   pub rr_done: vector<boolean>, pub rr_mask: vector<integer>, pub holds: hash<HoldsEntry[key]>,
   pub pd_memo: hash<ParamDeadEntry[key]>, pub ss_done: vector<boolean>,
   pub ss_start: vector<integer>, pub ss_end: vector<integer>, pub ss_p: vector<integer>, pub ss_q: vector<integer>,
-  pub ev: scope_copy_events::Facts,
+  pub ev: scope_state::Facts,
   // What the walk of definition `plain_of` condemns with no parameter seeded, -1 for none kept.
   pub plain_of: integer = -1, pub plain_out: vector<integer> = [],
   // The children of every definition, read at the first question that needs them.
@@ -172,7 +172,7 @@ struct VW {
   names: scope_copy_events::Names,
   own_copies: vector<integer>,
   copy_seq: integer,
-  steps: vector<StepPlace>,
+  steps: vector<scope_call_writes::StepPlace>,
   // The body's function-value facts (`fnref_targets`, `fnref_captures`): empty where the caller
   // has none to hand, and then a call through a function value disturbs nothing here.
   defs: own::Defs,
@@ -274,7 +274,7 @@ pub fn disturbed_params(b: ir::Bundle, from: integer = 0) -> vector<opt_vr_distu
 
 // Per variable, the disturbed container
 // variable (`Disturbance::container`, >= 0) where a disturbance may reach the view while it is
-// used, -1 otherwise (`scope_scan::get` / `put` format): @PLN130 F2 + F8, the views live across
+// used, -1 otherwise (`scope_state::get` / `put` format): @PLN130 F2 + F8, the views live across
 // a disturbance of their container.  A short-term view holds still only while its container
 // takes no growth, removal or reordering (`@FR-H-ShortRef`); across one it gets its own copy.
 pub fn collect_views_on(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> vector<integer> {
@@ -380,7 +380,7 @@ pub fn written_backs(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vecto
 // walk condemns that is written through (`copy_is_observable`) and was ended by anything but a
 // write of its own, `<function>\t<file>\t<line>\t<cause> <container>` — the line the disturbing
 // statement's (`disturbance_site`: the definition's line when the walk recorded none); "" for the
-// rest.  The strip that copies the view says it (`scope_scan::vp_census_view`).  Empty unless
+// rest.  The strip that copies the view says it (`scope_state::vp_census_view`).  Empty unless
 // `LOFT_VP_CENSUS` is set.
 pub fn vp_census_table(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, fname: text, at: ir::Position, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<text> {
   res: vector<text> = [];
@@ -621,7 +621,7 @@ pub fn new_walker(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>) -> VWCach
     rr_done: [for _ in 0..nd { false }], rr_mask: [for _ in 0..nd { 0 }],
     holds: [], pd_memo: [],
     ss_done: [for _ in 0..nd { false }], ss_start: [for _ in 0..nd { 0 }], ss_end: [for _ in 0..nd { 0 }],
-    ss_p: [], ss_q: [], ev: scope_copy_events::no_facts(), kids: scope_fn::no_kids()
+    ss_p: [], ss_q: [], ev: scope_state::no_facts(), kids: scope_fn::no_kids()
   }
 }
 
@@ -1302,7 +1302,7 @@ fn absent_member_fill(b: ir::Bundle, cond: ir::Node, t: ir::Node) -> boolean {
     return false;
   }
   match scope_fn::unspan(cond) {
-    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpVectorIsNull" && len(args) == 1 {
+    NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpVectorIsNull" && len(args) == 1 {
       match scope_fn::unspan(args[0]!) {
         NdTupleGet { var: gv, idx: gi } => match scope_fn::unspan(t) {
           NdTuplePut { var: pv, idx: pi } => pv == gv && pi == gi,
@@ -1323,7 +1323,7 @@ fn written_value(b: ir::Bundle, stmt: ir::Node) -> ir::Node {
   match scope_fn::unspan(stmt) {
     NdSet { inner } => inner,
     NdCall { def_nr, args } => {
-      name = scope_args::def_name(b, def_nr);
+      name = scope_ask::def_name(b, def_nr);
       if (name == "OpCopyRecord" || name == "OpReplaceKeyed") && len(args) == 3 {
         args[0]!
       } else if name == "OpReplaceVector" && len(args) == 3 {
@@ -1339,7 +1339,7 @@ fn written_value(b: ir::Bundle, stmt: ir::Node) -> ir::Node {
 // The place `written_value`'s copy fills; null for a variable.
 fn written_place(b: ir::Bundle, stmt: ir::Node) -> ir::Node {
   match scope_fn::unspan(stmt) {
-    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpReplaceVector" { args[0]! } else { args[1]! },
+    NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpReplaceVector" { args[0]! } else { args[1]! },
     _ => ir::NdNull
   }
 }
@@ -1479,7 +1479,7 @@ fn is_db_struct_enum(b: ir::Bundle, tp: integer) -> boolean {
 fn reads_variant_payload(w: VW, b: ir::Bundle, rhs: ir::Node) -> boolean {
   match scope_fn::unspan(rhs) {
     NdCall { def_nr, args } => {
-      if scope_args::def_name(b, def_nr) != "OpGetField" || len(args) == 0 {
+      if scope_ask::def_name(b, def_nr) != "OpGetField" || len(args) == 0 {
         return false;
       }
       match scope_fn::unspan(args[0]!) {
@@ -1488,7 +1488,7 @@ fn reads_variant_payload(w: VW, b: ir::Bundle, rhs: ir::Node) -> boolean {
           !is_nullable_wrapper_tp(b, bt) && match bt { TyEnum { is_ref } => is_ref, _ => false }
         },
         NdCall { def_nr: gd, args: gargs } => {
-          tp = if scope_args::def_name(b, gd) == "OpGetField" { scope_view_places::int_arg(gargs, 2) ?? -1 } else { -1 };
+          tp = if scope_ask::def_name(b, gd) == "OpGetField" { scope_capture_leave::int_arg(gargs, 2) ?? -1 } else { -1 };
           is_db_struct_enum(b, tp)
         },
         _ => false
@@ -1834,10 +1834,10 @@ fn arg_place(b: ir::Bundle, args: vector<ir::Node>, i: integer) -> opt_vr_distur
 fn lit_key_sig(b: ir::Bundle, value: ir::Node) -> text {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {
-      if scope_args::def_name(b, def_nr) != "OpGetRecord" {
+      if scope_ask::def_name(b, def_nr) != "OpGetRecord" {
         return "";
       }
-      n = scope_view_places::int_arg(args, 2) ?? -1;
+      n = scope_capture_leave::int_arg(args, 2) ?? -1;
       if n <= 0 || len(args) < 3 + n {
         return "";
       }
@@ -1864,13 +1864,13 @@ fn same_key_arity(a: text, b_sig: text) -> boolean {
 fn collect_rem_keys_walk(w: VW, b: ir::Bundle, n: ir::Node, out: &vector<RemKey>) {
   match n { NdSpan { inner } => { collect_rem_keys_walk(w, b, inner, out); return; }, _ => {} }
   match n {
-    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpHashRemove" && len(args) >= 2 {
+    NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpHashRemove" && len(args) >= 2 {
       q = arg_place(b, args, 0);
       if q.v >= 0 && q.depth == 0 {
         is_sorted = if q.f == ANY {
           opt_names::peel_link(scope_fn::tp(w.f, q.v)) is TySorted
         } else {
-          raw_tp = scope_view_places::int_arg(args, 2) ?? -1;
+          raw_tp = scope_capture_leave::int_arg(args, 2) ?? -1;
           tp = if raw_tp >= 0 { raw_tp & 32767 } else { -1 };
           tp < 0 || tp >= len(b.types) || len(b.types[tp]!.parts) == 0 || (b.types[tp]!.parts[0]! is PtSorted) || (b.types[tp]!.parts[0]! is PtOrdered)
         };
@@ -2290,7 +2290,7 @@ fn shake_payload_views_at(w: VW, b: ir::Bundle, c: integer, f: integer, depth: i
 fn is_value_write_clear_at(b: ir::Bundle, ops: vector<ir::Node>, idx: integer) -> boolean {
   u0 = scope_fn::unspan(ops[idx]!);
   q0 = match u0 {
-    NdCall { def_nr: d0, args: a0 } => if scope_args::def_name(b, d0) == "OpClearKeyed" && len(a0) == 2 { arg_place(b, a0, 0) } else { opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 } },
+    NdCall { def_nr: d0, args: a0 } => if scope_ask::def_name(b, d0) == "OpClearKeyed" && len(a0) == 2 { arg_place(b, a0, 0) } else { opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 } },
     _ => opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 }
   };
   if q0.v < 0 {
@@ -2300,7 +2300,7 @@ fn is_value_write_clear_at(b: ir::Bundle, ops: vector<ir::Node>, idx: integer) -
     uj = scope_fn::unspan(ops[j]!);
     match uj {
       NdCall { def_nr: dj, args: aj } => {
-        if scope_args::def_name(b, dj) == "OpSetEnum" && len(aj) >= 3 {
+        if scope_ask::def_name(b, dj) == "OpSetEnum" && len(aj) >= 3 {
           qj = arg_place(b, aj, 0);
           if qj.v == q0.v && qj.f == q0.f && qj.depth == q0.depth {
             return match scope_fn::unspan(aj[2]!) { NdEnum { ord } => ord != 0, _ => false };
@@ -2318,7 +2318,7 @@ fn producers_seq(w: VW, b: ir::Bundle, ops: vector<ir::Node>) {
     if is_value_write_clear_at(b, ops, op#index) {
       match scope_fn::unspan(op) {
         NdCall { args } => {
-          kt_vw = scope_view_places::int_arg(args, 1);
+          kt_vw = scope_capture_leave::int_arg(args, 1);
           sz_vw = if kt_vw != null && kt_vw! >= 0 && kt_vw! < len(b.types) { b.types[kt_vw!]!.size } else { -1 };
           q_vw = arg_place(b, args, 0);
           ri_vw = opt_vr_disturb::root_element_index(b, args[0]!);
@@ -2345,7 +2345,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
     NdSet { var: lv, inner: rhs } => {
       ru = scope_fn::unspan(rhs);
       is_repoint_call = match ru {
-        NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && (scope_args::def_name(b, cd) == "OpCreateStack" || scope_args::def_name(b, cd) == "OpVarRef"),
+        NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && (scope_ask::def_name(b, cd) == "OpCreateStack" || scope_ask::def_name(b, cd) == "OpVarRef"),
         _ => false
       };
       if binds::slot_link_def(b, scope_fn::tp(w.f, lv)) != null && !((ru is NdBlock) || (ru is NdInsert) || is_repoint_call) {
@@ -2379,7 +2379,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           }
         }
       }
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
       p_arg = -1;
       w.cause = RESHAPED;
@@ -2414,7 +2414,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
         }
       } else if nm == "OpCopyRecord" && len(args) == 3 {
-        raw = scope_view_places::int_arg(args, 2);
+        raw = scope_capture_leave::int_arg(args, 2);
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
           tpn = raw! & 16383;
           sz = if tpn >= 0 && tpn < len(b.types) { b.types[tpn]!.size } else { -1 };
@@ -2441,7 +2441,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
       } else if nm == "OpClearKeyed" && len(args) == 2 {
         // A null written into a tagged `__nullable<S>` slot ends the view of its payload too: at
         // the slot's own depth (`shake_payload_views`), through the view it lies in as well.
-        kt_ck = scope_view_places::int_arg(args, 1);
+        kt_ck = scope_capture_leave::int_arg(args, 1);
         if kt_ck != null && kt_ck! >= 0 && kt_ck! < len(b.types) && b.types[kt_ck!]!.name.starts_with("__nullable<") {
           sz_ck = b.types[kt_ck!]!.size;
           q = arg_place(b, args, 0);
@@ -2464,7 +2464,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         p = arg_place(b, args, 0);
         p_arg = 0;
         w.cause = GROWN;
-        fld = scope_view_places::int_arg(args, 2);
+        fld = scope_capture_leave::int_arg(args, 2);
         if p.v >= 0 && fld != null && fld! != 65535 {
           // The grown field's offset needs the record's type; unknown, the whole variable.
           off = scope_view_places::new_record_offset(b, w.f, args, fld!);
@@ -2490,8 +2490,8 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
       if len(items) == 2 {
         match scope_fn::unspan(items[0]!) {
           NdSet { inner } => match scope_fn::unspan(inner) {
-            NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpSlotTag" && len(args) > 0 {
-              is_stack = match scope_fn::unspan(items[1]!) { NdCall { def_nr: cs } => scope_args::def_name(b, cs) == "OpCreateStack", _ => false };
+            NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpSlotTag" && len(args) > 0 {
+              is_stack = match scope_fn::unspan(items[1]!) { NdCall { def_nr: cs } => scope_ask::def_name(b, cs) == "OpCreateStack", _ => false };
               if is_stack {
                 q = opt_vr_disturb::named_place(b, args[0]!);
                 w.cause = RELEASED;
@@ -2618,7 +2618,7 @@ fn established(w: VW, b: ir::Bundle, n: ir::Node) {
   match n { NdSpan { inner } => { established(w, b, inner); return; }, _ => {} }
   match n {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if nm == "OpDatabase" && len(args) > 0 {
         match scope_fn::unspan(args[0]!) {
           NdVar { n: t } => note_established(w, t),
@@ -2681,7 +2681,7 @@ fn null_released(w: VW, b: ir::Bundle, stmt: ir::Node) {
   match scope_fn::unspan(stmt) {
     NdSet { var: t, inner } => match scope_fn::unspan(inner) {
       NdCall { def_nr } => {
-        if scope_args::def_name(b, def_nr) != "OpNullRefSentinel" || !in_range(w, t) || scope_fn::is_argument(w.f, t) {
+        if scope_ask::def_name(b, def_nr) != "OpNullRefSentinel" || !in_range(w, t) || scope_fn::is_argument(w.f, t) {
           return;
         }
         for e in w.open {
@@ -2708,7 +2708,7 @@ fn released_by_place(w: VW, b: ir::Bundle, stmt: ir::Node) {
   match scope_fn::unspan(stmt) {
     NdSet { var: t, inner } => match scope_fn::unspan(inner) {
       NdCall { def_nr } => {
-        nm = scope_args::def_name(b, def_nr);
+        nm = scope_ask::def_name(b, def_nr);
         if !in_range(w, t) || !(own::is_projection_op(b, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable") || env_variable("LOFT_NO_PLACE_REBIND_ENDS") != null {
           return;
         }
@@ -2737,7 +2737,7 @@ fn may_hold_its_own(w: VW, v: integer) -> boolean {
 fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {
   match arg { NdSpan { inner } => { return peel_stack_ref(b, inner); }, _ => {} }
   match arg {
-    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpCreateStack" && len(args) > 0 { scope_fn::unspan(args[0]!) } else { arg },
+    NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpCreateStack" && len(args) > 0 { scope_fn::unspan(args[0]!) } else { arg },
     _ => arg
   }
 }
@@ -2947,7 +2947,7 @@ fn callees_only_append(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node) -> 
   if !any_hit || !all_grown {
     return false;
   }
-  seen: vector<scope_link_reaim::SeenCallee> = [];
+  seen: vector<scope_state::SeenCallee> = [];
   for cd in callees_out {
     if !scope_link_reaim::callee_appends_only(b, cd, seen) {
       return false;
@@ -3439,7 +3439,7 @@ pub fn tail(n: ir::Node) -> ir::Node {
 }
 
 pub fn is_stack_wrap(b: ir::Bundle, d: integer) -> boolean {
-  nm = scope_args::def_name(b, d);
+  nm = scope_ask::def_name(b, d);
   nm == "OpCreateStack" || nm == "OpVarRef"
 }
 
@@ -3449,7 +3449,7 @@ pub fn arg_target(b: ir::Bundle, arg: ir::Node) -> ir::Node {
   inner = scope_fn::unspan(tail(arg));
   match inner {
     NdCall { def_nr: gf, args: gargs } => {
-      if scope_args::def_name(b, gf) == "OpGetField" && len(gargs) > 1 && (match scope_fn::unspan(gargs[1]!) { NdInt { n } => n == 0, _ => false }) {
+      if scope_ask::def_name(b, gf) == "OpGetField" && len(gargs) > 1 && (match scope_fn::unspan(gargs[1]!) { NdInt { n } => n == 0, _ => false }) {
         cand = scope_fn::unspan(tail(gargs[0]!));
         match cand {
           NdCall { def_nr: cs } => if is_stack_wrap(b, cs) { inner = cand; },
@@ -3809,7 +3809,7 @@ fn link_relink(w: VW, b: ir::Bundle, stmt: ir::Node) -> integer {
   match scope_fn::unspan(stmt) {
     NdSet { var: n, inner } => match scope_fn::unspan(inner) {
       NdCall { def_nr, args } => {
-        if len(args) != 1 || scope_args::def_name(b, def_nr) != "OpRefFromChildRec" || !in_range(w, n) || scope_fn::is_compiler_generated(w.f, n) {
+        if len(args) != 1 || scope_ask::def_name(b, def_nr) != "OpRefFromChildRec" || !in_range(w, n) || scope_fn::is_compiler_generated(w.f, n) {
           return -1;
         }
         match args[0]! {
@@ -3967,7 +3967,7 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   deepest = -1;
   places: vector<scope_view_places::VPlace> = [];
-  scope_view_places::view_place_in(b, rhs, w.f, Env { vars: [], vals: [], steps: w.steps }, 0, places);
+  scope_view_places::view_place_in(b, rhs, w.f, scope_call_writes::Env { vars: [], vals: [], steps: w.steps }, 0, places);
   if len(places) == 0 && text_pview {
     match scope_fn::unspan(rhs) {
       NdCall { def_nr: tgd, args: tga } => if tgd >= 0 && tgd < len(b.data.definitions) && b.data.definitions[tgd]!.name == "OpGetText" && len(tga) == 2 {
@@ -4192,7 +4192,7 @@ fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::
   src = -1;
   match scope_fn::unspan(rhs) {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if (nm == "OpVarRef" || nm == "OpCreateStack") && len(args) > 0 {
         match scope_fn::unspan(args[0]!) { NdVar { n } => { src = n; }, _ => {} }
       } else if nm == "OpRefFromChildRec" && len(args) > 0 {
@@ -4295,7 +4295,7 @@ fn call_reaches_a_closure(w: VW, b: ir::Bundle, n: ir::Node) -> boolean {
   match scope_fn::unspan(n) {
     NdCallRef => true,
     NdCall { def_nr, args } => {
-      if scope_args::def_name(b, def_nr).starts_with("Op") {
+      if scope_ask::def_name(b, def_nr).starts_with("Op") {
         return false;
       }
       for a in args {
@@ -4512,7 +4512,7 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
   match stmt { NdSpan { inner } => { shake_written_inline_at(w, cache, b, inner); return; }, _ => {} }
   match stmt {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
       ri_w: opt_vr_disturb::ElemIdx? = null;
       self_copy = false;
@@ -4522,7 +4522,7 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
         w.copy_seq += 1;
       }
       if nm == "OpCopyRecord" && len(args) == 3 {
-        raw = scope_view_places::int_arg(args, 2);
+        raw = scope_capture_leave::int_arg(args, 2);
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
           p = arg_place(b, args, 1);
           ri_w = opt_vr_disturb::root_element_index(b, args[1]!);
@@ -4569,12 +4569,12 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
         p = arg_place(b, args, 0);
         ri_w = opt_vr_disturb::root_element_index(b, args[0]!);
         if nm.starts_with("OpSet") && nm != "OpSetChildRec" && len(args) >= 2 && p.depth == 0 {
-          off = scope_view_places::int_arg(args, 1);
+          off = scope_capture_leave::int_arg(args, 1);
           if off != null {
             p = opt_vr_disturb::Place { v: p.v, f: opt_vr_disturb::add_offset(p.f, off!), depth: 0 };
           }
         } else if nm == "OpNewRecord" && len(args) >= 3 && p.depth == 0 {
-          fld_nr = scope_view_places::int_arg(args, 2);
+          fld_nr = scope_capture_leave::int_arg(args, 2);
           if fld_nr != null && fld_nr! != 65535 {
             off_nr = scope_view_places::new_record_offset(b, w.f, args, fld_nr!);
             if off_nr >= 0 {
@@ -4734,20 +4734,20 @@ fn end_replaced_captures(w: VW, b: ir::Bundle, n: ir::Node) {
   }
   match n {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if nm == "OpCopyRecord" && len(args) == 3 {
-        raw = scope_view_places::int_arg(args, 2) ?? -1;
+        raw = scope_capture_leave::int_arg(args, 2) ?? -1;
         if raw >= 0 && raw & 16384 == 0 {
           end_written_place(w, b, args[1]!, row_size(b, raw), 0);
         }
       } else if nm == "OpClearKeyed" && len(args) == 2 {
-        kt = scope_view_places::int_arg(args, 1) ?? -1;
+        kt = scope_capture_leave::int_arg(args, 1) ?? -1;
         if kt >= 0 {
           size = row_size(b, kt);
           end_written_place(w, b, args[0]!, if size < COLLECTION_SLOT { COLLECTION_SLOT } else { size }, 0);
         }
       } else if nm == "OpClear" && len(args) == 2 {
-        row = scope_view_places::int_arg(args, 1) ?? -1;
+        row = scope_capture_leave::int_arg(args, 1) ?? -1;
         if row >= 0 {
           end_written_place(w, b, args[0]!, row_size(b, row), 0);
         }
@@ -4816,11 +4816,11 @@ fn inner_offset(w: VW, b: ir::Bundle, n: ir::Node) -> integer {
       if at == scope_capture_keep::UNBOUND { 0 } else { at }
     },
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if nm != "OpGetField" && nm != "OpGetText" && nm != "OpSetText" && nm != "OpSetTextReplace" {
         return 0;
       }
-      off = scope_view_places::int_arg(args, 1) ?? -1;
+      off = scope_capture_leave::int_arg(args, 1) ?? -1;
       base = if off >= 0 { inner_offset(w, b, args[0]!) } else { scope_capture_keep::UNKNOWN };
       if base < 0 { scope_capture_keep::UNKNOWN } else { base + off }
     },

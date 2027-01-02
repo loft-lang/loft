@@ -5,4 +5,5 @@ port	selfhost/src/scope_handoff.loft
 port	selfhost/src/scope_join_rewrite.loft
 port	selfhost/src/scope_scan.loft
 port	selfhost/src/scope_scan_set.loft
+port	selfhost/src/scope_state.loft
 registered	BOTH_BACKEND_SWITCHES.md	the doc is the home of a LOFT_* switch (`LOFT_NO_SELF_UPDATE_REFILL`) the port does not have

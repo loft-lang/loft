@@ -11,12 +11,12 @@ use type_hooks;
 use own;
 use binds;
 use scope_fn;
-use scope_scan;
 use scope_scan_set;
 use scope_handoff;
 use scope_join_rewrite;
 use opt_lease;
 use ir_pass_tree;
+use scope_state;
 
 const COPY_TP_MASK = 16383;
 
@@ -190,7 +190,7 @@ fn new_frame(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, code: ir::N
       nm = scope_fn::name(f, v);
       for a in def.attributes {
         if a.hidden && a.name == nm {
-          scope_scan::set_add(buffers, v);
+          scope_state::set_add(buffers, v);
         }
       }
     }
@@ -695,7 +695,7 @@ fn push_copy_root(v: integer, f: ir::Function, out: vector<integer>, seen: vecto
       push_copy_root(d, f, out, seen);
     }
   } else {
-    scope_scan::set_add(out, v);
+    scope_state::set_add(out, v);
   }
 }
 
@@ -726,12 +726,12 @@ fn tuple_returned_walk(n: ir::Node, copy_d: integer, roots: vector<integer>) {
   match u {
     NdCall { def_nr: d, args } => if d == copy_d && len(args) > 0 {
       match scope_fn::unspan(args[0]!) {
-        NdTupleGet { var: t } => scope_scan::set_add(roots, t),
+        NdTupleGet { var: t } => scope_state::set_add(roots, t),
         _ => {}
       }
     },
     NdSet { inner } => match scope_fn::unspan(inner) {
-      NdTupleGet { var: t } => scope_scan::set_add(roots, t),
+      NdTupleGet { var: t } => scope_state::set_add(roots, t),
       _ => {}
     },
     _ => {}

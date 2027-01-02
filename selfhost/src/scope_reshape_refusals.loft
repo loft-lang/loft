@@ -40,7 +40,7 @@ use scope_view_walk;
 use scope_view_places;
 use binds;
 use scope_capture_keep;
-use scope_link_keep;
+use scope_held_places;
 use scope_join_rewrite;
 
 // One program shape the compiler refuses, ready to
@@ -648,7 +648,7 @@ fn check_call(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, callee: 
   cleared: vector<integer> = [];
   // An element of a called link's list is the exception: `scope_link_keep` copies the one a callee
   // only reads, so one that is left is written, and that write is lost at any depth.
-  links: vector<boolean> = [for a in args { scope_link_keep::hands_a_held_link(b, a) }];
+  links: vector<boolean> = [for a in args { hands_a_held_link(b, a) }];
   if known {
     for ei in walker.dstart[callee]!..walker.dend[callee]! {
       e = walker.dmap[ei]!;
@@ -1193,5 +1193,48 @@ fn owns_droppable_settled(b: ir::Bundle, t: ir::TypeT) -> boolean {
     opt_vr_leaves::owns_droppable_unsettled(b, t)
   } else {
     type_hooks::owns_droppable(b, t)
+  }
+}
+
+pub fn parameter_by_place(b: ir::Bundle, d: integer, j: integer) -> boolean {
+  at = b.data.definitions[d]!.attributes;
+  j < len(at) && scope_held_places::by_place(at[j]!.typedef[0] ?? ir::TyVoid)
+}
+
+// Is an element of a called link's list among what `n` hands over?
+pub fn hands_a_held_link(b: ir::Bundle, n: ir::Node) -> boolean {
+  holders: vector<integer> = [];
+  held_holders(b, n, holders);
+  len(holders) > 0
+}
+
+// The holders of the links under an element read of `n`, as `held` finds them.
+pub fn held_holders(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr: d, args } => {
+      if scope_held_places::names_a_place(b, d) {
+        if len(args) == 0 {
+          return;
+        }
+        if b.data.definitions[d]!.name == "OpGetField" {
+          held_holders(b, args[0]!, out);
+        } else {
+          h = scope_held_places::link_holder(b, args[0]!);
+          if h >= 0 { out += [h]; }
+        }
+      } else if binds::loft_defined(b, d) && scope_held_places::by_place(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) {
+        for a in args {
+          if parameter_by_place(b, d, a#index) { held_holders(b, a, out); }
+        }
+      }
+    },
+    NdSet { inner } => held_holders(b, inner, out),
+    NdIf { t, f } => {
+      held_holders(b, t, out);
+      held_holders(b, f, out);
+    },
+    NdBlock { block } => for o in block[0]!.operators { held_holders(b, o, out); },
+    NdInsert { items } => for o in items { held_holders(b, o, out); },
+    _ => {}
   }
 }

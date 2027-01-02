@@ -323,9 +323,9 @@ pub struct Beside {
   pub on: boolean = false,
   pub writes: vector<Write> = [],
   // Of the writes the walk is inside of: the capture and the write, in turn.
-  at: vector<integer> = [],
+  pub at: vector<integer> = [],
   // The statements each write holds, by their numbers.
-  holds: vector<Range> = []
+  pub holds: vector<Range> = []
 }
 
 pub fn no_beside() -> Beside {

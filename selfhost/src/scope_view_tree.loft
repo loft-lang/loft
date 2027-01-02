@@ -7,8 +7,8 @@
 
 use binds;
 use ir;
-use scope_args;
 use scope_fn;
+use scope_ask;
 
 pub fn vars_in(n: ir::Node, out: vector<integer>) {
   match n {
@@ -176,7 +176,7 @@ pub fn collect_guard_captures(f: ir::Function, node: ir::Node, out: &vector<ir::
 pub fn is_null_node(b: ir::Bundle, x: ir::Node) -> boolean {
   match scope_fn::unspan(x) {
     NdNull => true,
-    NdCall { def_nr, args } => len(args) == 0 && scope_args::def_name(b, def_nr) == "OpNullRefSentinel",
+    NdCall { def_nr, args } => len(args) == 0 && scope_ask::def_name(b, def_nr) == "OpNullRefSentinel",
     _ => false
   }
 }
@@ -185,7 +185,7 @@ pub fn identity_compared_locals(b: ir::Bundle, n: ir::Node, out: vector<integer>
   match n { NdSpan { inner } => { identity_compared_locals(b, inner, out); return; }, _ => {} }
   match n {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if (nm == "OpEqRef" || nm == "OpNeRef") && len(args) == 2 && !is_null_node(b, args[0]!) && !is_null_node(b, args[1]!) {
         for side in args {
           match scope_fn::unspan(side) {
@@ -222,7 +222,7 @@ pub fn has_other_reshaped(b: ir::Bundle, f: ir::Function, n: ir::Node, skip_lv: 
     NdSet { var: lv, inner: rhs } => {
       ru = scope_fn::unspan(rhs);
       is_repoint_call = match ru {
-        NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && (scope_args::def_name(b, cd) == "OpCreateStack" || scope_args::def_name(b, cd) == "OpVarRef"),
+        NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && (scope_ask::def_name(b, cd) == "OpCreateStack" || scope_ask::def_name(b, cd) == "OpVarRef"),
         _ => false
       };
       if lv != skip_lv && binds::slot_link_def(b, scope_fn::tp(f, lv)) != null && !((ru is NdBlock) || (ru is NdInsert) || is_repoint_call) {
@@ -234,7 +234,7 @@ pub fn has_other_reshaped(b: ir::Bundle, f: ir::Function, n: ir::Node, skip_lv: 
       }
     },
     NdCall { def_nr: cd, args: cargs } => {
-      nm = scope_args::def_name(b, cd);
+      nm = scope_ask::def_name(b, cd);
       if nm == "OpRemove" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpHashRemove" {
         return true;
       }
@@ -269,8 +269,8 @@ pub fn has_other_reshaped(b: ir::Bundle, f: ir::Function, n: ir::Node, skip_lv: 
       if len(items) == 2 {
         match scope_fn::unspan(items[0]!) {
           NdSet { inner } => match scope_fn::unspan(inner) {
-            NdCall { def_nr } => if scope_args::def_name(b, def_nr) == "OpSlotTag" {
-              if match scope_fn::unspan(items[1]!) { NdCall { def_nr: cs } => scope_args::def_name(b, cs) == "OpCreateStack", _ => false } {
+            NdCall { def_nr } => if scope_ask::def_name(b, def_nr) == "OpSlotTag" {
+              if match scope_fn::unspan(items[1]!) { NdCall { def_nr: cs } => scope_ask::def_name(b, cs) == "OpCreateStack", _ => false } {
                 return true;
               }
             },

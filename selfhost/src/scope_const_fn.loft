@@ -13,9 +13,9 @@
 use ir;
 use scope_fn;
 use scope_call_writes;
-use scope_args;
 use ir_pass_tree;
 use ir_fill_loop;
+use scope_ask;
 
 // The constant twin of `d`, -1 for none.
 pub fn twin_of(b: ir::Bundle, d: integer) -> integer {
@@ -234,13 +234,13 @@ fn reads_param(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
 fn child_root(b: ir::Bundle, rhs: ir::Node) -> integer {
   u = scope_fn::unspan(rhs);
   match u {
-    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpRefFromChildRec" && len(args) == 1 {
+    NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpRefFromChildRec" && len(args) == 1 {
       u = scope_fn::unspan(args[0]!);
     },
     _ => {}
   }
   match u {
-    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpGetField" && len(args) > 0 {
+    NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpGetField" && len(args) > 0 {
       match scope_fn::unspan(args[0]!) {
         NdVar { n } => n,
         _ => -1
@@ -313,7 +313,7 @@ fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
   up = unspan_path(node, path);
   match node {
     NdCall { def_nr, args } => {
-      name = scope_args::def_name(b, def_nr);
+      name = scope_ask::def_name(b, def_nr);
       writer = is_first_arg_write_name(name);
       scalar = is_scalar_getter(name);
       projection = (!scalar && name.starts_with("OpGet")) || name == "OpVectorRef" || name == "OpVectorRefNullable";
@@ -473,7 +473,7 @@ fn literal(b: ir::Bundle, a: ir::Node) -> boolean {
   u = scope_fn::unspan(a);
   match u {
     NdVar => return false,
-    NdCall { def_nr } => if !scope_args::def_name(b, def_nr).starts_with("Op") { return false; },
+    NdCall { def_nr } => if !scope_ask::def_name(b, def_nr).starts_with("Op") { return false; },
     _ => {}
   }
   for c in scope_fn::children(u) {
@@ -499,7 +499,7 @@ fn copy_from_twin(b: ir::Bundle, code: ir::Node, d_nr: integer, twin: integer) -
 }
 
 fn named(b: ir::Bundle, d: integer, nm: text) -> boolean {
-  d >= 0 && d < len(b.data.definitions) && scope_args::def_name(b, d) == nm
+  d >= 0 && d < len(b.data.definitions) && scope_ask::def_name(b, d) == nm
 }
 
 fn first_is(a: vector<ir::Node>, v: integer) -> boolean {
@@ -554,7 +554,7 @@ fn twin_block(b: ir::Bundle, bl: ir::Block, twin: integer, elem: integer) -> ir:
     st = scope_fn::unspan(ops[k]!);
     fine = match st {
       NdCall { def_nr, args } => {
-        nm = scope_args::def_name(b, def_nr);
+        nm = scope_ask::def_name(b, def_nr);
         if nm == "OpPreAllocVector" || nm.starts_with("OpPush") {
           first_is(args, vec) && all_literal(b, args)
         } else if nm == "OpFinishRecord" {

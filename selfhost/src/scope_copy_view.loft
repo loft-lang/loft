@@ -13,9 +13,9 @@ use ir;
 use scope_fn;
 use binds;
 use ir_pass_tree;
-use scope_inline_returns;
 use own;
 use walk_view;
+use scope_state;
 
 // What a candidate bind copies from: one source (`arms` empty, `plain` the source), or a join's
 // arms as (lift, source) pairs.
@@ -409,7 +409,7 @@ fn apply(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, code: ir::Node, t: i
   dead: vector<integer> = [for l in shape.lifts { l }];
   dead += [t];
   out = strip(b, f, cx, out, dead);
-  f.variables[t].type_def = [scope_inline_returns::with_deps(scope_fn::tp(f, t), sources(shape))];
+  f.variables[t].type_def = [scope_state::with_deps(scope_fn::tp(f, t), sources(shape))];
   for l in shape.lifts {
     f.variables[l].skip_free = true;
   }
@@ -601,7 +601,7 @@ fn apply_walk(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, code: ir::Node,
   out = strip(b, f, cx, out, views);
   for v in views {
     tv = scope_fn::tp(f, v);
-    f.variables[v].type_def = [scope_inline_returns::with_deps(tv, wk.sources)];
+    f.variables[v].type_def = [scope_state::with_deps(tv, wk.sources)];
     f.variables[v].skip_free = true;
     f.variables[v].owner_witness = scope_fn::NONE;
   }

@@ -1,3 +1,4 @@
 uncarried	0
 port	selfhost/src/scope_join_rewrite.loft
 port	selfhost/src/scope_scan_set.loft
+port	selfhost/src/scope_ask.loft
