@@ -2557,6 +2557,12 @@ fn adopted_store_key(
         u16::MAX,
         (u32::from(record_local) << 16) | (a as u32 & 0xFFFF),
     );
+    // loft#3736 — a copy the build took is a store no other record holds.
+    if !crate::keys::displaced_owner_release_off()
+        && super::capture_builds::captured_a_copy(data, function, builds, record_local, record, a)
+    {
+        return unique;
+    }
     let capture =
         super::capture_builds::captured_local(data, function, builds, record_local, record, a);
     // `@FR-L-CapOne` — a capture the loop re-assigns still names ONE store between two of its

@@ -2613,6 +2613,31 @@ pub(super) fn captured_local(
     taken.unwrap_or_else(|| named(&name))
 }
 
+/// Did the build of `record_local` put a copy of its own in slot `a` (`loop_captures`)?  The copy
+/// is named as what it copies, so [`captured_local`] answers the program's own local.
+pub(super) fn captured_a_copy(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    record_local: u16,
+    record: u32,
+    a: usize,
+) -> bool {
+    let name = capture_name(data, function, record, a);
+    builds.adopted.get(&record_local).is_some_and(|caps| {
+        let mut held = caps
+            .iter()
+            .filter(|c| goes_by(function, c.0, &name))
+            .peekable();
+        held.peek().is_some()
+            && held.all(|&(c, _)| {
+                function.is_skip_free(c)
+                    && function.owner_witness(c).is_none()
+                    && function.holds_record_of(c).is_none()
+            })
+    })
+}
+
 /// The slot of closure record `record` that captures local `c`, or the one beside it that
 /// `suffix` names (`__own`, `__clos`, the exit slot).  A slot bears the captured variable's own
 /// name (`q#300091`); one spelled as the program wrote it is `c`'s where [`goes_by`] says so.
