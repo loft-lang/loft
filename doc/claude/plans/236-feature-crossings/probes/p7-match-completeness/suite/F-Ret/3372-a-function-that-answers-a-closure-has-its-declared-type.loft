@@ -1,0 +1,199 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3372, `@FR-F-Ret` — a function declared to answer a closure is of that type for its callers,
+// whichever other closures its body makes.  It took the answer of the last closure written in it.
+//
+// Axes this file MOVES:  what the delivered closure answers (a number, a narrow one, a text, a text
+//                        that may be absent, a record, a list, a variant, a tuple with a text, a
+//                        function), what the closure written after it answers (nothing, a text, a
+//                        float, the same type), how the answer is used (bound, bound to a written
+//                        type, called at once), and where the function stands (before or after its
+//                        caller).
+// Axes it HOLDS FIXED:   the closures capture one record of the function.
+//
+// @falsified-at: 52563f59a — by hand, on both backends.
+//   CHANNEL: compile, for every test but the two below.
+//   WITNESS: `Variable 'f' cannot change type from fn() -> integer to fn()`; in
+//     `test_called_at_once`, `Cannot format type void`.
+//   HOLDS: `test_the_last_closure_is_the_answer` and `test_two_of_one_type`.
+
+struct R { x: integer, t: text, v: vector<integer>, y: float }
+struct Out { x: integer, t: text }
+enum Shape { Circle { r: integer }, Square { s: integer } }
+
+fn start() -> R { R { x: 1, t: "a", v: [1, 2], y: 2.5 } }
+
+fn number() -> fn() -> integer {
+  a = start();
+  answer = fn() -> integer { a.x };
+  add = fn(i: integer) { a.x += i; };
+  add(4);
+  answer
+}
+
+fn number_then_text() -> fn() -> integer {
+  a = start();
+  answer = fn() -> integer { a.x };
+  told = fn(i: integer) -> text { first = "{i}"; both = "{a.t}{first}"; both + first };
+  assert(told(3) == "a33", "the text closure answers {told(3)}");
+  answer
+}
+
+fn number_then_float() -> fn() -> integer {
+  a = start();
+  answer = fn() -> integer { a.x };
+  half = fn() -> float { a.y };
+  assert(half() == 2.5, "the float closure answers {half()}");
+  answer
+}
+
+fn narrow() -> fn() -> i32 {
+  a = start();
+  answer = fn() -> i32 { a.x as i32 };
+  add = fn() { a.x += 1; };
+  add();
+  answer
+}
+
+fn words() -> fn() -> text {
+  a = start();
+  answer = fn() -> text { first = "{a.x}"; both = "{first}-{a.t}"; both + first };
+  add = fn() { a.x += 1; };
+  add();
+  answer
+}
+
+fn maybe() -> fn(integer) -> text? {
+  a = start();
+  answer = fn(i: integer) -> text? { if i > 0 { a.t } else { null } };
+  count = fn() -> integer { a.x };
+  assert(count() == 1, "the number closure answers {count()}");
+  answer
+}
+
+fn record() -> fn() -> Out {
+  a = start();
+  answer = fn() -> Out { Out { x: a.x, t: a.t } };
+  add = fn() { a.x += 1; a.t += "b"; };
+  add();
+  answer
+}
+
+fn list() -> fn() -> vector<integer> {
+  a = start();
+  answer = fn() -> vector<integer> { a.v };
+  add = fn() { a.v += [3]; };
+  add();
+  answer
+}
+
+fn shape() -> fn() -> Shape {
+  a = start();
+  answer = fn() -> Shape { Circle { r: a.x } };
+  add = fn() { a.x += 1; };
+  add();
+  answer
+}
+
+fn pair() -> fn() -> (text, integer) {
+  a = start();
+  answer = fn() -> (text, integer) { (a.t, a.x) };
+  add = fn() { a.x += 1; };
+  add();
+  answer
+}
+
+fn nested() -> fn() -> fn() -> integer {
+  a = start();
+  answer = fn() -> fn() -> integer { fn() -> integer { a.x } };
+  add = fn() { a.x += 1; };
+  add();
+  answer
+}
+
+fn last() -> fn() -> integer {
+  a = start();
+  add = fn() { a.x += 1; };
+  add();
+  answer = fn() -> integer { a.x };
+  answer
+}
+
+fn one_of(first: boolean) -> fn() -> integer {
+  a = start();
+  low = fn() -> integer { a.x };
+  high = fn() -> integer { a.x + 10 };
+  if first { low } else { high }
+}
+
+fn test_the_answer_of_an_earlier_closure() {
+  f = number();
+  assert(f() == 5, "a number: {f()}");
+  g = number_then_text();
+  assert(g() == 1, "a number, a text closure after it: {g()}");
+  h = number_then_float();
+  assert(h() == 1, "a number, a float closure after it: {h()}");
+  n = narrow();
+  assert(n() == 2, "a narrow number: {n()}");
+}
+
+fn test_called_at_once() {
+  assert(number()() == 5, "called at once: {number()()}");
+  assert(number_then_float()() == 1, "beside a float: {number_then_float()()}");
+}
+
+fn test_bound_to_a_written_type() {
+  f: fn() -> integer = number();
+  assert(f() == 5, "the written type holds it: {f()}");
+}
+
+fn test_texts() {
+  w = words();
+  assert(w() == "2-a2" and w().size() == 4, "a text: {w()}");
+  m = maybe();
+  assert((m(1) ?? "none") == "a" and m(0) == null, "a text that may be absent: {m(1)} {m(0)}");
+}
+
+fn test_values_held_in_a_store() {
+  for _ in 0..3 {
+    r = record();
+    assert("{r()}" == "{{x:2,t:\"ab\"}}", "a record: {r()}");
+    l = list();
+    assert("{l()}" == "[1,2,3]" and len(l()) == 3, "a list: {l()}");
+    s = shape();
+    assert("{s()}" == "Circle {{r:2}}", "a variant: {s()}");
+    p = pair();
+    assert(p().0 == "a" and p().1 == 2, "a tuple: {p().0} {p().1}");
+  }
+}
+
+fn test_a_function_that_answers_a_function() {
+  outer = nested();
+  inner = outer();
+  assert(inner() == 2, "a function of a function: {inner()}");
+}
+
+fn test_the_last_closure_is_the_answer() {
+  f = last();
+  assert(f() == 2, "the last one: {f()}");
+}
+
+fn test_two_of_one_type() {
+  low = one_of(true);
+  high = one_of(false);
+  assert(low() == 1 and high() == 11, "either of two: {low()} {high()}");
+}
+
+fn test_declared_below_its_caller() {
+  f = below();
+  assert(f() == 6, "declared below: {f()}");
+}
+
+fn below() -> fn() -> integer {
+  a = start();
+  answer = fn() -> integer { a.x };
+  add = fn() { a.x += 5; };
+  add();
+  answer
+}

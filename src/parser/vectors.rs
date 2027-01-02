@@ -3674,10 +3674,10 @@ that variable, field or element by its own name"
             //    text-returning lambdas crash because the work buffer is missing.
             // (A parameter's default is read before its function is recorded, and has no such type.)
             if self.context != u32::MAX
-                && let Type::Function(params, _, _, consts) = self.data.def(self.context).returned()
+                && let Type::Function(params, declared, _, consts) =
+                    self.data.def(self.context).returned().clone()
             {
-                let params = params.clone();
-                let consts = *consts;
+                let ret_tp = self.declared_answer(&params, *declared, d_nr, &ret_tp);
                 // H2 step 5: `w` is a FRAME var stored in the DEF-space home
                 // (`Definition.returned`) — write it as a tagged
                 // callee-frame note so readers decode the space instead of
@@ -3719,6 +3719,31 @@ that variable, field or element by its own name"
         } else {
             let d_nr = self.fn_value_def(d_nr);
             *code = self.named_fn_value(d_nr);
+        }
+    }
+
+    /// `@FR-F-Ret` — what calling the answer of a function declared `-> fn(params) -> declared`
+    /// gives, now that its body builds the closure `d_nr` answering `built`: the DECLARED type,
+    /// whichever closures the body holds beside the one it answers.  A closure of the declared
+    /// type adds the hidden buffers a call of it hands along, which no signature can write.
+    fn declared_answer(
+        &mut self,
+        params: &[Type],
+        declared: Type,
+        d_nr: u32,
+        built: &Type,
+    ) -> Type {
+        let delivered = self.boxed_tuple_return(declared.clone());
+        let Type::Function(taken, ..) = self.lambda_fn_type(d_nr) else {
+            return declared;
+        };
+        let of_the_type = delivered.base().is_equal(built.base())
+            && taken.len() == params.len()
+            && taken.iter().zip(params).all(|(t, p)| t.is_equal(p));
+        if of_the_type {
+            delivered.with_deps_of(built)
+        } else {
+            declared
         }
     }
 

@@ -1459,11 +1459,10 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   vars.last_closure_w = w;
   ft = el_types::with_deps(closure_fn_type(e, d), [w]);
   // A closure built in a function answering a function: that result names this frame's closure
-  // slot (`Deps::callee_frame1(w)`, 32768 + w) and answers the lambda's own result.
+  // slot (`Deps::callee_frame1(w)`, 32768 + w); what a call of it answers stays as declared.
   match el::def(e, e.context).returned[0] ?? ir::TyVoid {
-    TyFunction { args, result: _, dep: _, consts } => {
-      lr = match closure_fn_type(e, d) { TyFunction { result: r } => r, _ => ir::TyVoid };
-      el::set_returned(e, e.context, ir::TyFunction { args: args, result: lr, dep: [el_ex_assign::CALLEE_FRAME + w], consts: consts });
+    TyFunction { args, result, dep: _, consts } => {
+      el::set_returned(e, e.context, ir::TyFunction { args: args, result: declared_answer(e, args, result, d), dep: [el_ex_assign::CALLEE_FRAME + w], consts: consts });
     },
     _ => {}
   }
@@ -2322,6 +2321,28 @@ fn node_place(e: el::El, n: ir::Node) -> boolean {
     }
   }
   false
+}
+
+// `@FR-F-Ret` (`Parser::declared_answer`) — what calling the answer of a function declared
+// `-> fn(args) -> declared` gives, now that its body builds the closure `d`: the DECLARED type,
+// whichever closures the body holds beside the one it answers.  A closure of the declared type
+// adds the hidden buffers a call of it hands along, which no signature can write.
+fn declared_answer(e: el::El, args: vector<ir::TypeT>, declared: ir::TypeT, d: integer) -> ir::TypeT {
+  delivered = el_definitions::boxed_tuple_return(e, declared);
+  match closure_fn_type(e, d) {
+    TyFunction { args: taken, result: built } => {
+      if len(taken) != len(args) || !el_types::is_equal(e, el_types::base(delivered), el_types::base(built)) {
+        return declared;
+      }
+      for t in taken {
+        if !el_types::is_equal(e, t, args[t#index]!) {
+          return declared;
+        }
+      }
+      el_types::with_deps(delivered, el_types::deps(built))
+    },
+    _ => declared
+  }
 }
 
 pub fn closure_fn_type(e: el::El, d: integer) -> ir::TypeT {
