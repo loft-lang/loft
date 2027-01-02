@@ -83,7 +83,7 @@ fn record_of(e: el::El, t: ir::TypeT, name: text) -> integer {
     _ => {}
   }
   en = el_ex_match::struct_enum_of(e, b);
-  if en >= 0 { el::variant_of(e, en, name) } else { struct_ref(e, b) }
+  if en >= 0 { el::variant_of(e, en, name) } else { el_types::struct_ref(e, b) }
 }
 
 // The type of the field `name` of the record `d`, void where there is none.

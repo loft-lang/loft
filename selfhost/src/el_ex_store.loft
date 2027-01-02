@@ -28,6 +28,7 @@ use el_ex_substitute;
 use el_ex_report;
 use el_type_text;
 use el_expr::*;
+use el_captures;
 
 // `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
 // bytes `x` occupies — a vector's or a sorted collection's elements times their stride
@@ -161,7 +162,7 @@ fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, place: ir::Node, index
   eb = el_types::base(elm_tp);
   rd = record_elem_def(e, eb);
   if eb is TyFunction {
-    if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, elem) {
+    if !e.first_pass && el_captures::fn_ref_source_captures(e, vars, elem) {
       // Refused where it is written.
       return StagedInsert { steps: steps, index: idx, elem: elem, staged: false };
     }
@@ -235,7 +236,7 @@ fn shares_a_variable(n: ir::Node, elem: ir::Node) -> boolean {
 fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyEnum { n, is_ref } => if is_ref && n >= 0 { n } else { -1 },
-    _ => struct_ref(e, t)
+    _ => el_types::struct_ref(e, t)
   }
 }
 

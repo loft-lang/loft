@@ -5,11 +5,11 @@
 // the type of the record read from it (`@FR-L-CapRef`, `@FR-L-CapHeap`).  A walk over a place asks
 // here when it meets the read of a slot, at whatever depth that read stands.
 
-use el_ex_base::*;
 use ir;
 use el;
 use el_ir;
 use el_types;
+use el_field_places;
 
 // `Parser::own_slot`: the slot name of lambda `lambda`'s capture spelled `name`.  An instance of a
 // template's lambda captures what the template's does.
@@ -57,7 +57,7 @@ pub fn slot_capture(e: el::El, place: ir::Node) -> el::Capture? {
   }
   for c in e.captures {
     slot = capture_slot(e, e.context, e.closure_rec, c.name);
-    if el_types::attr_nr(el::def(e, e.closure_rec), slot) >= 0 && field_position(e, e.closure_rec, slot) == off {
+    if el_types::attr_nr(el::def(e, e.closure_rec), slot) >= 0 && el_field_places::field_position(e, e.closure_rec, slot) == off {
       return c;
     }
   }

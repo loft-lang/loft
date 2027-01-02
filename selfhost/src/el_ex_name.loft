@@ -53,6 +53,7 @@ use el_ex_subpattern;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_field_places;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -1662,7 +1663,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;
         // the capture is as nullable as the variable it names.  (A slot held in the record itself
         // has its own tag, which its readers ask.)
-        if !(cr.tp is TyOptional) && !el_types::is_nullable_wrapper(e, cr.tp) && c.tp is TyOptional && (el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp))) {
+        if !(cr.tp is TyOptional) && !el_types::is_nullable_wrapper(e, cr.tp) && c.tp is TyOptional && (el_ex_closure::record_type(e, c.tp) || el_types::struct_enum(el_types::base(c.tp))) {
           cr.tp = ir::TyOptional { inner: cr.tp };
         }
         if cr.tp is TyOptional {
@@ -1937,7 +1938,7 @@ pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, typ
       return ex(ir::NdNull, ret_fv);
     }
     p0 = el_types::peel_link(types[0]!);
-    is_rec0 = el_convert::struct_enum(p0) || match p0 { TyReference { n: cd0 } => cd0 >= 0 && !starts_with(el::def(e, cd0).name, "__tuple<"), _ => false };
+    is_rec0 = el_types::struct_enum(p0) || match p0 { TyReference { n: cd0 } => cd0 >= 0 && !starts_with(el::def(e, cd0).name, "__tuple<"), _ => false };
     if !is_rec0 {
       el::diag_error(e, -1, "field_value needs a record — {el_type_text::source_type_name(e, p0)} has no fields to read");
       return ex(ir::NdNull, ret_fv);
@@ -2002,7 +2003,7 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
       return ex(ir::NdNull, ret_fv);
     }
     p0 = el_types::peel_link(a0.tp);
-    is_rec0 = el_convert::struct_enum(p0) || match p0 { TyReference { n: cd0 } => cd0 >= 0 && !starts_with(el::def(e, cd0).name, "__tuple<"), _ => false };
+    is_rec0 = el_types::struct_enum(p0) || match p0 { TyReference { n: cd0 } => cd0 >= 0 && !starts_with(el::def(e, cd0).name, "__tuple<"), _ => false };
     if !is_rec0 {
       el::diag_error(e, -1, "field_value needs a record — {el_type_text::source_type_name(e, p0)} has no fields to read");
       return ex(ir::NdNull, ret_fv);
@@ -2074,7 +2075,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
             return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ra[2]!, ra[3]!, pending_type(tp3)] });
           }
           p3 = el_types::peel_link(tp3);
-          is_rec3 = el_convert::struct_enum(p3) || match p3 { TyReference { n: cd3 } => cd3 >= 0 && !starts_with(el::def(e, cd3).name, "__tuple<"), _ => false };
+          is_rec3 = el_types::struct_enum(p3) || match p3 { TyReference { n: cd3 } => cd3 >= 0 && !starts_with(el::def(e, cd3).name, "__tuple<"), _ => false };
           if !is_rec3 {
             if !e.first_pass {
               el::diag_error(e, -1, "field_value needs a record — {el_type_text::source_type_name(e, p3)} has no fields to read");
@@ -2239,7 +2240,7 @@ pub fn closure_capture_read(e: el::El, vars: el_vars::Vars, rec: integer, cvar: 
   if el_types::base(cat) is TyTuple {
     return ex(got!, el_types::with_deps(cat, [cvar]));
   }
-  if el_ex_closure::record_type(e, cap_tp) || el_convert::struct_enum(el_types::base(cap_tp)) || el_types::base(cap_tp) is TyVector || el_types::keyed_kind(el_types::base(cap_tp)) {
+  if el_ex_closure::record_type(e, cap_tp) || el_types::struct_enum(el_types::base(cap_tp)) || el_types::base(cap_tp) is TyVector || el_types::keyed_kind(el_types::base(cap_tp)) {
     if cap_tp is TyOptional {
       return ex(got!, el_types::with_deps(el_types::without_deps(el_types::base(cap_tp)), [cvar]));
     }
@@ -2385,7 +2386,7 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
     return ir::NdInsert { items: [kclear, el::cl(e, "OpFillKeyed", [recv, val, ir::NdInt { n: knr }, ir::NdInt { n: el::def(e, cd).known_type }, ir::NdInt { n: fnr }])] };
   }
   if (fb is TyReference && !el_types::is_pointer(ft)) || el_types::struct_enum_def(fb) >= 0 {
-    kd = if fb is TyReference { struct_ref(e, fb) } else { el_types::struct_enum_def(fb) };
+    kd = if fb is TyReference { el_types::struct_ref(e, fb) } else { el_types::struct_enum_def(fb) };
     if kd >= 0 && el::def(e, kd).known_type != el::NO_TYPE {
       return el::cl(e, "OpCopyRecord", [val, el_ir::unspan(read), ir::NdInt { n: el::def(e, kd).known_type }]);
     }
@@ -2473,7 +2474,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
           a = el_types::attr_nr(def, fname);
           if a >= 0 {
             at = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
-            fpos = field_position(e, cd, fname);
+            fpos = el_field_places::field_position(e, cd, fname);
             if has_base {
               if el_types::base(at) is TyVector {
                 vin = match el_types::base(at) { TyVector { inner: vi0 } => vi0, _ => ir::TyVoid };
@@ -2508,7 +2509,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                   list += el_ex_slot::nullable_slot_write(e, vars, nsed0, nslot0, fval);
                 }
               } else if (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
-                sd0 = if el_types::base(at) is TyReference { struct_ref(e, el_types::base(at)) } else { el_types::struct_enum_def(el_types::base(at)) };
+                sd0 = if el_types::base(at) is TyReference { el_types::struct_ref(e, el_types::base(at)) } else { el_types::struct_enum_def(el_types::base(at)) };
                 skt0 = el::def(e, sd0).known_type;
                 list += [el::cl(e, "OpCopyRecord", [fval, el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: skt0 }]), ir::NdInt { n: skt0 }])];
               } else if at is TyTuple { elems } {
@@ -2576,7 +2577,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
       if a.constant || found.contains(a.name) {
         continue;
       }
-      dflts = if linked.contains(field_position(e, cd, a.name)) { el_ex_into::grouped_default(e, vars, cd, a#index, r, 0) } else { el_ex_into::field_default(e, vars, cd, a#index, r, 0) };
+      dflts = if linked.contains(el_field_places::field_position(e, cd, a.name)) { el_ex_into::grouped_default(e, vars, cd, a#index, r, 0) } else { el_ex_into::field_default(e, vars, cd, a#index, r, 0) };
       if dflts != null {
         list += dflts!;
       }

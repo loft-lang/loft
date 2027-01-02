@@ -10,7 +10,6 @@
 // `@FR-L-CapRef` — a closure that captures such a link captures the record its path named
 // (`el_group::hold`).  The slot of the link holds that record, and the lambda reads the list as the
 // record's field, so a write in it reaches the other members as one in the frame does.
-use el_ex_base::*;
 use el_ex_proof;
 use ir;
 use syntax::*;
@@ -25,6 +24,7 @@ use el_schema;
 use el_walk_places;
 use el_captured_slot;
 use el_type_text;
+use el_field_places;
 
 // `LinkBind::same_struct`: do two binds name a list of one struct?  Its lists of one element type are
 // one group.
@@ -70,7 +70,7 @@ pub fn struct_read(e: el::El, vars: el_vars::Vars, code: ir::Node) -> integer {
   match el_ir::unspan(code) {
     NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
       match el_ir::unspan(args[0]!) {
-        NdVar { n } => struct_ref(e, el_types::base(el_vars::tp(vars, n))),
+        NdVar { n } => el_types::struct_ref(e, el_types::base(el_vars::tp(vars, n))),
         _ => -1
       }
     } else {
@@ -396,13 +396,13 @@ pub fn link_parameters(e: el::El, vars: el_vars::Vars) {
     link = el_vars::var(vars, p.link);
     held = el_vars::var(vars, p.record, el_vars::Made);
     if e.first_pass {
-      def = struct_ref(e, el_types::base(el_vars::tp(vars, held)));
+      def = el_types::struct_ref(e, el_types::base(el_vars::tp(vars, held)));
       e.link_structs += [el::LinkStruct { ctx: e.context, name: p.link, def: def }];
       e.links_bound_again += [el::LinkStruct { ctx: e.context, name: p.link, def: def }];
       continue;
     }
-    def2 = struct_ref(e, el_types::base(el_vars::tp(vars, held)));
-    read = el::cl(e, "OpGetField", [ir::NdVar { n: held }, ir::NdInt { n: field_position(e, def2, p.field) }, ir::NdInt { n: el_schema::field_content(e, el::def(e, def2).known_type, p.field) }]);
+    def2 = el_types::struct_ref(e, el_types::base(el_vars::tp(vars, held)));
+    read = el::cl(e, "OpGetField", [ir::NdVar { n: held }, ir::NdInt { n: el_field_places::field_position(e, def2, p.field) }, ir::NdInt { n: el_schema::field_content(e, el::def(e, def2).known_type, p.field) }]);
     vars.links.held += [el::HeldRecord { link: link, held: held }];
     el_group::record_origin(vars, link, read, def2);
     el_group::record_target(e, vars, link, held, p.field);
@@ -561,7 +561,7 @@ pub fn add_link_slots(e: el::El) {
 // The read of the slot that holds the captured link `c` itself.
 pub fn captured_link(e: el::El, c: el::Capture) -> ir::Node {
   slot = "{el_captured_slot::capture_slot(e, e.context, e.closure_rec, c.name)}{LINK_SLOT}";
-  el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, slot) }])
+  el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: el_field_places::field_position(e, e.closure_rec, slot) }])
 }
 
 // One of the lists the captured link `c` may name, read from the record in its slot.
@@ -586,7 +586,7 @@ pub fn record_capture(e: el::El, name: text) -> el::Capture? {
 
 // The read of the slot that holds it.
 pub fn slot_read(e: el::El, c: el::Capture) -> ir::Node {
-  at = field_position(e, e.closure_rec, el_captured_slot::capture_slot(e, e.context, e.closure_rec, c.name));
+  at = el_field_places::field_position(e, e.closure_rec, el_captured_slot::capture_slot(e, e.context, e.closure_rec, c.name));
   el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: at }])
 }
 

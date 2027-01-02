@@ -9,8 +9,7 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_base::*;
-use el_ex_place_record;
+use el_field_places;
 
 struct DisplacedClosure {
   path_pos: vector<integer>,
@@ -64,7 +63,7 @@ pub fn release_displaced_closures(e: el::El, vars: el_vars::Vars, raw_to: ir::No
   if len(fields) == 0 {
     return to;
   }
-  rroot = el_ex_place_record::use_place_root(e, to);
+  rroot = el_field_places::use_place_root(e, to);
   ops: vector<ir::Node> = [];
   for f in fields {
     sub = raw_to;

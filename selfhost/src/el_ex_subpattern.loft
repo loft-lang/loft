@@ -74,7 +74,7 @@ fn record_def(e: el::El, t: ir::TypeT) -> integer {
   if el_types::is_nullable_wrapper(e, t) {
     return el_types::nullable_payload(e, el_types::struct_enum_def(t));
   }
-  sr = struct_ref(e, el_types::base(t));
+  sr = el_types::struct_ref(e, el_types::base(t));
   if sr >= 0 {
     return sr;
   }

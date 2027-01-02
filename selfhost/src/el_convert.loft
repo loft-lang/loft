@@ -259,14 +259,6 @@ pub fn plain_enum(t: ir::TypeT) -> boolean {
   }
 }
 
-// An enum whose variants carry fields: a reference to its record.
-pub fn struct_enum(t: ir::TypeT) -> boolean {
-  match t {
-    TyEnum { n: _, is_ref } => is_ref,
-    _ => false
-  }
-}
-
 // `Parser::convert` for plain scalars: the same type as it is (`@FR-C-Refl`, the widths folded into
 // `@FR-C-Int`), a `Never` anywhere, and the first `OpConv` whose parameter and result are the pair
 // (`Data::converts_with`).  A narrowing integer store is the author's to write as a cast (null
@@ -994,7 +986,7 @@ pub fn null_value(e: el::El, tp: ir::TypeT) -> ir::Node? {
     },
     _ => {}
   }
-  if rb is TyReference || el_types::keyed_elem(rb) >= 0 || rb is TyVector || rb is TyIterator || struct_enum(rb) {
+  if rb is TyReference || el_types::keyed_elem(rb) >= 0 || rb is TyVector || rb is TyIterator || el_types::struct_enum(rb) {
     d = el::def_nr(e, "OpNullRefSentinel");
     return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
   }
@@ -2258,7 +2250,7 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   }
   if !e.first_pass && src is TyNull && !(el_ir::unspan(code) is NdNull) {
     sb = el_types::base(should);
-    lnl = if sb is TyVector || struct_enum(sb) { null_of(e, ir::TyReference { n: 0, dep: [] }) } else { null_of(e, el_types::without_deps(sb)) };
+    lnl = if sb is TyVector || el_types::struct_enum(sb) { null_of(e, ir::TyReference { n: 0, dep: [] }) } else { null_of(e, el_types::without_deps(sb)) };
     if lnl != null {
       cnl = convert_null_leaves(e, code, lnl!, should);
       if cnl != null {
@@ -2302,7 +2294,7 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         if inner is TyTuple {
           return absent_tuple(e, inner);
         }
-        if el_types::is_collection(inner) || inner is TyReference && el_types::type_var(e, inner) < 0 || struct_enum(inner) {
+        if el_types::is_collection(inner) || inner is TyReference && el_types::type_var(e, inner) < 0 || el_types::struct_enum(inner) {
           d = el::def_nr(e, "OpNullRefSentinel");
           return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
         }

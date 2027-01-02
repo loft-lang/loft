@@ -4,7 +4,7 @@
 //
 // `@FR-L-Escape`, `@FR-L-CapOwn` — the record a function field holds its closures in, in a program whose files
 // are built apart.  Where every closure of a field is written in the file that declares the field, they share a
-// record as in any program (`el_ex_object::unite_closure_records`).  Where another file writes one, the field's
+// record as in any program (`el_closure_slots::unite_closure_records`).  Where another file writes one, the field's
 // record is the program's: it has room for what each closure captures, file by file, whichever of those files
 // this process reads.  A closure's file is parsed, placed from its header, or known only from the program's sum
 // (`program_fills`); the record comes out the same.
@@ -12,11 +12,10 @@
 use ir;
 use el;
 use el_types;
-use el_ex_closure;
-use el_ex_object;
 use per_file;
 use program_fills;
 use binds;
+use el_closure_slots;
 
 // The numbers that stand for the functions of files this process does not read: no definition has one.
 const UNREAD = 1073741824;
@@ -204,7 +203,7 @@ fn fill_from_its_own_file(e: el::El, field: vector<Filler>) {
     if first < 0 {
       first = f.lambda;
     } else if f.own != el::def(e, first).closure_record {
-      el_ex_object::unite_closure_records(e, first, f.lambda);
+      el_closure_slots::unite_closure_records(e, first, f.lambda);
     }
     note_fill(e, f, el::def(e, f.lambda).closure_record, []);
   }
@@ -231,7 +230,7 @@ fn fill_from_other_files(e: el::El, field: vector<Filler>, given: vector<program
       frame_nrs = [];
     }
     if f.lambda >= 0 {
-      moved = el_ex_object::merge_closure_slots(e, record, own_slots(e, f.own), f.lambda, f.frame, f.own);
+      moved = el_closure_slots::merge_closure_slots(e, record, own_slots(e, f.own), f.lambda, f.frame, f.own);
       take_program_record(e, f.lambda, f.own, record);
       note_fill(e, f, record, moved);
       continue;
@@ -254,7 +253,7 @@ fn fill_from_other_files(e: el::El, field: vector<Filler>, given: vector<program
     for s in g.slots {
       attrs += [el::attribute(s.name, unread_slot(e, s))];
     }
-    _ = el_ex_object::merge_closure_slots(e, record, attrs, unread, fr, -1);
+    _ = el_closure_slots::merge_closure_slots(e, record, attrs, unread, fr, -1);
   }
   // The record answers for the closures of the field, those of files not read here too.
   e.b.data.definitions[record].closure_record = record;
@@ -303,7 +302,7 @@ fn note_fill(e: el::El, f: Filler, record: integer, slots: vector<per_file::Fill
 // does.
 fn unread_slot(e: el::El, s: program_fills::Slot) -> ir::TypeT {
   if s.kind == program_fills::SLOT_FUNCTION {
-    return shared_pointer(el_ex_closure::fn_record_def(e, no_place()));
+    return shared_pointer(el_closure_slots::fn_record_def(e, no_place()));
   }
   if s.kind == program_fills::SLOT_CELL {
     return shared_pointer(unread_record(e, "{program_fills::CELL}unread", 1, 1));

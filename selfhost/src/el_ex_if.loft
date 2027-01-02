@@ -632,7 +632,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     nv = open_null(e, f.tp, "tvnullvalue") ?? el_convert::null_of(e, el_types::base(f.tp));
     // (A struct enum's null is the reference sentinel, as a record's is: `if t == null { null }
     // else { t }` over `t: Ty?`.)
-    if nv == null && el_convert::struct_enum(el_types::base(f.tp)) {
+    if nv == null && el_types::struct_enum(el_types::base(f.tp)) {
       nv = el::cl(e, "OpNullRefSentinel", []);
     }
     if f.tp is TyNull || nv == null {
@@ -737,7 +737,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     slot_c = if el_types::is_nullable_wrapper(e, t.tp) { t } else { f };
     ptr_c = if el_types::is_nullable_wrapper(e, t.tp) { f } else { t };
     payload = el_types::nullable_payload(e, el_types::struct_enum_def(slot_c.tp));
-    same_payload = struct_ref(e, el_types::base(ptr_c.tp)) == payload;
+    same_payload = el_types::struct_ref(e, el_types::base(ptr_c.tp)) == payload;
     if same_payload {
       cpt = ir::TyOptional { inner: ir::TyReference { n: payload, dep: el_types::deps(slot_c.tp) } };
       if e.first_pass {
@@ -774,7 +774,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   variant_lift = variant_null && body_tail_if && vre >= 0 && vre == el_types::variant_parent(e, t.tp);
   // A struct enum held at its enum beside a `null` arm joins as a record does (`@FR-N-Join`).
   enum_rec_null = f.tp is TyNull && !(t.tp is TyOptional) && el_types::struct_enum_def(t.tp) >= 0 && !el_types::is_nullable_wrapper(e, t.tp);
-  record_null = vector_null || variant_null || enum_rec_null || (f.tp is TyNull && !(t.tp is TyOptional) && struct_ref(e, el_types::base(t.tp)) >= 0);
+  record_null = vector_null || variant_null || enum_rec_null || (f.tp is TyNull && !(t.tp is TyOptional) && el_types::struct_ref(e, el_types::base(t.tp)) >= 0);
   // A plain enum's null is `OpConvEnumFromNull` of its store type (`null_of`).
   enum_null = match t.tp { TyEnum { is_ref } => !is_ref, _ => false };
   // An arm already `τ?` of a plain scalar or a plain enum beside a `null` arm: the null is `τ`'s,
@@ -792,7 +792,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   }
   // An arm already a record or collection `τ?` beside a `null` one: the null arm answers the
   // reference sentinel, typed as that arm (`null_value`), and the join is that `τ?`.
-  if f.tp is TyNull && t.tp is TyOptional && (struct_ref(e, el_types::base(t.tp)) >= 0 || el_types::base(t.tp) is TyVector || el_types::keyed_kind(el_types::base(t.tp)) || (el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && !el_types::is_nullable_wrapper(e, el_types::base(t.tp)))) {
+  if f.tp is TyNull && t.tp is TyOptional && (el_types::struct_ref(e, el_types::base(t.tp)) >= 0 || el_types::base(t.tp) is TyVector || el_types::keyed_kind(el_types::base(t.tp)) || (el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && !el_types::is_nullable_wrapper(e, el_types::base(t.tp)))) {
     if e.first_pass {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
@@ -944,7 +944,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // own type.  (A struct enum the same: `E?` beside `E` is `E?`.)
   same_enum = el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && el_types::struct_enum_def(el_types::base(t.tp)) == el_types::struct_enum_def(el_types::base(f.tp)) && !el_types::is_nullable_wrapper(e, el_types::base(t.tp)) && !el_types::is_nullable_wrapper(e, el_types::base(f.tp)) && el_types::base(t.tp) is TyEnum && el_types::base(f.tp) is TyEnum;
   same_vec = el_types::base(t.tp) is TyVector && el_types::base(f.tp) is TyVector && el_types::is_equal(e, el_types::without_deps(el_types::base(t.tp)), el_types::without_deps(el_types::base(f.tp)));
-  if (t.tp is TyOptional) != (f.tp is TyOptional) && ((struct_ref(e, el_types::base(t.tp)) >= 0 && struct_ref(e, el_types::base(t.tp)) == struct_ref(e, el_types::base(f.tp))) || same_enum || same_vec) {
+  if (t.tp is TyOptional) != (f.tp is TyOptional) && ((el_types::struct_ref(e, el_types::base(t.tp)) >= 0 && el_types::struct_ref(e, el_types::base(t.tp)) == el_types::struct_ref(e, el_types::base(f.tp))) || same_enum || same_vec) {
     td_o = keep_user_locals(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
     fd = keep_user_locals(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
     ds = td_o;
@@ -1422,7 +1422,7 @@ pub fn halt_null(e: el::El, t: ir::TypeT) -> ir::Node? {
   if open != null {
     return open;
   }
-  if el_types::is_collection(b) || b is TyReference || el_convert::struct_enum(b) {
+  if el_types::is_collection(b) || b is TyReference || el_types::struct_enum(b) {
     return el::cl(e, "OpNullRefSentinel", []);
   }
   el_convert::null_of(e, b)
@@ -1678,7 +1678,7 @@ pub fn convert_tuple_nulls(e: el::El, code: ir::Node, from: ir::TypeT, to: ir::T
     tm = te[it#index]!;
     tb = el_types::without_deps(el_types::base(tm));
     if el_types::base(fm) is TyNull && !(el_types::base(tm) is TyNull) {
-      nl = if tb is TyReference || tb is TyVector || el_convert::struct_enum(tb) { el::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, tb) ?? it };
+      nl = if tb is TyReference || tb is TyVector || el_types::struct_enum(tb) { el::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, tb) ?? it };
       out += [nl];
     } else if el_types::base(fm) is TyTuple {
       out += [convert_tuple_nulls(e, it, fm, tm)];

@@ -12,6 +12,7 @@ use el_ir;
 use el_walk_places;
 use el_walk_rec;
 use own;
+use el_field_places;
 
 pub struct WalkOpIds {
   pub valid: boolean,
@@ -314,7 +315,7 @@ pub fn resolve_op_vec_place(
     fld = match el_ir::unspan(args[2]!) { NdInt { n } => n, _ => -1 };
     if ptp >= 0 && ptp < 65535 && fld >= 0 && fld < 65535 {
       owner = el_walk_places::db_key_owner(e.b, ptp);
-      off = el_walk_places::db_field_position(e.b, owner, fld);
+      off = el_field_places::db_field_position(e.b, owner, fld);
       if off != 65535 {
         p.steps += [el_walk_places::field_step(owner, off)];
       }

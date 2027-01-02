@@ -2511,3 +2511,37 @@ pub fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
   };
   hd >= 0 && opt_lease::leases_whole(e.b, hd)
 }
+
+// An enum whose variants carry fields: a reference to its record.
+pub fn struct_enum(t: ir::TypeT) -> boolean {
+  match t {
+    TyEnum { n: _, is_ref } => is_ref,
+    _ => false
+  }
+}
+
+// The plain struct a type references, or -1.
+pub fn struct_ref(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyReference { n } => if n > 0 && el::def(e, n).def_type == el::DT_STRUCT { n } else { -1 },
+    _ => -1
+  }
+}
+
+// One parameter as `parse_arguments` collects it (`Argument`).
+pub struct Argument {
+  pub name: text,
+  pub typedef: ir::TypeT,
+  pub constant: boolean,
+  // the declared `= default`, converted to the parameter's type; NdNull for none
+  pub dflt: ir::Node = ir::NdNull,
+  // C23-R7 — the compiler made this parameter (a dispatcher's, a hidden buffer's copy): its
+  // attribute's `name_made` (`Argument::name_made`)
+  pub name_made: boolean = false
+}
+
+// The overload set `name` is in library `source` (a qualified call's), or -1.
+pub fn source_set(e: el::El, source: integer, name: text) -> integer {
+  set = el::source_nr(e, source, name);
+  if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC { set } else { -1 }
+}

@@ -528,7 +528,7 @@ pub fn null_elem_default(e: el::El, vars: el_vars::Vars, pb: ir::TypeT) -> Ex? {
   if e.first_pass {
     return null;
   }
-  sd = struct_ref(e, pb);
+  sd = el_types::struct_ref(e, pb);
   if sd < 0 || el::def(e, sd).def_type != el::DT_STRUCT {
     return null;
   }

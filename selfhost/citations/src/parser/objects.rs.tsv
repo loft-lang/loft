@@ -41,7 +41,6 @@ registered	formal/IMPLEMENTATIONS.md	The one home of the collection question is 
 registered	loft#1008	The port refuses a method named as a value: `el_diag::unknown_variable` and `el_ex_name::global_name` give "a name that is not a variable" for a `t_<len><Type>_<name>` or a `Dynamic` definition.
 registered	@C123	The port refuses a `both` receiver's plain-name entry named as a value: `el_ex_name::global_name` gives "a name that is not a variable" for that `Dynamic` definition.
 registered	loft#934	The port refuses a forward stub read as a bare value on the second pass: `el_ex_name::global_name` gives "a name that is not a variable" for the `Unknown` definition.
-registered	loft#2627	A bind after a block that views another base than the ended one is split by the port's closure module.	selfhost/src/el_ex_closure.loft
 registered	@PLN183	The port records no position for a call's name: hover and rename resolution is host tooling it does not replace.
 registered	loft#976	The port refuses `use self::` of a package's own module (`el_definitions`: "a `use self::` of a package's own module"), so the shared qualifier slot is never in question.
 registered	@F46	The port refuses a construction through a type alias: `el_ex_object::object_expr` gives "a literal of something other than a declared struct"; the aliases themselves are the definitions module's.	selfhost/src/el_definitions.loft
@@ -53,3 +52,5 @@ registered	@FR-N-Road	A struct literal written into a nullable declared local is
 registered	loft#900	The decline of an in-place build into a grouped vector element is the port's `builds_into_element`.	selfhost/src/el_ex_place_literal.loft
 registered	loft#2085	the port refuses a short lambda whose position types nothing for it (el_ex_closure: "a short lambda (`|…|`) with no `fn(…)` its position expects"), so no read of an untyped lambda parameter reaches a report
 registered	loft#2497	the port does not refuse a bare variant for want of a context type on either pass (it resolves the name by its enum, el_ex_name::global_name), so it has no first-pass report to defer
+port	selfhost/src/el_closure_slots.loft
+port	selfhost/src/el_captures.loft
