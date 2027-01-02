@@ -650,7 +650,7 @@ pub fn written_tuple(e: el::El, t: ir::TypeT) -> ir::TypeT {
 
 // A tuple's member type as the source writes it: a stored `S?` is the tagged slot
 // `__nullable<S>` (`@FR-L-Null-Tag`), which a reader of the member asks for by `S?`.
-fn untagged(e: el::El, t: ir::TypeT) -> ir::TypeT {
+pub fn untagged(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => ir::TyTuple { elems: [for m in elems { untagged(e, m) }] },
     TyEnum { n } => if n >= 0 && starts_with(el::def(e, n).name, "__nullable<") { element_value_type(e, t) } else { t },

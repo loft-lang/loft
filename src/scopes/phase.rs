@@ -333,6 +333,10 @@ pub(super) fn run_scan_phase(
             d_nr,
             orig_code,
         );
+    (
+        scopes.capture_build_backing.named_when_displaced,
+        scopes.capture_build_backing.handed_at_rebind,
+    ) = super::displaced_owner::kept_by_the_frame(data, &function, orig_code);
     let ended = super::closure_keep::captures_lent_to_a_call(data, &function, orig_code);
     scopes
         .capture_build_backing

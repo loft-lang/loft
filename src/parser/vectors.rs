@@ -11526,25 +11526,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if !crate::keys::boxed_member_kept()
                     && !self.data.type_owns_droppable_anywhere(tp) =>
             {
-                self.data.boxed_tuple(*d).map(|t| self.untagged_members(&t))
+                self.data
+                    .boxed_tuple(*d)
+                    .map(|t| self.data.untagged_members(&t))
             }
             // (A tuple that may be absent is no written one.)
             Type::Optional(_) => None,
             _ => None,
-        }
-    }
-
-    /// The tuple `t` with an `S?` member named as the source writes it: a stored one is the tagged
-    /// slot `__nullable<S>` (`@FR-L-Null-Tag`), which a reader of the member asks for by `S?`.
-    fn untagged_members(&self, t: &Type) -> Type {
-        match t {
-            Type::Tuple(elems) => {
-                Type::Tuple(elems.iter().map(|e| self.untagged_members(e)).collect())
-            }
-            Type::Optional(inner) if matches!(inner.base(), Type::Tuple(_)) => {
-                Type::optional(self.untagged_members(inner))
-            }
-            _ => self.data.slot_value_type(t).unwrap_or_else(|| t.clone()),
         }
     }
 

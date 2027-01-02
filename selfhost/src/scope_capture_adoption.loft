@@ -14,6 +14,7 @@
 // `cascade_before_record_frees` — runs on the settled bodies, three-valued: a cascade the pass
 // refused has no settled body, so what depends on whether it is pruned is refused too.
 
+use scope_displaced_owner;
 use scope_arm_release;
 use ir;
 use per_file;
@@ -647,7 +648,9 @@ struct ReleaseOps {
   // loft#2889 — the record locals built in a fn field of a struct the frame hands to a call.
   handed: vector<integer>,
   // loft#2961 — what each record local took from the frame.
-  took: vector<scope_pass_handover::Took>
+  took: vector<scope_pass_handover::Took>,
+  // loft#3736 — the owner slots that end with each record (`scope_displaced_owner`).
+  owns: vector<scope_displaced_owner::EndSlot>
 }
 
 // `@FR-L-CapOwn`: every release of a
@@ -672,7 +675,7 @@ pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_state::Ops, settled
     // liveness test (@PLN239 P1c S3).
     plain: vector<integer> = if env_variable("LOFT_NO_CLASSED_CASCADE") != null { [] } else { scope_closure_keep::one_holder_records(b, d_body.variables, d_body.code[0]!) };
     handed: vector<integer> = if env_variable("LOFT_NO_HANDED_BUILD_IDENTITY") != null { [] } else { handed_record_locals(b, d_body.variables, d_body.code[0]!) };
-    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: decided, unsettled: unsettled, blocked: false, handed: handed, took: scope_pass_handover::taken_by(b, d_body.code[0]!, d_body.variables) };
+    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: decided, unsettled: unsettled, blocked: false, handed: handed, took: scope_pass_handover::taken_by(b, d_body.code[0]!, d_body.variables), owns: scope_displaced_owner::released_with_record(b, ops, i, d_body.variables, d_body.code[0]!) };
     code = patch_statement_lists(b, rx, d_body.code[0]!, d_body.variables);
     if rx.blocked {
       refuse += [i];
@@ -936,7 +939,8 @@ fn unless_own_build(b: ir::Bundle, rx: ReleaseOps, t: integer, cascade: ir::Node
     if scope_capture_life::is_record_local(f, w) && !scope_fn::has(rx.handed, w) {
       match scope_fn::base(scope_fn::tp(f, w)) {
         TyReference { n: x } => if x == r {
-          rest = ir::NdIf { cond: ir::NdCall { def_nr: rx.eq_ref, args: [ir::NdVar { n: t }, ir::NdVar { n: w }] }, t: scope_pass_handover::give_back(b, scope_fn::v_set(w, ir::NdCall { def_nr: rx.ops.null_ref_sentinel, args: [] }), w, rx.took), f: rest };
+          emptied = scope_pass_handover::give_back(b, scope_fn::v_set(w, ir::NdCall { def_nr: rx.ops.null_ref_sentinel, args: [] }), w, rx.took);
+          rest = ir::NdIf { cond: ir::NdCall { def_nr: rx.eq_ref, args: [ir::NdVar { n: t }, ir::NdVar { n: w }] }, t: scope_displaced_owner::end_slots(b, rx.ops, t, w, rx.owns, emptied), f: rest };
         },
         _ => {}
       }
