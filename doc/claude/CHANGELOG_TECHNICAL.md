@@ -28,6 +28,7 @@ closure called by its own name in the function that made it.  Three things were 
 A capture that no write reaches stays a view: a write through it reaches the variable.  The notice that a name was copied says
 "a closure" where it named the compiler's own function.  In the port a captured `&` link to an enum with fields is shared, as
 one to a record is, and the questions about a call's argument moved from `scope_view_walk.loft` to `scope_view_args.loft`.
+
 ### A choice whose arms differ in who owns the value has one owner (loft#3349)
 
 `(H-FreeTwice)`, `(H-Move)`, `(H-Drop)`, both halves; loft#3347, loft#3356 and loft#3797 to loft#3800 are the same fault.
