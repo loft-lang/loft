@@ -874,9 +874,10 @@ fn start_over(state: text, times: lil_build_times::Report) -> JobOutcome {
 // `use` that found no file, since a module of another package may be loaded by the time the program
 // reads the file, or a type of the file that loads it.  The job reads the file by itself, so the
 // program's own parse, from an empty state, says whether the name is there.
+// (`LOFT_ERRORS` spells a diagnostic's place and level in more than one way: its words are asked.)
 fn misses_loader(why: text) -> boolean {
   for l in why.split('\n') {
-    if l.starts_with("error: Library '") && l.contains("not found —") || l.starts_with("error: Undefined type ") { return true; }
+    if l.contains("Library '") && l.contains("not found —") || l.contains("Undefined type ") { return true; }
   }
   false
 }
@@ -1391,7 +1392,7 @@ pub struct Prepared {
   code: integer,
   file: text,
   pub msg: text,
-  state: text,
+  pub state: text,
   abs_file: text,
   main_dir: text,
   std_dir: text,

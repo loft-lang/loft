@@ -193,11 +193,11 @@ pub const LIBRARY_NOT_FOUND: &str = "not found —";
 /// found no file, since a module of another package may be loaded by the time the program reads
 /// the file, or a type of the file that loads it.  The job reads the file by itself, so the
 /// program's own parse, from an empty state, says whether the name is there.
+/// (`LOFT_ERRORS` spells a diagnostic's place and level in more than one way: its words are asked.)
 #[must_use]
 pub fn misses_loader(why: &str) -> bool {
     why.lines().any(|l| {
-        (l.starts_with("error: Library '") && l.contains(LIBRARY_NOT_FOUND))
-            || l.starts_with("error: Undefined type ")
+        (l.contains("Library '") && l.contains(LIBRARY_NOT_FOUND)) || l.contains("Undefined type ")
     })
 }
 
