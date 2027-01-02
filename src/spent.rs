@@ -113,7 +113,6 @@ pub fn spent_reads(data: &Data, d_nr: u32) -> Vec<SpentRead> {
         data,
         frame: Frame::new(data, def, def_body),
         func: &def_body.variables,
-        copy_d: data.def_nr("OpCopyRecord"),
         append_d: data.def_nr("OpAppendVector"),
         loops: Vec::new(),
         line: 0,
@@ -140,7 +139,6 @@ pub fn read_after_move(data: &Data, d_nr: u32, at: &Value, t: u16) -> Option<boo
         data,
         frame: Frame::new(data, def, def_body),
         func: &def_body.variables,
-        copy_d: data.def_nr("OpCopyRecord"),
         append_d: data.def_nr("OpAppendVector"),
         loops: Vec::new(),
         line: 0,
@@ -179,7 +177,6 @@ struct Flow<'a> {
     data: &'a Data,
     frame: Frame<'a>,
     func: &'a crate::variables::Function,
-    copy_d: u32,
     append_d: u32,
     loops: Vec<Loop>,
     line: u32,
@@ -417,15 +414,18 @@ impl Flow<'_> {
             return;
         }
         node.walk(&mut |n| match n.unspan() {
-            Value::Call(d, args) if *d == self.copy_d && args.len() >= 3 => {
-                let placement = match args[1].unspan() {
+            Value::Call(d, args)
+                if let Some([source, dest, _]) =
+                    crate::scopes::record_copy(*d, args, self.data) =>
+            {
+                let placement = match dest.unspan() {
                     Value::Var(w) if self.func.label(*w).starts_with("__disp_") => return,
                     Value::Var(w) if self.frame.is_buffer(*w) => Placement::Return,
                     _ => Placement::Structure,
                 };
                 moved.extend(
                     self.frame
-                        .spends(&args[0], placement)
+                        .spends(source, placement)
                         .into_iter()
                         .map(|v| (v, line)),
                 );

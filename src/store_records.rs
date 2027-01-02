@@ -1314,6 +1314,7 @@ struct Finding {
 struct Ops {
     database: u32,
     copy_record: u32,
+    set_child_rec: u32,
     coro_retain: u32,
     free_ref: u32,
     free_if_distinct: u32,
@@ -1344,6 +1345,7 @@ impl Ops {
         Ops {
             database: data.def_nr("OpDatabase"),
             copy_record: data.def_nr("OpCopyRecord"),
+            set_child_rec: data.def_nr("OpSetChildRec"),
             coro_retain: data.def_nr("OpCoroutineRetain"),
             free_ref: data.def_nr("OpFreeRef"),
             free_if_distinct: data.def_nr("OpFreeRefIfDistinct"),

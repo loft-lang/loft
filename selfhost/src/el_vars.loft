@@ -1347,6 +1347,11 @@ pub fn set_skip_free(v: Vars, nr: integer, why: text) {
   v.vars[nr].skip_free = true;
 }
 
+// `Function::clear_skip_free`: the variable holds a store of its own after all.
+pub fn clear_skip_free(v: Vars, nr: integer) {
+  v.vars[nr].skip_free = false;
+}
+
 // `Function::set_captured`: a closure built in this body captures the variable.
 pub fn set_captured(v: Vars, nr: integer, why: text) {
   trace_flag(v, "captured", nr, why);

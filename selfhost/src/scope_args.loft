@@ -1210,19 +1210,6 @@ fn moved_source_arg(b: ir::Bundle, outer_call: integer, args: vector<ir::Node>) 
   }
 }
 
-// Does `OpCopyRecord(src, dest, tp)` hand its source's release over to the destination: a move into
-// a collection element, a container field, or an element being appended, each released by the
-// container's cascade?
-fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> boolean {
-  if len(args) > 2 {
-    match scope_fn::unspan(args[2]!) {
-      NdInt { n: t } => if (t / 32768) % 2 == 1 { return true; },
-      _ => {}
-    }
-  }
-  len(args) > 1 && (scope_join_rewrite::copy_hands_off(b, args[1]!, f) || scope_join_rewrite::appends_to_element(b, args[1]!, f))
-}
-
 // Is `dest` a list of droppables held as an element (`[g(1), g(5)]`, loft#3554)?  The outer list releases
 // what a lifted call's answer hands it there.  A list a local names is the collector's own question,
 // which settles it by the local's buffer.  `LOFT_NO_OWNED_LIST=1` answers no.
@@ -2484,8 +2471,9 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
   moved_arg = moved_source_arg(b, outer_call, args);
   // The argument whose elements the call takes over: a copied record's, or the collection a whole
   // append or replace reads (`v += a(1)`, `H { v: a(1) }`, loft#2984).  -1 for none.
-  copied_arg = if outer_call >= 0 && outer_call == s.ops.copy_record && (copy_record_moves_source(b, args, f) || (len(args) > 1 && is_list_element(b, args[1]!, f))) {
-    0
+  record_at = scope_join_rewrite::copied_source_at(b, outer_call, args);
+  copied_arg = if record_at >= 0 && (scope_handoff::copy_record_moves_source(b, args, record_at, f) || is_list_element(b, args[1 - record_at]!, f)) {
+    record_at
   } else if outer_call >= 0 && (def_name(b, outer_call) == "OpAppendVector" || def_name(b, outer_call) == "OpReplaceVector") {
     1
   } else {
