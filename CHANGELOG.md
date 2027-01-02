@@ -1443,6 +1443,11 @@ also in an arm and in a block (#3761).
 **A pattern inside an `is` keeps what it matched.**  In `if a is Sub { e } { if e is In { l } { a = Nope; … l … } }` the name `l`
 showed the new value; inside a `match` it did not (#3769).
 
+**A pattern capture keeps its value when a closure writes the variable.**  With `a = mk(); clear = fn() {
+a = Nope; };`, `if a is Lst { l } { run(clear); … l … }` showed the emptied list: only a closure called by
+its own name was seen.  Now `l` holds what the pattern matched however `clear` runs: handed to a function,
+kept in a record's field, or called by another closure (#3777).
+
 **A `par` body may read what its workers read.**  `o[k] = r` counted as a write of `k`, and a call of any closure as a
 write of every value that some closure writes, so right programs were refused (#3335).
 

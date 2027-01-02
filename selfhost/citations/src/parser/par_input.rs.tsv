@@ -1,3 +1,4 @@
 uncarried	0
 port	selfhost/src/el_par.loft
+port	selfhost/src/closure_frame.loft
 port	selfhost/src/el_par_input.loft

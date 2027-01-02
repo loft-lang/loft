@@ -1592,7 +1592,7 @@ fn is_whole_walk_last_expr(node: ir::Node, iter_var: integer, ids: el_walk_effec
             return false;
           }
           ok_len = match el_ir::unspan(ea[0]!) { NdCall { def_nr: ld } => ld == ids.len_vec, _ => false };
-          ok_len && el_walk_places::nodes_equal_unspanned(c0, ea[1]!) && node_reads_var(c0, iter_var)
+          ok_len && el_ir::nodes_equal_unspanned(c0, ea[1]!) && node_reads_var(c0, iter_var)
         },
         _ => false
       }
@@ -2394,7 +2394,7 @@ fn chain_is_stable_in(chain: ir::Node, body: vector<ir::Node>) -> boolean {
 fn names_exactly(e: el::El, f: ir::Function, mover: ir::Node, vec_expr: ir::Node, body: vector<ir::Node>, env: FnWalkEnv) -> boolean {
   ca = walked_chain(e, f, mover, env, 0);
   cb = walked_chain(e, f, vec_expr, env, 0);
-  if ca == null || cb == null || !el_walk_places::nodes_equal_unspanned(ca!, cb!) {
+  if ca == null || cb == null || !el_ir::nodes_equal_unspanned(ca!, cb!) {
     return false;
   }
   chain_is_stable_in(ca!, body)
@@ -2430,7 +2430,7 @@ fn apart_chains(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
   if is_elem && differ {
     prefix_eq = true;
     for idx in 0..len(aa) - 1 {
-      if !el_walk_places::nodes_equal_unspanned(aa[idx]!, ab[idx]!) {
+      if !el_ir::nodes_equal_unspanned(aa[idx]!, ab[idx]!) {
         prefix_eq = false;
         break;
       }
@@ -2440,7 +2440,7 @@ fn apart_chains(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
     }
   }
   for idx in 1..len(aa) {
-    if !el_walk_places::nodes_equal_unspanned(aa[idx]!, ab[idx]!) {
+    if !el_ir::nodes_equal_unspanned(aa[idx]!, ab[idx]!) {
       return false;
     }
   }
@@ -2896,7 +2896,7 @@ fn replace_vec_arg_in_read(node: ir::Node, vec_expr: ir::Node, live_vec: ir::Nod
   match node {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_vec_arg_in_read(inner, vec_expr, live_vec, ids) },
     NdCall { def_nr: d, args } => {
-      if (d == ids.get_vn || d == ids.ref_vn || d == ids.get_v || d == ids.ref_v) && len(args) > 0 && el_walk_places::nodes_equal_unspanned(args[0]!, vec_expr) {
+      if (d == ids.get_vn || d == ids.ref_vn || d == ids.get_v || d == ids.ref_v) && len(args) > 0 && el_ir::nodes_equal_unspanned(args[0]!, vec_expr) {
         new_args: vector<ir::Node> = [live_vec];
         for idx in 1..len(args) {
           new_args += [replace_vec_arg_in_read(args[idx]!, vec_expr, live_vec, ids)];
@@ -3144,7 +3144,7 @@ fn rewrite_walk_remove_in_body(
         rv = rem_var;
         cargs = [for a in args { a }];
         cargs[0] = ir::NdVar { n: rv };
-        if el_walk_places::nodes_equal_unspanned(cargs[1]!, vec_expr) {
+        if el_ir::nodes_equal_unspanned(cargs[1]!, vec_expr) {
           cargs[1] = live_vec;
         }
         new_call = ir::NdCall { def_nr: d, args: cargs };
@@ -3187,7 +3187,7 @@ fn rewrite_walk_remove_in_body(
     NdYield { inner } => ir::NdYield { inner: rewrite_walk_remove_in_body(f, inner, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids) },
     NdCall { def_nr: d, args } => {
       cargs = [for a in args { a }];
-      if d == ids.get_v && len(cargs) >= 3 && el_walk_places::nodes_equal_unspanned(cargs[0]!, vec_expr) && match cargs[2]! { NdVar { n: iv } => iv == iter_var, _ => false } {
+      if d == ids.get_v && len(cargs) >= 3 && el_ir::nodes_equal_unspanned(cargs[0]!, vec_expr) && match cargs[2]! { NdVar { n: iv } => iv == iter_var, _ => false } {
         cargs[0] = live_vec;
         cargs[2] = ir::NdCall { def_nr: ids.item_at, args: [ir::NdVar { n: walk_var }] };
       }

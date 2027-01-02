@@ -1328,7 +1328,7 @@ fn walk_arg_cursor_places(
     NdCall { def_nr: d, args: cargs } => {
       if len(cargs) > 0 {
         for c in cursors {
-          if c.cursor_dnr == d && el_walk_places::nodes_equal_unspanned(cargs[0]!, c.sub_expr) {
+          if c.cursor_dnr == d && el_ir::nodes_equal_unspanned(cargs[0]!, c.sub_expr) {
             for p in c.src_places {
               push_links(out, p, links);
             }
@@ -1661,7 +1661,7 @@ fn hoist_nth_cursor_copy(
         if cur_occ == occurrence && len(na) > 0 {
           // (A cursor over another value by now, a copy its build took of the list it replaces,
           // is apart already.)
-          if !el_walk_places::nodes_equal_unspanned(na[0]!, source) {
+          if !el_ir::nodes_equal_unspanned(na[0]!, source) {
             state = CH_DONE;
             return el_ir::respan(node, ir::NdCall { def_nr: cd, args: na });
           }

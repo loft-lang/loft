@@ -9,9 +9,8 @@
 // Refused, never run with the two readings apart.
 //
 // What a closure writes stands in the closure's own body, and is known once every body is final:
-// each loop is kept until then.  In a closure the values of the function around it are fields of
-// the closure's record; a `Frame` gives each of them a variable number of its own, so one walk
-// answers for a loop in a function and for one in a closure.
+// each loop is kept until then.  A `closure_frame::Frame` gives each value a closure captured a
+// variable number of its own, so one walk answers for a loop in a function and for one in a closure.
 // @I58 — Parser (two-pass recursive descent to IR): what a `par` body writes.
 use ir;
 use el;
@@ -20,10 +19,10 @@ use el_types;
 use el_ex_base;
 use el_vars;
 use el_vp_census;
-use el_walk_places;
 use own;
 use binds;
 use ir_pass_tree;
+use closure_frame;
 use scope_fn;
 use scope_args;
 use scope_call_writes;
@@ -32,199 +31,21 @@ use scope_value_struct;
 use tells_copy;
 use written_params;
 
-// A function's code with every capture read as a variable: the one at `captures[i]` of the
-// closure's record is number `count + i`.
-struct Frame {
-  def_nr: integer,
-  count: integer,
-  closure: integer,
-  captures: vector<integer>,
-  code: ir::Node
-}
-
-// What one build of a closure puts into a field of its record.
-struct Fill { off: integer, value: ir::Node }
-
-struct Build { around: Frame, fills: vector<Fill> }
-
-// The closures a piece of code runs or hands on: the function values it names, and the function
-// fields it reads (the record and the field's offset).
-struct Run {
-  names: vector<integer>,
-  places: vector<ir::Node>,
-  offsets: vector<integer>
-}
-
 // What the closures of a `Run` write, and whether one of them is not known: a parameter, or the
 // answer of a call.
 struct Ran { written: vector<integer>, unknown: boolean }
 
-// The functions a function value may be, and whether it may be one that nothing here names: a
-// parameter, an element of a list, the answer of a call.
-struct Functions { known: vector<integer>, unknown: boolean }
-
-// What the parameter `param` of a function is given.
-struct Given { param: integer, held: Functions }
-
 // A place the workers read, and the name the author wrote there.
 struct Read { place: integer, shown: integer }
-
-struct FieldAt { place: ir::Node, off: integer }
-
-fn add(into: vector<integer>, v: integer) {
-  if !into.contains(v) {
-    into += [v];
-  }
-}
-
-fn add_all(into: vector<integer>, vs: vector<integer>) {
-  for v in vs {
-    add(into, v);
-  }
-}
-
-fn is_function(f: ir::Function, v: integer) -> boolean {
-  v >= 0 && v < scope_fn::count(f) && el_types::base(scope_fn::tp(f, v)) is TyFunction
-}
-
-fn is_link(f: ir::Function, v: integer) -> boolean {
-  v >= 0 && v < scope_fn::count(f) && el_types::base(scope_fn::tp(f, v)) is TyRefVar
-}
-
-// The locals an expression names; a tuple member names its tuple.
-fn vars_in(n: ir::Node, out: vector<integer>) {
-  match n {
-    NdVar { n: v } => add(out, v),
-    NdTupleGet { var } => add(out, var),
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    vars_in(c, out);
-  }
-}
-
-// The place and the offset of a call of `op` on a field (`op(place, off, …)`).
-fn field_of(e: el::El, n: ir::Node, op: text) -> FieldAt? {
-  match el_ir::unspan(n) {
-    NdCall { def_nr, args } => if len(args) >= 2 && el::def(e, def_nr).name == op {
-      match el_ir::unspan(args[1]!) {
-        NdInt { n: off } => { return FieldAt { place: el_ir::unspan(args[0]!), off: off }; },
-        _ => {}
-      }
-    },
-    _ => {}
-  }
-  null
-}
-
-fn is_var(n: ir::Node, v: integer) -> boolean {
-  match el_ir::unspan(n) { NdVar { n: x } => x == v, _ => false }
-}
-
-fn frame_of(e: el::El, def_nr: integer) -> Frame {
-  def_body = el::body(e, def_nr);
-  closure = -1;
-  for x in def_body.variables.variables {
-    if own::label_of(x) == "__closure" {
-      closure = x#index;
-      break;
-    }
-  }
-  fr = Frame { def_nr: def_nr, count: len(def_body.variables.variables), closure: closure, captures: [], code: ir::NdNull };
-  fr.code = with_captures_named(e, fr, def_body.code[0] ?? ir::NdNull);
-  fr
-}
-
-fn with_captures_named(e: el::El, fr: Frame, n: ir::Node) -> ir::Node {
-  if fr.closure < 0 {
-    return n;
-  }
-  get = field_of(e, n, "OpGetDbRef");
-  if get != null && is_var(get!.place, fr.closure) {
-    return ir::NdVar { n: capture_slot(fr, get!.off) };
-  }
-  put = field_of(e, n, "OpSetDbRef");
-  if put != null && is_var(put!.place, fr.closure) {
-    slot = capture_slot(fr, put!.off);
-    kids = scope_fn::children(el_ir::unspan(n));
-    return ir::NdSet { var: slot, inner: with_captures_named(e, fr, kids[2] ?? ir::NdNull) };
-  }
-  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { with_captures_named(e, fr, c) }])
-}
-
-fn capture_slot(fr: Frame, off: integer) -> integer {
-  add(fr.captures, off);
-  capture(fr, off)
-}
-
-// The number the capture at `off` goes by, -1 where no code of the frame names it.
-fn capture(fr: Frame, off: integer) -> integer {
-  for o in fr.captures {
-    if o == off {
-      return fr.count + o#index;
-    }
-  }
-  -1
-}
-
-// Is `Set(v, rhs)` a write through the link `v`, not a bind of it?
-fn writes_through_link(e: el::El, f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
-  is_link(f, v) && !scope_fn::link_set_repoints(e.b, f, v, rhs)
-}
-
-// The values `code` binds to `v`.
-fn binds_of(e: el::El, f: ir::Function, code: ir::Node, v: integer, out: vector<ir::Node>) {
-  match code {
-    NdSet { var, inner } => if var == v && !writes_through_link(e, f, v, inner) {
-      out += [inner];
-    },
-    _ => {}
-  }
-  for c in scope_fn::children(code) {
-    binds_of(e, f, c, v, out);
-  }
-}
-
-// The places the variable `v` was made a name of, in `body` or else in the whole function: none
-// for a plain bind, which copies.
-fn named_by(e: el::El, fr: Frame, f: ir::Function, v: integer, body: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
-  if v < 0 || v >= fr.count {
-    return out;
-  }
-  given: vector<ir::Node> = [];
-  binds_of(e, f, body, v, given);
-  if len(given) == 0 {
-    binds_of(e, f, fr.code, v, given);
-  }
-  for rhs in given {
-    if !scope_fn::is_plain_bind(f, v, rhs) {
-      add_all(out, scope_call_writes::arg_roots(e.b, rhs));
-    }
-  }
-  out
-}
-
-// `names` with every place one of them was made a name of.
-fn with_places(e: el::El, fr: Frame, f: ir::Function, names: vector<integer>) -> vector<integer> {
-  out = [for v in names { v }];
-  at = 0;
-  #ends "a function has finitely many variables, and each enters the list once"
-  while at < len(out) {
-    add_all(out, named_by(e, fr, f, out[at]!, fr.code));
-    at += 1;
-  }
-  out
-}
 
 // The other `&` parameters whose declared type can be the same place as `v`: a caller may hand one
 // variable to both (`@FR-F-ParamHeap`).
 fn same_parameters(f: ir::Function, v: integer) -> vector<integer> {
-  if !is_link(f, v) || !scope_fn::is_argument(f, v) {
+  if !closure_frame::is_link(f, v) || !scope_fn::is_argument(f, v) {
     return [];
   }
   mine = el_vars::place_key(linked(scope_fn::tp(f, v)));
-  [for p in 0..scope_fn::count(f) if p != v && is_link(f, p) && scope_fn::is_argument(f, p) && el_vars::place_key(linked(scope_fn::tp(f, p))) == mine { p }]
+  [for p in 0..scope_fn::count(f) if p != v && closure_frame::is_link(f, p) && scope_fn::is_argument(f, p) && el_vars::place_key(linked(scope_fn::tp(f, p))) == mine { p }]
 }
 
 fn linked(t: ir::TypeT) -> ir::TypeT {
@@ -234,9 +55,9 @@ fn linked(t: ir::TypeT) -> ir::TypeT {
 // The names of the places the workers read in `code`, each with the one the author wrote there: a
 // link stands for what it names, the walk's own view (`_vector_N`) for the source, and a `&`
 // parameter for every other one the caller may have handed the same variable.
-fn read_by(e: el::El, fr: Frame, f: ir::Function, code: ir::Node) -> vector<Read> {
+fn read_by(e: el::El, fr: closure_frame::Frame, f: ir::Function, code: ir::Node) -> vector<Read> {
   seen: vector<integer> = [];
-  vars_in(code, seen);
+  closure_frame::vars_in(code, seen);
   seen.sort();
   shown: vector<integer> = [for _ in seen { -1 }];
   out: vector<Read> = [];
@@ -244,11 +65,11 @@ fn read_by(e: el::El, fr: Frame, f: ir::Function, code: ir::Node) -> vector<Read
   #ends "a function has finitely many variables, and each enters the list once"
   while at < len(seen) {
     v = seen[at]!;
-    places = named_by(e, fr, f, v, fr.code);
+    places = closure_frame::named_by(e.b, fr, f, v, fr.code);
     if v < fr.count && starts_with(scope_fn::fn_label(f, v), "_vector_") {
-      add_all(places, own::tp_depend(f, v));
+      closure_frame::add_all(places, own::tp_depend(f, v));
     }
-    add_all(places, same_parameters(f, v));
+    closure_frame::add_all(places, same_parameters(f, v));
     if shown[at]! < 0 && (v >= fr.count || !scope_fn::is_compiler_generated(f, v)) {
       shown[at] = v;
     }
@@ -267,17 +88,17 @@ fn read_by(e: el::El, fr: Frame, f: ir::Function, code: ir::Node) -> vector<Read
 }
 
 // The places the call `n` writes, its own arguments only.
-fn written_by_call(e: el::El, fr: Frame, f: ir::Function, n: ir::Node) -> vector<integer> {
+fn written_by_call(e: el::El, by: closure_frame::Builders, fr: closure_frame::Frame, f: ir::Function, n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   match n {
     NdCall { def_nr, args } => {
       name = scope_args::def_name(e.b, def_nr);
       if starts_with(name, "Op") {
         if len(args) > 0 && (scope_par_writes::op_writes_first_arg(name) || scope_value_struct::writes_its_first_argument(name)) {
-          add_all(out, scope_call_writes::arg_roots(e.b, args[0]!));
+          closure_frame::add_all(out, scope_call_writes::arg_roots(e.b, args[0]!));
         }
         if len(args) > 1 && (scope_par_writes::op_writes_second_arg(name) || name == "OpMoveField") {
-          add_all(out, scope_call_writes::arg_roots(e.b, args[1]!));
+          closure_frame::add_all(out, scope_call_writes::arg_roots(e.b, args[1]!));
         }
         return out;
       }
@@ -288,61 +109,52 @@ fn written_by_call(e: el::El, fr: Frame, f: ir::Function, n: ir::Node) -> vector
       for a in args {
         link = match el_types::base(el::def(e, def_nr).attributes[a#index]?.typedef[0] ?? ir::TyVoid) { TyRefVar => true, _ => false };
         if link || params.contains(a#index) {
-          add_all(out, scope_call_writes::arg_roots(e.b, a));
+          closure_frame::add_all(out, scope_call_writes::arg_roots(e.b, a));
         }
       }
-      add_all(out, written_by_given(e, fr, f, n, [], []));
+      closure_frame::add_all(out, written_by_given(e, by, fr, f, n, [], []));
     },
     NdCallRef { var, args } => if var < fr.count {
       match el_types::base(scope_fn::tp(f, var)) {
         TyFunction { args: params } => for a in args {
           if el_types::base(params[a#index] ?? ir::TyVoid) is TyRefVar {
-            add_all(out, scope_call_writes::arg_roots(e.b, a));
+            closure_frame::add_all(out, scope_call_writes::arg_roots(e.b, a));
           }
         },
         _ => {}
       }
-      add_all(out, written_by_given(e, fr, f, n, [], []));
+      closure_frame::add_all(out, written_by_given(e, by, fr, f, n, [], []));
     },
     _ => {}
   }
   out
 }
 
-fn not_known() -> Functions {
-  Functions { known: [], unknown: true }
-}
-
-fn join(into: Functions, other: Functions) {
-  add_all(into.known, other.known);
-  into.unknown = into.unknown || other.unknown;
-}
-
 // The places the call `n` writes through a function value: one it calls (`add(bag)`), or one it
 // gives the function it calls (`apply(add, bag)`).  `given` holds what this function's own parameters
 // are given, and `visiting` the functions being asked, so a circle of calls ends.
-fn written_by_given(e: el::El, fr: Frame, f: ir::Function, n: ir::Node, given: vector<Given>, visiting: vector<integer>) -> vector<integer> {
+fn written_by_given(e: el::El, by: closure_frame::Builders, fr: closure_frame::Frame, f: ir::Function, n: ir::Node, given: vector<closure_frame::Given>, visiting: vector<integer>) -> vector<integer> {
   params: vector<integer> = [];
   handed: vector<ir::Node> = [];
   match n {
     NdCallRef { var, args } => {
-      held = named_functions(e, fr, f, var, given, []);
+      held = closure_frame::named_functions(e.b, by, fr, f, var, given, []);
       for d in held.known {
-        add_all(params, written_params_given(e, d, [], visiting));
+        closure_frame::add_all(params, written_params_given(e, by, d, [], visiting));
       }
       handed = args;
     },
     NdCall { def_nr, args } => if !starts_with(scope_args::def_name(e.b, def_nr), "Op") {
-      takes: vector<Given> = [];
+      takes: vector<closure_frame::Given> = [];
       for a in el::def(e, def_nr).attributes {
         if a#index < len(args) && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction {
-          takes += [Given { param: a#index, held: functions(e, fr, f, args[a#index]!, given, []) }];
+          takes += [closure_frame::Given { param: a#index, held: closure_frame::functions(e.b, by, fr, f, args[a#index]!, given, []) }];
         }
       }
       if len([for t in takes if len(t.held.known) > 0 { 1 }]) == 0 {
         return [];
       }
-      params = written_params_given(e, def_nr, takes, visiting);
+      params = written_params_given(e, by, def_nr, takes, visiting);
       handed = args;
     },
     _ => return []
@@ -350,217 +162,76 @@ fn written_by_given(e: el::El, fr: Frame, f: ir::Function, n: ir::Node, given: v
   out: vector<integer> = [];
   for a in handed {
     if params.contains(a#index) {
-      add_all(out, scope_call_writes::arg_roots(e.b, a));
+      closure_frame::add_all(out, scope_call_writes::arg_roots(e.b, a));
     }
   }
   out
 }
 
-fn given_writes(e: el::El, fr: Frame, f: ir::Function, n: ir::Node, given: vector<Given>, visiting: vector<integer>, out: vector<integer>) {
-  add_all(out, written_by_given(e, fr, f, n, given, visiting));
+fn given_writes(e: el::El, by: closure_frame::Builders, fr: closure_frame::Frame, f: ir::Function, n: ir::Node, given: vector<closure_frame::Given>, visiting: vector<integer>, out: vector<integer>) {
+  closure_frame::add_all(out, written_by_given(e, by, fr, f, n, given, visiting));
   for c in scope_fn::children(n) {
-    given_writes(e, fr, f, c, given, visiting, out);
+    given_writes(e, by, fr, f, c, given, visiting, out);
   }
 }
 
 // The parameters `d` writes through, its calls included, where its function parameters are `given`.
-fn written_params_given(e: el::El, d: integer, given: vector<Given>, visiting: vector<integer>) -> vector<integer> {
+fn written_params_given(e: el::El, by: closure_frame::Builders, d: integer, given: vector<closure_frame::Given>, visiting: vector<integer>) -> vector<integer> {
   if binds::native_callee(e.b, d) {
     return [];
   }
   out: vector<integer> = [];
-  add_all(out, written_params::callee_written_params(e.b, d, [], []));
+  closure_frame::add_all(out, written_params::callee_written_params(e.b, d, [], []));
   if visiting.contains(d) || (el::body(e, d).code[0] ?? ir::NdNull) is NdNull {
     return out;
   }
   deeper = [for v in visiting { v }] + [d];
-  fr = frame_of(e, d);
+  fr = closure_frame::frame_of(e.b, d);
   f = el::body(e, d).variables;
   written: vector<integer> = [];
-  given_writes(e, fr, f, fr.code, given, deeper, written);
-  for v in with_places(e, fr, f, written) {
+  given_writes(e, by, fr, f, fr.code, given, deeper, written);
+  for v in closure_frame::with_places(e.b, fr, f, written) {
     if v < fr.count && scope_fn::is_argument(f, v) {
-      add(out, v);
+      closure_frame::add(out, v);
     }
   }
   out
 }
 
-// The functions the value `n` may be.
-fn functions(e: el::El, fr: Frame, f: ir::Function, n: ir::Node, given: vector<Given>, seen: vector<integer>) -> Functions {
-  lambda = tells_copy::built_lambda(n, len(e.b.data.definitions));
-  if lambda >= 0 {
-    return Functions { known: [lambda], unknown: false };
-  }
-  match el_ir::unspan(n) {
-    NdNull => Functions { known: [], unknown: false },
-    // One that captures nothing is its number.
-    NdInt { n: d } => Functions { known: [for x in [d] if x >= 0 { x }], unknown: false },
-    NdFnRef { def_nr } => Functions { known: [for x in [def_nr] if x >= 0 { x }], unknown: false },
-    NdVar { n: v } => named_functions(e, fr, f, v, given, seen),
-    NdFnRefDnr { n: v } => named_functions(e, fr, f, v, given, seen),
-    NdIf { t: yes, f: no } => {
-      all = functions(e, fr, f, yes, given, seen);
-      join(all, functions(e, fr, f, no, given, seen));
-      all
-    },
-    NdInsert { items } => functions(e, fr, f, items[-1] ?? return not_known(), given, seen),
-    NdBlock { block } => if block[0]!.name == "fn_ref_field_read" {
-      run = Run { names: [], places: [], offsets: [] };
-      collect(e, f, n, run);
-      if len(run.places) == 0 {
-        return not_known();
-      }
-      field_functions(e, fr, f, FieldAt { place: run.places[0], off: run.offsets[0]! }, seen)
-    } else {
-      functions(e, fr, f, block[0]!.operators[-1] ?? return not_known(), given, seen)
-    },
-    NdCall => field_functions(e, fr, f, field_of(e, n, "OpGetInt4") ?? return not_known(), seen),
-    _ => not_known()
-  }
-}
-
-// The functions the variable `v` may be: what the caller gave for a parameter, else every value the
-// function binds to it.  `seen` holds the variables asked before, each with its function's number.
-fn named_functions(e: el::El, fr: Frame, f: ir::Function, v: integer, given: vector<Given>, seen: vector<integer>) -> Functions {
-  if v >= fr.count || scope_fn::is_argument(f, v) {
-    for g in given {
-      if g.param == v {
-        return g.held;
-      }
-    }
-    return not_known();
-  }
-  key = (fr.def_nr << 20) + v;
-  all = Functions { known: [], unknown: false };
-  if seen.contains(key) {
-    return all;
-  }
-  seen += [key];
-  bound: vector<ir::Node> = [];
-  binds_of(e, f, fr.code, v, bound);
-  if len(bound) == 0 {
-    return not_known();
-  }
-  for b in bound {
-    join(all, functions(e, fr, f, b, given, seen));
-  }
-  all
-}
-
-fn put_functions(e: el::El, fr: Frame, f: ir::Function, n: ir::Node, at: FieldAt, seen: vector<integer>, all: Functions) -> boolean {
-  put = false;
-  match n {
-    NdCall { args } => if len(args) == 3 && el_ir::unspan(args[2]!) is NdFnRefDnr {
-      to = field_of(e, n, "OpSetInt4");
-      if to != null && to!.off == at.off && el_walk_places::nodes_equal_unspanned(to!.place, at.place) {
-        join(all, functions(e, fr, f, args[2]!, [], seen));
-        put = true;
-      }
-    },
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    put = put_functions(e, fr, f, c, at, seen, all) || put;
-  }
-  put
-}
-
-// The functions the field `at` may hold: what this function puts there, or, for a capture, what the
-// function that built the closure put into the closure's record.
-fn field_functions(e: el::El, fr: Frame, f: ir::Function, at: FieldAt, seen: vector<integer>) -> Functions {
-  all = Functions { known: [], unknown: false };
-  put = put_functions(e, fr, f, fr.code, at, seen, all);
-  whole = is_var(at.place, fr.closure);
-  // The mark of a question asked of the functions around: one on its way ends here.
-  asked = -1 - fr.def_nr;
-  if (whole || names_a_capture(fr, at.place)) && !seen.contains(asked) {
-    deeper = [for s in seen { s }] + [asked];
-    for bd in builds_of(e, fr.def_nr) {
-      put = true;
-      around = el::body(e, bd.around.def_nr).variables;
-      if whole {
-        held = not_known();
-        for x in bd.fills {
-          if x.off == at.off {
-            held = functions(e, bd.around, around, x.value, [], deeper);
-            break;
-          }
-        }
-        join(all, held);
-      } else {
-        there = FieldAt { place: as_filled(fr, bd.fills, at.place), off: at.off };
-        join(all, field_functions(e, bd.around, around, there, deeper));
-      }
-    }
-  }
-  if put { all } else { not_known() }
-}
-
-fn own_writes(e: el::El, fr: Frame, f: ir::Function, n: ir::Node, written: vector<integer>, through: vector<integer>) {
+fn own_writes(e: el::El, by: closure_frame::Builders, fr: closure_frame::Frame, f: ir::Function, n: ir::Node, written: vector<integer>, through: vector<integer>) {
   match n {
     NdSet { var, inner } => {
-      add(written, var);
-      if writes_through_link(e, f, var, inner) {
-        add(through, var);
+      closure_frame::add(written, var);
+      if closure_frame::writes_through_link(e.b, f, var, inner) {
+        closure_frame::add(through, var);
       }
     },
-    NdTuplePut { var } => add(through, var),
-    _ => add_all(through, written_by_call(e, fr, f, n))
+    NdTuplePut { var } => closure_frame::add(through, var),
+    _ => closure_frame::add_all(through, written_by_call(e, by, fr, f, n))
   }
   for c in scope_fn::children(n) {
-    own_writes(e, fr, f, c, written, through);
+    own_writes(e, by, fr, f, c, written, through);
   }
 }
 
 // The places `body` writes itself: a name it binds, and what it writes through, by the name the
 // body made of a place too (`e = &bag.l[0]`, a loop over `bag.l`, a capture of a `match`).  The
 // element of the round ends the search: each worker reads its own.
-fn written_in(e: el::El, fr: Frame, f: ir::Function, body: ir::Node, element: integer) -> vector<integer> {
+fn written_in(e: el::El, by: closure_frame::Builders, fr: closure_frame::Frame, f: ir::Function, body: ir::Node, element: integer) -> vector<integer> {
   written: vector<integer> = [];
   through: vector<integer> = [];
-  own_writes(e, fr, f, body, written, through);
+  own_writes(e, by, fr, f, body, written, through);
   at = 0;
   #ends "a function has finitely many variables, and each enters the list once"
   while at < len(through) {
     v = through[at]!;
-    add(written, v);
+    closure_frame::add(written, v);
     if v != element {
-      add_all(through, named_by(e, fr, f, v, body));
+      closure_frame::add_all(through, closure_frame::named_by(e.b, fr, f, v, body));
     }
     at += 1;
   }
   written
-}
-
-fn add_field(run: Run, at: FieldAt) {
-  for p in run.places {
-    if run.offsets[p#index] == at.off && el_walk_places::nodes_equal_unspanned(p, at.place) {
-      return;
-    }
-  }
-  run.places += [at.place];
-  run.offsets += [at.off];
-}
-
-fn collect(e: el::El, f: ir::Function, n: ir::Node, run: Run) {
-  match n {
-    NdCallRef { var } => add(run.names, var),
-    NdFnRefDnr { n: v } => add(run.names, v),
-    NdVar { n: v } => if is_function(f, v) {
-      add(run.names, v);
-    },
-    NdCall => {
-      at = field_of(e, n, "OpGetInt4");
-      if at != null {
-        add_field(run, at!);
-      }
-    },
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    collect(e, f, c, run);
-  }
 }
 
 // Does `given`, bound to a function value, say which function it is?  One that does not is the
@@ -571,7 +242,7 @@ fn names_a_function(f: ir::Function, given: ir::Node) -> boolean {
     NdFnRef => true,
     NdFnRefDnr => true,
     NdInt => true,
-    NdVar { n: v } => is_function(f, v),
+    NdVar { n: v } => closure_frame::is_function(f, v),
     NdBlock { block } => block[0]!.name == "fn_ref_field_read",
     _ => false
   };
@@ -587,11 +258,11 @@ fn names_a_function(f: ir::Function, given: ir::Node) -> boolean {
 }
 
 // Does `build` put a closure into the function field `at`?
-fn fills_field(e: el::El, build: ir::Node, at: FieldAt) -> boolean {
+fn fills_field(e: el::El, build: ir::Node, at: closure_frame::FieldAt) -> boolean {
   match build {
     NdCall { args } => if len(args) == 3 && el_ir::unspan(args[2]!) is NdFnRefDnr {
-      put = field_of(e, build, "OpSetInt4");
-      if put != null && put!.off == at.off && el_walk_places::nodes_equal_unspanned(put!.place, at.place) {
+      put = closure_frame::field_of(e.b, build, "OpSetInt4");
+      if put != null && put!.off == at.off && el_ir::nodes_equal_unspanned(put!.place, at.place) {
         return true;
       }
     },
@@ -605,12 +276,12 @@ fn fills_field(e: el::El, build: ir::Node, at: FieldAt) -> boolean {
   false
 }
 
-fn note_given(e: el::El, f: ir::Function, given: ir::Node, run: Run, ran: Ran) {
+fn note_given(e: el::El, f: ir::Function, given: ir::Node, run: closure_frame::Run, ran: Ran) {
   scope_call_writes::closure_written_captures(e.b, given, [], [], ran.written);
-  collect(e, f, given, run);
+  closure_frame::collect(e.b, f, given, run);
 }
 
-fn given_to_field(e: el::El, f: ir::Function, code: ir::Node, at: FieldAt, run: Run, ran: Ran) {
+fn given_to_field(e: el::El, f: ir::Function, code: ir::Node, at: closure_frame::FieldAt, run: closure_frame::Run, ran: Ran) {
   match code {
     NdBlock { block } => if (block[0]!.name == "fn_ref_field_set" || block[0]!.name == "fn_ref_field_replace") && fills_field(e, code, at) {
       note_given(e, f, code, run, ran);
@@ -625,7 +296,7 @@ fn given_to_field(e: el::El, f: ir::Function, code: ir::Node, at: FieldAt, run: 
 // What the closures of `run` write through what they captured.  A name stands for every closure the
 // function gives it, by another name of it too, and a closure over a closure runs the one it
 // captured.
-fn written_by_closures(e: el::El, fr: Frame, f: ir::Function, run: Run, inner: vector<integer>) -> Ran {
+fn written_by_closures(e: el::El, by: closure_frame::Builders, fr: closure_frame::Frame, f: ir::Function, run: closure_frame::Run, inner: vector<integer>) -> Ran {
   ran = Ran { written: [], unknown: false };
   name = 0;
   field = 0;
@@ -633,7 +304,7 @@ fn written_by_closures(e: el::El, fr: Frame, f: ir::Function, run: Run, inner: v
   while name < len(run.names) || field < len(run.places) {
     if name < len(run.names) {
       given: vector<ir::Node> = [];
-      binds_of(e, f, fr.code, run.names[name]!, given);
+      closure_frame::binds_of(e.b, f, fr.code, run.names[name]!, given);
       known = false;
       for g in given {
         known = known || names_a_function(f, g);
@@ -642,72 +313,46 @@ fn written_by_closures(e: el::El, fr: Frame, f: ir::Function, run: Run, inner: v
       ran.unknown = ran.unknown || !known;
       name += 1;
     } else {
-      at = FieldAt { place: run.places[field]!, off: run.offsets[field]! };
+      at = closure_frame::FieldAt { place: run.places[field]!, off: run.offsets[field]! };
       given_to_field(e, f, fr.code, at, run, ran);
-      run_around(e, fr, at, inner, ran);
+      run_around(e, by, fr, at, inner, ran);
       field += 1;
     }
   }
   ran
 }
 
-fn names_a_capture(fr: Frame, n: ir::Node) -> boolean {
-  vs: vector<integer> = [];
-  vars_in(n, vs);
-  for v in vs {
-    if v >= fr.count {
-      return true;
-    }
-  }
-  false
-}
-
-// `n` with each capture of `fr` written as what the function around it put there.
-fn as_filled(fr: Frame, fills: vector<Fill>, n: ir::Node) -> ir::Node {
-  match n {
-    NdVar { n: v } => if v >= fr.count {
-      for x in fills {
-        if x.off == fr.captures[v - fr.count] {
-          return el_ir::unspan(x.value);
-        }
-      }
-    },
-    _ => {}
-  }
-  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { as_filled(fr, fills, c) }])
-}
-
 // A function value this closure captured, by itself or in a record, was made by a function around
 // it: what that one's closure writes, by the names the captures have here.
-fn run_around(e: el::El, fr: Frame, at: FieldAt, inner: vector<integer>, ran: Ran) {
+fn run_around(e: el::El, by: closure_frame::Builders, fr: closure_frame::Frame, at: closure_frame::FieldAt, inner: vector<integer>, ran: Ran) {
   if fr.closure < 0 || inner.contains(fr.def_nr) {
     return;
   }
-  whole = is_var(at.place, fr.closure);
-  if !whole && !names_a_capture(fr, at.place) {
+  whole = closure_frame::is_var(at.place, fr.closure);
+  if !whole && !closure_frame::names_a_capture(fr, at.place) {
     return;
   }
   deeper = [for d in inner { d }] + [fr.def_nr];
-  for bd in builds_of(e, fr.def_nr) {
+  for bd in closure_frame::builds_of(e.b, by, fr.def_nr) {
     f = el::body(e, bd.around.def_nr).variables;
-    run = Run { names: [], places: [], offsets: [] };
+    run = closure_frame::Run { names: [], places: [], offsets: [] };
     if whole {
       for x in bd.fills {
         if x.off == at.off {
-          collect(e, f, x.value, run);
+          closure_frame::collect(e.b, f, x.value, run);
         }
       }
     } else {
-      run.places += [as_filled(fr, bd.fills, at.place)];
+      run.places += [closure_frame::as_filled(fr, bd.fills, at.place)];
       run.offsets += [at.off];
     }
-    outer = written_by_closures(e, bd.around, f, run, deeper);
+    outer = written_by_closures(e, by, bd.around, f, run, deeper);
     ran.unknown = ran.unknown || outer.unknown;
-    there = with_places(e, bd.around, f, outer.written);
+    there = closure_frame::with_places(e.b, bd.around, f, outer.written);
     for x in bd.fills {
-      slot = capture(fr, x.off);
+      slot = closure_frame::capture(fr, x.off);
       if slot >= 0 && meets(scope_call_writes::arg_roots(e.b, x.value), there) {
-        add(ran.written, slot);
+        closure_frame::add(ran.written, slot);
       }
     }
   }
@@ -724,67 +369,29 @@ fn meets(a: vector<integer>, b: vector<integer>) -> boolean {
 
 // `written` with the captures that are the same place as one of them: the function around the
 // closure may have captured a record beside a `&` link to it.
-fn add_shared_captures(e: el::El, fr: Frame, written: vector<integer>) {
+fn add_shared_captures(e: el::El, by: closure_frame::Builders, fr: closure_frame::Frame, written: vector<integer>) {
   if fr.closure < 0 || len([for v in written if v >= fr.count { 1 }]) == 0 {
     return;
   }
-  for bd in builds_of(e, fr.def_nr) {
+  for bd in closure_frame::builds_of(e.b, by, fr.def_nr) {
     f = el::body(e, bd.around.def_nr).variables;
     there: vector<integer> = [];
     for x in bd.fills {
-      if written.contains(capture(fr, x.off)) {
-        add_all(there, with_places(e, bd.around, f, scope_call_writes::arg_roots(e.b, x.value)));
+      if written.contains(closure_frame::capture(fr, x.off)) {
+        closure_frame::add_all(there, closure_frame::with_places(e.b, bd.around, f, scope_call_writes::arg_roots(e.b, x.value)));
       }
     }
     for x in bd.fills {
-      slot = capture(fr, x.off);
-      if slot >= 0 && meets(with_places(e, bd.around, f, scope_call_writes::arg_roots(e.b, x.value)), there) {
-        add(written, slot);
+      slot = closure_frame::capture(fr, x.off);
+      if slot >= 0 && meets(closure_frame::with_places(e.b, bd.around, f, scope_call_writes::arg_roots(e.b, x.value)), there) {
+        closure_frame::add(written, slot);
       }
     }
   }
-}
-
-fn builds_in(e: el::El, n: ir::Node, lambda: integer, out: vector<ir::Node>) {
-  if tells_copy::built_lambda(n, len(e.b.data.definitions)) == lambda {
-    out += [el_ir::unspan(n)];
-    return;
-  }
-  for c in scope_fn::children(n) {
-    builds_in(e, c, lambda, out);
-  }
-}
-
-// Every build of the closure of `lambda`, in whatever function it stands.
-fn builds_of(e: el::El, lambda: integer) -> vector<Build> {
-  out: vector<Build> = [];
-  for d in 0..len(e.b.data.bodies) {
-    found: vector<ir::Node> = [];
-    builds_in(e, el::body(e, d).code[0] ?? ir::NdNull, lambda, found);
-    if len(found) == 0 {
-      continue;
-    }
-    fr = frame_of(e, d);
-    found = [];
-    builds_in(e, fr.code, lambda, found);
-    for b in found {
-      fills: vector<Fill> = [];
-      for op in scope_fn::children(b) {
-        for name in ["OpSetDbRef", "OpSetInt4"] {
-          at = field_of(e, op, name);
-          if at != null {
-            fills += [Fill { off: at!.off, value: scope_fn::children(el_ir::unspan(op))[2] ?? ir::NdNull }];
-          }
-        }
-      }
-      out += [Build { around: fr, fills: fills }];
-    }
-  }
-  out
 }
 
 // The name and the type of `v`: a variable, or for a capture its field of the closure's record.
-fn named_type(e: el::El, fr: Frame, f: ir::Function, v: integer) -> (text, ir::TypeT) {
+fn named_type(e: el::El, fr: closure_frame::Frame, f: ir::Function, v: integer) -> (text, ir::TypeT) {
   if v < fr.count {
     return (scope_fn::written_name(f, v), scope_fn::tp(f, v));
   }
@@ -797,7 +404,7 @@ fn named_type(e: el::El, fr: Frame, f: ir::Function, v: integer) -> (text, ir::T
   ("", ir::TyVoid)
 }
 
-fn is_cell(e: el::El, fr: Frame, f: ir::Function, v: integer) -> boolean {
+fn is_cell(e: el::El, fr: closure_frame::Frame, f: ir::Function, v: integer) -> boolean {
   (_, tp) = named_type(e, fr, f, v);
   match el_types::base(tp) { TyReference { n } => starts_with(el::def(e, n).name, "__cell_"), _ => false }
 }
@@ -809,19 +416,19 @@ fn refusal(name: text, is_source: boolean) -> text {
   "the body of this `par` loop writes `{name}`, which its workers read: every worker runs before the body, so none would see the write — copy it before the loop (`{name}_start = {name}`) and {cure}"
 }
 
-fn body_refusal(e: el::El, c: el::ParBodyCheck) -> text {
+fn body_refusal(e: el::El, by: closure_frame::Builders, c: el::ParBodyCheck) -> text {
   f = el::body(e, c.def_nr).variables;
-  fr = frame_of(e, c.def_nr);
-  body = with_captures_named(e, fr, c.body);
-  walked = read_by(e, fr, f, with_captures_named(e, fr, c.source));
-  handed = read_by(e, fr, f, with_captures_named(e, fr, ir::NdInsert { items: c.extras }));
-  written = written_in(e, fr, f, body, c.element);
-  run = Run { names: [], places: [], offsets: [] };
-  collect(e, f, body, run);
-  ran = written_by_closures(e, fr, f, run, []);
+  fr = closure_frame::frame_of(e.b, c.def_nr);
+  body = closure_frame::with_captures_named(e.b, fr, c.body);
+  walked = read_by(e, fr, f, closure_frame::with_captures_named(e.b, fr, c.source));
+  handed = read_by(e, fr, f, closure_frame::with_captures_named(e.b, fr, ir::NdInsert { items: c.extras }));
+  written = written_in(e, by, fr, f, body, c.element);
+  run = closure_frame::Run { names: [], places: [], offsets: [] };
+  closure_frame::collect(e.b, f, body, run);
+  ran = written_by_closures(e, by, fr, f, run, []);
   // A captured link stands for the place it names (`l = &bag`).
-  add_all(written, with_places(e, fr, f, ran.written));
-  add_shared_captures(e, fr, written);
+  closure_frame::add_all(written, closure_frame::with_places(e.b, fr, f, ran.written));
+  add_shared_captures(e, by, fr, written);
   // A name some closure writes is held in a cell (P17-R1): a function value the body runs that
   // nothing here names may be that closure.
   for r in walked {
@@ -846,9 +453,13 @@ fn body_refusal(e: el::El, c: el::ParBodyCheck) -> text {
 pub fn check_par_bodies(e: el::El) {
   checks = e.par_body_checks;
   e.par_body_checks = [];
+  if len(checks) == 0 {
+    return;
+  }
+  by = closure_frame::builders(e.b);
   for c in checks {
     if c.def_nr >= 0 && c.def_nr < len(e.b.data.definitions) {
-      message = body_refusal(e, c);
+      message = body_refusal(e, by, c);
       if message != "" {
         el::diag_error(e, c.at, message);
       }

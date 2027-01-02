@@ -35,6 +35,7 @@ pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
     return;
   }
   cache = scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b, std_end, nulls: true));
+  scope_view_walk::reach_closures(cache, b);
   for d in todo {
     code = b.data.bodies[d]!.code[0]!;
     f = b.data.bodies[d]!.variables;

@@ -2679,6 +2679,7 @@ fn advise_copied_views(e: el::El, b: ir::Bundle, std_end: integer) {
   dmap = scope_view_walk::disturbed_params(b, std_end);
   nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);
+  scope_view_walk::reach_closures(walker, b);
   own = el_own_files::sources(e);
   for d_nr in std_end..nd {
     def = b.data.definitions[d_nr]!;
@@ -2704,7 +2705,9 @@ fn advise_copied_views(e: el::El, b: ir::Bundle, std_end: integer) {
       if name.starts_with("_") || container.starts_with("_") {
         continue;
       }
-      via = if cv.via >= 0 && cv.via < nd { " inside the call to `{binds::original_name(b.data.definitions[cv.via]!)}`" } else { "" };
+      callee = if cv.via >= 0 && cv.via < nd { binds::original_name(b.data.definitions[cv.via]!) } else { "" };
+      // The name of a closure's function is the compiler's.
+      via = if callee == "" { "" } else if callee.starts_with("__lambda") { " inside the call to a closure" } else { " inside the call to `{callee}`" };
       key = "{name}|{container}|{cv.cause}|{via}|{cv.line}";
       if seen.contains(key) {
         continue;

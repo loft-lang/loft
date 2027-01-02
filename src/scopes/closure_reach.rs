@@ -213,18 +213,18 @@ impl<'a> ClosureReach<'a> {
         let held = |is: &dyn Fn(&Type) -> bool| {
             roots.iter().any(|v| {
                 let Some(at) = usize::from(*v).checked_sub(usize::from(frame.vars.count())) else {
-                    return is(frame.vars.tp(*v).peel_link().base());
+                    return is(frame.vars.tp(*v));
                 };
                 let made = self.origin(frame.def_nr, frame.captures[at]);
                 made.iter()
-                    .any(|(m, v, _)| is(self.data.body(*m).variables().tp(*v).peel_link().base()))
+                    .any(|(m, v, _)| is(self.data.body(*m).variables().tp(*v)))
             })
         };
         if matches!(whole, Value::FnRef(..) | Value::Block(_))
-            || held(&|t| matches!(t, Type::Function(..)))
+            || held(&|t| matches!(t.peel_link().base(), Type::Function(..)))
         {
             self.value(frame, arg)
-        } else if held(&|t| crate::copy_view::carries_a_function(self.data, t)) {
+        } else if held(&|t| crate::copy_view::carries_a_function(self.data, t.peel_link().base())) {
             Functions {
                 known: Vec::new(),
                 unknown: true,

@@ -1378,7 +1378,7 @@ fn group_followed(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes
     if !found {
       found = true;
       record = slot.record;
-    } else if !el_walk_places::nodes_equal_unspanned(record, slot.record) {
+    } else if !el_ir::nodes_equal_unspanned(record, slot.record) {
       return no_group(list, SHAPE);
     }
   }
