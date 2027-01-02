@@ -314,7 +314,8 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                     - its container is DISTURBED (B-Disturb).
                   A call counts as one the walk cannot see into only where the function called,
                   or one below it, runs a function value or a generator, or where neither its
-                  body nor its header is at hand (`unseen_code`).  One that keeps a function
+                  body nor its header is at hand (`unseen_code`).  A native of the standard library is
+                  seen into, but for those that run a function by its number (`parallel_*`).  One that keeps a function
                   value, or hands it on, writes nothing by that: the call that runs it does.  A
                   function that runs a parameter of its own counts, also where each caller names
                   the function it hands over: what that one writes is not looked up.

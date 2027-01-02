@@ -266,6 +266,10 @@ after the frame's releases, where a bare closure is computed ahead of them (`ret
 is given (`scopes/tuple_fn_mirror.rs`, `lenders_of`).  A closure of a parameter (`t = (f, 4)`) is then released by the
 function and by its caller, and one in a tuple that a generator keeps by the consumer and by the generator.
 
+**`LOFT_NO_QUIET_NATIVES=1`** (`@FR-B-Copy`, both backends) takes a call that reaches a native of the standard library
+for one that may run a function value (`unseen_code`).  `n = args[0]!; if asks(s) { len(n.kids) }` then copies the
+part, where `s` holds a function value and `asks` reads the environment (issue #3790).
+
 **`LOFT_NO_MADE_OWNER=1`** (`@FR-L-CapOwn`, both backends) gives a closure that is made for a name which may hold the
 caller's no owner of its own (`scopes/made_closures.rs`).  `n = f; if c { n = made(2); }` then releases the caller's
 closure, or leaves the made one allocated.
