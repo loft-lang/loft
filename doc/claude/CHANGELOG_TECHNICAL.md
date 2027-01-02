@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### An instance built twice ends as one built once
+
+`(G-Mono)`, `(B-Copy)`, the Rust half; the port has one routine for both.  A template that comes from the standard library's
+image is no body of this run, so its instances are filled again after pass 2 (`rebuild_stale_monomorphs`).  That path had
+its own list of last steps and lacked the newest, the copies of `own_handed_values`: `acc = init` in `reduce` at a tuple
+shared the caller's list on a warm start and copied it on a cold one.  Both paths end in `finish_instance` now.  A library
+compiled apart was right: its template's body is final.
+
 ### A list item that is a function is its four-byte number, for every writer (loft#3737)
 
 An item of `vector<fn(…)>` is the function's number (`@FR-H-Stride`, `@C116`); the value in a local also has a closure.
