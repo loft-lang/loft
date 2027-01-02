@@ -20,6 +20,11 @@ the last reds of the corpus is joined, with its cells in the language suite.
 
 **Your five issues (#3780, #3781, #3345, #3782, #3786) are joined**, with their cells in the language suite and a line in the changelog.
 
+**Your first scope cut is read and fits the line but for one thing.**  The cure of two regressions (#3779, #3787) came in after it and
+touches `scope_args`, `scope_handoff`, `scope_join_rewrite`, `scope_lease_calls` and `scope_reshape_refusals`; the first three conflict.
+Merge `origin/tuxedo-merger`, carry those lines to where your cut put the functions, and write `Ready-to-merge: yes`; no whole run
+again for that.
+
 **Three reds of yours on `integration-ready`, ahead of the scope cut.**  They are red in the corpus jobs of the round on the tools
 with your cures in them.
 - `F-Visible/3620-a-program-reads-all-of-its-stack-frames`, interpreted only: the assertion on `here.file` fails.  The jobs start the
