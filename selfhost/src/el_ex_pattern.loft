@@ -16,8 +16,6 @@ use el_convert;
 use el_truth;
 use el_ex_assign;
 use el_ex_object;
-use el_ex_call;
-use el_ex_null;
 use el_ex_format;
 use el_ex_if;
 use el_ex_return;
@@ -36,6 +34,9 @@ use el_ex_report;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_layout_ask;
+use el_ir_ask;
+use el_field_read;
 
 fn no_such_variant(e: el::El, pattern: integer, vname: text, element: ir::TypeT) {
   if vname == "" {
@@ -134,7 +135,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
               if e.p.nodes[pat!] is PWild {
                 is_wild = true;
               } else {
-                bind_nm = rename_of(e, pat!);
+                bind_nm = el_syntax_text::rename_of(e, pat!);
                 if bind_nm == "" {
                   el::refuse(e, "a field pattern with a sub-pattern");
                   return null;
@@ -192,7 +193,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   for h in slots {
     pos = if h#index < head_len { ir::NdInt { n: h#index } } else { ir::NdInt { n: h#index - head_len - tail_len } };
     at = el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, pos]);
-    nm = rename_of(e, h);
+    nm = el_syntax_text::rename_of(e, h);
     if e.p.nodes[h] is PWild {
       continue;
     } else if nm != "" {
@@ -225,7 +226,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         for bd in va!.binds {
           match bd {
             NdSet { var, inner } => {
-              nv = el_convert::null_of(e, el_types::base(el_vars::tp(vars, var)));
+              nv = el_expr::null_of(e, el_types::base(el_vars::tp(vars, var)));
               binds += [el_ir::v_set(var, if va!.cond == null || nv == null { inner } else { el_ir::v_if(va!.cond!, inner, nv!) })];
             },
             _ => { binds += [bd]; }
@@ -323,7 +324,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       for c in branches[k]!.caps {
         if c.name == nm {
           at = slice_elem(e, elm, el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, ir::NdInt { n: head_len + c.pos }]));
-          read = if c.fa < 0 { at } else { field_get(e, c.vd, c.fa, at) ?? ir::NdNull };
+          read = if c.fa < 0 { at } else { el_field_read::field_get(e, c.vd, c.fa, at) ?? ir::NdNull };
           acc = el_ir::v_if(bconds[k]!, read, acc);
         }
       }
@@ -510,14 +511,14 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
           cft0 = el::def(e, vd).attributes[fa]!.typedef[0];
           np = field_name_pattern(e, fname, pat, cft0);
           if np.name != "" {
-            cft = if src >= 0 && (el_types::base(cft0) is TyVector || heap_def(el_types::base(cft0)) >= 0 || el_types::struct_enum_def(el_types::base(cft0)) >= 0) { el_types::with_deps(cft0, [src]) } else { el_types::without_deps(cft0) };
+            cft = if src >= 0 && (el_types::base(cft0) is TyVector || el_ir_ask::heap_def(el_types::base(cft0)) >= 0 || el_types::struct_enum_def(el_types::base(cft0)) >= 0) { el_types::with_deps(cft0, [src]) } else { el_types::without_deps(cft0) };
             br.caps += [el_ex_match::AltCap { name: np.name, pos: 0, vd: vd, fa: fa, ft: cft }];
           }
           // `@FR-P-Position`: a pattern of the field's own is a test of the branch.  It binds
           // nothing: a capture is read by which branch matched, and a name inside the field's
           // pattern has no such read.
           if np.pat >= 0 {
-            fread = field_get(e, vd, fa, at);
+            fread = el_field_read::field_get(e, vd, fa, at);
             if fread == null {
               return null;
             }
@@ -622,7 +623,7 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
     while k >= 0 {
       for c in branches[k]!.caps {
         if c.name == nm {
-          read = if c.fa < 0 { at } else { field_get(e, c.vd, c.fa, at) ?? ir::NdNull };
+          read = if c.fa < 0 { at } else { el_field_read::field_get(e, c.vd, c.fa, at) ?? ir::NdNull };
           if nw_alt >= 0 && !e.first_pass {
             artag = el_ex_slot::read_through_tag(e, vars, ex(read, ir::TyEnum { n: nw_alt, is_ref: true, dep: el_types::deps(ft) }));
             if artag == null {
@@ -684,10 +685,10 @@ pub fn absent_capture(e: el::El, t: ir::TypeT) -> ir::Node? {
         mb = el_types::base(m);
         mv = if mb is TyTuple {
           absent_capture(e, m)
-        } else if el_types::struct_enum_def(mb) >= 0 || heap_def(mb) >= 0 || (mb is TyVector) || el_types::keyed_elem(mb) >= 0 {
+        } else if el_types::struct_enum_def(mb) >= 0 || el_ir_ask::heap_def(mb) >= 0 || (mb is TyVector) || el_types::keyed_elem(mb) >= 0 {
           el::cl(e, "OpNullRefSentinel", [])
         } else {
-          el_convert::null_of(e, mb)
+          el_expr::null_of(e, mb)
         };
         if mv == null {
           return null;
@@ -701,10 +702,10 @@ pub fn absent_capture(e: el::El, t: ir::TypeT) -> ir::Node? {
   if bt is TyVector {
     return ir::NdNull;
   }
-  if el_types::struct_enum_def(bt) >= 0 || heap_def(bt) >= 0 {
+  if el_types::struct_enum_def(bt) >= 0 || el_ir_ask::heap_def(bt) >= 0 {
     return el::cl(e, "OpNullRefSentinel", []);
   }
-  el_convert::null_of(e, bt)
+  el_expr::null_of(e, bt)
 }
 
 // `elem_tag_int(read_slice_elem(…)) == d`: the element of `sv` at `pos` holds variant `d`.
@@ -754,7 +755,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   for h0 in elems[0..gi] {
     h = h0;
     at = el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, if len(cur) > 0 { el::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: h0#index }]) } else { ir::NdInt { n: h0#index } }]);
-    nm = rename_of(e, h);
+    nm = el_syntax_text::rename_of(e, h);
     lext = el_ex_match::lexeme_test(e, vars, sed, h, slice_elem(e, elm, at));
     if e.p.nodes[h] is PWild {
       continue;
@@ -894,7 +895,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     t = t0;
     pos = if forward { el::cl(e, "OpAddInt", [end, ir::NdInt { n: t0#index }]) } else { ir::NdInt { n: t0#index - tail_len } };
     at = el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, pos]);
-    nm = rename_of(e, t);
+    nm = el_syntax_text::rename_of(e, t);
     lext = el_ex_match::lexeme_test(e, vars, sed, t, slice_elem(e, elm, at));
     if e.p.nodes[t] is PWild {
       continue;
@@ -1081,7 +1082,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   at = el_ir::v_block([advance, brk, i], int_t, "Iter range");
   sed = el_types::struct_enum_def(elm);
   // (A plain struct element is copied as a struct enum's is.)
-  psd = struct_ref(e, el_types::base(elm));
+  psd = el_types::struct_ref(e, el_types::base(elm));
   tvs = type_var_elem_stride(e, elm);
   es = if tvs != null { tvs! } else if sed >= 0 || psd >= 0 { el_ex_substitute::element_stride(e, elm) } else { elem_size(elm) };
   // `materialize_named_rest` over a TUPLE element (`[x, ..r]` of a `vector<(integer, integer)>`):
@@ -1136,17 +1137,17 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     return ir::NdInsert { items: tops };
   }
   read = ir::NdNull;
-  proj_rec = proj != null && (struct_ref(e, proj!.ft) >= 0 || el_convert::struct_enum(proj!.ft));
+  proj_rec = proj != null && (el_types::struct_ref(e, proj!.ft) >= 0 || el_types::struct_enum(proj!.ft));
   proj_vec = proj != null && el_types::base(proj!.ft) is TyVector;
   if proj == null {
     // (A plain struct's element is the slot itself, read through no field; a type variable's
     // stays bare at its stride marker for monomorph to wrap.)
     // An element stored by its record's number is read through that number.
-    by_number = (psd >= 0 || sed >= 0) && !e.first_pass && el_ex_substitute::linked_record(e, elm);
+    by_number = (psd >= 0 || sed >= 0) && !e.first_pass && el_types::linked_record(e, elm);
     gn = if by_number { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: sv }, at]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at]) };
     read = el_ir::v_block([if by_number || (psd >= 0 && tvs == null) { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
   } else {
-    fr = field_get(e, proj!.vd, proj!.fa, slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at])));
+    fr = el_field_read::field_get(e, proj!.vd, proj!.fa, slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at])));
     pnm = el_types::elem_name(e, el_types::without_deps(proj!.ft));
     if pnm != "" && el_schema::wants_vector_def(e, pnm, el_types::without_deps(proj!.ft)) {
       fa = if e.at >= 0 { e.at } else { 0 };
@@ -1157,7 +1158,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
       el_schema::make_vector_def(e, el_types::without_deps(proj!.ft), pnm, el::pos_at(e, fa), false);
     }
     pbase = el_types::base(proj!.ft);
-    if fr == null || !(el_types::plain_scalar(pbase) || el_convert::plain_enum(pbase) || pbase is TyText || proj_rec || proj_vec) {
+    if fr == null || !(el_types::plain_scalar(pbase) || el_types::plain_enum(pbase) || pbase is TyText || proj_rec || proj_vec) {
       el::refuse(e, "a projected repetition field of this type: {el_types::type_kind(proj!.ft)}");
       return null;
     }
@@ -1192,7 +1193,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     el_ir::v_set(ev, el::cl(e, "OpNewRecord", [ir::NdVar { n: rv }, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])),
     // A record element is copied into the new slot (`OpCopyRecord`), a scalar written there.
     if record || proj_rec {
-      place = if proj_rec && struct_ref(e, proj!.ft) >= 0 { el::def(e, struct_ref(e, proj!.ft)).known_type } else if proj_rec { element_place_type(e, proj!.ft) } else if psd >= 0 { el::def(e, psd).known_type } else { element_place_type(e, elm) };
+      place = if proj_rec && el_types::struct_ref(e, proj!.ft) >= 0 { el::def(e, el_types::struct_ref(e, proj!.ft)).known_type } else if proj_rec { element_place_type(e, proj!.ft) } else if psd >= 0 { el::def(e, psd).known_type } else { element_place_type(e, elm) };
       el::cl(e, "OpCopyRecord", [ir::NdVar { n: fv }, el::cl(e, "OpGetField", [w, ir::NdInt { n: 0 }, ir::NdInt { n: place }]), ir::NdInt { n: place }])
     } else if proj_vec {
       ivt = el_schema::content_type(e, el_types::base(vt_inner));
@@ -1307,7 +1308,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
             }
             _ = el_diag::check_visibility(e, "pattern-field", pd, a, e.p.nodes[f].at);
             ft = forward_field_type(e, el_types::without_deps(el_types::stored_ref_read(e, el::def(e, pd).attributes[a]!.typedef[0])));
-            read = field_get(e, pd, a, x.code);
+            read = el_field_read::field_get(e, pd, a, x.code);
             if read == null {
               return null;
             }
@@ -1326,13 +1327,13 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               ptr_opt = ft is TyOptional && el_types::is_pointer(el::def(e, pd).attributes[a]!.typedef[0] ?? ir::TyVoid);
               // (…and one held out of line, `next: Ch?` in `Ch`, as the child's view: its null is
               // the child number 0, no tag — `@FR-L-OutOfLine`.)
-              child_opt = !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, pd, a);
-              nwrap = if !ptr_opt && !child_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
+              child_opt = !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 && el_layout_ask::out_of_line(e, pd, a);
+              nwrap = if !ptr_opt && !child_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, el_types::struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
               if nwrap < 0 && el_types::is_nullable_wrapper(e, ft) {
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
               }
-              nfirst = e.first_pass && !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
-              rec_view = ptr_opt || child_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft));
+              nfirst = e.first_pass && !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0;
+              rec_view = ptr_opt || child_opt || (ft is TyReference && el_types::struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft));
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
@@ -1357,7 +1358,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               } else if el_types::base(ft) is TyFunction {
                 // (A field only plain fns are written to holds no record: it binds as its number.)
                 ft = el_types::without_deps(ft);
-              } else if !el_types::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) && !(el_types::base(ft) is TyText) {
+              } else if !el_types::plain_scalar(el_types::base(ft)) && !el_types::plain_enum(el_types::base(ft)) && !(el_types::base(ft) is TyText) {
                 el::refuse(e, "a struct pattern binding of this type: {el_types::type_kind(ft)}");
                 return null;
               }
@@ -1439,25 +1440,13 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
   r
 }
 
-// `field_pattern_rename` / `is_binding_name`: the name a sub-pattern that is one binding name
-// binds its field as, or "".
-pub fn rename_of(e: el::El, pat: integer) -> text {
-  match e.p.nodes[pat] {
-    PName { name, member, fields, braces } => {
-      first = name[0..1];
-      if member == "" && len(fields) == 0 && !braces && name != "_" && (first == "_" || (first >= "a" && first <= "z")) { name } else { "" }
-    },
-    _ => ""
-  }
-}
-
 // `field_pattern_name`: what the field pattern `fname` / `fname: pat` binds its field as ("" for
 // nothing), and the pattern still to ask of it (-1 for none).
 fn field_name_pattern(e: el::El, fname: text, pat: integer?, ft: ir::TypeT) -> el_ex_subpattern::NamedPat {
   if pat == null {
     return el_ex_subpattern::NamedPat { name: fname, pat: -1 };
   }
-  bare = rename_of(e, pat!);
+  bare = el_syntax_text::rename_of(e, pat!);
   if bare != "" {
     return el_ex_subpattern::NamedPat { name: bare, pat: -1 };
   }
@@ -1466,7 +1455,7 @@ fn field_name_pattern(e: el::El, fname: text, pat: integer?, ft: ir::TypeT) -> e
 }
 
 fn binding_cure(e: el::El, pat: integer, name: text) -> text {
-  if rename_of(e, pat) != "" && el::def_nr(e, name) < 0 { " — to bind the matched value, write `{name}: _`" } else { "" }
+  if el_syntax_text::rename_of(e, pat) != "" && el::def_nr(e, name) < 0 { " — to bind the matched value, write `{name}: _`" } else { "" }
 }
 
 // `scalar_field_test` and its `|` alternatives over the field's copy `tmp`; a range is its own
@@ -1625,17 +1614,17 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 // `ref(Doc)["m"]?`, as a `reference<Doc>` does — `@FR-H-RefHome`, loft#2612.)
                 ptr_opt = ft is TyOptional && el_types::is_pointer(ft);
                 // (One held out of line is the child's view, with no tag: `@FR-L-OutOfLine`.)
-                child_opt = !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, vd, fa);
+                child_opt = !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 && el_layout_ask::out_of_line(e, vd, fa);
                 // (A nullable record field `p: Pt?` is a tagged `__nullable<Pt>` slot: bound through
                 // its tag, `ref(Pt)["w"]?` — the payload where present, else the null sentinel.)
-                nwrap = if !ptr_opt && !child_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
+                nwrap = if !ptr_opt && !child_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, el_types::struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
                 // (On the second pass the field's type IS the wrapper.)
                 if nwrap < 0 && el_types::is_nullable_wrapper(e, ft) {
                   nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
                 }
                 // (The wrapper is made late on the first pass: the field is admitted there, read raw.)
-                nfirst = e.first_pass && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
-                opt_ref = ft is TyOptional && match el_types::base(ft) { TyReference { n: orn, dep: ordp } => !ordp.contains(el_types::MARKER) && orn >= 0, _ => false } && struct_ref(e, el_types::base(ft)) >= 0;
+                nfirst = e.first_pass && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0;
+                opt_ref = ft is TyOptional && match el_types::base(ft) { TyReference { n: orn, dep: ordp } => !ordp.contains(el_types::MARKER) && orn >= 0, _ => false } && el_types::struct_ref(e, el_types::base(ft)) >= 0;
                 ptr_ref = match el_types::base(ft) {
                   TyReference { n: prn, dep: prdp } => prdp.contains(el_types::MARKER) && prn >= 0,
                   TyEnum { n: prn, is_ref: pris, dep: prdp } => pris && prdp.contains(el_types::MARKER) && prn >= 0,
@@ -1648,7 +1637,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   sroot_p = el_ex_match::match_borrow_source(e, vars, subj);
                   inner_p = el_types::with_deps(el_types::base(ft), if sroot_p >= 0 { [sroot_p] } else { [] });
                   ft = if ft is TyOptional { ir::TyOptional { inner: inner_p } } else { inner_p };
-                } else if ft is TyVector || opt_vec || (ft is TyReference && struct_ref(e, ft) >= 0) || opt_ref || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft)) {
+                } else if ft is TyVector || opt_vec || (ft is TyReference && el_types::struct_ref(e, ft) >= 0) || opt_ref || el_layout_ask::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft)) {
                   // `@FR-P-Cap-View`: the capture borrows the subject's source variable — a place's
                   // root where the subject is read in place (`match_borrow_source`).
                   sroot = el_ex_match::match_borrow_source(e, vars, subj);
@@ -1669,11 +1658,11 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 } else if el_types::base(ft) is TyFunction {
                   // (A field only plain fns are written to holds no record: it binds as its number.)
                   ft = el_types::without_deps(ft);
-                } else if !el_types::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) {
+                } else if !el_types::plain_scalar(el_types::base(ft)) && !el_types::plain_enum(el_types::base(ft)) {
                   el::refuse(e, "a variant field binding of this type: {el_types::type_kind(ft)}");
                   return null;
                 }
-                read = field_get(e, vd, fa, subj);
+                read = el_field_read::field_get(e, vd, fa, subj);
                 if read == null {
                   return null;
                 }
@@ -1721,7 +1710,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 // (A text's on both passes: `text_payload_mirror` makes the cell of its place on the first.)
                 if (!e.first_pass || (el_types::base(ft) is TyText)) && !vars.mv_origins.contains(mv) {
                   vars.mv_origins += [mv];
-                  vars.mv_origin_reads += [field_get(e, vd, fa, subj) ?? ir::NdNull];
+                  vars.mv_origin_reads += [el_field_read::field_get(e, vd, fa, subj) ?? ir::NdNull];
                   vars.mv_origin_defs += [vd];
                 }
                 ab += [el_ir::v_set(mv, read!)];
@@ -1729,7 +1718,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
               }
               // (A field sub-pattern's test is asked in the arm's guard block after its bindings.)
               if np.pat >= 0 {
-                pread = field_get(e, vd, fa, subj);
+                pread = el_field_read::field_get(e, vd, fa, subj);
                 if pread == null {
                   return null;
                 }
@@ -1938,7 +1927,7 @@ pub fn empty_vector_arm(e: el::El, vars: el_vars::Vars, body: integer?, expected
           _ => {}
         }
       }
-      ec = el_ex_literal::empty_literal_to(e, vars, evt);
+      ec = el_ex_base::empty_literal_to(e, vars, evt);
       return ex(ec, match ec { NdBlock { block: ecb } => ecb[0].result[0] ?? evt, _ => evt });
     }
   }
@@ -2052,7 +2041,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   if lifted != null {
     return lifted!;
   }
-  if !e.first_pass && !vars.stmt_construct && !el_types::is_unknown(expected) && !(expected is TyVoid) && x.tp is TyVoid && !el_ex_if::ends_in_halt(e, x.code) {
+  if !e.first_pass && !vars.stmt_construct && !el_types::is_unknown(expected) && !(expected is TyVoid) && x.tp is TyVoid && !el_ir_ask::ends_in_halt(e, x.code) {
     el::diag_error(e, el_syntax_text::node_start(e, body), "expected {el_type_text::source_type_name(e, expected)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
     return ex(x.code, expected);
   }
@@ -2070,7 +2059,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   if el_types::is_nullable_wrapper(e, x.tp) != el_types::is_nullable_wrapper(e, expected) {
     slot_tp = if el_types::is_nullable_wrapper(e, x.tp) { x.tp } else { expected };
     rec_tp = if el_types::is_nullable_wrapper(e, x.tp) { expected } else { x.tp };
-    if struct_ref(e, el_types::base(rec_tp)) == el_types::nullable_payload(e, el_types::struct_enum_def(slot_tp)) {
+    if el_types::struct_ref(e, el_types::base(rec_tp)) == el_types::nullable_payload(e, el_types::struct_enum_def(slot_tp)) {
       return x;
     }
   }
@@ -2098,7 +2087,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   c = el_truth::convert_joined(e, vars, x.code, x.tp, expected, "this arm", el_syntax_text::node_start(e, body));
   if c == null {
     if !e.first_pass {
-      el::diag_error(e, el_syntax_text::node_start(e, body), "expected {el_type_text::source_type_name(e, expected)}, got {el_type_text::source_type_name(e, x.tp)} on a match arm{el_convert::enum_number_cure(e, x.tp, expected)}{el_convert::present_list_cure(e, x.tp, expected)}");
+      el::diag_error(e, el_syntax_text::node_start(e, body), "expected {el_type_text::source_type_name(e, expected)}, got {el_type_text::source_type_name(e, x.tp)} on a match arm{el_type_text::enum_number_cure(e, x.tp, expected)}{el_convert::present_list_cure(e, x.tp, expected)}");
     }
     return ex(x.code, expected);
   }
@@ -2123,28 +2112,6 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   ex(c!, if x.tp is TyOptional && !(at is TyOptional) { ir::TyOptional { inner: at } } else { at })
 }
 
-// `@FR-P-Position`, the NAME clause — is `pn` a bare CONSTANT, over a value of the scalar type
-// `t` it is compared with?  Judged by the spelling (`Parser::peek_constant_pattern`): pass 1
-// has not declared a constant written below its use.  False over any other type, where a
-// capitalised name is a variant or a struct.
-pub fn constant_pattern(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
-  nm = capital_name(e, pn);
-  if nm == "" || !(el_ex_call::scalar(el_types::base(t)) || el_types::base(t) is TyText) || el_types::base(t) is TyEnum {
-    return false;
-  }
-  // (`S`, a struct's own name, is spelled as a constant is and names none: `struct_over_value`.)
-  nr = el::def_nr(e, nm);
-  if nr >= 0 && el::def(e, nr).def_type == el::DT_STRUCT {
-    return false;
-  }
-  for c in nm {
-    if c.is_lowercase() {
-      return false;
-    }
-  }
-  true
-}
-
 // `@FR-P-Point` — a struct's own name (`S`, `S { … }`) over a value of type `t` that is no record:
 // refused, and true (loft#3156).
 pub fn struct_over_value(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
@@ -2157,17 +2124,6 @@ pub fn struct_over_value(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
     el::diag_error(e, e.p.nodes[pn].at, "cannot match {el_type_text::source_type_name(e, t)} against pattern of type {name}");
   }
   true
-}
-
-// The capitalised name a pattern that is one bare name spells, or "": it never binds.
-pub fn capital_name(e: el::El, pn: integer) -> text {
-  match e.p.nodes[pn] {
-    PName { name, member, fields, braces } => {
-      first = name[0..1];
-      if member == "" && len(fields) == 0 && !braces && first >= "A" && first <= "Z" { name } else { "" }
-    },
-    _ => ""
-  }
 }
 
 // The name a bare binding pattern binds (`n`), or "" — a lowercase name that names no
@@ -2190,7 +2146,7 @@ pub fn binding_name(e: el::El, pn: integer) -> text {
 
 // The ordinal of the variant name `pn` of the plain enum `t`, or -1.
 pub fn plain_variant_ord(e: el::El, pn: integer, t: ir::TypeT) -> integer {
-  if !el_convert::plain_enum(el_types::base(t)) {
+  if !el_types::plain_enum(el_types::base(t)) {
     return -1;
   }
   en = match el_types::base(t) { TyEnum { n } => n, _ => -1 };
@@ -2223,7 +2179,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
     PWild => null,
     PName { name, member, fields, braces } => {
       // A plain enum's variant — the subject's, or a field sub-pattern's (`Order { status: Paid }`).
-      if (enum_subject || el_convert::plain_enum(el_types::base(st))) && len(fields) == 0 && !braces {
+      if (enum_subject || el_types::plain_enum(el_types::base(st))) && len(fields) == 0 && !braces {
         n = 0;
         match el_types::base(st) {
           TyEnum { n: en } => { n = en; },
@@ -2250,17 +2206,17 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         return null;
       }
       // `@FR-P-Position` — a constant is a value the subject is compared with.
-      if constant_pattern(e, pn, st) {
+      if el_syntax_text::constant_pattern(e, pn, st) {
         e.p.nodes += [SName { at: e.p.nodes[pn].at, name: name, member: "" }];
         cx = el_ex_assign::expression(e, vars, len(e.p.nodes) - 1);
-        cr = call_op(e, vars, "==", [ir::NdVar { n: v }, cx.code], [st, st]);
+        cr = el_ex_operator::call_op(e, vars, "==", [ir::NdVar { n: v }, cx.code], [st, st]);
         return if el_types::is_unknown(cr.tp) { null } else { cr.code };
       }
       if struct_over_value(e, pn, st) {
         return ir::NdBoolean { b: false };
       }
       // Any other capitalised name never binds; over a value of no enum it names nothing.
-      if capital_name(e, pn) != "" {
+      if el_syntax_text::capital_name(e, pn) != "" {
         if !e.first_pass {
           el::diag_error(e, e.p.nodes[pn].at, "'{name}' is not a variant — this value is {el_type_text::source_type_name(e, st)}, which has no variants; a binding is lower_case");
         }
@@ -2279,7 +2235,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         el::diag_error(e, el_syntax_text::node_start(e, le!), "cannot match {el_type_text::source_type_name(e, st)} against pattern of type {el_type_text::source_type_name(e, lit.tp)}");
         return ir::NdBoolean { b: false };
       }
-      r = call_op(e, vars, "==", [ir::NdVar { n: v }, lit.code], [st, st]);
+      r = el_ex_operator::call_op(e, vars, "==", [ir::NdVar { n: v }, lit.code], [st, st]);
       if el_types::is_unknown(r.tp) {
         return null;
       }
@@ -2301,16 +2257,16 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
       upto = if inclusive { "<=" } else { "<" };
       // A null orders below every value, and `..hi` takes the values there are.
       if lo == null {
-        hc = call_op(e, vars, upto, [subject, b.code], [st, st]);
+        hc = el_ex_operator::call_op(e, vars, upto, [subject, b.code], [st, st]);
         here = el_ir::v_if(null_pattern_test(e, vars, subject, st), ir::NdBoolean { b: false }, ir::NdBoolean { b: true });
         return el_ir::v_if(here, hc.code, ir::NdBoolean { b: false });
       }
       if hi == null {
-        return call_op(e, vars, "<=", [b.code, subject], [st, st]).code;
+        return el_ex_operator::call_op(e, vars, "<=", [b.code, subject], [st, st]).code;
       }
       h = el_ex_assign::expression(e, vars, hi!);
-      lc = call_op(e, vars, "<=", [b.code, subject], [st, st]);
-      hc = call_op(e, vars, upto, [subject, h.code], [st, st]);
+      lc = el_ex_operator::call_op(e, vars, "<=", [b.code, subject], [st, st]);
+      hc = el_ex_operator::call_op(e, vars, upto, [subject, h.code], [st, st]);
       el_ir::v_if(lc.code, hc.code, ir::NdBoolean { b: false })
     },
     // `parse_scalar_match`'s `null` arm (`@FR-M-Absent`, @C210): `!` tests null on numbers, while
@@ -2318,8 +2274,8 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
     // presence conversion.
     PNull => {
       if el_types::base(st) is TyBoolean {
-        nl = el_convert::null_of(e, ir::TyBoolean) ?? el::cl(e, "OpConvBoolFromNull", []);
-        rb = call_op(e, vars, "==", [ir::NdVar { n: v }, nl], [ir::TyBoolean, ir::TyBoolean]);
+        nl = el_expr::null_of(e, ir::TyBoolean) ?? el::cl(e, "OpConvBoolFromNull", []);
+        rb = el_ex_operator::call_op(e, vars, "==", [ir::NdVar { n: v }, nl], [ir::TyBoolean, ir::TyBoolean]);
         return if el_types::is_unknown(rb.tp) { null } else { rb.code };
       }
       if st is TyText {
@@ -2328,10 +2284,10 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
       if st is TyCharacter {
         return el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromCharacter", [ir::NdVar { n: v }])]);
       }
-      if el_convert::plain_enum(st) {
+      if el_types::plain_enum(st) {
         return el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromEnum", [ir::NdVar { n: v }])]);
       }
-      r = call_op(e, vars, "!", [ir::NdVar { n: v }], [st]);
+      r = el_ex_operator::call_op(e, vars, "!", [ir::NdVar { n: v }], [st]);
       if el_types::is_unknown(r.tp) {
         return null;
       }
@@ -2419,8 +2375,8 @@ pub fn condition(e: el::El, vars: el_vars::Vars, c: Ex, place: text, at: integer
     return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
   // A struct enum is present by its own null test (`coalesce_not_null`'s enum arm).
-  if el_convert::struct_enum(b) {
-    absent = el_ex_null::enum_null_test(e, vars, c.code, b);
+  if el_types::struct_enum(b) {
+    absent = el_field_read::enum_null_test(e, vars, c.code, b);
     return if absent == null { null } else { ex(el::cl(e, "OpNot", [if e.first_pass { absent! } else { el_ex_report::silence_tag_test(e, absent!) }]), ir::TyBoolean) };
   }
   // `@FR-E-Report` — the condition owns the null it asks about.

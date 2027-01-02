@@ -7,6 +7,7 @@
 
 use super::match_cover::{Cover, StructRow};
 use super::{Level, Parser, Type, Value, diagnostic_format, v_block, v_if};
+use crate::closure_frame::values_assigned;
 use crate::lexer::Position;
 
 /// @PLN35 — what a `( … )` group in a slice pattern desugars to, decided by ONE lexical
@@ -392,22 +393,6 @@ fn fn_values_called(code: &Value) -> Vec<u16> {
         }
     });
     out
-}
-
-/// Every value `body` assigns to `v` (`Set(v, rhs)`), in order.
-pub(super) fn values_assigned(body: &Value, v: u16) -> Vec<&Value> {
-    let mut out = Vec::new();
-    collect_assigned(body, v, &mut out);
-    out
-}
-
-fn collect_assigned<'a>(code: &'a Value, v: u16, out: &mut Vec<&'a Value>) {
-    if let Value::Set(x, rhs) = code
-        && *x == v
-    {
-        out.push(rhs);
-    }
-    code.for_each_child(&mut |c| collect_assigned(c, v, out));
 }
 
 /// `LOFT_NO_MATCH_SUBJ_BORROWS=1` (STORE_RECORDS.md § The checks): a `match` subject temp

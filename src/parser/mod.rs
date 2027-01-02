@@ -1460,6 +1460,8 @@ pub struct Parser {
     pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
     /// How many `=` and `+=` pass 1 read into each local (function, variable) (`name_rebound_record`).
     pub(crate) collection_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
+    /// How many `=` pass 1 read into each local, by function (`name_discharged_arms`).
+    pub(crate) record_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
     /// The bind of a call's record to a work-ref that the assignment being lowered reads a
     /// member of; it goes in front of that assignment (`name_rebound_record`).
     pub(crate) held_record: Option<Value>,
@@ -3276,6 +3278,7 @@ impl Parser {
             pass1_unresolved: 0,
             pass1_unresolved_binds: crate::fxhash::FxHashSet::default(),
             collection_binds: crate::fxhash::FxHashMap::default(),
+            record_binds: crate::fxhash::FxHashMap::default(),
             held_record: None,
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),

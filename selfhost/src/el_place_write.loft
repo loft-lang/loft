@@ -9,52 +9,11 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_base;
-use el_ex_if;
-use el_ex_object;
-use el_expressions;
-
-// port: fn tuple_place_write
-// The write of the tuple `val` into the place at `base` of the live record `r`.  The right side is
-// evaluated first, then stored: a member that reads the place would read what an earlier one has
-// just written, so such a value is built apart — in a tuple local where every member is a scalar,
-// else in a record of the place's own tuple type.
-pub fn tuple_place_write(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, r: ir::Node, base: integer, val: ir::Node, vt: ir::TypeT, name: text) -> ir::Node? {
-  if !members_may_read(e, vars, r, elems, val) {
-    return el_ex_object::tuple_field_set(e, vars, elems, r, base, val, vt, name);
-  }
-  scalars = true;
-  for m in elems {
-    if !el_ex_base::is_scalar(el_types::base(m)) {
-      scalars = false;
-    }
-  }
-  if scalars {
-    held = ir::TyTuple { elems: elems };
-    tmp = el_vars::work_ref(vars, held);
-    stored = el_ex_object::tuple_field_set(e, vars, elems, r, base, ir::NdVar { n: tmp }, held, name);
-    if stored == null || e.first_pass {
-      return stored;
-    }
-    return el_ir::v_block([el_ir::v_set(tmp, el_ex_if::convert_tuple_nulls(e, val, vt, held))] + writes_of(stored!, name), ir::TyVoid, name);
-  }
-  td = el_types::tuple_def_of(e, elems);
-  if td < 0 || el_types::is_open_instance(e, td) {
-    return el_ex_object::tuple_field_set(e, vars, elems, r, base, val, vt, name);
-  }
-  rec = ir::TyReference { n: td, dep: [] };
-  w = el_vars::work_ref(vars, rec);
-  if e.first_pass {
-    return ir::NdNull;
-  }
-  built = el_expressions::boxed_tail_into(e, vars, val, w, td) ?? return null;
-  copy = el_ex_object::tuple_field_set(e, vars, elems, r, base, ir::NdVar { n: w }, rec, name) ?? return null;
-  el_ir::v_block([built] + writes_of(copy, name), ir::TyVoid, name)
-}
+use el_ir_ask;
 
 // The statements of the block `name` that `tuple_field_set` builds: beside the value, as the writes
 // of one place.
-fn writes_of(stored: ir::Node, name: text) -> vector<ir::Node> {
+pub fn writes_of(stored: ir::Node, name: text) -> vector<ir::Node> {
   match stored {
     NdBlock { block } => if block[0]!.name == name { return [for o in block[0]!.operators { o }]; },
     _ => {}
@@ -69,7 +28,7 @@ fn writes_of(stored: ir::Node, name: text) -> vector<ir::Node> {
 // reach: a call through a function value; a record, a list or a text view it did not make itself,
 // unless that is an owner other than `r`'s, itself no view.  Over-wide costs a temporary, never an
 // answer.  Any other value (a call's tuple, a variable) is held whole before the first store.
-fn members_may_read(e: el::El, vars: el_vars::Vars, r: ir::Node, elems: vector<ir::TypeT>, val: ir::Node) -> boolean {
+pub fn members_may_read(e: el::El, vars: el_vars::Vars, r: ir::Node, elems: vector<ir::TypeT>, val: ir::Node) -> boolean {
   if !(el_ir::unspan(val) is NdTuple) {
     return false;
   }
@@ -90,7 +49,7 @@ fn members_may_read(e: el::El, vars: el_vars::Vars, r: ir::Node, elems: vector<i
       if v < 0 || v >= len(vars.vars) || made_in(e, leaf, v) {
         continue;
       }
-      if v == root || (!el_ex_base::is_scalar(el_types::base(el_vars::tp(vars, v))) && (host_is_view || is_view(vars, v))) {
+      if v == root || (!el_ir_ask::is_scalar(el_types::base(el_vars::tp(vars, v))) && (host_is_view || is_view(vars, v))) {
         return true;
       }
     }

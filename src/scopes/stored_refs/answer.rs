@@ -126,10 +126,7 @@ fn function_value_call(value: &Value, data: &Data) -> Option<(u16, Vec<Value>)> 
 impl Walk<'_> {
     /// `value` leaves the function as (an arm of) its answer.
     pub(super) fn answer(&mut self, value: &Value, line: u32) {
-        let Some(slot) = self.data.def(self.d_nr).hidden_return_buffer_attr() else {
-            return;
-        };
-        let Some(&buffer) = self.function.arguments().get(slot) else {
+        let Some(buffer) = self.answer_buffer() else {
             return;
         };
         if !crate::data::type_holds_stored_ref(self.data, &self.data.def(self.d_nr).returned) {
@@ -146,11 +143,11 @@ impl Walk<'_> {
                 let mut holds = self.function_value_holds(&v);
                 for a in self.answered_args(&v) {
                     if let Some(s) = self.source(a) {
-                        holds.extend(self.leaving_with(s, buffer));
+                        holds.extend(self.leaving_with(s, buffer, line));
                     }
                 }
                 if let Some(s) = self.source(&v) {
-                    holds.extend(self.leaving_with(s, buffer));
+                    holds.extend(self.leaving_with(s, buffer, line));
                 }
                 for hold in &mut holds {
                     hold.at = None;
@@ -160,11 +157,18 @@ impl Walk<'_> {
         }
     }
 
+    /// The variable of the hidden buffer the function's answer is delivered in.
+    pub(super) fn answer_buffer(&self) -> Option<u16> {
+        let slot = self.data.def(self.d_nr).hidden_return_buffer_attr()?;
+        self.function.arguments().get(slot).copied()
+    }
+
     /// The references a local `s` takes out of the function.  A parameter's are its caller's, who
     /// reads them off the dependencies of the answer; and a record that lies in what leaves
     /// (`t.first = t.items[0]`, `t` answered), or is kept in its store, goes with it: the
-    /// answer then holds a reference into itself, which the caller is told.
-    fn leaving_with(&mut self, s: u16, buffer: u16) -> Vec<Hold> {
+    /// answer then holds a reference into itself, which the caller is told.  A record that only
+    /// ends beside `s` (`Bag { doc: Doc { .. } }`) is built in the store of `s`, to go with it too.
+    fn leaving_with(&mut self, s: u16, buffer: u16, line: u32) -> Vec<Hold> {
         let Ok(vars) = self.chain(s) else {
             return Vec::new();
         };
@@ -179,7 +183,33 @@ impl Walk<'_> {
         for h in within {
             self.holds_itself(buffer, &h.field, h.root && h.home == s);
         }
-        out
+        // Every one noted, not only what `s` names last: the arms of a choice fill one temporary.
+        let built = self.beside.entry(s).or_default();
+        for (field, place) in std::mem::take(built) {
+            self.placed.insert((s, place.home));
+            self.out.places.push(place);
+            self.holds_itself(buffer, &field, false);
+        }
+        let mut left = Vec::new();
+        for mut h in out {
+            if self.placed.contains(&(s, h.home)) {
+                continue;
+            }
+            if h.param == Some(buffer) && s != buffer && self.owned_record(s) {
+                // The buffer is a local's own record here, and ends where `s` is answered instead.
+                h.param = None;
+                h.home_path = vec![0];
+            }
+            if let Some(mut ev) = self.evacuate(s, &h, true) {
+                let message = self.message(buffer, &h, &Life::Caller(buffer), "", false);
+                ev.refusal = Some(self.refusal_at(line, message));
+                self.out.evacuations.push(ev);
+                self.holds_itself(buffer, &h.field, false);
+                continue;
+            }
+            left.push(h);
+        }
+        left
     }
 
     /// The function values of this body, read once.

@@ -14,12 +14,13 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_ex_base;
-use el_ex_literal;
-use el_ex_vector;
-use el_ex_object;
-use el_ex_loop;
 use ir_pass_tree;
 use yield_hand;
+use el_captures;
+use el_tuple_copy;
+use el_field_read;
+use el_overloads;
+use el_expr;
 
 // A bare function number yielded into a fn element is the whole fn value — its definition and
 // the null closure half — so the channel carries what `OpCoroutineNext` reads for the element
@@ -51,7 +52,7 @@ pub fn refuse_yielded_closure_holder(e: el::El, vars: el_vars::Vars, v: ir::Node
   }
   held = "";
   match el_ir::unspan(v) {
-    NdVar { n: f } => if local_var(vars, f) && el_ex_object::fn_local_captures(vars, f, 0) {
+    NdVar { n: f } => if local_var(vars, f) && el_captures::fn_local_captures(vars, f, 0) {
       held = el_vars::name_of(vars, f);
     },
     NdTupleGet { var: t, idx } => if local_var(vars, t) {
@@ -78,7 +79,7 @@ pub fn refuse_yielded_closure_holder(e: el::El, vars: el_vars::Vars, v: ir::Node
         match el_ir::unspan(args[2]!) {
           NdCall { def_nr: cd, args: ca } => if el::def(e, cd).name == "OpFnRefClosure" && len(ca) > 0 {
             c = match el_ir::unspan(ca[0]!) { NdVar { n: cn } => cn, _ => -1 };
-            if local_var(vars, c) && el_ex_object::fn_local_captures(vars, c, 0) {
+            if local_var(vars, c) && el_captures::fn_local_captures(vars, c, 0) {
               nm = el_vars::name_of(vars, c);
               el::diag_error(e, -1, "cannot yield a lambda that captures `{nm}` — a yielded lambda gets a copy of what it captures, and `{nm}` holds a closure, which is not copied: write `{nm}`'s lambda in the one yielded, or capture what `{nm}` reads");
               return;
@@ -200,13 +201,13 @@ fn capture_copy(e: el::El, vars: el_vars::Vars, c: integer, tp: ir::TypeT) -> Ca
   match owned {
     TyVector { inner: elm } => {
       rows = el_ex_base::vector_rows(e, elm, 0, true);
-      rec = el_ex_vector::append_row(e, elm);
+      rec = el_ex_base::append_row(e, elm);
       if rows == null || rec < 0 {
         return null;
       }
       o = el_vars::create_unique(vars, "ycap", owned);
       el_vars::set_defined(vars, o);
-      ops = el_ex_literal::literal_store(e, vars, o, rows!);
+      ops = el_tuple_copy::literal_store(e, vars, o, rows!);
       ops += [el::cl(e, "OpAppendVector", [ir::NdVar { n: o }, ir::NdVar { n: c }, ir::NdInt { n: rec }])];
       return CaptureCopy { var: o, ops: ops };
     },
@@ -253,7 +254,7 @@ fn capture_copy(e: el::El, vars: el_vars::Vars, c: integer, tp: ir::TypeT) -> Ca
 pub fn settle_returned_looks(e: el::El, vars: el_vars::Vars, d_nr: integer, code: ir::Node) -> ir::Node {
   ret = el::def(e, d_nr).returned[0] ?? ir::TyVoid;
   peek = el::def_nr(e, "OpCursorPeek");
-  if el::def(e, d_nr).returned_ref || !el_ex_loop::handed_over(ret) || !mentions_call(code, peek) {
+  if el::def(e, d_nr).returned_ref || !handed_over(ret) || !mentions_call(code, peek) {
     return code;
   }
   looks: vector<integer> = [];
@@ -343,7 +344,7 @@ fn copy_looks(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, peek:
       if !is_look(n, peek, looks) {
         return n;
       }
-      copy = el_ex_loop::yield_owned_item(e, vars, n, ret, el_types::without_deps(el_types::base(ret)), true) ?? return n;
+      copy = yield_owned_item(e, vars, n, ret, el_types::without_deps(el_types::base(ret)), true) ?? return n;
       // An absent vector stays absent: appended, it would become the empty one.
       if ret is TyOptional && el_types::base(ret) is TyVector {
         return el_ir::v_if(el::cl(e, "OpVectorIsNull", [n]), el::cl(e, "OpNullRefSentinel", []), copy);
@@ -419,9 +420,9 @@ fn each_apart(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>, elems: ve
       if st.met != st.keeps {
         step = el_types::base(tp);
         made = if step is TyVector {
-          el_ex_loop::yield_vector_copy(e, vars, it, tp, step) ?? it
+          yield_vector_copy(e, vars, it, tp, step) ?? it
         } else if step is TyReference || el_types::struct_enum_def(step) >= 0 {
-          el_ex_loop::yield_record_copy(e, vars, it, tp, step, "OpMoveField")
+          yield_record_copy(e, vars, it, tp, step, "OpMoveField")
         } else {
           it
         };
@@ -431,4 +432,222 @@ fn each_apart(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>, elems: ve
     out += [made];
   }
   out
+}
+
+// `coroutine_layout::yield_handed_over` for a value that is one store: a record, a struct-enum or
+// a vector, which a step hands its consumer and a look leaves in the cursor (`@FR-G-Own`).
+pub fn handed_over(step: ir::TypeT) -> boolean {
+  match el_types::base(step) { TyReference { n: _ } => true, TyEnum { is_ref } => is_ref, TyVector { inner: _ } => true, _ => false }
+}
+
+// `yield_is_fresh`: the yielded value is a record nothing else names — not a local the program
+// named or a parameter, not a projection, nor a value borrowing one.
+pub fn yield_is_fresh(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT) -> boolean {
+  for d in el_types::deps(tp) {
+    if vars.vars[d].argument || !el_vars::is_compiler_generated(vars, d) {
+      return false;
+    }
+  }
+  match yielded_tail(v) {
+    NdVar { n } => !(vars.vars[n].argument || !el_vars::is_compiler_generated(vars, n)),
+    // (`peek(c)` shows an item the cursor keeps, `@FR-I-Peek`.)
+    NdCall { def_nr } => !el_ir::projection_op(el::def(e, def_nr).name) && el::def(e, def_nr).name != "OpCursorPeek",
+    _ => false
+  }
+}
+
+// The local that holds what a call answered for a nullable yield's null test and its copy.
+pub fn yield_item(vars: el_vars::Vars, tp: ir::TypeT) -> integer {
+  item = el_vars::create_unique(vars, "yielditem", tp);
+  el_vars::set_defined(vars, item);
+  item
+}
+
+// (`exists` — an instance settling a copy its template made: whether the value is fresh was decided
+// there, where its type still named the place it was read from.)
+pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT, exists: boolean = false) -> ir::Node? {
+  if step is TyOptional {
+    return yield_owned_item(e, vars, v, tp, el_types::base(step), exists);
+  }
+  if step is TyReference || el_types::struct_enum_def(step) >= 0 {
+    return yield_owned_record(e, vars, v, tp, step, exists);
+  }
+  if step is TyVector {
+    if !exists && yield_is_fresh(e, vars, v, tp) {
+      return v;
+    }
+    if !e.first_pass && el_types::type_owns(e, step, []) {
+      tnm = el_overloads::source_type_name(e, el_types::without_deps(step));
+      el::diag_error(e, e.at, "cannot yield an existing `{tnm}` here — a yield hands the consumer a copy it owns, and `{tnm}` owns a resource, so the copy would release it a second time. Yield a value built here instead (a literal, or a call that builds one)");
+      return null;
+    }
+    return yield_vector_copy(e, vars, v, tp, step);
+  }
+  if step is TyTuple {
+    elems = match el_types::base(step) { TyTuple { elems: te } => te, _ => [] };
+    cur = el_ir::unspan(v);
+    was_var = false;
+    match cur {
+      NdVar { n: tv } => {
+        if tv >= 0 && tv < len(vars.vars) && (vars.vars[tv].argument || !el_vars::is_compiler_generated(vars, tv)) {
+          cur = ir::NdTuple { items: [for tm in elems { ir::NdTupleGet { var: tv, idx: tm#index } }] };
+          was_var = true;
+        }
+      },
+      _ => {}
+    }
+    match cur {
+      NdTuple { items } => {
+        out: vector<ir::Node> = [];
+        changed = false;
+        for it in items {
+          mstep = elems[it#index] ?? ir::TyVoid;
+          mtp = match el_types::base(tp) { TyTuple { elems: tpe } => tpe[it#index] ?? mstep, _ => mstep };
+          // (The tuple holds a copy of a local it names, which is a copy of an existing value still.)
+          copied = if !e.first_pass && el_types::type_owns(e, mstep, []) { el_tuple_copy::tuple_member_copy_source(e, it) } else { null };
+          if copied != null && yield_owned_item(e, vars, copied!, mtp, mstep) == null {
+            return null;
+          }
+          mo = yield_owned_item(e, vars, it, mtp, mstep);
+          if mo == null {
+            return null;
+          }
+          if mo! != it {
+            changed = true;
+          }
+          out += [mo!];
+        }
+        if was_var && !changed {
+          return v;
+        }
+        return ir::NdTuple { items: out };
+      },
+      NdBlock { block } => {
+        if block[0].name == "tuple_unbox" && len(block[0].operators) > 0 && match el_ir::unspan(block[0].operators[0]!) { NdSet { inner: rhi } => !(el_ir::unspan(rhi) is NdCall) && !(el_ir::unspan(rhi) is NdCallRef), _ => false } {
+          match el_ir::unspan(block[0].operators[-1]!) {
+            NdTuple { items: uitems } => {
+              uout: vector<ir::Node> = [];
+              for uit in uitems {
+                umstep = elems[uit#index] ?? ir::TyVoid;
+                uo = yield_owned_item(e, vars, uit, umstep, umstep);
+                if uo == null {
+                  return null;
+                }
+                uout += [uo!];
+              }
+              b0 = block[0];
+              b0.operators[-1] = ir::NdTuple { items: uout };
+              return ir::NdBlock { block: [b0] };
+            },
+            _ => {}
+          }
+        } else if !e.first_pass && block[0].name == "tuple_unbox" && len(block[0].operators) > 0 && env_variable("LOFT_NO_UNBOX_MEMBER_COPY") == null {
+          return members_apart(e, vars, v, elems);
+        }
+      },
+      _ => {}
+    }
+    return v;
+  }
+  v
+}
+
+// The copy a yield of an existing record takes; a record that may own a droppable is refused,
+// since a copy of it would release the resource a second time (`@FR-H-Copy-Refuse`).
+pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT, exists: boolean = false) -> ir::Node? {
+  if !exists && yield_is_fresh(e, vars, v, tp) {
+    return v;
+  }
+  if !e.first_pass && el_types::type_owns(e, step, []) {
+    // `@FR-H-Copy-Refuse` — no function answers a value with a resource that something else still
+    // holds: handing back a parameter, a capture or a part of one is refused where that function is
+    // compiled.  So the answer of a function value is new.
+    if yielded_tail(v) is NdCallRef {
+      return v;
+    }
+    tnm = el_overloads::source_type_name(e, el_types::without_deps(step));
+    el::diag_error(e, e.at, "cannot yield an existing `{tnm}` here — a yield hands the consumer a copy it owns, and `{tnm}` owns a resource, so the copy would release it a second time. Yield a value built here instead (a literal, or a call that builds one)");
+    return null;
+  }
+  yield_record_copy(e, vars, v, tp, step, "OpCopyRecord")
+}
+
+// `Parser::yield_copy` for a record: `v` in a backing of its own, filled by the operator `put`.
+pub fn yield_record_copy(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT, put: text) -> ir::Node {
+  // (A struct enum's existing value is copied the same way, under the enum's own type; each
+  // variant's fields are held to the same test.)
+  sen = el_types::struct_enum_def(step);
+  // (The null test and the copy read ONE value, so what a call through a function value answers is
+  // held for them, and so is a place whose index runs a call.)
+  once = el_tuple_copy::member_source_once(e, vars, el_expr::ex(v, tp));
+  src = once.1;
+  holds = tp is TyOptional && el_ir::unspan(src) is NdCallRef;
+  if sen >= 0 {
+    ekt = el::def(e, sen).known_type;
+    et = ir::TyEnum { n: sen, is_ref: true, dep: [] };
+    eo = el_vars::work_ref_p2(vars, et);
+    ek = ir::NdInt { n: ekt };
+    ei = if holds { yield_item(vars, tp) } else { -1 };
+    es = if holds { ir::NdVar { n: ei } } else { src };
+    efill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: eo }, ek]), el::cl(e, put, [es, ir::NdVar { n: eo }, ek])], ir::TyVoid, "yield_copy_fill");
+    eown = ir::TyEnum { n: sen, is_ref: true, dep: [eo] };
+    if tp is TyOptional {
+      etest = el_ir::v_if(el_field_read::enum_null_test(e, vars, es, et) ?? el::cl(e, "OpRefIsNull", [es]), ir::NdNull, efill);
+      eops = if holds { [el_ir::v_set(eo, ir::NdNull), el_ir::v_set(ei, src), etest, ir::NdVar { n: eo }] } else { [el_ir::v_set(eo, ir::NdNull), etest, ir::NdVar { n: eo }] };
+      return el_ir::v_block(once.0 + eops, ir::TyOptional { inner: eown }, "yield_copy");
+    }
+    return el_ir::v_block([el_ir::v_set(eo, ir::NdNull), efill, ir::NdVar { n: eo }], eown, "yield_copy");
+  }
+  rd = el_types::struct_ref(e, step);
+  kt = el::def(e, rd).known_type;
+  o = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
+  k = ir::NdInt { n: kt };
+  ri = if holds { yield_item(vars, tp) } else { -1 };
+  rs = if holds { ir::NdVar { n: ri } } else { src };
+  fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: o }, k]), el::cl(e, put, [rs, ir::NdVar { n: o }, k])], ir::TyVoid, "yield_copy_fill");
+  own_tp = ir::TyReference { n: rd, dep: [o] };
+  // (An absent record stays absent: only one that is there is copied.)
+  if tp is TyOptional {
+    rtest = el_ir::v_if(el::cl(e, "OpRefIsNull", [rs]), ir::NdNull, fill);
+    rops = if holds { [el_ir::v_set(o, ir::NdNull), el_ir::v_set(ri, src), rtest, ir::NdVar { n: o }] } else { [el_ir::v_set(o, ir::NdNull), rtest, ir::NdVar { n: o }] };
+    return el_ir::v_block(once.0 + rops, ir::TyOptional { inner: own_tp }, "yield_copy");
+  }
+  el_ir::v_block([el_ir::v_set(o, ir::NdNull), fill, ir::NdVar { n: o }], own_tp, "yield_copy")
+}
+
+// `Parser::yield_copy` for a vector: its elements in a vector of its own.
+pub fn yield_vector_copy(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT) -> ir::Node? {
+  elm = match el_types::base(step) { TyVector { inner: ve } => ve, _ => ir::TyVoid };
+  rows = el_ex_base::vector_rows(e, elm, 0, true);
+  rec = el_ex_base::append_row(e, elm);
+  if rows == null || rec < 0 {
+    el::refuse(e, "a yield of an existing vector of this element type");
+    return null;
+  }
+  o = el_vars::create_unique(vars, "yieldcopy", el_types::without_deps(step));
+  el_vars::set_defined(vars, o);
+  ops = el_tuple_copy::literal_store(e, vars, o, rows!);
+  own_vec = ir::TyVector { inner: elm, dep: [o] };
+  // (An absent vector stays absent: appended, it would become the empty one.  The replace
+  // carries the absence over and reads the source once, `@FR-L-Null`.)
+  if tp is TyOptional {
+    ops += [el::cl(e, "OpReplaceVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
+    return el_ir::v_block(ops, ir::TyOptional { inner: own_vec }, "yield_copy");
+  }
+  ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
+  return el_ir::v_block(ops, own_vec, "yield_copy");
+}
+
+// `Value::tail`: what a value ends in, below the blocks that build it.
+pub fn yielded_tail(v: ir::Node) -> ir::Node {
+  tail = el_ir::unspan(v);
+  #ends "each round steps into the last operator of a block: the IR is a finite tree, so another node ends it"
+  while tail is NdBlock {
+    ops = match tail { NdBlock { block } => block[0].operators, _ => [] };
+    if len(ops) == 0 {
+      return ir::NdNull;
+    }
+    tail = el_ir::unspan(ops[-1]);
+  }
+  tail
 }

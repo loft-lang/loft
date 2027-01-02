@@ -246,7 +246,12 @@ Five criteria (owner).  A release that meets them goes out, however many bugs ar
 
 1. **Nothing got worse.**  A program that is right on the last release is right on this one: the
    same answer, no new refusal, no new leak or crash.  A change made on purpose is named in the
-   release text.  An open regression blocks the release.
+   release text.  A regression that is known when the release starts blocks it.  A bad one that is found later
+   (a wrong answer, a crash, damaged data) still comes along when its cure is ready within a day;
+   the release does not wait longer than that.  Otherwise the release text tells it, and it goes
+   first in the next release.  New ones are always found, so without this limit no release would
+   ever go out.  Past that day it blocks only in the three cases of criterion 3, or when it makes
+   a step of the gate red.
 2. **Every check is green** on the candidate's commit: the [safety gate](#safety-gate--blocks-every-release),
    the lifetime scan, the libraries and the games.
 3. **A bug that the last release has too blocks in three cases only:** one of our own games or
@@ -265,7 +270,7 @@ programs we have.
 | # | Conclusive for | The check | What it cannot show |
 |---|---|---|---|
 | 1 | The programs of the corpus, on the interpreter and compiled, on Linux | `scripts/release_compare.py`, a leg of the release gate; `ready-round.yml` runs its interpreted half | A program that the last release refuses or gets wrong, about half of the corpus.  A change on Windows or macOS, or in a message: it compares the output, the exit code and the number of stores left behind |
-| 1 | The examples of the open issues | Each run once on the last release: right there means a regression | **Not built.**  An issue without an example stays a judgement |
+| 1 | That the two answers of an open issue's example are equal | `scripts/release_issues.py --new target/release/loft --keep <file>`, run by hand: the examples of the open bugs on the last release and on the candidate.  Right there and wrong here is a regression, and gets that label | Where the answers differ, which one is right: that is read.  An issue that another account filed: its program is run only after somebody read it (`--read N`).  An issue without an example, or one that needs several files, a second run or another command; a program that only takes more memory or time |
 | 2 | The commit it ran on, completely | `make release-gate`, one verdict | Nothing within its legs |
 | 3, games and libraries | What their own tests run | `consumer-main-health.yml` and `revalidate-libs.yml`, both in the gate | What their tests do not reach; a `hit-by:` label of a project says that it met a bug |
 | 3, saved files | The pairs of an old and a new definition in `tests/store_upgrade.rs` | That test, in `ci.yml` | Any other pair.  No file written by the last release itself is kept and read |
@@ -279,7 +284,6 @@ table did not have: its example becomes a cell of the suite, and the next compar
 
 **Owed, so that the table holds without a person:**
 
-- the examples of the open issues run on the last release;
 - a store file written by the last release, kept and read by the candidate;
 - a check of the release text against the open issues, and of the start against their dates.
 

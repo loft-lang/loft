@@ -322,6 +322,34 @@ fn resolve_placement_std(default_dir: text, err_code: &integer) -> ir::Bundle? {
   given
 }
 
+// A program the C writer does not carry, `not_carried` saying why and `at` in which file where it was
+// built file by file: nothing to run where it has no `main`, the refusal where native code was asked for,
+// and a run of the interpreter otherwise (`@C102`), saying why in a source checkout and in silence from
+// a release.
+fn refused_run(std: ir::Bundle, not_carried: text, at: text, asked: boolean, built_only: boolean, file_name: text, lib_dirs: vector<text>, project_dir: text, user_args: vector<text>, warned: boolean, root: text) -> integer {
+  if lil_c_driver::has_no_entry(not_carried) {
+    // A library, a file of declarations: nothing to run, and nothing wrong with it.
+    if built_only {
+      println("ok");
+    } else {
+      eprintln("loft: `{lil_test_run::canonical_path(file_name)}` defines no `main`, so there is nothing to run — it compiled cleanly.");
+    }
+    return 0;
+  }
+  // (A library's job writes its refusal in full.)
+  why = if not_carried.find("does not carry this program yet") != null { not_carried } else { lil_c_driver::refusal(not_carried) };
+  if asked || lil_c_driver::native_required() {
+    eprintln(if at == "" { "loft: {why}" } else { "loft: {lil_per_file::refusal(at, why)}" });
+    return 2;
+  }
+  if root != "" && exists("{root}/selfhost/front/loft.loft") {
+    eprintln("loft: {why}; running interpreted instead.");
+  }
+  tell_its_source(file_name, lib_dirs);
+  crt::live_interpreted();
+  lil_test_run::run_pure_program_from_std(std, file_name, lib_dirs, project_dir, user_args, warned, false)
+}
+
 #long "inherited"
 pub fn run_cli(raw_args: vector<text>) -> integer {
   crt::settle_pwd();
@@ -1295,8 +1323,14 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       prog_cwd = pf.cwd;
     } else if pf.status == 2 {
       return pf.err_code;
+    } else if pf.status == 3 {
+      if pf.msg == "" {
+        // (The program itself says what is wrong in its library file.)
+        return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, denied);
+      }
+      return refused_run(std!, pf.msg, pf.file, native_requested || ship_build || has_dist_dir, check_only || has_dist_dir, file_name, lib_dirs, project_dir, user_args, no_warnings || pf.warned, root);
     }
-    // The whole build answers now, saying again nothing that is said (`@FR-F-Package`).
+    // A program with a placed library is run another way, saying again nothing that is said (`@FR-F-Package`).
     warned = no_warnings || pf.warned;
   }
   if !used_per_file {
@@ -1324,29 +1358,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     not_carried = "";
     rc_emit = lil_c_driver::write_program_c(b_nat!, placed_nat, rt_dir, c_tmp, not_carried);
     if not_carried != "" {
-      if lil_c_driver::has_no_entry(not_carried) {
-        // A library, a file of declarations: nothing to run, and nothing wrong with it.
-        if check_only || has_dist_dir {
-          println("ok");
-        } else {
-          eprintln("loft: `{lil_test_run::canonical_path(file_name)}` defines no `main`, so there is nothing to run — it compiled cleanly.");
-        }
-        return 0;
-      }
-      // `@C102`: asked for native code, or for a build, the refusal is the answer; any other run interprets,
-      // saying why in a source checkout and in silence from a release.
-      why = lil_c_driver::refusal(not_carried);
-      if native_requested || ship_build || has_dist_dir || lil_c_driver::native_required() || per_file::headers_dir() != "" {
-        eprintln("loft: {why}");
-        return 2;
-      }
-      if root != "" && exists("{root}/selfhost/front/loft.loft") {
-        eprintln("loft: {why}; running interpreted instead.");
-      }
-      // (This build told the program's warnings.)
-      tell_its_source(file_name, lib_dirs);
-      crt::live_interpreted();
-      return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, true, false);
+      return refused_run(std!, not_carried, "", native_requested || ship_build || has_dist_dir || per_file::headers_dir() != "", check_only || has_dist_dir, file_name, lib_dirs, project_dir, user_args, true, root);
     }
     if rc_emit != 0 {
       return rc_emit;

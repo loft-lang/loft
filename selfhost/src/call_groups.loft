@@ -80,13 +80,14 @@ fn collect_callees(n: ir::Node, out: &vector<integer>, from: integer) {
 }
 
 pub fn static_calls(b: ir::Bundle, st: per_file::PlacedState) -> CallGraph {
-  graph_with(b, per_file::packed_calls(st))
+  graph_with(b, per_file::packed_calls(st), [])
 }
 
 // The graph of the bodies in `b`, and of the calls `elsewhere` lists for the functions whose bodies
-// are in other files (`per_file::packed_calls`).
-fn graph_with(b: ir::Bundle, elsewhere: vector<integer>) -> CallGraph {
+// are in other files (`per_file::packed_calls`); `noted` holds what `note_calls` kept, sorted.
+fn graph_with(b: ir::Bundle, elsewhere: vector<integer>, noted: vector<integer>) -> CallGraph {
   next = 0;
+  at = 0;
   starts: vector<integer> = [];
   callees: vector<integer> = [];
   for d in b.data.bodies {
@@ -102,6 +103,14 @@ fn graph_with(b: ir::Bundle, elsewhere: vector<integer>) -> CallGraph {
         callees += [ec];
       }
       next += 1;
+    }
+    #ends "each step passes one call of `noted`"
+    while at < len(noted) && per_file::caller_of(noted[at]!) <= d#index {
+      nc = per_file::callee_of(noted[at]!);
+      if per_file::caller_of(noted[at]!) == d#index && !contains_from(callees, from, nc) {
+        callees += [nc];
+      }
+      at += 1;
     }
   }
   starts += [len(callees)];
@@ -170,12 +179,32 @@ pub fn graph_reaches(calls: CallGraph, from: integer, to: integer) -> boolean {
 // algorithm, kept iterative.  The calls of the functions placed from their headers are `b`'s own
 // list, filled once the front end is done (`front_bundle::built_apart`).
 pub fn callee_first_groups(b: ir::Bundle) -> vector<Group> {
-  callee_first_groups_from(graph_with(b, b.calls_elsewhere), len(b.data.definitions))
+  callee_first_groups_from(graph_with(b, b.calls_elsewhere, []), len(b.data.definitions))
 }
 
 pub fn callee_first_groups_placed(b: ir::Bundle, st: per_file::PlacedState) -> vector<Group> {
   calls = static_calls(b, st);
   callee_first_groups_from(calls, len(b.data.definitions))
+}
+
+// The groups between the two passes: `noted` holds the calls of what the first pass read and left out of
+// the bodies it made (`note_calls`).
+pub fn callee_first_groups_noted(b: ir::Bundle, st: per_file::PlacedState, noted: vector<integer>) -> vector<Group> {
+  sorted = [for n in noted { n }];
+  sorted.sort();
+  callee_first_groups_from(graph_with(b, per_file::packed_calls(st), sorted), len(b.data.definitions))
+}
+
+// Keeps in `noted` the calls of `n`, a part of the body of `caller` that is in no body.
+pub fn note_calls(n: ir::Node, caller: integer, noted: vector<integer>) {
+  if caller < 0 {
+    return;
+  }
+  found: vector<integer> = [];
+  collect_callees(n, found, 0);
+  for d in found {
+    noted += [per_file::packed_call(caller, d)];
+  }
 }
 
 // `work_buffer::on_file_circles`: by definition number, is the function on a circle of calls that

@@ -25,6 +25,12 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 11 | In a release build the C runtime does not check a record number or a block copy against the store; Rust stops with "Store access out of bounds". | Only in checking builds: `LOFT_STRICT_STORES` has it now (`src/c/tests/strict.c`).  Measured at the one place most reads and writes go through, it would take 7 to 20 % more instructions in every program (`bench/` 16 +7 %, 15 +15 %, 21 +19 %, 23 +20 %) |
 | 24 | A field, a return and a `??` declared `boolean`: Rust takes a number, a text, an enum or a record there and asks whether it is one; through a `&` link and in a tuple it refuses.  Loft in loft refuses in a field (loft#3162 is the tuple). | Refused everywhere: `as boolean` says it |
 
+## The language
+
+| # | Question | Proposed |
+|---|---|---|
+| 34 | A file may call a method that another file declares for the type, without a `use` of that file: `t.zed()` in `a.loft` is accepted when the program loads `z.loft` anywhere, and is "Unknown field T.zed" when it does not. A qualifier without its `use` is refused in every case (`@FR-F-Reach`). So the tree of files read from the `use` lines lacks that edge, and the build file by file has to find it afterwards (loft#3411). Loft in loft does it in one place: `state.loft` calls two methods of `state_ops.loft`, which uses `state`. | Refused as a qualifier is, naming the file to `use`; an advice for one release first, since programs compile today. Otherwise the tree stays as it is, and the rule says that a method is found in the whole program |
+
 ## Tool and release
 
 | # | Question | Proposed |

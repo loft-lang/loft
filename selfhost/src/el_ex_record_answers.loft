@@ -6,20 +6,18 @@
 // records.  A nested call whose instance answers the record where its template answers the stack
 // tuple is unboxed (`unbox_record_answers`), and a returned member read out of a record this frame
 // keeps is copied (`views_kept_store`, `copy_param_returns_of_fresh_instance`).
-use el_ex_base::*;
 use ir;
 use el;
 use el_ir;
 use el_vars;
 use el_types;
-use binds;
 use el_ex_copy;
 use el_ex_generic;
 use el_ex_handed;
-use el_ex_instance;
 use el_ex_instance_rewrite;
 use el_ex_tail_view;
 use el_ex_tuple;
+use el_ir_ask;
 
 // The `__tuple<…>` record a type names, -1 for any other type.
 fn tuple_record_of(e: el::El, t: ir::TypeT) -> integer {
@@ -167,7 +165,7 @@ fn type_bound_answer(vars: el_vars::Vars, v: integer, rhs: ir::Node) {
       }
     },
     _ => {
-      if (heap_def(vt) >= 0 || el_types::is_collection(el_types::base(vt))) && len(el_types::deps(vt)) == 0 && len(el_types::deps(member)) > 0 {
+      if (el_ir_ask::heap_def(vt) >= 0 || el_types::is_collection(el_types::base(vt))) && len(el_types::deps(vt)) == 0 && len(el_types::deps(member)) > 0 {
         el_vars::set_var_type(vars, v, el_types::with_deps(vt, el_types::deps(member)));
       }
     }
@@ -194,50 +192,8 @@ pub fn views_kept_store(e: el::El, vars: el_vars::Vars, leaf: ir::Node) -> boole
       }
       bl.name == "tuple_unbox" && match el_ir::unspan(bl.operators[0] ?? ir::NdNull) { NdSet { var: w } => frame_keeps(e, vars, w), _ => false }
     },
-    NdCall { def_nr } => len([for hv in handed_views(e, leaf) if frame_keeps(e, vars, hv) { 1 }]) > 0,
+    NdCall { def_nr } => len([for hv in el_ex_handed::handed_views(e, leaf) if frame_keeps(e, vars, hv) { 1 }]) > 0,
     _ => false
-  }
-}
-
-// The variables whose stores the call `n` hands back a view of: the roots of the arguments its
-// callee's return names (`look(t)`, where `look` answers a member of its parameter).
-pub fn handed_views(e: el::El, n: ir::Node) -> vector<integer> {
-  roots: vector<integer> = [];
-  match el_ir::unspan(n) {
-    NdCall { def_nr, args } => if binds::loft_defined(e.b, def_nr) {
-      def = el::def(e, def_nr);
-      for dp in el_types::deps(def.returned[0] ?? ir::TyVoid) {
-        if dp >= 0 && dp < len(def.attributes) && dp < len(args) && !def.attributes[dp]!.hidden {
-          argument_roots(e, args[dp]!, roots);
-        }
-      }
-    },
-    _ => {}
-  }
-  roots
-}
-
-// The variables an argument's value lies in: a place's root, through a link to it, and what a
-// block or a branch written in the argument hands over.
-fn argument_roots(e: el::El, arg: ir::Node, out: vector<integer>) {
-  match el_ir::unspan(arg) {
-    NdVar { n } => { out += [n]; },
-    NdIf { t, f } => {
-      argument_roots(e, t, out);
-      argument_roots(e, f, out);
-    },
-    NdBlock { block } => if block[0].name != "tvfield" && len(block[0].operators) > 0 {
-      argument_roots(e, el_ir::last(block[0].operators), out);
-    },
-    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpCreateStack" && len(args) > 0 {
-      argument_roots(e, args[0]!, out);
-    } else {
-      pr = binds::projection_container_var(e.b, el_ir::unspan(arg)) ?? -1;
-      if pr >= 0 {
-        out += [pr];
-      }
-    },
-    _ => {}
   }
 }
 
@@ -254,10 +210,10 @@ pub fn rebound_names(ops: vector<ir::Node>) -> vector<integer> {
 }
 
 // Each bind of a body to a value, `null` left out.
-fn value_sets(ops: vector<ir::Node>) -> vector<BoundSet> {
-  sets: vector<BoundSet> = [];
+fn value_sets(ops: vector<ir::Node>) -> vector<el_ir_ask::BoundSet> {
+  sets: vector<el_ir_ask::BoundSet> = [];
   for o in ops {
-    el_ex_instance::collect_sets(o, sets);
+    el_ir_ask::collect_sets(o, sets);
   }
   [for s in sets if !(el_ir::unspan(s.rhs) is NdNull) { s }]
 }
@@ -293,7 +249,7 @@ pub fn view_copy_target(vars: el_vars::Vars, bl: ir::Block) -> integer {
     NdCall { args } => len(args) == 3 && match el_ir::unspan(args[1]!) { NdVar { n } => n == w, _ => false },
     _ => false
   };
-  if w < 0 || !copied || heap_def(el_vars::tp(vars, w)) >= 0 { -1 } else { w }
+  if w < 0 || !copied || el_ir_ask::heap_def(el_vars::tp(vars, w)) >= 0 { -1 } else { w }
 }
 
 // `@FR-G-Mono` — a template's view copy at a type that is no record: a collection through its own
@@ -301,7 +257,7 @@ pub fn view_copy_target(vars: el_vars::Vars, bl: ir::Block) -> integer {
 pub fn lower_view_copy(e: el::El, vars: el_vars::Vars, bl: ir::Block, w: integer) -> ir::Node {
   source = match el_ir::unspan(bl.operators[2]!) { NdCall { args } => args[0]!, _ => ir::NdNull };
   owned = el_types::without_deps(el_vars::tp(vars, w));
-  copy = el_ex_generic::collection_copy(e, w, source, el_types::base(owned));
+  copy = el_ex_handed::collection_copy(e, w, source, el_types::base(owned));
   if copy == null {
     return source;
   }
@@ -355,10 +311,10 @@ fn bind_handed_views(e: el::El, vars: el_vars::Vars, n: ir::Node, rebound: vecto
       bt = el_types::base(tp);
       if !vars.vars[v]!.argument && len(el_types::deps(tp)) == 0 && (bt is TyVector || el_types::keyed_kind(bt)) && views_kept_store(e, vars, inner) {
         if rebound.contains(v) {
-          part = el_ex_generic::collection_copy(e, v, inner, bt);
+          part = el_ex_handed::collection_copy(e, v, inner, bt);
           return if part == null { n } else { part! };
         }
-        for hv in handed_views(e, inner) {
+        for hv in el_ex_handed::handed_views(e, inner) {
           el_vars::depend(vars, v, hv);
         }
         return n;
@@ -437,7 +393,7 @@ fn is_record_param_leaf(vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, tail: boolean, held: &vector<integer>) -> ir::Node {
-  td = heap_def(ret);
+  td = el_ir_ask::heap_def(ret);
   // One buffer for the view and the parameter: two owners, each kept for the return, were each
   // freed by the block the other arm stood in, before it was handed up.
   if tail && td >= 0 && (el_ex_generic::is_view_return_leaf(e, vars, n) || is_record_param_leaf(vars, n)) {
@@ -523,7 +479,7 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
           returned_params(vars, o, o#index + 1 == k, yielded);
         }
         // And of two names that each own a store, the one a path does not answer is nobody's.
-        several = len([for y in 0..len(vars.vars) if !vars.vars[y].argument && el_types::is_collection(el_types::base(el_vars::tp(vars, y))) && el_ex_instance_rewrite::yields_var(bl.operators, y) { 1 }]) > 1;
+        several = len([for y in 0..len(vars.vars) if !vars.vars[y].argument && el_types::is_collection(el_types::base(el_vars::tp(vars, y))) && el_ex_handed::yields_var(bl.operators, y) { 1 }]) > 1;
         if several || len(yielded) > 0 || len([for o in bl.operators if el_ex_generic::has_view_return_leaf(e, vars, o, o#index + 1 == k) { 1 }]) > 0 {
           for o in bl.operators {
             el_ex_handed::view_lent_arm_owners(e, vars, o);
@@ -538,7 +494,7 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
         // return, and only the caller's copy is its own.
         for vs in value_sets(bl.operators) {
           if rebound.contains(vs.v) && view_copy_yielded(vs.rhs) >= 0 {
-            bl.operators = [for o in bl.operators { copy_returned_name(e, vars, o, heap_def(rb), o#index + 1 == k, vs.v, held) }];
+            bl.operators = [for o in bl.operators { copy_returned_name(e, vars, o, el_ir_ask::heap_def(rb), o#index + 1 == k, vs.v, held) }];
           }
         }
         bl.operators = [for o in bl.operators { copy_returned_params_in(e, vars, o, ret, o#index + 1 == k, held) }];

@@ -10,6 +10,54 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A pattern capture ends where any closure writes its place (loft#3777, loft#3770, loft#3769)
+
+`(P-Cap-View)` with `(L-CapWrite)`, both halves.  The walk that ends a capture (`scopes::capture_keep`) knew the writes of a
+closure called by its own name in the function that made it.  Three things were missing.
+
+- **Which closure a call runs.**  `src/closure_frame.rs` (port `closure_frame.loft`) answers which functions a function value may
+  be: by a second name, in a record's field, out of a branch, or captured by another closure.  A `Frame` gives each capture a
+  variable number of its own, so the same walk reads a function and a closure in it.  `src/scopes/closure_reach.rs` (port
+  `scope_closure_reach.loft`) follows such a value through the calls it is handed to, and names each place of the calling function
+  that is written.  A value that nothing names may be any closure that writes the variable.
+- **The place of a captured variable.**  In a closure, a `match` and a `&` parameter read the variable through a temp, which
+  had no place.  It has the captured variable's now.
+- **The capture of an `is`.**  The walk went through a `match` capture to the place under it and stopped at the field an `is`
+  binds.  `Function::is_capture` answers for both.
+
+A capture that no write reaches stays a view: a write through it reaches the variable.  The notice that a name was copied says
+"a closure" where it named the compiler's own function.  In the port a captured `&` link to an enum with fields is shared, as
+one to a record is, and the questions about a call's argument moved from `scope_view_walk.loft` to `scope_view_args.loft`.
+
+### A choice whose arms differ in who owns the value has one owner (loft#3349)
+
+`(H-FreeTwice)`, `(H-Move)`, `(H-Drop)`, both halves; loft#3347, loft#3356 and loft#3797 to loft#3800 are the same fault.
+`b = if c { find(k) ?? d } else { d }` keeps what the call found in a holder of the compiler, and the other arm lends.
+#3291 let the name take such holders over only where no arm lends.  `name_discharged_arms` now gives each such arm
+a name where an arm lends or the value goes into a slot, `bind_kinds` counts a local that an arm made a view as viewed, a
+check's holder keeps its record where the name releases nothing, and the witness takes the literal with a hook that
+an arm built.  `mixed_null_spellings` compared the types of two arms with what they depend on, so `S?` out of a field and
+`S?` out of a local of the arm were two kinds and the record was read at the wrong offset; it compares the types alone.
+An answer `S?` out of such a choice no longer releases what it hands back (`free_vars` asked for a bare record type).
+A census of 3,640 programs (who takes the value, two arms out of ten, with and without a hook) found them; what is
+left of it is loft#3772.  Switches: `BOTH_BACKEND_COALESCE_SWITCHES.md`.
+
+### A name that widens from a variant to its enum owns what it gets (loft#3802)
+
+`(B-Copy)`, `(C-Var)`, both halves.  `Parser::parse_var` makes the target of `own = e` independent of `e`.  Where `own` still
+had a variant's type and `e` the enum's, the whole arm was skipped, to let the value keep its own type; `own` then kept its
+link to `e`, and a closure over `own` was taken to hold the store of `e`, whose release was left out.  The arm runs for that
+bind too and answers the enum's type.  `lost-write` sees such a name as it sees one declared with the enum's type: a first
+value that nothing reads is reported now.
+
+### A local with an owner witness owes no release of its own (loft#3801)
+
+`(O-Witness)`, `(L-CapOwn)`, both halves.  `get_free_vars` released a witnessed local once more where no closure record was
+built, unless it named the witness's store (loft#1464).  The witness is emptied inside the build now, so on a run that skips
+the build it still names the value, and a later value has the buffer it was made in.  That release freed a second time in
+18 of 2208 generated programs and prevented a leak in none; the three cells written for it pass
+without it.  It is gone, with the witness argument of `free_unless_record_built`.
+
 ### A displaced closure releases what its owner slot holds (loft#3736)
 
 `(L-CapOwn)`, both halves.  A frame that replaces a closure record it built skips that record's cascade, since the captures
@@ -20,8 +68,10 @@ value is handed over at the rebind, the rebind does it.  A value that some paths
 (`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has owner slots for the
 first function's captures alone, so each of them owns its copy or none does.  A value that cannot be copied waits for the
 rebind only where its slot has an owner slot beside it, and goes to the record at the build elsewhere.  A hook runs at the release of the last holder, ahead of the copy that a later
-closure takes aside.  No comparison is emitted that was not there.  Still open: a value that cannot be copied (it is written,
-or has a hook) in a union record, or one whose closure is built on some paths only.  Switch:
+closure takes aside.  No comparison is emitted that was not there.  A written value is refused
+where the closure is built, and the local gets another value, on some paths only (`Why::SomePaths`, `loop_captures`), if the
+record has an owner slot for it; 2026.12.0 compared the stores at run time there.  Still open: a value that cannot be copied
+(it is written, or has a hook) in a union record, or two plain `if`s in a row.  Switch:
 `LOFT_NO_DISPLACED_OWNER_RELEASE=1`.
 
 ### An instance built twice ends as one built once
@@ -38,6 +88,32 @@ compiled apart was right: its template's body is final.
 `S?` is the tagged slot `__nullable<S>`.  The unifier bound `U` to the members as stored, so the instance asked for a second record
 of the same tuple; it reads them through `Data::untagged_members` now, as a written tuple is read.  And a parameter's `(A, B)`,
 which stays a tuple where `A` is a variable, is paired with the members of such a record.
+
+### A bind that a block or an arm ends in is a statement of a list (loft#3734)
+
+`(H-Drop)`, both halves.  The parser sinks `v = { w }` and the arms of `v = if …` as one `Insert`, and the releases of a
+rebind are placed around the statements of a block, so none was placed for these.  `with_sunk_rebinds` splices such an
+`Insert` into the statements at the head of `convert`, and gives a `match` arm that is one a block of its own.  The null
+ahead of a sunk bind declares the local and is no rebind.  Switch: `LOFT_NO_SUNK_REBIND_RELEASE=1`.
+
+### An inferred link keeps its type when a guard proved the place (loft#3651)
+
+`(N-Guard)`, `(N-Decl)`, both halves.  A local link `&τ?` bound again to a `&τ` stays `&τ?`, as a value does.
+
+### A local answered beside an earlier return keeps its store (loft#3687)
+
+`(H-RefHome)`, `(F-Ret)`, both halves.  `classify` promoted the last local into the buffer that the earlier return had taken,
+and a reference in the copy then named the original.  Where the answer's type holds a stored reference and the local owns its
+record, it stays in its store (`refers_into_its_own_store`) and is handed up as an alias.  The walk over stored references
+builds what ends beside such a local in its store, or copies it there ahead of the free; an exit that answers one local does
+not conflict with an exit that answers another; and after a choice a holder may hold what either arm left it.  The alias at
+the exit has a switch: `LOFT_NO_LEFT_LOCAL_HANDED_UP=1`.
+
+### The store records read a comparison as a comparison, and a buffer left behind as released
+
+Two false reports, both halves.  A null written again to a list gives it an empty store, as the first one does, and a
+comparison (`OpDistinctStore`) puts nothing in it: its free skips no hook (`copied-lease`).  A return buffer that an exit's
+answer is not in holds nothing the caller reads, so a reference in it to a released store is no `use-after-end`.
 
 ### A list item that is a function is its four-byte number, for every writer (loft#3737)
 

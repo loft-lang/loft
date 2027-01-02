@@ -96,7 +96,12 @@ fn text_payload_place(
             Some(((*x, u32::try_from(*off).ok()?), 0))
         }
         (base, off) => {
+            // `@FR-L-CapHeap` — in a closure the record may be a captured variable.
             let ((c, field), depth) = crate::use_analysis::view_source_place_depth(data, base)
+                .or_else(|| {
+                    let captured = crate::use_analysis::captured_place(data, base);
+                    captured.filter(|_| temps).map(|place| (place, 0))
+                })
                 .filter(|((c, _), _)| temps || !function.is_hidden_container(*c))?;
             Some(((c, text_field(field, depth, off)), depth))
         }
@@ -822,6 +827,11 @@ pub(super) struct ViewWalk<'a> {
     /// `@FR-P-Cap-View` — set while the walk looks for the statements that end a capture
     /// ([`Self::capture_keeps`]).
     keeps: Option<super::capture_keep::CaptureKeeps>,
+    /// What the calls write through closures, asked in the same walk.
+    closures: Option<(
+        &'a super::closure_reach::ClosureReach<'a>,
+        crate::closure_frame::Frame<'a>,
+    )>,
     /// The captures `scopes::capture_keep` moved to a copy: no event reaches their bind.
     kept: HashSet<u16>,
     /// What belongs to a write through a capture (`capture_writes`).
@@ -1043,6 +1053,7 @@ impl ViewWalk<'_> {
             proven: super::index_proof::ProvenRemovals::of(code, data),
             reaim: None,
             keeps: None,
+            closures: None,
             kept: super::capture_keep::kept(code, function),
         }
     }
@@ -1050,27 +1061,31 @@ impl ViewWalk<'_> {
     /// `@FR-P-Cap-View` — the statements that end a capture read after them, each with the
     /// capture (`scopes::capture_keep`).
     pub(super) fn capture_keeps(
-        code: &Value,
-        function: &Function,
         data: &Data,
-        removed: &RemovedParams,
-        disturbed: Option<&DisturbedParams>,
+        d: u32,
+        (removed, disturbed, closures): (
+            &RemovedParams,
+            Option<&DisturbedParams>,
+            Option<&super::closure_reach::ClosureReach>,
+        ),
         database: &crate::database::Stores,
-        start_line: u32,
     ) -> super::capture_keep::CaptureKeeps {
+        let def_body = data.body(d);
+        let code = &def_body.code;
         let mut walk = Self::start(
             code,
-            function,
+            &def_body.variables,
             data,
             Some(removed),
             disturbed,
             Some(database),
-            start_line,
+            data.def(d).position.line,
             &[],
             None,
             true,
         );
         walk.keeps = Some(super::capture_keep::CaptureKeeps::default());
+        walk.closures = closures.map(|c| (c, crate::closure_frame::Frame::of(data, d)));
         walk.walk_block(std::slice::from_ref(code));
         walk.keeps.unwrap_or_default()
     }
@@ -1703,7 +1718,7 @@ impl ViewWalk<'_> {
         let mut guard_binds = Vec::new();
         cond.walk(&mut |n| {
             if let Value::Set(p, rhs) = n
-                && (self.function.pattern_captures.contains(p)
+                && (self.function.is_capture(*p)
                     || super::places::is_subject_temp(self.function, *p))
                 && !matches!(rhs.unspan(), Value::Null)
             {
@@ -2584,7 +2599,8 @@ impl ViewWalk<'_> {
             n => matches!(n, Value::CallRef(..)),
         });
         let spared = self.states_of(&views);
-        let (hits, nulled) = self.call_disturbances(disturbed, stmt);
+        let (mut hits, nulled) = self.call_disturbances(disturbed, stmt);
+        self.add_written_by_closures(stmt, &mut hits);
         // @C193, @PLN236 C13 step 2 — a callee that only appends keeps every position: the links
         // an append written here would leave open are followed across the call too.
         let follow = self.reaim.is_some()
@@ -2630,6 +2646,26 @@ impl ViewWalk<'_> {
         }
         self.restore_states(spared.into_iter());
         self.release_followed(kept);
+    }
+
+    /// The places of this frame the calls in `stmt` write through a closure.
+    fn add_written_by_closures(&self, stmt: &Value, hits: &mut Vec<CallHit>) {
+        let Some((closures, frame)) = &self.closures else {
+            return;
+        };
+        if self.open.iter().all(Vec::is_empty) {
+            return;
+        }
+        stmt.walk(&mut |n| {
+            if matches!(n, Value::Call(..) | Value::CallRef(..)) {
+                let found = closures.written_by(frame, n);
+                hits.extend(
+                    found
+                        .into_iter()
+                        .map(|(place, at, d, pd)| (place, at, Some(d), pd, std::ptr::from_ref(n))),
+                );
+            }
+        });
     }
 
     /// The places of this frame the calls in `stmt` disturb, and those they write a null into.
@@ -3313,6 +3349,23 @@ impl ViewWalk<'_> {
         self.note_tuple_name(v, rhs);
     }
 
+    /// The places that `v` views once it is bound to `rhs`.
+    fn bound_places(&self, v: u16, rhs: &Value) -> Vec<(ParamPlace, u8)> {
+        let mut places = value_view_places_depth(rhs, self.data, self.function);
+        let keeps = self.keeps.is_some();
+        if places.is_empty() && self.function.text_payload_views.contains(&v) {
+            places.extend(text_payload_place(rhs, self.data, self.function, keeps));
+        }
+        // `@FR-P-Cap-View`, `@FR-L-CapHeap` — in a closure a `match` reads a captured variable
+        // into its subject's temp, and a `&` parameter is handed one: that temp is the variable,
+        // so what it reads and what is written through it lie there.
+        if places.is_empty() && keeps && self.function.is_hidden_container(v) {
+            let place = crate::use_analysis::captured_place(self.data, rhs);
+            places.extend(place.map(|place| (place, 0)));
+        }
+        places
+    }
+
     fn record_target_at(&mut self, stmt: &Value) {
         let relink = self.link_relink(stmt);
         if let Value::Set(v, rhs) = stmt.unspan() {
@@ -3487,15 +3540,7 @@ impl ViewWalk<'_> {
                 {
                     self.whole_container.insert(*v, place);
                 }
-                let mut places = value_view_places_depth(rhs, self.data, self.function);
-                if places.is_empty() && self.function.text_payload_views.contains(v) {
-                    places.extend(text_payload_place(
-                        rhs,
-                        self.data,
-                        self.function,
-                        self.keeps.is_some(),
-                    ));
-                }
+                let places = self.bound_places(*v, rhs);
                 if places.is_empty() {
                     self.inherit_linked_view(*v, idx, rhs);
                     self.open_const_view(*v, idx);
@@ -3919,7 +3964,7 @@ impl ViewWalk<'_> {
             // is only inside a container the author can reassign.
             // A match capture is the author's name for a view of the subject's place
             // (`@FR-P-Cap-View`), so a chain through one goes on to that place.
-            let through_capture = self.function.pattern_captures.contains(&outer)
+            let through_capture = self.function.is_capture(outer)
                 && !crate::env_once!(std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some());
             if outer == container || (self.function.is_hidden_container(outer) && !through_capture)
             {

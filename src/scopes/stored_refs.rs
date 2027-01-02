@@ -96,6 +96,8 @@ pub struct Evacuation {
     pub home: u16,
     pub owners: Vec<u16>,
     pub tp: u16,
+    /// The holder is an answer of the function: of those, one leaves and the others end.
+    answer: bool,
     /// The refusal this copy-out replaces, kept for a conflict between two of them.
     refusal: Option<ReshapeRefusal>,
 }
@@ -274,17 +276,18 @@ fn decode_pairs(text: &str) -> Vec<ParamPair> {
 
 /// A home copied out to two different holders is refused: the two may live in different
 /// stores of the caller, and then each would name a copy of its own, where before the copy
-/// a write through one showed through the other.
+/// a write through one showed through the other.  Two answers of the function are no conflict:
+/// an exit hands up one of them.
 fn one_holder_per_copied_home(out: &mut StoredRefs) {
-    let mut holder_of: HashMap<(u32, u16), u16> = HashMap::default();
+    let mut holder_of: HashMap<(u32, u16), (u16, bool)> = HashMap::default();
     let mut conflicted: Vec<(u32, u16)> = Vec::new();
     for e in &out.evacuations {
         let key = (e.d_nr, e.home);
         match holder_of.get(&key) {
             None => {
-                holder_of.insert(key, e.holder);
+                holder_of.insert(key, (e.holder, e.answer));
             }
-            Some(h) if *h != e.holder => conflicted.push(key),
+            Some((h, answer)) if *h != e.holder && !(*answer && e.answer) => conflicted.push(key),
             Some(_) => {}
         }
     }
@@ -294,7 +297,7 @@ fn one_holder_per_copied_home(out: &mut StoredRefs) {
         let key = (e.d_nr, e.home);
         if conflicted.contains(&key) {
             // One refusal per home: the holder that differs from the first.
-            if holder_of[&key] != e.holder && !reported.contains(&key) {
+            if holder_of[&key].0 != e.holder && !reported.contains(&key) {
                 reported.push(key);
                 out.refusals.extend(e.refusal.take());
             }
@@ -877,6 +880,8 @@ fn run(
         events: 0,
         place_writes: Vec::new(),
         strays: Vec::new(),
+        beside: HashMap::default(),
+        placed: HashSet::default(),
         home_nulls: Vec::new(),
         aliased: HashSet::default(),
         out,
@@ -1034,6 +1039,11 @@ struct Walk<'a> {
     place_writes: Vec<PlaceWrite>,
     /// The writes of a local's record into a place that is not a variable's field.
     strays: Vec<StrayWrite>,
+    /// Per holder, the records that end together with it and can be built in its store, with the
+    /// field that names each: used when the holder leaves the function (`leaving_with`).
+    beside: HashMap<u16, Vec<(String, Place)>>,
+    /// The records of `beside` that were placed, for another exit that answers the same holder.
+    placed: HashSet<(u16, u16)>,
     /// The nulls written into referenced home locals (the parser's `home_remove` blocks).
     home_nulls: Vec<HomeNull>,
     /// The locals whose record a reference names: as a holder, another name reaches it.
@@ -1245,15 +1255,9 @@ impl Walk<'_> {
                 self.pos.pop();
             }
             Value::Insert(ops) => self.stmts(ops, line),
-            // Each arm runs on some paths only: it gets a place of its own in `pos`.
             Value::If(test, yes, no) => {
                 self.node(test, line);
-                for arm in [yes, no] {
-                    self.pos.push((self.next_arm, 0));
-                    self.next_arm -= 1;
-                    self.node(arm, line);
-                    self.pos.pop();
-                }
+                self.arms(yes, no, line);
             }
             Value::Set(v, rhs) => {
                 self.note_origin(*v, rhs);
@@ -1307,6 +1311,30 @@ impl Walk<'_> {
                 }
             }
             other => other.for_each_child(&mut |c| self.node(c, line)),
+        }
+    }
+
+    /// Each arm runs on some paths only: it gets a place of its own in `pos`.  After them a holder
+    /// may hold what either arm left it: a value given anew in the second arm (a choice of literals
+    /// fills one temporary) drops only its own.
+    fn arms(&mut self, yes: &Value, no: &Value, line: u32) {
+        let mut left: Vec<(u16, Hold)> = Vec::new();
+        for (arm, first) in [(yes, true), (no, false)] {
+            self.pos.push((self.next_arm, 0));
+            self.next_arm -= 1;
+            self.node(arm, line);
+            self.pos.pop();
+            if first && !super::insert_free::expr_ends_in_return(arm) {
+                for (&v, holds) in &self.holds {
+                    left.extend(holds.iter().map(|h| (v, h.clone())));
+                }
+            }
+        }
+        for (v, hold) in left {
+            let known = self.holds.entry(v).or_default();
+            if !known.contains(&hold) {
+                known.push(hold);
+            }
         }
     }
 
@@ -2777,11 +2805,28 @@ impl Walk<'_> {
                         });
                         continue;
                     }
+                    if let Some(site) = site {
+                        self.note_beside(h, &hold, site);
+                    }
                     kept.push(hold);
                 }
             }
         }
         self.remember(h, &kept);
+    }
+
+    /// `hold`'s record ends with its holder `h`, so nothing moves it here.  Where `h` owns a
+    /// record it was given once, note how the record is built in that store instead.
+    fn note_beside(&mut self, h: u16, hold: &Hold, site: Site) {
+        if self.function.is_argument(h) || !self.owned_record(h) || !self.given_once(h) {
+            return;
+        }
+        if let Some(place) = self.place(h, hold, site) {
+            let noted = self.beside.entry(h).or_default();
+            if !noted.iter().any(|(_, p)| p.site == place.site) {
+                noted.push((hold.field.clone(), place));
+            }
+        }
     }
 
     /// The record parameter `p` holds a reference to a record that lies in `p` itself, or, with
@@ -3072,7 +3117,7 @@ impl Walk<'_> {
             }
             return Resolution::Place(place);
         }
-        if let Some(ev) = self.evacuate(h, hold) {
+        if let Some(ev) = self.evacuate(h, hold, false) {
             return Resolution::Evacuate(ev);
         }
         Resolution::Refuse
@@ -3101,10 +3146,12 @@ impl Walk<'_> {
     /// that holds a copy (`holds_a_copy`) is refilled by each pass of a loop and is no literal
     /// `place_own` could build in the holder: it is copied out at its free too.  A
     /// view (an element's temporary) is no fixed place: its vector may move it.
-    fn evacuate(&self, h: u16, hold: &Hold) -> Option<Evacuation> {
+    /// A local that `leaves` the function with its store takes the record along the same way.
+    fn evacuate(&self, h: u16, hold: &Hold, leaves: bool) -> Option<Evacuation> {
         let (holder, fld) = hold.at?;
         if self.hidden(hold.home)
             || !(self.function.is_argument(holder)
+                || (leaves && holder == h && self.owned_record(holder) && self.given_once(holder))
                 || (holder == h
                     && !self.hidden(holder)
                     && self.owned_record(holder)
@@ -3140,6 +3187,7 @@ impl Walk<'_> {
             home: hold.home,
             owners,
             tp: hold.target,
+            answer: leaves || self.answer_buffer() == Some(holder),
             refusal: None,
         })
     }
@@ -3193,20 +3241,33 @@ impl Walk<'_> {
     /// with nothing else written into it as a whole?  A rebind or a record copied into it
     /// would write through the holder's store once `v` borrows it, so either answers no.
     fn only_literal_mints(&self, v: u16) -> bool {
+        let (mints, others) = self.whole_writes(v);
+        mints > 0 && others == 0
+    }
+
+    /// Does `v` keep the store of its first value: one write of it as a whole, or, for a temporary
+    /// of the compiler, which each use fills anew, mints only?
+    fn given_once(&self, v: u16) -> bool {
+        let (mints, others) = self.whole_writes(v);
+        mints + others == 1 || (self.hidden(v) && others == 0)
+    }
+
+    /// How often a literal mints `v`, and how often anything else writes it as a whole.
+    fn whole_writes(&self, v: u16) -> (usize, usize) {
         let code = &self.data.body(self.d_nr).code;
         let on_v = |args: &[Value], i: usize| matches!(args.get(i).map(Value::unspan), Some(Value::Var(w)) if *w == v);
         let mut mints = 0usize;
-        let mut other = false;
+        let mut others = 0usize;
         code.walk(&mut |n| match n {
             Value::Call(d, args) => match self.data.def(*d).name() {
                 "OpDatabase" if on_v(args, 0) => mints += 1,
-                "OpCopyRecord" | "OpMoveRecord" if on_v(args, 1) => other = true,
+                "OpCopyRecord" | "OpMoveRecord" if on_v(args, 1) => others += 1,
                 _ => {}
             },
-            Value::Set(w, rhs) if *w == v && !matches!(rhs.unspan(), Value::Null) => other = true,
+            Value::Set(w, rhs) if *w == v && !matches!(rhs.unspan(), Value::Null) => others += 1,
             _ => {}
         });
-        mints > 0 && !other
+        (mints, others)
     }
 
     /// A literal written straight into a holder (`h.r = P {…}`, `H { r: P {…} }`) is built in

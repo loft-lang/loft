@@ -1,0 +1,48 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Where a field lies in its record, and which variable a read starts from.  `@I58`.
+
+use ir;
+use el;
+use el_types;
+
+// The ending of the slot that holds a captured link itself, beside the record its list lies in: which of
+// the record's lists it names is not known.
+pub const LINK_SLOT = "#link";
+
+// `Parser::field_position`: a field's byte offset in its struct's store type — `u16::MAX`
+// while the struct has no type yet (the first pass).
+pub fn field_position(e: el::El, d: integer, name: text) -> integer {
+  k = el::def(e, d).known_type;
+  if k == el::NO_TYPE {
+    return k;
+  }
+  el_types::field_position(e, k, name)
+}
+
+pub fn db_field_position(b: ir::Bundle, struct_tp: integer, fld_idx: integer) -> integer {
+  if struct_tp < 0 || struct_tp >= len(b.types) || fld_idx < 0 {
+    return 65535;
+  }
+  parts = b.types[struct_tp]!.parts;
+  if len(parts) == 0 {
+    return 65535;
+  }
+  match parts[0]! {
+    PtStruct { fields } => if fld_idx < len(fields) { fields[fld_idx]!.position } else { 65535 },
+    PtEnumValue { fields } => if fld_idx < len(fields) { fields[fld_idx]!.position } else { 65535 },
+    _ => 65535
+  }
+}
+
+// `use_analysis::place_root`: the variable itself, or the root of an `OpGet…` read's first
+// argument; -1 for anything else.
+pub fn use_place_root(e: el::El, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => use_place_root(e, inner),
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 { use_place_root(e, args[0]) } else { -1 },
+    _ => -1
+  }
+}

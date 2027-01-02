@@ -276,7 +276,12 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
     _ => view_source_place_depth(b, scope_fn::through_default(b, inner))
   };
   if p == null {
-    return;
+    // `@FR-L-CapHeap` — a loop over a captured list steps the whole capture.
+    held_cap = own::captured_place(b, inner);
+    if held_cap == null {
+      return;
+    }
+    p = VPlace { v: held_cap!.v, f: held_cap!.f, depth: 0 };
   }
   elems = p!.depth + 1;
   for o in out {
@@ -482,7 +487,7 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: scope
   // parameter's shadow): a member read off it is the author's projection (loft#2880).
   made_tuple = (cgen_types::base(scope_fn::tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
   // `@FR-P-Cap-View` — a read rooted at a match capture, or at a temp borrowing a vector, names that place.
-  through_cap = scope_fn::is_pattern_capture(f, c) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
+  through_cap = scope_fn::is_capture(f, c) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
   // The temp a pattern reads its subject from, where the subject is a place itself
   // (`match v[0]! { B { k } => … }`, `if v[0]!.s is B { k }`): the walk resolves it on to that place.
   through_subj = scope_fn::is_subject_temp(f, c) && len(own::tp_depend(f, c)) > 0 && scope_capture_keep::enabled();

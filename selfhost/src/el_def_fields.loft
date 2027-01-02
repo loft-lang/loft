@@ -14,7 +14,6 @@ use el_types;
 use el_ex_base;
 use el_ex_assign;
 use el_schema;
-use el_ex_tuple;
 use el_ir;
 use el_convert;
 use el_diag;
@@ -25,6 +24,7 @@ use el_def_types;
 use el_type_text;
 use el_syntax_text;
 use el_expr;
+use el_tuple_copy;
 
 #long "inherited"
 pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vector<integer>, fields: vector<integer>) {
@@ -213,7 +213,7 @@ fn stored_default(e: el::El, d: integer, fname: text, tn: integer, t: ir::TypeT,
       dollar_as_param(e, init, false);
       prev_dr = e.dollar_record;
       e.dollar_record = rec;
-      dv = hoisted_default(e, dflt_nm, tn, init, pre_args: [el_definitions::Argument { name: el::RECORD_PARAM, typedef: record_param_type(e, rec), constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
+      dv = hoisted_default(e, dflt_nm, tn, init, pre_args: [el_types::Argument { name: el::RECORD_PARAM, typedef: record_param_type(e, rec), constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
       e.dollar_record = prev_dr;
       dv
     } else {
@@ -411,7 +411,7 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
 fn check_field_vec_elem(e: el::El, tp: ir::TypeT, tn: integer) {
   match el_types::base(tp) {
     TyVector { inner } => if el_types::keyed_kind(el_types::base(inner)) {
-      el_ex_base::refuse_keyed_element(e, el_types::base(inner), el::past_node(e, tn));
+      el_schema::refuse_keyed_element(e, el_types::base(inner), el::past_node(e, tn));
     } else {
       check_field_vec_elem(e, inner, tn);
     },
@@ -750,7 +750,7 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT, params: vector<tex
   }
   // (A number, a truth value or a plain variant read off a value that is built on the way:
   // `P { n: 3 }.n`, `sum([1, 2])`, `{ q = 4; q }`.  What is built has no place in the field.)
-  if (el_types::plain_scalar(el_types::base(t)) || el_convert::plain_enum(el_types::base(t))) && (builds_value(e, init) || passes_variant(e, init)) {
+  if (el_types::plain_scalar(el_types::base(t)) || el_types::plain_enum(el_types::base(t))) && (builds_value(e, init) || passes_variant(e, init)) {
     return true;
   }
   // (A `??` holds its subject in a temporary, which no construction site can replay: Rust
@@ -888,20 +888,6 @@ fn builds_temporary(e: el::El, n: integer) -> boolean {
   }
   for c in el_length::children(e, n) {
     if builds_temporary(e, c) {
-      return true;
-    }
-  }
-  false
-}
-
-// Does the syntax under `n` spell one of `names` as a bare name?
-pub fn names_any(e: el::El, n: integer, names: vector<text>) -> boolean {
-  match e.p.nodes[n] {
-    SName { name: nm, member } => { if member == "" && names.contains(nm) { return true; } },
-    _ => {}
-  }
-  for c in el_length::children(e, n) {
-    if names_any(e, c, names) {
       return true;
     }
   }
@@ -1258,7 +1244,7 @@ fn lambda_reads_dollar(e: el::El, n: integer, inside: boolean) -> boolean {
 // lambdas of that reading keep their numbers, though nothing calls them: they have no body.  Each
 // takes the next number of the declaration it stands in, and on the first pass a definition too,
 // with a record of the parameters among `earlier` that it reads.
-pub fn read_in_place_lambdas(e: el::El, n: integer, earlier: vector<el_definitions::Argument>) {
+pub fn read_in_place_lambdas(e: el::El, n: integer, earlier: vector<el_types::Argument>) {
   lat = match e.p.nodes[n] { SLambda { at: la } => la, _ => -1 };
   k = -1;
   root = "";
@@ -1276,7 +1262,7 @@ pub fn read_in_place_lambdas(e: el::El, n: integer, earlier: vector<el_definitio
     read_in_place_lambdas(e, c, earlier);
   }
   if k >= 0 && e.first_pass {
-    held = [for a in earlier if names_any(e, n, [a.name]) { a }];
+    held = [for a in earlier if el_syntax_text::names_any(e, n, [a.name]) { a }];
     if len(held) > 0 {
       rd = el::add_made_def(e, if root == "" { "__closure_{k}" } else { "__closure_{root}_{k}" }, el::pos_at(e, lat), el::DT_STRUCT);
       el::set_returned(e, rd, ir::TyReference { n: rd, dep: [] });
@@ -1292,7 +1278,7 @@ pub fn read_in_place_lambdas(e: el::El, n: integer, earlier: vector<el_definitio
 // delivered through its hidden buffer).  Answers the call that stands for the default: every
 // temporary the default needs is numbered in that function's own variables, so none crosses into
 // the frame that replays it (`@FR-F-Default-Field`).
-pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<el_definitions::Argument> = [], call_args: vector<ir::Node> = [], earlier: vector<el_definitions::Argument> = []) -> ir::Node? {
+pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<el_types::Argument> = [], call_args: vector<ir::Node> = [], earlier: vector<el_types::Argument> = []) -> ir::Node? {
   // (An `if` or a `match` default stands at its keyword, a block at its `{`.)
   at = match e.p.nodes[init] { SVecLit { at: va } => va, SBlock { at: ba } => ba, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, SComprehension { at: ya } => ya, _ => leftmost_token(e, init) };
   // (The default is no statement of a block in Rust, so it carries no line marker: the
@@ -1523,7 +1509,7 @@ fn replayed_text(e: el::El, n: ir::Node) -> boolean {
 // `n`, a tuple literal, with each member that copies a value replaced by the value it copies.
 fn in_place_members(e: el::El, n: ir::Node) -> ir::Node {
   match el_ir::unspan(n) {
-    NdTuple { items } => ir::NdTuple { items: [for it in items { in_place_members(e, copied_text(it) ?? el_ex_tuple::tuple_member_copy_source(e, it) ?? it) }] },
+    NdTuple { items } => ir::NdTuple { items: [for it in items { in_place_members(e, copied_text(it) ?? el_tuple_copy::tuple_member_copy_source(e, it) ?? it) }] },
     _ => n
   }
 }
@@ -1552,7 +1538,7 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
     nested_tup = hb is TyTuple && hm#index < len(want) && (el_types::base(want[hm#index]!) is TyTuple) && hm#index < len(items) && (el_ir::unspan(items[hm#index]!) is NdTuple);
     // (A record, a list or a value of a type variable is read off the record in place; one that is
     // built is a function's to answer, `dollar_hoists`.)
-    if !(el_types::plain_scalar(hb) || el_convert::plain_enum(hb) || hb is TyText || nested_tup || hb is TyReference || hb is TyVector || el_convert::struct_enum(hb) || el_types::keyed_kind(hb)) {
+    if !(el_types::plain_scalar(hb) || el_types::plain_enum(hb) || hb is TyText || nested_tup || hb is TyReference || hb is TyVector || el_types::struct_enum(hb) || el_types::keyed_kind(hb)) {
       el::refuse(e, "a field default of this kind: {el_types::type_kind(x.tp)}");
       return if e.first_pass { ir::NdNull } else { null };
     }
@@ -1599,7 +1585,7 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
 // `parse_arguments`' `= default` for a constant: a plain scalar, a literal text or `null`, read
 // with no frame and converted to the parameter's type.  A default that builds a value, reads
 // another parameter or calls (Rust hoists those into a `__dflt` function) is refused by name.
-pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<el_definitions::Argument> = [], fn_nm: text = "__default") -> ir::Node? {
+pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<el_types::Argument> = [], fn_nm: text = "__default") -> ir::Node? {
   names = [for pa in arguments { pa.name }];
   // The first pass builds no `??`, and what it answers here is what every call replays: such a
   // default is read as the second pass reads it, at once.
@@ -1674,7 +1660,7 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
 
 // `@FR-F-Default` — a parameter's default is a value of the parameter's type.
 fn default_does_not_fit(e: el::El, init: integer, wants: ir::TypeT, has: ir::TypeT) {
-  el::error_past(e, el_syntax_text::node_start(e, init), "expected {el_type_text::source_type_name(e, wants)}, got {el_type_text::source_type_name(e, has)} on default value{el_convert::enum_number_cure(e, has, wants)}");
+  el::error_past(e, el_syntax_text::node_start(e, init), "expected {el_type_text::source_type_name(e, wants)}, got {el_type_text::source_type_name(e, has)} on default value{el_type_text::enum_number_cure(e, has, wants)}");
 }
 
 // A value of literals and calls alone: no block, no branch, no local beyond `param_count`.

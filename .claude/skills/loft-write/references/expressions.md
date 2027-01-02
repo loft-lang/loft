@@ -68,7 +68,9 @@ rest reaches `spec` as written (`{m:*>9short}`); a `to_text(self)` takes only th
 ## Match beyond a plain enum
 
 A name after `:` in a `match` field pattern BINDS (`Circle { radius: r } => r`), never compares
-with a variable in scope; `is` takes bare names only (`if s is Circle { radius } { … }`).
+with a variable in scope.  `is` binds a field under its own name only (`if s is Circle { radius }
+{ … }`); a literal, a range or a `|` list after the `:` tests the field in both (`s is Circle {
+radius: 1..5 }`).
 
 <!-- from tests/reference/skill-is-and-match.loft -->
 ```loft

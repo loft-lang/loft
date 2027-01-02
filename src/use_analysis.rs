@@ -4513,10 +4513,15 @@ pub fn captured_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
         && let (Value::Var(c), Value::Int(slot)) = (record.unspan(), slot.unspan())
         && !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_PLACE").is_some())
     {
-        Some((*c, (u32::try_from(*slot).ok()? + 1) << 16))
+        capture_place(*c, *slot)
     } else {
         None
     }
+}
+
+/// The place [`captured_place`] answers for the capture at `slot` of the record `closure`.
+pub(crate) fn capture_place(closure: u16, slot: i32) -> Option<(u16, u32)> {
+    Some((closure, (u32::try_from(slot).ok()? + 1) << 16))
 }
 
 /// The one walk behind all three readers, so *what is a projection* has a single answer.
@@ -9889,7 +9894,7 @@ fn report_lost_capture_write(
 /// Is `v` a pattern capture that holds the value it matched, a scalar or a `text`, and no view of
 /// its place (`@FR-P-Cap-View`)?
 fn captures_a_value(func: &Function, v: u16) -> bool {
-    (func.pattern_captures.contains(&v) || func.label(v).starts_with("_mv_"))
+    func.is_capture(v)
         && !func.is_captured(v)
         && matches!(
             func.tp(v).base(),
@@ -11995,6 +12000,32 @@ pub(crate) fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(
         })
         .collect();
     Some((*d_nr as u32, fills))
+}
+
+/// What each build in `body` of the closure of lambda `d_nr` puts into the fields of its record: a
+/// captured place, and for a function value the function's number beside its closure.
+pub(crate) fn closure_fills(body: &Value, d_nr: u32, data: &Data) -> Vec<Vec<(i32, Value)>> {
+    let mut builds = Vec::new();
+    body.any_node(&mut |n| {
+        if let Some((built, _)) = closure_build(n, data)
+            && built == d_nr
+            && let Value::Block(bl) = n.unspan()
+        {
+            let mut fills = Vec::new();
+            for op in &bl.operators {
+                if let Value::Call(set, args) = op.unspan()
+                    && matches!(data.def(*set).name(), "OpSetDbRef" | "OpSetInt4")
+                    && let [_, off, fill] = args.as_slice()
+                    && let Value::Int(off) = off.unspan()
+                {
+                    fills.push((*off, fill.clone()));
+                }
+            }
+            builds.push(fills);
+        }
+        false
+    });
+    builds
 }
 
 /// Does lambda `d_nr` only read what it captured: no write through a capture or into its record,

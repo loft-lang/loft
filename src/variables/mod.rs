@@ -2646,10 +2646,14 @@ impl Function {
 
     /// `@FR-P-Cap-View` — the captures of a pattern a name in scope stands for.
     pub fn captures_in_scope(&self) -> impl std::iter::Iterator<Item = u16> + '_ {
-        self.names
-            .values()
-            .copied()
-            .filter(|&v| self.pattern_captures.contains(&v) || self.label(v).starts_with("_mv_"))
+        self.names.values().copied().filter(|&v| self.is_capture(v))
+    }
+
+    /// `@FR-P-Cap-View` — did a pattern bind `v`, in a `match` arm or behind an `is`?  An `is`
+    /// keeps its captures apart ([`Self::is_captures`]), and its names say so (`_mv_`).
+    #[must_use]
+    pub fn is_capture(&self, v: u16) -> bool {
+        self.pattern_captures.contains(&v) || self.label(v).starts_with("_mv_")
     }
 
     /// C23-R7 — whose name variable `var_nr` has.
@@ -4984,6 +4988,18 @@ impl Function {
             // is not a type change. Without `.base()` the source's `Optional` wrapper made
             // `inner.is_equal` fail and change_var wrongly rejected `text? ← text?`.
             && (inner.is_equal(type_def.base()) || matches!(type_def, Type::Null))
+        {
+            self.depend_all(var_nr, type_def);
+            return self.is_new(var_nr);
+        }
+        // `@FR-N-Decl` one link in: a local link that may name an absent place is bound to one a
+        // guard proved there (`if v[i] != null { t = &v[i].n; }`; pass 1 has no proof of an
+        // element).  It keeps its type, as the plain bind above does.
+        if let (Type::RefVar(cur), Type::RefVar(new)) = (var_tp.base(), type_def.base())
+            && let Type::Optional(inner) = &**cur
+            && inner.is_equal(new)
+            && !self.is_declared(var_nr)
+            && !self.is_argument(var_nr)
         {
             self.depend_all(var_nr, type_def);
             return self.is_new(var_nr);

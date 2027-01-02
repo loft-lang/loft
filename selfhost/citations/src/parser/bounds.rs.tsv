@@ -2,3 +2,5 @@ uncarried	0
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_generic.loft
 registered	@PLN236	The variant-literal argument binds through its enum's arguments in the port's bind_type_vars (P2-G1), in a file being split and not edited now.	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_overloads.loft
+port	selfhost/src/el_schema.loft

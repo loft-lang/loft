@@ -19,19 +19,15 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_ex_copy;
-use el_ex_if;
-use el_ex_deliver_arms;
 use el_trace;
 use el_length;
 use el_ex_base;
-use el_expressions;
 use binds;
 use walk_view;
-use el_ex_closure;
 use el_ex_tail_view;
-use el_ex_text_return;
-use el_ex_into;
 use el_syntax_text;
+use el_ir_ask;
+use el_return_buffer;
 
 // `RetSite`: where the candidate's value leaves the function.
 pub const BLOCK_TAIL = 0;
@@ -268,9 +264,9 @@ fn ir_returns_of(n: ir::Node, out: vector<ir::Node>) -> vector<ir::Node> {
 fn return_candidates(e: el::El, vars: el_vars::Vars, ctx: Ctx, rv: integer, inner: ir::Node?) -> vector<integer> {
   // A returned CALL: its value's type deps — the callee's result deps through its parameters to
   // this call's arguments (`ls`) — and its hidden buffer arguments.
-  ic = if inner == null { ir::NdNull } else { call_of(inner!) ?? ir::NdNull };
+  ic = if inner == null { ir::NdNull } else { el_ir_ask::call_of(inner!) ?? ir::NdNull };
   if ic is NdCall {
-    deps = call_result_deps(e, ic);
+    deps = el_ir_ask::call_result_deps(e, ic);
     refs = hidden_ref_args(e, inner!);
     if el_types::base(ctx.ret) is TyVector {
       own = deps;
@@ -364,7 +360,7 @@ fn classify_site(e: el::El, vars: el_vars::Vars, code: ir::Node, ls: vector<inte
   // own destination (@PLN160).
   bv = buffer_attr(e);
   buf_v = buf_var_of(e, vars, ctx, bv);
-  copied: vector<integer> = [for c in ls if (el_ex_copy::views_an_argument(vars, c) && !el_ex_deliver_arms::marked_vector_borrow(vars, c) && bv >= 0 && buf_v != c) || jo_delivered(e, vars, c, ctx) { c }];
+  copied: vector<integer> = [for c in ls if (el_ex_copy::views_an_argument(vars, c) && !el_ir_ask::marked_vector_borrow(vars, c) && bv >= 0 && buf_v != c) || jo_delivered(e, vars, c, ctx) { c }];
   at = 0;
   #ends "at advances one per round, and a var enters expanded at most once (expanded.contains guards the push)"
   while at < len(expanded) {
@@ -389,7 +385,7 @@ fn classify_site(e: el::El, vars: el_vars::Vars, code: ir::Node, ls: vector<inte
     out += ["classify_ret_promotion={verdict.shown}"];
     // The `Bind` leg of a RECORD result copies the tail into the buffer
     // (`materialize_return_into`): its route per delivered leaf.
-    if starts_with(verdict.shown, "Bind ") && verdict.shown.contains("substitute: false") && record_def(e, ctx.ret) >= 0 {
+    if starts_with(verdict.shown, "Bind ") && verdict.shown.contains("substitute: false") && el_return_buffer::record_def(e, ctx.ret) >= 0 {
       for mr in materialize_routes(e, vars, ctx) {
         out += ["materialize_return_into={mr}"];
       }
@@ -473,7 +469,7 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     return says("SkipDelivered", -1);
   }
   // `@FR-F-Ret` — a work ref of ANOTHER record type is never the return's buffer.
-  if work_ref_of_another_record(e, vars, v, ctx.ret) {
+  if el_return_buffer::work_ref_of_another_record(e, vars, v, ctx.ret) {
     return says("SkipInnerRef", -1);
   }
   buf_attr = buffer_attr(e);
@@ -554,13 +550,13 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     bound_to_branch(code, v) || call_rebound_nested(e, vars, code, v, false) || bound_from_fresh_call(e, vars, code, v) || rebound_reading_itself(e, code, v)
   }));
   views_local = vector_ret && (el_ex_copy::views_a_local(vars, v) || defined_by_projection(e, vars, code, ctx, v, n));
-  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver_arms::marked_vector_borrow(vars, v) && !copy_bind;
+  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ir_ask::marked_vector_borrow(vars, v) && !copy_bind;
   literal_backing = starts_with(ln, "__vdb_");
   vt = el_types::base(el_vars::tp(vars, v));
   // A candidate of another type than the return's is no buffer for it: a vector renamed onto a
   // record buffer is cleared as a vector, the caller's record with it (loft#877).
   wrong_shape = heap_return(el_types::base(ctx.ret)) && !literal_backing && !el_types::is_unknown(vt) && !el_types::is_equal(e, vt, el_types::without_deps(el_types::base(ctx.ret)));
-  declared_in_loop = !is_work_ref && el_ex_if::made_in_loop(e, vars, v);
+  declared_in_loop = !is_work_ref && el_ir_ask::made_in_loop(e, vars, v);
   // A nullable vector local — a `??` subject temp (`__ncc_N`) is one whatever its type says — is
   // copied, never renamed: renamed, a null answer's default arm wrote into the sentinel
   // (loft#2233).  In a lambda with no buffer yet it awaits the reserved one.
@@ -589,9 +585,12 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     // reads the buffer, the value Rust asks about does not.)
     lt: ir::Node? = if ctx.site == MID_RETURN { ctx.tail_ir } else if !(vars.ret_src is NdNull) { vars.ret_src } else { last_operator(code) };
     plain_local = ctx.site == MID_RETURN && ctx.tail_syn >= 0 && match e.p.nodes[ctx.tail_syn] { SName { member } => member == "", _ => false };
-    if lt != null && !plain_local && delivered_leaf_reads(e, lt!, buf_var) {
+    if lt != null && !plain_local && el_return_buffer::delivered_leaf_reads(e, lt!, buf_var) {
       return says("SkipJoinArm", -1);
     }
+  }
+  if record_ret && buf_attr >= 0 && buf_var >= 0 && buf_var != v && !returns_own_field && el_ex_copy::refers_into_its_own_store(e, vars, v, ctx.ret) {
+    return says("SkipJoinArm", -1);
   }
   // A lambda's too, reserved or grown: a call hands in one buffer, so a second local of the tail
   // (`if c { x } else { y }`) is copied into the first one's, never grown beside it.
@@ -717,7 +716,7 @@ fn tail_candidates(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> vector<int
     NdVar { n } => if n >= 0 && n < len(vars.vars) { [n] } else { [] },
     NdBlock { block } => [for d in el_types::deps(block[0].result[0] ?? ir::TyVoid) if d >= 0 && d < len(vars.vars) { d }],
     NdCall { def_nr: _ } => {
-      ds = call_result_deps(e, t);
+      ds = el_ir_ask::call_result_deps(e, t);
       if len(ds) == 0 { hidden_ref_args(e, t) } else { ds }
     },
     _ => []
@@ -888,7 +887,7 @@ pub fn bound_from_fresh_call(e: el::El, vars: el_vars::Vars, op: ir::Node, v: in
           if def_nr < 0 || starts_with(el::def(e, def_nr).name, "Op") || !(el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyVector) {
             return false;
           }
-          if el_ex_text_return::forwards_foreign_store(e, def_nr, 0) {
+          if el_ex_copy::forwards_foreign_store(e, def_nr, 0) {
             return true;
           }
           for a in args {
@@ -985,21 +984,6 @@ fn vector_callee(e: el::El, call: integer) -> integer {
   }
 }
 
-// An assignment to the plain local `name` (`=` or an append `+=`), its value node, or -1.
-fn assigns(e: el::El, n: integer, name: text, ops: vector<text>) -> integer {
-  match e.p.nodes[n] {
-    SAssign { op, target, e: av } => {
-      if av == null || !ops.contains(op) {
-        return -1;
-      }
-      match e.p.nodes[target] { SName { name: tn, member } => if tn == name && member == "" { av! } else { -1 }, _ => -1 }
-    },
-    // (A typed bind `name: τ = …` is an `=`.)
-    SLet { name: ln, e: lv } => if ln == name && lv != null && ops.contains("=") { lv! } else { -1 },
-    _ => -1
-  }
-}
-
 // `Parser::param_copy_bind` (`@FR-R-Rebind`, U4, the bind form, with `@FR-B-Copy`) over the first
 // pass's syntax: `name`'s one bind is `name = p`, the whole copy of a by-value parameter of its own
 // record type, no statement after it names `p`, and the body has no `return`.  Such a local may be
@@ -1020,7 +1004,7 @@ pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: int
     if x < 0 {
       continue;
     }
-    av = assigns(e, x, name, ["="]);
+    av = el_syntax_text::assigns(e, x, name, ["="]);
     // (A record literal is built in the local's own record: it binds nothing.)
     if av >= 0 && !(e.p.nodes[el_syntax_text::unparen(e, av)] is SStructLit) {
       if at >= 0 {
@@ -1047,7 +1031,7 @@ pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: int
     return false;
   }
   for st in stmts {
-    if (st#index > at && el_ex_closure::mentions_name(e, st, pn)) || syn_has_return(e, st) {
+    if (st#index > at && el_syntax_text::mentions_name(e, st, pn)) || syn_has_return(e, st) {
       return false;
     }
   }
@@ -1113,7 +1097,7 @@ pub fn syn_bound_to_branch(e: el::El, n: integer, name: text) -> boolean {
     SIf { then: it, other: io } => syn_bound_to_branch(e, it, name) || (io != null && syn_bound_to_branch(e, io!, name)),
     SMatch { arms } => { for ar in arms { match e.p.nodes[ar] { SArm { body: ab } => { if ab != null && syn_bound_to_branch(e, ab!, name) { return true; } }, _ => {} } } false },
     _ => {
-      av = assigns(e, n, name, ["="]);
+      av = el_syntax_text::assigns(e, n, name, ["="]);
       av >= 0 && (e.p.nodes[av] is SIf || e.p.nodes[av] is SMatch)
     }
   }
@@ -1133,7 +1117,7 @@ pub fn syn_call_rebound_nested(e: el::El, n: integer, name: text, nested: boolea
     SIf { then: it, other: io } => syn_call_rebound_nested(e, it, name, true) || (io != null && syn_call_rebound_nested(e, io!, name, true)),
     SMatch { arms } => { for ar in arms { match e.p.nodes[ar] { SArm { body: ab } => { if ab != null && syn_call_rebound_nested(e, ab!, name, true) { return true; } }, _ => {} } } false },
     SAssign { e: _ } => {
-      av = assigns(e, n, name, ["=", "+="]);
+      av = el_syntax_text::assigns(e, n, name, ["=", "+="]);
       nested && av >= 0 && vector_callee(e, av) >= 0
     },
     _ => false
@@ -1153,7 +1137,7 @@ pub fn syn_call_set_nested(e: el::El, n: integer, name: text, nested: boolean) -
     SIf { then: it, other: io } => syn_call_set_nested(e, it, name, true) || (io != null && syn_call_set_nested(e, io!, name, true)),
     SMatch { arms } => { for ar in arms { match e.p.nodes[ar] { SArm { body: ab } => { if ab != null && syn_call_set_nested(e, ab!, name, true) { return true; } }, _ => {} } } false },
     SAssign { e: _ } => {
-      av = assigns(e, n, name, ["="]);
+      av = el_syntax_text::assigns(e, n, name, ["="]);
       nested && av >= 0 && vector_callee(e, av) >= 0
     },
     _ => false
@@ -1181,13 +1165,13 @@ pub fn syn_rebound_reading_itself(e: el::El, n: integer, name: text) -> boolean 
       false
     },
     SAssign { e: _ } => {
-      av = assigns(e, n, name, ["="]);
+      av = el_syntax_text::assigns(e, n, name, ["="]);
       if av < 0 {
         return false;
       }
       match e.p.nodes[av] {
         SCall { f, args } => f != null && mentions(e, args, name),
-        SMember { e: me, args: margs, call: mcall } => mcall && ((me != null && el_ex_into::syntax_names(e, me!, name)) || mentions(e, margs, name)),
+        SMember { e: me, args: margs, call: mcall } => mcall && ((me != null && el_syntax_text::syntax_names(e, me!, name)) || mentions(e, margs, name)),
         _ => false
       }
     },
@@ -1197,21 +1181,11 @@ pub fn syn_rebound_reading_itself(e: el::El, n: integer, name: text) -> boolean 
 
 fn mentions(e: el::El, ns: vector<integer>, name: text) -> boolean {
   for x in ns {
-    if el_ex_into::syntax_names(e, x, name) {
+    if el_syntax_text::syntax_names(e, x, name) {
       return true;
     }
   }
   false
-}
-
-// The call a lowered value is, through spans, a block's and an insert's last operator.
-fn call_of(n: ir::Node) -> ir::Node? {
-  match el_ir::unspan(n) {
-    NdCall { def_nr: _ } => el_ir::unspan(n),
-    NdBlock { block } => if len(block[0].operators) > 0 { call_of(block[0].operators[-1]!) } else { null },
-    NdInsert { items } => if len(items) > 0 { call_of(items[-1]!) } else { null },
-    _ => null
-  }
 }
 
 // The work refs a body's tail call is handed on the first pass (`classify_reference_delivery`'s
@@ -1221,51 +1195,15 @@ fn pass1_call_refs(e: el::El, vars: el_vars::Vars, code: ir::Node) -> vector<int
   if lt == null {
     return [];
   }
-  c = call_of(lt!) ?? ir::NdNull;
+  c = el_ir_ask::call_of(lt!) ?? ir::NdNull;
   if !(c is NdCall) {
     return [];
   }
-  ws = call_result_deps(e, c);
+  ws = el_ir_ask::call_result_deps(e, c);
   if len(ws) == 0 {
     ws = hidden_ref_args(e, c);
   }
   [for w in ws if w >= 0 && w < len(vars.vars) { w }]
-}
-
-// A call's result deps as variables: each attribute the callee's result depends on, read as the
-// variable this call hands it (an argument that is itself a call answers that call's deps).
-pub fn call_result_deps(e: el::El, call: ir::Node) -> vector<integer> {
-  r: vector<integer> = [];
-  match call {
-    NdCall { def_nr, args } => {
-      if def_nr < 0 {
-        return r;
-      }
-      for d in el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid) {
-        // (A hidden attribute — the callee's return buffer — is no dep of the call's value:
-        // Rust's `ls` names the arguments it borrows, and the buffer is `collect_hidden_ref_args`'.)
-        if d >= 0 && d < len(el::def(e, def_nr).attributes) && el::def(e, def_nr).attributes[d]!.hidden {
-          continue;
-        }
-        a = args[d] ?? ir::NdNull;
-        match el_ir::unspan(a) {
-          NdVar { n: av } => { if !r.contains(av) { r += [av]; } },
-          _ => {
-            ic = call_of(a) ?? ir::NdNull;
-            if ic is NdCall {
-              for x in call_result_deps(e, ic) {
-                if !r.contains(x) {
-                  r += [x];
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  r
 }
 
 // ---- Step 4: `classify_reference_delivery` at a record result's body tail -------------------
@@ -1273,7 +1211,7 @@ pub fn call_result_deps(e: el::El, call: ir::Node) -> vector<integer> {
 #long "inherited"
 fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end_tok: integer, ctx: Ctx, dep: vector<integer>) {
   // (A tuple result is no record delivery: its boxed `__tuple<…>` record has its own road.)
-  rd = record_def(e, ctx.ret);
+  rd = el_return_buffer::record_def(e, ctx.ret);
   if rd < 0 || starts_with(el::def(e, rd).name, "__tuple<") {
     return;
   }
@@ -1320,7 +1258,7 @@ fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, en
   }
   if !e.first_pass && tail != null {
     t = el_ir::unspan(tail!);
-    c = call_of(t) ?? ir::NdNull;
+    c = el_ir_ask::call_of(t) ?? ir::NdNull;
     v = match t { NdVar { n } => n, _ => -1 };
     if v >= 0 && v < len(vars.vars) && starts_with(el_vars::label(vars, v), "___ret_join_") {
       // A branch this port holds in a join temp: Rust's `ls` is the branch's own deps, the
@@ -1341,10 +1279,10 @@ fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, en
         return;
       }
       ws = [v];
-    } else if syn >= 0 && match e.p.nodes[peel_postfix(e, syn)] { SBin { op } => op == "??", _ => false } {
+    } else if syn >= 0 && match e.p.nodes[el_syntax_text::peel_postfix(e, syn)] { SBin { op } => op == "??", _ => false } {
       // `a ?? b`, read off the syntax as on the first pass: both sides' deps.
-      sb = peel_postfix(e, syn);
-      ws = match e.p.nodes[sb] { SBin { l, r } => { lw = syn_read_roots(e, vars, peel_postfix(e, l)); lw + [for x in syn_read_roots(e, vars, peel_postfix(e, r)) if !lw.contains(x) { x }] }, _ => [] };
+      sb = el_syntax_text::peel_postfix(e, syn);
+      ws = match e.p.nodes[sb] { SBin { l, r } => { lw = syn_read_roots(e, vars, el_syntax_text::peel_postfix(e, l)); lw + [for x in syn_read_roots(e, vars, el_syntax_text::peel_postfix(e, r)) if !lw.contains(x) { x }] }, _ => [] };
       if len(ws) == 0 || any_views_a_local(vars, ws) {
         return;
       }
@@ -1356,7 +1294,7 @@ fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, en
         return;
       }
     } else if c is NdCall {
-      ws = call_result_deps(e, c);
+      ws = el_ir_ask::call_result_deps(e, c);
       if len(ws) == 0 {
         ws = hidden_ref_args(e, c);
       }
@@ -1380,17 +1318,17 @@ fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, en
     }
   } else if e.first_pass && syn >= 0 {
     // (`x?` / `x!` reads what `x` reads.)
-    ps = peel_postfix(e, syn);
+    ps = el_syntax_text::peel_postfix(e, syn);
     match e.p.nodes[ps] {
       // `a ?? b`: the deps of both sides, as Rust's join of the two takes them — a literal
       // default adds none.
       SBin { op, l, r } => {
         if op != "??" { return; }
-        lw = syn_read_roots(e, vars, peel_postfix(e, l));
-        ws = lw + [for x in syn_read_roots(e, vars, peel_postfix(e, r)) if !lw.contains(x) { x }];
+        lw = syn_read_roots(e, vars, el_syntax_text::peel_postfix(e, l));
+        ws = lw + [for x in syn_read_roots(e, vars, el_syntax_text::peel_postfix(e, r)) if !lw.contains(x) { x }];
         // (A lambda's capture borrows nothing on the first pass: a side that is one joins no
         // deps, `AsIs`.)
-        if len(ws) == 0 && (is_capture_name(e, peel_postfix(e, l)) || is_capture_name(e, peel_postfix(e, r))) {
+        if len(ws) == 0 && (is_capture_name(e, el_syntax_text::peel_postfix(e, l)) || is_capture_name(e, el_syntax_text::peel_postfix(e, r))) {
           shown = "AsIs";
         } else if len(ws) == 0 { return; }
       },
@@ -1488,31 +1426,7 @@ fn jo_delivered(e: el::El, vars: el_vars::Vars, v: integer, ctx: Ctx) -> boolean
     return false;
   }
   bv = buf_var_of(e, vars, ctx, ba);
-  v != bv && el_ex_deliver_arms::marked_vector_borrow(vars, v)
-}
-
-// The record definition a heap type names (a variant's is its enum's), or -1.
-fn record_def(e: el::El, t: ir::TypeT) -> integer {
-  d = match el_types::base(t) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
-  if d < 0 {
-    return -1;
-  }
-  dt = el::def(e, d).def_type;
-  if dt == el::DT_ENUM_VALUE {
-    return el::def(e, d).parent;
-  }
-  if dt == el::DT_STRUCT || dt == el::DT_ENUM { d } else { -1 }
-}
-
-// A local, named or a work-ref, holding a record of another definition than the return: never the
-// return's buffer (`@FR-F-Ret`; a `[a, ..]` binding of a nullable element is a `__nullable<S>`).
-// Both sides are asked as records through `record_def`, so a record ENUM result counts as a
-// struct one does: bound as the buffer, another record's container freed the caller's store
-// twice (loft#2515).
-pub fn work_ref_of_another_record(e: el::El, vars: el_vars::Vars, v: integer, ret: ir::TypeT) -> boolean {
-  vd = record_def(e, el_vars::tp(vars, v));
-  rd = record_def(e, ret);
-  vd >= 0 && rd >= 0 && vd != rd && !vars.vars[v].argument && len(env_variable("LOFT_NO_RET_TYPE_MATCH")) == 0
+  v != bv && el_ir_ask::marked_vector_borrow(vars, v)
 }
 
 // `return_field_base_var` of the site's value: the local whose field (or tuple member) the tail
@@ -1622,63 +1536,8 @@ fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 fn syn_defined_by_projection(e: el::El, vars: el_vars::Vars, n: integer, name: text) -> boolean {
-  av = first_bind(e, n, name);
-  (av >= 0 && syn_projects_local(e, vars, av)) || bound_deeper(e, n, name)
-}
-
-// Is the local `name` bound anywhere under `n` to a part of a part (`w = make().a.xs`,
-// `w = make().rows[0]!.xs`)?  Its holder is itself read in place, so the bind stays a view of it
-// wherever it stands.
-pub fn bound_deeper(e: el::El, n: integer, name: text) -> boolean {
-  if n < 0 || e.p.nodes[n] is SLambda {
-    return false;
-  }
-  av = assigns(e, n, name, ["="]);
-  if av >= 0 {
-    outer = part_of(e, av);
-    if outer >= 0 && part_of(e, outer) >= 0 {
-      return true;
-    }
-  }
-  for c in el_length::children(e, n) {
-    if bound_deeper(e, c, name) {
-      return true;
-    }
-  }
-  false
-}
-
-// What a field or element read is a part of, read past a parenthesis and a discharge; -1 for any
-// other expression.
-fn part_of(e: el::El, n: integer) -> integer {
-  match e.p.nodes[n] {
-    SMember { e: me, call } => if call { -1 } else { me ?? -1 },
-    SIndex { e: ie, range } => if range { -1 } else { ie ?? -1 },
-    SParen { e: pe } => if pe == null { -1 } else { part_of(e, pe!) },
-    SPostfix { op, e: qe } => if (op == "!" || op == "?") && qe != null { part_of(e, qe!) } else { -1 },
-    _ => -1
-  }
-}
-
-// The value of the first `=` that binds the local `name` under `n`, or -1.  Of the binds
-// to a part of a local it alone can leave a vector local viewing what it reads: a later
-// `w = m.xs` clears `w` and appends the elements, so Rust's IR holds no bind for
-// `var_defined_by_projection` to read there.
-pub fn first_bind(e: el::El, n: integer, name: text) -> integer {
-  if n < 0 || e.p.nodes[n] is SLambda {
-    return -1;
-  }
-  av = assigns(e, n, name, ["="]);
-  if av >= 0 {
-    return av;
-  }
-  for c in el_length::children(e, n) {
-    found = first_bind(e, c, name);
-    if found >= 0 {
-      return found;
-    }
-  }
-  -1
+  av = el_syntax_text::first_bind(e, n, name);
+  (av >= 0 && syn_projects_local(e, vars, av)) || el_syntax_text::bound_deeper(e, n, name)
 }
 
 // A field or an element read (`x.f`, `x[i]`) rooted at a local that is no parameter.
@@ -1707,47 +1566,13 @@ fn syn_projects_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   }
 }
 
-// Does the value one of the binds in `ops` takes read `var` (`delivered_leaf_reads`)?
-fn any_bind_reads(e: el::El, ops: vector<ir::Node>, var: integer) -> boolean {
-  for o in ops {
-    if match el_ir::unspan(o) { NdSet { inner } => delivered_leaf_reads(e, inner, var), _ => false } {
-      return true;
-    }
-  }
-  false
-}
-
-// `delivered_leaf_reads`: does a value the delivery copies out of `tail` read `var` — through an
-// `if`'s arms, a block's (not a literal's, not a re-minting one's) and an insert's last operator.
-pub fn delivered_leaf_reads(e: el::El, tail: ir::Node, var: integer) -> boolean {
-  remint = el::def_nr(e, "OpDatabase");
-  match el_ir::unspan(tail) {
-    NdIf { t, f } => delivered_leaf_reads(e, t, var) || delivered_leaf_reads(e, f, var),
-    NdBlock { block } => {
-      bl = block[0];
-      mints = len([for o in bl.operators if match el_ir::unspan(o) { NdCall { def_nr } => def_nr == remint, _ => false } { 1 }]) > 0;
-      // (A `return_source` block reads its source into a handle first and copies from the
-      // handle: what the bind reads is the copy's source, loft#3614.)
-      if bl.name == "return_source" && env_variable("LOFT_NO_BOUND_SOURCE_READ") == null && any_bind_reads(e, bl.operators, var) {
-        true
-      } else if bl.name != "Object" && !mints {
-        if len(bl.operators) > 0 { delivered_leaf_reads(e, bl.operators[-1]!, var) } else { false }
-      } else {
-        el_ir::reads_var(tail, var)
-      }
-    },
-    NdInsert { items } => if len(items) > 0 { delivered_leaf_reads(e, items[-1]!, var) } else { false },
-    _ => el_ir::reads_var(tail, var)
-  }
-}
-
 // `var_bound_from_fresh_call` over the syntax: `name` is set from a call of a function that
 // answers a vector without a hidden buffer of its own (the call makes the store).
 pub fn syn_bound_from_fresh_call(e: el::El, n: integer, name: text) -> boolean {
   if n < 0 || e.p.nodes[n] is SLambda {
     return false;
   }
-  av = assigns(e, n, name, ["="]);
+  av = el_syntax_text::assigns(e, n, name, ["="]);
   if av >= 0 {
     match e.p.nodes[av] {
       SCall { f } => {
@@ -1755,7 +1580,7 @@ pub fn syn_bound_from_fresh_call(e: el::El, n: integer, name: text) -> boolean {
           match e.p.nodes[f!] {
             SName { name: cn, member } => {
               d = el::named_fn(e, cn);
-              if member == "" && d >= 0 && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyVector && (len([for a in el::def(e, d).attributes if a.hidden { 1 }]) == 0 || el_ex_text_return::forwards_foreign_store(e, d, 0)) {
+              if member == "" && d >= 0 && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyVector && (len([for a in el::def(e, d).attributes if a.hidden { 1 }]) == 0 || el_ex_copy::forwards_foreign_store(e, d, 0)) {
                 return true;
               }
             },
@@ -1892,7 +1717,7 @@ fn ir_arms(e: el::El, vars: el_vars::Vars, t: ir::Node) -> boolean {
   if branch && holds_return(t) {
     return true;
   }
-  el_expressions::branch_yields_null(e, t) || el_ex_copy::branch_has_nullable_leaf(e, vars, t)
+  el_ir_ask::branch_yields_null(e, t) || el_ex_copy::branch_has_nullable_leaf(e, vars, t)
 }
 
 fn holds_return(n: ir::Node) -> boolean {
@@ -1975,7 +1800,7 @@ fn syn_may_be_absent(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
     SIndex { e: _ } => true,
     SMember { e: me, call } => !call && me != null && syn_may_be_absent(e, vars, me!),
     SCall { f } => f != null && match e.p.nodes[f!] {
-      SName { name: cn, member } => member == "" && el::named_fn(e, cn) >= 0 && el_ex_base::heap_def(el::def(e, el::named_fn(e, cn)).returned[0] ?? ir::TyVoid) >= 0,
+      SName { name: cn, member } => member == "" && el::named_fn(e, cn) >= 0 && el_ir_ask::heap_def(el::def(e, el::named_fn(e, cn)).returned[0] ?? ir::TyVoid) >= 0,
       _ => false
     },
     SName { name: vn, member } => {
@@ -1997,11 +1822,11 @@ fn block_value(e: el::El, n: integer) -> integer {
 // The work ref `materialize_view_return` mints for a record result: the highest numbered `__ref_N`
 // typed as the result's record.
 fn last_work_ref_of(e: el::El, vars: el_vars::Vars, ret: ir::TypeT) -> integer {
-  rd = record_def(e, ret);
+  rd = el_return_buffer::record_def(e, ret);
   r = -1;
   for x in vars.vars {
     n = el_vars::label(vars, x#index);
-    if starts_with(n, "__ref_") && !starts_with(n, "__ref_p") && record_def(e, el_vars::tp(vars, x#index)) == rd {
+    if starts_with(n, "__ref_") && !starts_with(n, "__ref_p") && el_return_buffer::record_def(e, el_vars::tp(vars, x#index)) == rd {
       r = x#index;
     }
   }
@@ -2076,13 +1901,6 @@ fn branch_reads_capture(e: el::El, n: integer) -> boolean {
     }
   }
   false
-}
-
-pub fn peel_postfix(e: el::El, n: integer) -> integer {
-  match e.p.nodes[n] {
-    SPostfix { e: pe } => if pe != null { peel_postfix(e, pe!) } else { n },
-    _ => n
-  }
 }
 
 // The first pass's candidate of one side of a `??`: a plain record local, or a read rooted at a

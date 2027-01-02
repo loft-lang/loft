@@ -8424,3 +8424,236 @@ fn main() {
         after.compiled
     );
 }
+
+/// @PLN249, `@FR-B-Ref-Uniform` (a `&` parameter takes a variable, a field and an element alike) —
+/// a function with `&` parameters of plain values, called from another file with a field: the
+/// form that takes store places is its own file's to write, so a caller built apart, which does
+/// not see the function's body, links it.  A variable handed over beside the field is written,
+/// read back and answered as the variable it is, in a direct call and through a function value.
+/// Answers by hand, `n` starting at 1 and `f` at 1.5: `up(k, 2, n)` makes `k` 7 and `n` 2 and
+/// answers 7; `pick(k, f)` makes `f` 2 and `k` 17, which its link then makes 117; `up(n, 3, k)`
+/// makes `n` 5 and `k` 118 and answers 5.  With `k` starting at 6 it is 8, 5 and 119; with
+/// `pick` adding 20, `k` ends as 129.
+/// @falsified-at e0b85fcb53: the build after each edit says `per-file: refused (…)` and is whole.
+#[test]
+fn a_field_handed_to_a_link_parameter_of_another_file_builds_after_an_edit() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("place-form");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (file, text) in [
+        (
+            "lib/low.loft",
+            "pub fn up(x: &integer, n: integer, p: &integer) -> integer { x += n; p += 1; x }\n\
+             pub fn pick(x: &integer, y: &float) -> &integer { y += 0.5; x += 10; x }\n",
+        ),
+        (
+            "lib/mid.loft",
+            "use low;\n\npub struct El { pub n: integer, pub f: float }\n\n\
+             pub fn go(el: El) -> text {\n  k = 5;\n  a = low::up(k, 2, el.n);\n  \
+             l = &low::pick(k, el.f);\n  l += 100;\n  f = low::up;\n  b = f(el.n, 3, k);\n  \
+             \"{a} {b} {k}\"\n}\n",
+        ),
+        (
+            "main.loft",
+            "use mid;\n\nfn main() {\n  e = mid::El { n: 1, f: 1.5 };\n  r = mid::go(e);\n  \
+             println(\"{r} {e.n} {e.f}\");\n}\n",
+        ),
+    ] {
+        fa::write(dir.join(file), text).expect("write a source");
+    }
+    let run = || {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_TRACE_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft");
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!said.contains("refused ("), "{said}");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
+        )
+    };
+    let says = |t: &str| (Some(0), t.to_string());
+    assert_eq!(run(), says("7 5 118 5 2"), "the first build");
+    edit(&dir, "lib/mid.loft", "k = 5", "k = 6");
+    assert_eq!(run(), says("8 5 119 5 2"), "the calling file alone");
+    edit(&dir, "lib/low.loft", "x += 10", "x += 20");
+    assert_eq!(run(), says("8 5 129 5 2"), "the called file again");
+    assert_eq!(run(), says("8 5 129 5 2"), "nothing moved");
+}
+
+/// @C102, @PLN253 — a build file by file that the C backend refuses builds nothing else in its
+/// place.  Asked for native code it stops with exit 2 and says the file, the function, the reason,
+/// and the two ways to run the program all the same; the whole build, where asked for, says the
+/// refusal alone.  A plain run is interpreted, from its source, and says why in a checkout.  The
+/// refused function stands in the program's own file first, and then in a library file whose
+/// caller is built after an edit, while the library is placed from its header.
+/// Answers by hand: `lb::twice(21)` is 42, and `lc::go(5)` is 105, or 106 once it calls `odd`.
+/// @falsified-at e0b85fcb53: each `--native` build says the refusal without the file or a way on.
+#[test]
+fn a_refused_build_says_where_and_why_and_builds_nothing_else() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("refused-native");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (file, text) in [
+        (
+            "lib/lb.loft",
+            "pub fn twice(n: integer) -> integer { n * 2 }\n\
+             pub fn odd(n: integer) -> integer { n + 1 }\n",
+        ),
+        (
+            "lib/lc.loft",
+            "use lb;\n\npub fn go(n: integer) -> integer { n + 100 }\n",
+        ),
+        (
+            "main.loft",
+            "use lb;\nuse lc;\n\nfn main() {\n  println(\"answer {lb::twice(21)} {lc::go(5)}\");\n}\n",
+        ),
+    ] {
+        fa::write(dir.join(file), text).expect("write a source");
+    }
+    let run = |per_file: &str, refuse: &str, native: bool| {
+        let mut args = vec!["--lib", "lib", "main.loft"];
+        if native {
+            args.insert(0, "--native");
+        }
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", per_file)
+            .env("LOFT_C_REFUSE", refuse)
+            .env("LOFT_TRACE_PER_FILE", "1")
+            .env("LOFT_NO_CACHE", "1")
+            .args(args)
+            .output()
+            .expect("run loft");
+        let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
+            said,
+        )
+    };
+    let refused = |got: (Option<i32>, String, String), file: &str, function: &str| {
+        let (code, out, said) = got;
+        assert_eq!((code, out.as_str()), (Some(2), ""), "{said}");
+        let at = said
+            .find("loft: ")
+            .map_or("", |i| &said[i..])
+            .trim_end()
+            .to_string();
+        let (first, second) = at.split_once('\n').unwrap_or((&at, ""));
+        assert!(
+            first.ends_with(&format!(
+                "{file}: the C backend does not carry this program yet: {function}: refused on \
+                 request (LOFT_C_REFUSE)"
+            )),
+            "{said}"
+        );
+        assert_eq!(
+            second,
+            "  LOFT_PER_FILE=0 builds all files of the program together; --interpret runs it \
+             without a build.",
+            "{said}"
+        );
+    };
+    let plain = |got: (Option<i32>, String, String), answer: &str| {
+        assert_eq!((got.0, got.1.as_str()), (Some(0), answer), "{}", got.2);
+        assert!(
+            got.2.contains("; running interpreted instead."),
+            "{}",
+            got.2
+        );
+    };
+    refused(run("1", "main", true), "main.loft", "main");
+    plain(run("1", "main", false), "answer 42 105");
+    let whole = run("0", "main", true);
+    assert_eq!((whole.0, whole.1.as_str()), (Some(2), ""), "{}", whole.2);
+    assert!(!whole.2.contains("LOFT_PER_FILE=0"), "{}", whole.2);
+    assert_eq!(run("1", "odd", true).1, "answer 42 105", "nothing calls it");
+    edit(&dir, "lib/lc.loft", "n + 100", "lb::odd(n) + 100");
+    refused(run("1", "odd", true), "lb.loft", "odd");
+    plain(run("1", "odd", false), "answer 42 106");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249, `@FR-B-Ref-Repoint` (a link binds again to any place) — a function whose link names
+/// its `&` parameter and then a variable has no form that takes store places, and its header says
+/// so, as does the header of one that hands its parameter on to it.  A caller in another file that
+/// hands either a variable builds and answers; one that hands a field is refused by name, before
+/// any C is compiled.  With the link's second bind taken out of `low`, the same caller builds.
+/// Answers by hand, `n` and `k` starting at 1: `swing` sets `k` to 4 and then only its own
+/// variable, `pass` adds 1 first, so both answer 4; without the second bind `swing` leaves 5.
+/// @falsified-at 0ba264b2a2: the first build says `swing: an & local bound to something other than a variable`.
+///   CHANNEL: the exit code, the output and the refusal's text.
+///   WITNESS: exit 2 at the first build.
+///   HOLDS: a file whose functions have no such link (the test above this one).
+#[test]
+fn a_link_that_names_a_handed_place_and_a_variable_keeps_its_function_from_a_place_form() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("no-place-form");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (file, text) in [
+        (
+            "lib/low.loft",
+            "pub fn swing(a: &integer) { b = 2; p = &a; p = 4; p = &b; p += 1; }\n",
+        ),
+        (
+            "lib/mid.loft",
+            "use low;\n\npub struct El { pub n: integer }\n\n\
+             pub fn pass(a: &integer) { a += 1; low::swing(a); }\n",
+        ),
+        (
+            "main.loft",
+            "use low;\nuse mid;\n\nfn main() {\n  k = 1;\n  e = mid::El { n: 1 };\n  \
+             low::swing(k);\n  mid::pass(k);\n  println(\"{k} {e.n}\");\n}\n",
+        ),
+    ] {
+        fa::write(dir.join(file), text).expect("write a source");
+    }
+    let run = || {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let answers = |t: &str, when: &str| {
+        let (code, out, err) = run();
+        assert_eq!((code, out.as_str()), (Some(0), t), "{when}: {err}");
+    };
+    let refused = |name: &str, when: &str| {
+        let (code, out, err) = run();
+        assert!(
+            code == Some(2)
+                && out.is_empty()
+                && err.contains(&format!(
+                    "a field or an element handed to {name} of another file"
+                )),
+            "{when}: {code:?} {out} {err}"
+        );
+    };
+    answers("4 1", "the first build");
+    edit(&dir, "main.loft", "low::swing(k)", "low::swing(e.n)");
+    refused("swing", "a field handed to it");
+    edit(&dir, "main.loft", "low::swing(e.n)", "low::swing(k)");
+    edit(&dir, "main.loft", "mid::pass(k)", "mid::pass(e.n)");
+    refused("pass", "a field handed on to it");
+    edit(&dir, "lib/low.loft", " p = &b;", "");
+    answers("5 5", "no second bind, so each has the form");
+}

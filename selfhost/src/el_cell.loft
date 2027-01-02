@@ -23,9 +23,10 @@ use el_ex_assign;
 use el_ex_object;
 use el_ex_place;
 use el_ex_vector;
-use el_place_write;
 use el_self;
 use el_expr::*;
+use el_ex_operator;
+use el_field_read;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
 // bounds (`integer` and `integer not null` share one cell), a text without its borrows, a plain
@@ -276,12 +277,12 @@ pub fn read(e: el::El, place: ir::Node, cd: integer) -> Ex {
       NdCall { def_nr: _, args } => match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n: av } => av, _ => -1 },
       _ => -1
     };
-    return ex(field_get(e, cd, 0, place) ?? ir::NdNull, if through >= 0 { el_types::with_deps(vt, [through]) } else { vt });
+    return ex(el_field_read::field_get(e, cd, 0, place) ?? ir::NdNull, if through >= 0 { el_types::with_deps(vt, [through]) } else { vt });
   }
   // A tuple cell is read as the field it is (`get_field(cell, value)`): a write through the read
   // (`x.0 = …`) is the field's own assignment.
   if vt is TyTuple {
-    return ex(field_get(e, cd, 0, place) ?? ir::NdNull, vt);
+    return ex(el_field_read::field_get(e, cd, 0, place) ?? ir::NdNull, vt);
   }
   ex(el::cl(e, "OpGet{op_suffix(vt)}", [place, ir::NdInt { n: 0 }]), vt)
 }
@@ -318,7 +319,7 @@ fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
         return null;
       }
       cd = cell_of(e, el::def(e, e.closure_rec).attributes[a]!.typedef[0] ?? ir::TyVoid);
-      got = field_get(e, e.closure_rec, a, ir::NdVar { n: e.closure_var });
+      got = el_field_read::field_get(e, e.closure_rec, a, ir::NdVar { n: e.closure_var });
       if cd < 0 || got == null {
         return null;
       }
@@ -394,7 +395,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     tel = match vt { TyTuple { elems } => elems, _ => [] };
-    tset = el_place_write::tuple_place_write(e, vars, tel, c.place, 0, x.code, x.tp, "tuple_field_set_via_assign");
+    tset = el_ex_place::tuple_place_write(e, vars, tel, c.place, 0, x.code, x.tp, "tuple_field_set_via_assign");
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -443,7 +444,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       fv = ir::NdVar { n: f };
       return ex(ir::NdInsert { items: seed_ops + [el_ir::v_set(f, cur.code)] + el_ex_vector::text_append_ops(e, vars, f, x) + [el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
     }
-    r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp], spelled: op);
+    r = el_ex_operator::call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp], spelled: op);
     if el_types::is_unknown(r.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -466,7 +467,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
   if narrow_opt_int {
     vars.assign_seam = true;
   }
-  conv: ir::Node? = if (el_types::base(vt) is TyText && el_types::base(x.tp) is TyText) { val } else if x.tp is TyNull && vt is TyOptional { el_convert::null_of(e, el_types::without_deps(el_types::base(vt))) } else if narrow_opt_int { el_convert::convert_store(e, vars, val, x.tp, vt) } else if vt is TyOptional && el_types::plain_scalar(el_types::base(vt)) && el_types::is_equal(e, el_types::base(vt), el_types::base(x.tp)) { val } else { el_convert::convert_store(e, vars, val, x.tp, vt) };
+  conv: ir::Node? = if (el_types::base(vt) is TyText && el_types::base(x.tp) is TyText) { val } else if x.tp is TyNull && vt is TyOptional { el_expr::null_of(e, el_types::without_deps(el_types::base(vt))) } else if narrow_opt_int { el_convert::convert_store(e, vars, val, x.tp, vt) } else if vt is TyOptional && el_types::plain_scalar(el_types::base(vt)) && el_types::is_equal(e, el_types::base(vt), el_types::base(x.tp)) { val } else { el_convert::convert_store(e, vars, val, x.tp, vt) };
   if narrow_opt_int && c.v < 0 && conv != null && !e.first_pass && match el_ir::unspan(conv!) { NdBlock { block: cb } => cb[0].name == "dn4cast", _ => false } {
     conv = el_convert::convert_store(e, vars, val, x.tp, vt);
   }

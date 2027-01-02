@@ -1590,13 +1590,18 @@ impl Run<'_> {
     /// The store a collection local's null init gives it: empty until something is stored in it.
     fn null_init_store(&mut self, s: &mut State, node: &Value) -> Val {
         let val = self.copied(s, node);
-        if super::placeholder_on() {
-            for k in Self::stores_of(&val.pts) {
-                self.sites[k.site as usize].of_null = true;
-                s.placeholders.insert(k);
-            }
+        for k in Self::stores_of(&val.pts) {
+            self.stands_empty(s, k);
         }
         val
+    }
+
+    /// `k` is the store a null gave a collection: a placeholder until something is put in.
+    fn stands_empty(&mut self, s: &mut State, k: SKey) {
+        if super::placeholder_on() {
+            self.sites[k.site as usize].of_null = true;
+            s.placeholders.insert(k);
+        }
     }
 
     /// [`Self::assign`] once a tuple local's members are settled.
@@ -2275,6 +2280,7 @@ impl Run<'_> {
             let mut st = st;
             let site = self.site(node, Origin::Mint);
             let k = Self::fresh(&mut st, site);
+            self.stands_empty(&mut st, k);
             let minted = Val {
                 pts: [Pt::Store(k)].into(),
                 corr: [k].into(),

@@ -439,7 +439,13 @@ impl Cx<'_> {
                 ));
             }
         }
-        let mask = mask & !text_bits;
+        let mut mask = mask & !text_bits;
+        if mask != 0 {
+            if let Some(why) = self.place_refused(callee) {
+                return Err(why);
+            }
+            mask |= self.place_form(callee);
+        }
         let key = crate::twins::TwinKey::from_places(callee, mask);
         if !key.is_plain() {
             self.request_twin(key.clone());
@@ -535,6 +541,34 @@ impl Cx<'_> {
             }
         }
         let key = self.arm_callee(d, mask)?;
+        // The variables that go with a place to the form other files call (`Cx::spill`).
+        let mut spilled = Vec::new();
+        let mut answered = None;
+        for (i, a) in def.attributes().iter().enumerate() {
+            if i > 63 || key.assume.place_mask() & !mask & (1 << i) == 0 {
+                continue;
+            }
+            let Type::RefVar(tp) = a.typedef.base() else {
+                continue;
+            };
+            let place = format!("p{i}");
+            let address = std::mem::replace(&mut args[i], place.clone());
+            let named = if def.returned_ref_param == u16::MAX {
+                0
+            } else {
+                usize::from(def.returned_ref_param)
+            };
+            if def.returned_ref && named == i {
+                answered = Some(address.clone());
+            }
+            let c = self.ctype(tp).ok_or("a `&` parameter of no C shape")?;
+            spilled.push((super::place_form::Spilled { address, tp, place }, c));
+        }
+        let spill = if spilled.is_empty() {
+            None
+        } else {
+            Some(super::place_form::spill("ps", &spilled)?)
+        };
         let call = format!(
             "{}({})",
             super::spell_twin(self.data, &key),
@@ -558,10 +592,22 @@ impl Cx<'_> {
                 tp_c = self.type_number(tp)
             );
         }
+        if let Some(s) = &spill {
+            let _ = write!(out, " loft_ref ps;");
+            for (v, _) in &spilled {
+                let _ = write!(out, " loft_ref {};", v.place);
+            }
+            let _ = write!(out, " {}", s.before.join(" "));
+        }
         if ret == CType::Void {
             let _ = write!(out, " {call};");
+        } else if let Some(address) = answered {
+            let _ = write!(out, " {call}; {} r = {address};", held(self, ret));
         } else {
             let _ = write!(out, " {} r = {call};", held(self, ret));
+        }
+        if let Some(s) = &spill {
+            let _ = write!(out, " {}", s.after.join(" "));
         }
         for w in &buffers {
             let _ = write!(out, " loft_text_free(cx, &{w});");

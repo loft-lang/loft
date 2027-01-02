@@ -2616,7 +2616,7 @@ fn copies_call_leaf(b: ir::Bundle, f: integer, c: integer, args: vector<ir::Node
 
 // `chainable`: a call to `c` can go to a value body of `c`'s, one answering in the buffer it is
 // handed — a record answer in a return buffer, from a function with a body of its own, on the
-// parser's terms for a value body (`el_ex_closure::value_body`).
+// parser's terms for a value body (`el_function_names::value_body`).
 fn chainable(b: ir::Bundle, c: integer) -> boolean {
   def = b.data.definitions[c]!;
   if ir_vr_shape::hidden_return_buffer_attr(def) < 0 || copied_record(def.returned[0] ?? ir::TyVoid) < 0

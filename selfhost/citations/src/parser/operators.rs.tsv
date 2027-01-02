@@ -28,7 +28,6 @@ port	selfhost/src/el_ex_place_type.loft
 registered	@FR-I-LoopWord	The refusal of a write to a loop word is the port's syntax walk (`walk_fn_syn_diags`, `emit_loop_word_err`).	selfhost/src/el_diag.loft
 registered	loft#1250	The port's const guard reads the syntax tree, where a const text parameter is still the parameter, so no promoted `__tp_` local can turn the message into "const variable".
 registered	loft#1154	The source-free decision for a join is made inline in the port's `keyed_join_copy`.	selfhost/src/el_ex_assign.loft
-registered	loft#1157	The `??` join's arms, its holder read as its assignment, are the port's `join_arms`.	selfhost/src/el_ex_bind.loft
 registered	tests/use_analysis.rs	A Rust test of the Rust's `use_analysis` fixture, run against the Rust only.
 registered	@FR-Op-Std	The port elaborates `default/` in an `El` of its own (`frontend.loft`'s `new_el(…, true)`) before any program's definition exists, so the stdlib's bodies have no user operator to reach and `operator_member` needs no `default` early-out.
 registered	@C77	The `&` placement check (only a bind's whole right-hand side) is the port's syntax-diagnostics walk, its `SUnary` arm.	selfhost/src/el_diag.loft
@@ -45,4 +44,5 @@ registered	loft#1804	The port refuses a bare narrowing cast that no constant ans
 registered	loft#2209	The port builds a record's default from its definition number (`el_ex_object::object_fresh` in `el_ex_null::postfix`), with no source sub-parse that a module could misname.
 registered	loft#1615	the write-back arm of `OpGetShortSpare`, which nothing emits since @C127; the port needs no twin
 registered	@FR-Const-Bind	The port refuses the rebind of a `const` binding and lets its contents be written in its assignment elaborator.	selfhost/src/el_ex_assign.loft
-registered	@FR-Const-ScalarCollapse	The port's syntax-diagnostics walk refuses every write to a typed `const` local, both axes at once for a scalar.	selfhost/src/el_diag.loft
+port	selfhost/src/el_ir_ask.loft
+port	selfhost/src/el_deliver_ask.loft

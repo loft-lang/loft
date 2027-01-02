@@ -24,14 +24,14 @@ use el_types;
 use el_vars;
 use el_schema;
 use el_ex_base;
-use el_ex_name;
-use el_ex_vector;
-use el_ex_generic;
 use el_walk_places;
 use el_walk_rec::*;
 use scope_fn;
 use own;
 use el_type_text;
+use el_ir_ask;
+use el_field_read;
+use el_ex_substitute;
 
 pub fn no_rewrite() -> WalkRewrite {
   WalkRewrite { kind: RW_NONE, var: -1, sub_expr: ir::NdNull, coll_tp: ir::TyVoid, for_var: -1, step_var: -1 }
@@ -289,7 +289,7 @@ pub fn record_write(e: el::El, vars: el_vars::Vars, to: ir::Node, op: text, to_t
   root_tp = el_vars::tp(vars, place.root);
   rb = el_types::base(root_tp);
   // A plain scalar or text local holds no collection: an ordinary counter is not tracked.
-  if len(place.steps) == 0 && !(rb is TyRefVar) && (el_ex_base::is_scalar(rb) || rb is TyText) {
+  if len(place.steps) == 0 && !(rb is TyRefVar) && (el_ir_ask::is_scalar(rb) || rb is TyText) {
     return;
   }
   ensure(vars);
@@ -444,9 +444,9 @@ pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir
 // `t` with every variable the instance binds replaced at once: `all` of them, or `h` alone.
 fn bind_all(e: el::El, t: ir::TypeT, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding>) -> ir::TypeT {
   if len(all) == 0 {
-    return el_ex_generic::substitute_many(e, t, [h], [bound]);
+    return el_ex_substitute::substitute_many(e, t, [h], [bound]);
   }
-  el_ex_generic::substitute_many(e, t, [for a in all { a.holder }], [for a in all { a.bound }])
+  el_ex_substitute::substitute_many(e, t, [for a in all { a.holder }], [for a in all { a.bound }])
 }
 
 fn lower_open_sub_expr(e: el::El, node: ir::Node, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> ir::Node {
@@ -457,7 +457,7 @@ fn lower_open_sub_expr(e: el::El, node: ir::Node, h: integer, bound: ir::TypeT, 
       if bl.name == "tvfield" && len(bl.operators) >= 3 {
         inner_recv = lower_open_sub_expr(e, bl.operators[2]!, h, bound, all: all);
         bl.operators[2] = inner_recv;
-        return el_ir::respan(node, el_ex_name::lower_open_field(e, bl, h, bound, all: all));
+        return el_ir::respan(node, el_field_read::lower_open_field(e, bl, h, bound, all: all));
       }
     },
     _ => {}
@@ -486,7 +486,7 @@ fn resolve_open(e: el::El, p: ReplacePlace, h: integer, bound: ir::TypeT, all: v
     if st.kind == el_walk_places::STEP_OPEN {
       // The instance's own read of the field: `lower_open_field` over a receiver that stands
       // for the place, answering `OpGetField(recv, offset, tp)` once the instance is closed.
-      lowered = el_ex_name::lower_open_field(e, ir::Block { name: "tvfield", operators: [ir::NdInt { n: st.struct_tp }, ir::NdInt { n: st.offset }, ir::NdVar { n: p.root }], result: [ir::TyVoid], scope: el_ir::NO_SCOPE, var_size: 0 }, h, bound, all: all);
+      lowered = el_field_read::lower_open_field(e, ir::Block { name: "tvfield", operators: [ir::NdInt { n: st.struct_tp }, ir::NdInt { n: st.offset }, ir::NdVar { n: p.root }], result: [ir::TyVoid], scope: el_ir::NO_SCOPE, var_size: 0 }, h, bound, all: all);
       off = match el_ir::unspan(lowered) {
         NdCall { def_nr, args } => if (el::def(e, def_nr).name == "OpGetField" || el::def(e, def_nr).name == "OpGetDbRef") && len(args) >= 2 { match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 } } else { -1 },
         _ => -1
@@ -2180,7 +2180,7 @@ fn mint_copy(e: el::El, f: &ir::Function, seq: &integer, src: ir::Node, coll_tp:
         return null;
       }
       mm = m!;
-      mm.ops += [el::cl(e, "OpAppendVector", [ir::NdVar { n: mm.copy_var }, src, ir::NdInt { n: el_ex_vector::append_row(e, elm) }])];
+      mm.ops += [el::cl(e, "OpAppendVector", [ir::NdVar { n: mm.copy_var }, src, ir::NdInt { n: el_ex_base::append_row(e, elm) }])];
       return mm;
     },
     _ => {}
@@ -2469,7 +2469,7 @@ fn isolate_at_the_replace(e: el::El, f: &ir::Function, code: ir::Node, rw: WalkR
     return null;
   }
   switch = el_ir::v_block([
-    el::cl(e, "OpAppendVector", [ir::NdVar { n: mm.copy_var }, ir::NdVar { n: anchor }, ir::NdInt { n: el_ex_vector::append_row(e, elm_tp) }]),
+    el::cl(e, "OpAppendVector", [ir::NdVar { n: mm.copy_var }, ir::NdVar { n: anchor }, ir::NdInt { n: el_ex_base::append_row(e, elm_tp) }]),
     el_ir::v_set(flag, ir::NdInt { n: 1 }),
     el_ir::v_set(anchor, ir::NdVar { n: mm.copy_var })
   ], ir::TyVoid, "walk switch");
@@ -2666,7 +2666,7 @@ fn switch_guards(e: el::El, lp: ir::Node, hits: vector<integer>, marks: vector<M
 
 // `Parser::get_field` of attribute `attr` of `d` read off record `rec`.
 fn field_read(e: el::El, d: integer, attr: integer, rec: ir::Node) -> ir::Node? {
-  el_ex_base::field_get(e, d, attr, rec)
+  el_field_read::field_get(e, d, attr, rec)
 }
 
 // `Parser::op("==", a, b, tp)` for a key field's type.

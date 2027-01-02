@@ -1,8 +1,8 @@
 // Copyright (c) 2027 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I58 — @PLN253 S3: live `lil_elab` single-parse proof across a mutual `use` cycle and `use own`
-// companion file (`LOFT_REPORT_PARSES=1`), run where the port's tools are built (`PORT_CHECK_FILES`
+// @I58 — @PLN253 S3: live `lil_elab` single-parse proof across a mutual `use` cycle and a
+// companion file of the same package (`LOFT_REPORT_PARSES=1`), run where the port's tools are built (`PORT_CHECK_FILES`
 // in `tests/selfhost.rs`) and failing whenever the built runner or stdlib image is missing.
 //
 // CHANNEL: stderr `file parses` lines from `LOFT_REPORT_PARSES=1` on the port's elaborator.
@@ -34,7 +34,7 @@ fn test_lil_elab_parses_cycle_and_own_companion_once() {
   _ = mkdir_all(pkg_dir);
   _ = file("{root}/lib/pairpkg/loft.toml").write("[package]\nname = \"pairpkg\"\nversion = \"0.1.0\"\n");
   _ = file("{pkg_dir}/pairpkg.loft").write(
-    "use helper;\nuse own extra;\npub fn entry_sum(x: integer) -> integer {{ helper::boost(x) + extra_step(x) }}\npub fn base_val(x: integer) -> integer {{ below_val(x) }}\nfn below_val(x: integer) -> integer {{ x + 1 }}\n"
+    "use helper;\nuse extra::*;\npub fn entry_sum(x: integer) -> integer {{ helper::boost(x) + extra_step(x) }}\npub fn base_val(x: integer) -> integer {{ below_val(x) }}\nfn below_val(x: integer) -> integer {{ x + 1 }}\n"
   );
   _ = file("{pkg_dir}/extra.loft").write(
     "#package\npub fn extra_step(x: integer) -> integer {{ x + 10 }}\n"

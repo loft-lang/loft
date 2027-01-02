@@ -37,6 +37,47 @@ fn arm_holders(value: &Value, data: &crate::data::Data, out: &mut Vec<u16>) -> b
     }
 }
 
+/// Does an arm of the joined `value` read a part of a record, which the value then views?
+fn reads_a_part(value: &Value, data: &crate::data::Data) -> bool {
+    match value.unspan() {
+        Value::If(_, t, e) => reads_a_part(t, data) || reads_a_part(e, data),
+        Value::Block(b) => b.operators.last().is_some_and(|v| reads_a_part(v, data)),
+        Value::Insert(ops) => ops.last().is_some_and(|v| reads_a_part(v, data)),
+        Value::Call(d, args) => {
+            !args.is_empty()
+                && (crate::use_analysis::is_projection_op(data, *d)
+                    || data.def(*d).name() == "OpGetDbRef")
+        }
+        _ => false,
+    }
+}
+
+/// Does an arm of the joined `value` build a record literal?
+fn builds_a_record(value: &Value) -> bool {
+    match value.unspan() {
+        Value::If(_, t, e) => builds_a_record(t) || builds_a_record(e),
+        Value::Block(b) if matches!(b.name, "ncc" | "ncr") => false,
+        Value::Block(b) => b.name == "Object" || b.operators.last().is_some_and(builds_a_record),
+        Value::Insert(ops) => ops.last().is_some_and(builds_a_record),
+        _ => false,
+    }
+}
+
+/// How [`Parser::name_discharged_arms`] names the arms of one choice.
+#[allow(clippy::struct_excessive_bools)] // four answers about one choice, each asked apart
+struct ArmNaming {
+    /// The type of each name.
+    held: Type,
+    /// The value goes into a slot, which takes a copy.
+    copied: bool,
+    /// An arm hands on a record that somebody else holds.
+    lends: bool,
+    /// An arm builds a record in a buffer of the frame, and the local has another bind.
+    beside_literal: bool,
+    /// The local the value is bound to has another bind.
+    rebound: bool,
+}
+
 /// The closure record behind each arm of a branch that is a captured record read whole.
 fn captured_arms(value: &Value, data: &crate::data::Data, out: &mut Vec<u16>) {
     match value.unspan() {
@@ -168,6 +209,8 @@ impl Parser {
             self.stash_views(src_var, &value);
         }
         let mut list = Vec::with_capacity(3);
+        let mut value = value;
+        self.name_discharged_arms(&mut value, &src_tp, true, true);
         let value = self.name_coalesced(value, &src_tp, &mut list);
         list.push(v_set(src_var, value));
         list.push(self.nullable_slot_write_from(syn, slot_ref, src_var, fresh));
@@ -184,6 +227,119 @@ impl Parser {
             _ => return false,
         };
         matches!(tp.base(), Type::Enum(s, true, _) if *s == syn)
+    }
+
+    /// `@FR-O-Complete`, `@FR-H-Move` — an arm of a choice that ends in a `??` or a `!` whose record
+    /// lies in a temporary of its own (`if c { d } else { find(k)! }`) names that record first, as
+    /// `{ f = find(k)!; f }` does, and the choice hands on the name.  The temporary stayed the
+    /// owner otherwise, beside an arm that only lends, and the record was released twice or by
+    /// nobody (loft#3349, loft#3356).  Where no arm lends, the local owns what each of them made; a
+    /// `!` beside a literal is named too where the local is bound again, as the temporary it tested
+    /// kept its release there.
+    /// A `??` whose default is a local lends on one path only, so it is named where the local it is
+    /// bound to has another store to release (`rebound`).  One whose default is a part of a record
+    /// stays as it is, since a name would copy the part.  A choice that is `copied` into a slot names
+    /// every one of them.  Answers the temporaries the names took over from.
+    /// `LOFT_NO_ARM_JOIN_NAME=1` names none.
+    pub(super) fn name_discharged_arms(
+        &mut self,
+        value: &mut Value,
+        tp: &Type,
+        copied: bool,
+        rebound: bool,
+    ) -> Vec<u16> {
+        let mut taken = Vec::new();
+        if self.first_pass
+            || !matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
+            || crate::env_once!(std::env::var_os("LOFT_NO_ARM_JOIN_NAME").is_some())
+        {
+            return taken;
+        }
+        let naming = ArmNaming {
+            held: tp.base().without_deps(),
+            copied,
+            lends: copied || self.an_arm_lends(value),
+            beside_literal: rebound && builds_a_record(value),
+            // Beside a part, the local views and a witness holds what it owns.
+            rebound: rebound && !reads_a_part(value, &self.data),
+        };
+        self.name_discharged_arm(value, &naming, false, &mut taken);
+        taken
+    }
+
+    /// Does an arm of the choice `value` hand on a record that somebody else holds: a local, or a
+    /// part of a record?
+    fn an_arm_lends(&self, value: &Value) -> bool {
+        match value.unspan() {
+            Value::If(_, t, e) => self.an_arm_lends(t) || self.an_arm_lends(e),
+            Value::Block(b) => b.operators.last().is_some_and(|v| self.an_arm_lends(v)),
+            Value::Insert(ops) => ops.last().is_some_and(|v| self.an_arm_lends(v)),
+            Value::Var(v) => !self.vars.is_compiler_generated(*v),
+            other => reads_a_part(other, &self.data),
+        }
+    }
+
+    fn name_discharged_arm(
+        &mut self,
+        value: &mut Value,
+        naming: &ArmNaming,
+        in_arm: bool,
+        taken: &mut Vec<u16>,
+    ) {
+        match value.unspan_mut() {
+            Value::If(_, t, e) => {
+                self.name_discharged_arm(t, naming, true, taken);
+                self.name_discharged_arm(e, naming, true, taken);
+            }
+            Value::Block(bl) if matches!(bl.name, "ncc" | "ncr") => {
+                if in_arm
+                    && (naming.lends || naming.beside_literal && bl.name == "ncr")
+                    && let Some(tail) = bl.operators.last()
+                    && let Some(holders) = self.holders_to_name(tail, naming)
+                {
+                    let name = self.create_unique("_arm_answer", &naming.held);
+                    self.vars.defined(name);
+                    // A name of the program to every pass after: its arm is its scope.
+                    self.vars.mark_user_named(name);
+                    let bind = v_set(name, std::mem::replace(value, Value::Null));
+                    self.bind_moves_owned_join(&bind);
+                    let held = naming.held.clone();
+                    *value = v_block(vec![bind, Value::Var(name)], held, "arm answer");
+                    taken.extend(holders);
+                }
+            }
+            Value::Block(bl) => {
+                if let Some(last) = bl.operators.last_mut() {
+                    self.name_discharged_arm(last, naming, in_arm, taken);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.name_discharged_arm(last, naming, in_arm, taken);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The temporaries a name takes over from in an arm that ends in `tail`, or `None` where the
+    /// arm keeps its form.
+    fn holders_to_name(&self, tail: &Value, naming: &ArmNaming) -> Option<Vec<u16>> {
+        let mut holders = Vec::new();
+        if !arm_holders(tail, &self.data, &mut holders)
+            || (!naming.copied && reads_a_part(tail, &self.data))
+        {
+            return None;
+        }
+        let own = |h: u16| {
+            h < self.vars.count() && self.vars.is_compiler_generated(h) && self.vars.owns_store(h)
+        };
+        if !own(*holders.first()?) {
+            return None;
+        }
+        let all = holders.len();
+        holders.retain(|&h| own(h));
+        (holders.len() == all || naming.copied || naming.rebound).then_some(holders)
     }
 
     /// `@FR-O-Complete` — a `??` hands on the record of the arm it took, and each arm's record
@@ -267,10 +423,10 @@ impl Parser {
 
     /// `@FR-H-Move` — a literal for a `T?` slot is built as the slot's own record, tag and payload
     /// (`NullableSome`).  Where the payload is taken out of that record again — an arm of a choice, a
-    /// slot whose payload has a home of its own (`Data::payload_has_home`) — and it has a hook to run,
-    /// the literal is built as the plain record it is instead: the write then moves that record, where
-    /// a payload read out of the wrapper stayed the wrapper's to release as well.  `false`, and
-    /// `value` untouched, for anything else.
+    /// slot whose payload has a home of its own (`Data::payload_has_home`) — the literal is built as the
+    /// plain record it is instead: the write then moves that record, where a payload read out of the
+    /// wrapper stayed the wrapper's to release as well (and ran its hook there).  `false`, and `value`
+    /// untouched, for anything else.  `LOFT_PLAIN_LITERAL_HOOKS_ONLY=1` does so only for a type with a hook.
     fn plain_literal(&mut self, value: &mut Value, syn: u32) -> bool {
         let Some(struct_d) = self.nullable_payload_struct(syn) else {
             return false;
@@ -286,7 +442,8 @@ impl Parser {
         };
         if !crate::keys::child_write_moves()
             || bl.name != "NullableSome"
-            || !self.data.type_owns_droppable_anywhere(&owner)
+            || (!self.data.type_owns_droppable_anywhere(&owner)
+                && crate::env_once!(std::env::var_os("LOFT_PLAIN_LITERAL_HOOKS_ONLY").is_some()))
             || body.len() < 3
         {
             return false;

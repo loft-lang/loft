@@ -207,6 +207,18 @@ pub(super) struct Displaced {
     pub(super) handed_late: HashSet<(u16, u16)>,
 }
 
+impl Displaced {
+    /// Is it a fact of the run alone whether the record in `w` or the local `x` ends what the
+    /// closure read: it may be displaced with `x` still naming that, or after another value for
+    /// `x`, where the closure may not have been made?  Without an owner slot for it the record
+    /// takes the value at the build on every path.
+    pub(super) fn unsettled(&self, data: &Data, vars: &Function, w: u16, x: u16) -> bool {
+        self.mixed.contains(&(w, x))
+            && !self.handed_late.contains(&(w, x))
+            && record_of(vars, w).is_some_and(|r| owns_beside(data, vars, r, x))
+    }
+}
+
 /// What a write of a field finds of the closures `code` puts there.
 pub(super) fn displaced_while_named(data: &Data, vars: &Function, code: &Value) -> Displaced {
     if crate::keys::displaced_owner_release_off()

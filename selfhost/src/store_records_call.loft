@@ -410,7 +410,7 @@ fn reads_no_element(name: text, args: vector<ir::Node>) -> boolean {
     return match binds::unspan_node(args[-1]!) { NdInt { n } => n == 0, _ => false };
   }
   name == "OpGetField" || name == "OpPreAllocVector" || name == "OpLengthVector" || name == "OpVectorIsNull"
-    || name == "OpConvBoolFromRef" || name == "OpFreeRef" || name == "t_6vector_len"
+    || name == "OpConvBoolFromRef" || name == "OpDistinctStore" || name == "OpFreeRef" || name == "t_6vector_len"
 }
 
 // The type of the list a hook or a free is given as a tuple's member (`t.0`), or void.

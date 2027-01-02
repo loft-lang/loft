@@ -14,9 +14,10 @@ use shell;
 // answer is the last; `over <fd>` waits until the other end closes; `again <fd> <target>` dials until it is served;
 // `told <text>` waits until the program wrote that; `edit <file>` makes that file the program.  What the server
 // answered the last peer that came in stands in `ACCEPT` and `UDP` (`<cid>:<key>`).
+// `dial` tries three times: on macOS a signal that arrives while bash connects ends the attempt.
 pub const KNOWS = `set -u; cd "$1"; export LC_ALL=C LOFT_OFFLINE=1
 up() {{ if command -v timeout >/dev/null; then timeout 40 "$@"; else "$@"; fi; }}
-dial() {{ eval "exec $1<>/dev/tcp/127.0.0.1/$P"; }}
+dial() {{ for try in 1 2; do {{ eval "exec $1<>/dev/tcp/127.0.0.1/$P"; }} 2>/dev/null && return; done; eval "exec $1<>/dev/tcp/127.0.0.1/$P"; }}
 ask_up() {{ printf 'GET %s HTTP/1.1\\r\\nHost: localhost:%s\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n' "$2" $P >&$1; up=1; while IFS= read -t 20 -r -u $1 l; do case $l in *" 101 "*) up=0 ;; X-Loft-UDP:*) UDP=${{l#*: }}; UDP=${{UDP%$'\\r'}} ;; Sec-WebSocket-Accept:*) ACCEPT=${{l#*: }}; ACCEPT=${{ACCEPT%$'\\r'}} ;; $'\\r') break ;; esac; done; return $up; }}
 open() {{ dial $1; ask_up $1 "$2"; }}
 say() {{ printf "\\\\x81\\\\x$(printf %02x $((128 + ${{#2}})))\\\\x00\\\\x00\\\\x00\\\\x00$2" >&$1; }}

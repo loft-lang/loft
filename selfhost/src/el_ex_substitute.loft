@@ -14,96 +14,9 @@ use el_vars;
 use el_types;
 use el_schema;
 use binds;
-use el_dispatch;
-use el_ex_name;
 use own;
-
-// `Data::type_def_nr` for the scalar and record types: the definition a type is named by.
-pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
-  match t {
-    TyOptional { inner } => type_def_nr(e, inner),
-    TyRewritten { inner } => type_def_nr(e, inner),
-    TyInteger { spec: _ } => el::source_nr(e, 0, "integer"),
-    TyBoolean => el::source_nr(e, 0, "boolean"),
-    TyFloat => el::source_nr(e, 0, "float"),
-    TyText { dep: _ } => el::source_nr(e, 0, "text"),
-    TySingle => el::source_nr(e, 0, "single"),
-    TyCharacter => el::source_nr(e, 0, "character"),
-    TyRoutine { n } => n,
-    TyVector { inner: _ } => el::source_nr(e, 0, "vector"),
-    TySorted { n: _ } => el::source_nr(e, 0, "sorted"),
-    TyIndex { n: _ } => el::source_nr(e, 0, "index"),
-    TyHash { n: _ } => el::source_nr(e, 0, "hash"),
-    TyRadix { n: _ } => el::source_nr(e, 0, "spatial"),
-    TyTrie { n: _ } => el::source_nr(e, 0, "trie"),
-    TyEnum { n } => n,
-    TyReference { n } => n,
-    TyUnknown { n } => n,
-    // A link to a record or struct enum is named by its referent; any other link by `reference` (its layout).
-    TyRefVar { inner } => if el_types::base(inner) is TyReference || match el_types::base(inner) { TyEnum { is_ref } => is_ref, _ => false } { type_def_nr(e, inner) } else { el::source_nr(e, 0, "reference") },
-    // A function value is its definition number: named by `i32`.
-    TyFunction { args: _ } => el::source_nr(e, 0, "i32"),
-    // A tuple is named by its synthetic `__tuple<…>` record, where the shape has one.
-    TyTuple { elems } => el_types::tuple_def_of(e, elems),
-    TyIterator { step: _ } => el::source_nr(e, 0, "iterator"),
-    // (`null` names no definition: a call it stands first in is chosen by its other arguments.)
-    // (Nor does a value already refused.)
-    TyNull => -1,
-    TyNever => -1,
-    _ => {
-      el::refuse(e, "a call whose first argument is a collection, a tuple or a function: {el_types::type_kind(t)}");
-      -1
-    }
-  }
-}
-
-// `Data::is_type_var_placeholder`: the definition a type variable reads as — a struct with no
-// fields that is its own type — or -1.
-// `Parser::generic_type_name`: inside a template, a reference to a struct with no fields — the
-// variable's placeholder — or -1.
-pub fn generic_holder(e: el::El, t: ir::TypeT) -> integer {
-  match t {
-    TyReference { n } | TyEnum { n } => {
-      if e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC {
-        if el_types::is_open_instance(e, n) {
-          return n;
-        }
-        d = el::def(e, n);
-        if d.def_type == el::DT_STRUCT && len(d.attributes) == 0 {
-          return n;
-        }
-      }
-      -1
-    },
-    _ => -1
-  }
-}
-
-// `Data::bound_stub_name`: a bound holder's method keyed per SIGNATURE, its arity in the key, as
-// `formal/interfaces.md` makes an interface a set of signatures (`@FR-G-Iface`); under the holder's
-// `#g` mark, which no loft identifier can spell, so no user type's method shares it (loft#1153).
-pub fn bound_stub_name(holder: text, method: text, arity: integer) -> text {
-  h = "{holder}#g{arity}";
-  "t_{len(h)}{h}_{method}"
-}
-
-// `Data::split_key`'s rest of a `t_<LEN><spelling>_<rest>` key, and its spelling; "" for none.
-pub fn key_rest(name: text) -> text {
-  if !name.starts_with("t_") {
-    return "";
-  }
-  i = 2;
-  n = 0;
-  #decreases len(name) - i
-  while i < len(name) && "{name[i]}" >= "0" && "{name[i]}" <= "9" {
-    n = n * 10 + ("{name[i]}" as integer ?? 0);
-    i += 1;
-  }
-  if i == 2 || i + n >= len(name) || "{name[i + n]}" != "_" {
-    return "";
-  }
-  name[i + n + 1..]
-}
+use el_ir_ask;
+use el_overloads;
 
 pub fn key_spelling(name: text) -> text {
   i = 2;
@@ -131,12 +44,6 @@ pub fn visible_count(d: ir::Definition) -> integer {
     }
   }
   n
-}
-
-// `@FR-G-Default` — synthesised generic template name for an interface default method body:
-// `n___iface_dflt_<LEN><Interface>_<arity>_<method>`.
-pub fn iface_default_fn_name(iface_name: text, arity: integer, method: text) -> text {
-  "n___iface_dflt_{len(iface_name)}{iface_name}_{arity}_{method}"
 }
 
 fn parse_iface_default_parts(name: text) -> vector<text> {
@@ -229,7 +136,7 @@ pub fn interface_default_fn(e: el::El, child_nr: integer) -> integer {
     return -1;
   }
   method = tail[us + 1..size(tail)];
-  key = el::made_key(iface_default_fn_name(el::def(e, iface_nr).name, arity, method), true);
+  key = el::made_key(el_overloads::iface_default_fn_name(el::def(e, iface_nr).name, arity, method), true);
   src = el::def(e, iface_nr).source;
   d = el::source_nr(e, src, key);
   if d >= 0 { d } else { el::any_source_nr(e, key) }
@@ -244,11 +151,11 @@ pub fn bound_stub_default_fn(e: el::El, stub_nr: integer) -> integer {
   if !key_spelling(sd.name).contains("#g") || len(sd.attributes) == 0 {
     return -1;
   }
-  holder_nr = type_def_nr(e, el_types::base(sd.attributes[0]!.typedef[0] ?? ir::TyVoid));
+  holder_nr = el_types::type_def_nr(e, el_types::base(sd.attributes[0]!.typedef[0] ?? ir::TyVoid));
   if holder_nr < 0 || holder_nr >= len(e.b.data.definitions) {
     return -1;
   }
-  method = key_rest(sd.name);
+  method = el_overloads::key_rest(sd.name);
   arity = visible_count(sd);
   for iface_nr in el::expand_interface_bounds(e, el::def(e, holder_nr).bounds) {
     stub_key = "__iface_{iface_nr}#{arity}_{method}";
@@ -302,13 +209,13 @@ pub fn visible_iface_defaults(e: el::El, call_source: integer, method_name: text
 // (refused by the caller).  -1 where nothing answers.
 pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> integer {
   sd = el::def(e, d);
-  fname = key_rest(sd.name);
+  fname = el_overloads::key_rest(sd.name);
   if fname == "" || len(sd.attributes) == 0 {
     return -1;
   }
   raw_arg = el_types::base(substitute(sd.attributes[0].typedef[0] ?? ir::TyVoid, h, bound));
   arg = el_types::base(el_types::peel_link(raw_arg));
-  tn = type_def_nr(e, arg);
+  tn = el_types::type_def_nr(e, arg);
   if tn < 0 {
     return -1;
   }
@@ -321,12 +228,12 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   }
   // The type's own method, in its nullability spellings, taking this receiver; a program's
   // `fn Op…` is never a bound's operator (`@FR-Op-Std`, @C132).
-  kname = el_dispatch::identity(e, arg);
+  kname = el_overloads::identity(e, arg);
   pname = if el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent >= 0 { el::def(e, el::def(e, tn).parent).name } else { tname };
   keys = if kname != "" && kname != tname { ["t_{len(kname)}{kname}_{fname}", "t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}", "t_{len(pname)}{pname}_{fname}"] } else { ["t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}", "t_{len(pname)}{pname}_{fname}"] };
   for key in keys {
     m = el::def_nr(e, key);
-    if m >= 0 && receives(e, m, tn) {
+    if m >= 0 && el_overloads::receives(e, m, tn) {
       if fname.starts_with("Op") || visible_count(el::def(e, m)) != want {
         return -1;
       }
@@ -366,7 +273,7 @@ fn iface_or_stub_method(name: text) -> text {
     }
     return "";
   }
-  key_rest(name)
+  el_overloads::key_rest(name)
 }
 
 // `@FR-Op-Bound`, `@FR-G-Sat`.
@@ -411,7 +318,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   if !(first is TyReference || first is TyEnum) {
     return -1;
   }
-  receiver = type_def_nr(e, first);
+  receiver = el_types::type_def_nr(e, first);
   if receiver < 0 {
     return -1;
   }
@@ -424,7 +331,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
       match ma.typedef[0] ?? ir::TyVoid {
         TyRoutine { n: rn } => {
           rvis = [for ra in el::def(e, rn).attributes if !ra.hidden { ra.typedef[0] ?? ir::TyVoid }];
-          rh = if len(rvis) > 0 { type_def_nr(e, el_types::peel_link(rvis[0]!)) } else { -1 };
+          rh = if len(rvis) > 0 { el_types::type_def_nr(e, el_types::peel_link(rvis[0]!)) } else { -1 };
           if rh >= 0 && (rh == receiver || variant_of_enum(e, rh, receiver) || variant_of_enum(e, receiver, rh)) {
             candidates += [rn];
           }
@@ -460,8 +367,8 @@ fn variant_of_enum(e: el::El, v: integer, en: integer) -> boolean {
 fn op_params_fit(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>) -> boolean {
   for hp in have {
     wp = want[hp#index] ?? ir::TyVoid;
-    hn = type_def_nr(e, hp);
-    wn = type_def_nr(e, wp);
+    hn = el_types::type_def_nr(e, hp);
+    wn = el_types::type_def_nr(e, wp);
     if hn < 0 || wn < 0 {
       if !el_types::is_same(el_types::base(hp), el_types::base(wp)) {
         return false;
@@ -546,7 +453,7 @@ pub fn enum_order_stub(e: el::El, d: integer, bound: ir::TypeT) -> integer {
   if !plain_enum || env_variable("LOFT_NO_ENUM_DECLARED_ORDER") != null {
     return -1;
   }
-  kr = key_rest(el::def(e, d).name);
+  kr = el_overloads::key_rest(el::def(e, d).name);
   if kr == "OpLt" { el::def_nr(e, "OpLtInt") } else if kr == "#compare" { el::def_nr(e, "t_7integer_#compare") } else { -1 }
 }
 
@@ -586,7 +493,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
       // bound element's stride and the value read its twin uses (`wrap_vector_get_val`).
       nm = el::def(e, def_nr).name;
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(sa) == 3 && sa[1] == ir::NdInt { n: -1 - h } {
-        if linked_record(e, bound) || el_types::is_pointer(bound) {
+        if el_types::linked_record(e, bound) || el_types::is_pointer(bound) {
           ref_op = if nm == "OpGetVectorNullable" { "OpVectorRefNullable" } else { "OpVectorRef" };
           return el::cl(e, ref_op, [sa[0] ?? ir::NdNull, sa[2] ?? ir::NdNull]);
         }
@@ -618,13 +525,13 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
       }
       open_mark = match sa[1] ?? ir::NdNull { NdInt { n: omn } => if omn < -1 && len(sa) == 3 { -1 - omn } else { -1 }, _ => -1 };
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && open_mark >= 0 && open_mark != h && open_mark < len(e.b.data.definitions) && el_types::is_open_instance(e, open_mark) {
-        cd_oi = el_ex_name::close_open_def(e, open_mark, h, bound);
+        cd_oi = el_schema::close_open_def(e, open_mark, h, bound);
         if cd_oi >= 0 && el_types::is_open_instance(e, cd_oi) {
           return ir::NdCall { def_nr: def_nr, args: [sa[0] ?? ir::NdNull, ir::NdInt { n: -1 - cd_oi }, sa[2] ?? ir::NdNull] };
         }
         if cd_oi >= 0 {
           oi_tp = el::def(e, cd_oi).returned[0] ?? ir::TyReference { n: cd_oi, dep: [] };
-          if linked_record(e, oi_tp) {
+          if el_types::linked_record(e, oi_tp) {
             ref_op_oi = if nm == "OpGetVectorNullable" { "OpVectorRefNullable" } else { "OpVectorRef" };
             return el::cl(e, ref_op_oi, [sa[0] ?? ir::NdNull, sa[2] ?? ir::NdNull]);
           }
@@ -641,7 +548,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
       if stub_call(e, def_nr, h) {
         uh = el_types::type_var(e, el_types::peel_link(bound));
         if uh >= 0 {
-          ustub = el::def_nr(e, bound_stub_name(el::def(e, uh).name, key_rest(el::def(e, def_nr).name), visible_count(el::def(e, def_nr))));
+          ustub = el::def_nr(e, el_overloads::bound_stub_name(el::def(e, uh).name, el_overloads::key_rest(el::def(e, def_nr).name), visible_count(el::def(e, def_nr))));
           if ustub >= 0 {
             return ir::NdCall { def_nr: ustub, args: sa };
           }
@@ -649,7 +556,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         om = bound_op_member(e, def_nr, h, bound);
         if om >= 0 && len(el::def(e, om).attributes) <= len(sa) {
           oma = sa[..len(el::def(e, om).attributes)];
-          if key_rest(el::def(e, def_nr).name) == "OpLt" && key_rest(el::def(e, om).name) == "#compare" {
+          if el_overloads::key_rest(el::def(e, def_nr).name) == "OpLt" && el_overloads::key_rest(el::def(e, om).name) == "#compare" {
             return el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [ir::NdCall { def_nr: om, args: oma }]), ir::NdInt { n: 1 }]);
           }
           return ir::NdCall { def_nr: om, args: oma };
@@ -664,10 +571,10 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
           // hands already, so nothing is cut.)
           return ir::NdCall { def_nr: r0, args: if el::def(e, r0).def_type == el::DT_GENERIC { sa } else { sa[..len(el::def(e, r0).attributes)] } };
         }
-        if el::def(e, def_nr).operator_form && key_rest(el::def(e, def_nr).name) == "#to_text" && visible_count(el::def(e, def_nr)) == 1 && len(sa) == 2 {
+        if el::def(e, def_nr).operator_form && el_overloads::key_rest(el::def(e, def_nr).name) == "#to_text" && visible_count(el::def(e, def_nr)) == 1 && len(sa) == 2 {
           return ir::NdCall { def_nr: def_nr, args: sa + [ir::NdInt { n: -2147483641 }, ir::NdInt { n: h }] };
         }
-        if (key_rest(el::def(e, def_nr).name) == "OpEq" || key_rest(el::def(e, def_nr).name) == "#eq") && len(sa) == 2 {
+        if (el_overloads::key_rest(el::def(e, def_nr).name) == "OpEq" || el_overloads::key_rest(el::def(e, def_nr).name) == "#eq") && len(sa) == 2 {
           return el::cl(e, "OpEqContent", [sa[0]!, sa[1]!, ir::NdInt { n: el::def(e, h).known_type }]);
         }
       }
@@ -709,24 +616,7 @@ pub fn substitute_block(e: el::El, b: ir::Block?, h: integer, bound: ir::TypeT) 
 // size.
 pub fn element_stride(e: el::El, t: ir::TypeT) -> integer {
   sz = elem_size(t);
-  if sz == -2 { if linked_record(e, t) { 4 } else { record_size(e, t) } } else { sz }
-}
-
-// `Stores::is_linked` of a record element's store type: a linked record is held in a vector by
-// its four-byte id (`@FR-H-Stride`), read through `OpVectorRef`.  Known after the first pass.
-pub fn linked_record(e: el::El, t: ir::TypeT) -> boolean {
-  match el_types::base(t) {
-    TyReference { n } => {
-      k = el::def(e, n).known_type;
-      k != el::NO_TYPE && (e.b.types[k]!.linked)
-    },
-    // (…and a struct enum's, `reference<Node>` over an enum.)
-    TyEnum { n: en, is_ref: er } => {
-      ek = el::def(e, en).known_type;
-      er && ek != el::NO_TYPE && (e.b.types[ek]!.linked)
-    },
-    _ => false
-  }
+  if sz == -2 { if el_types::linked_record(e, t) { 4 } else { record_size(e, t) } } else { sz }
 }
 
 // Does `t` hold placeholder `h` only bare, if at all — the shapes `substitute` carries?
@@ -762,29 +652,6 @@ pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
       true
     },
     _ => !type_mentions(t, h)
-  }
-}
-
-// Every `return x` inside `n` written into the buffer first.
-pub fn into_buffer(n: ir::Node, tv: integer) -> ir::Node {
-  match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: into_buffer(inner, tv) },
-    NdReturn { inner: _ } => ir::NdInsert { items: [el_ir::v_set(tv, peel_return(n)), ir::NdReturn { inner: ir::NdVar { n: tv } }] },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: into_buffer(t, tv), f: into_buffer(f, tv) },
-    NdBlock { block } => {
-      b = block[0];
-      b.operators = [for o in b.operators { into_buffer(o, tv) }];
-      ir::NdBlock { block: [b] }
-    },
-    NdLoop { block } => {
-      b = block[0];
-      b.operators = [for o in b.operators { into_buffer(o, tv) }];
-      ir::NdLoop { block: [b] }
-    },
-    NdInsert { items } => ir::NdInsert { items: [for o in items { into_buffer(o, tv) }] },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: into_buffer(create, tv), next: into_buffer(next, tv), init: into_buffer(init, tv) },
-    NdDrop { inner } => ir::NdDrop { inner: into_buffer(inner, tv) },
-    _ => n
   }
 }
 
@@ -1105,9 +972,9 @@ fn view_lifetime_param(t: ir::TypeT) -> boolean {
   }
 }
 
-fn collect_view_sets(n: ir::Node, out: vector<BoundSet>) {
+fn collect_view_sets(n: ir::Node, out: vector<el_ir_ask::BoundSet>) {
   match n {
-    NdSet { var, inner } => { out += [BoundSet { v: var, rhs: inner }]; },
+    NdSet { var, inner } => { out += [el_ir_ask::BoundSet { v: var, rhs: inner }]; },
     _ => {}
   }
   for c in el_ir::children(n) {
@@ -1149,7 +1016,7 @@ fn template_call_views(e: el::El, w: ViewCtx, d: integer, args: vector<ir::Node>
   if !(cbody is NdBlock) {
     return false;
   }
-  sets2: vector<BoundSet> = [];
+  sets2: vector<el_ir_ask::BoundSet> = [];
   collect_view_sets(cbody, sets2);
   inner = ViewCtx { sets: sets2, xs: params, selfs: [d], assumed: copy_of(w.assumed) + w.selfs, whole_bind_views: w.whole_bind_views };
   acc = Leaves { found: false, all: true };
@@ -1420,7 +1287,7 @@ pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::No
     if !vars.vars[p]!.argument || starts_with(el_vars::label(vars, p), "__") || !(el_types::base(el_vars::tp(vars, p)) is TyText) {
       continue;
     }
-    if sets(out, p) == 0 && !creates_stack_of(e, out, p) {
+    if el_ir_ask::sets(out, p) == 0 && !creates_stack_of(e, out, p) {
       continue;
     }
     nm = el_vars::name_of(vars, p);
@@ -1487,12 +1354,50 @@ pub fn strip_rebind(e: el::El, n: ir::Node, p: integer, orig: integer) -> ir::No
   }
 }
 
-// `Data::method_receives`: the method's first parameter takes this receiver's definition.
-pub fn receives(e: el::El, m: integer, tn: integer) -> boolean {
-  d = el::def(e, m);
-  if len(d.attributes) == 0 {
-    return true;
+pub fn substitute_many(e: el::El, tp: ir::TypeT, hs: vector<integer>, bounds: vector<ir::TypeT>) -> ir::TypeT {
+  cur = tp;
+  apart = !bound_over_holders(e, hs, bounds);
+  vbinds: vector<el_types::TypeBinding> = [];
+  for h in hs {
+    b = bounds[h#index] ?? ir::TyVoid;
+    if apart {
+      cur = substitute_var(cur, h, b);
+    }
+    vbinds += [el_types::TypeBinding { holder: h, bound: b }];
   }
-  declared = type_def_nr(e, el_types::peel_link(d.attributes[0].typedef[0]));
-  declared < 0 || declared == tn || (tn >= 0 && el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent == declared) || (declared >= 0 && tn >= 0 && el::method_family(e, declared) == el::method_family(e, tn))
+  el_schema::close_open(e, cur, vbinds)
+}
+
+// Does a bound type name one of the variables it is bound beside?  Two templates that spell a
+// variable alike share its placeholder, so a call inside one binds `T` to `vector<T>`: such
+// bindings are applied in ONE pass (`close_open`), or the `T` a binding brought in is replaced
+// again.
+pub fn bound_over_holders(e: el::El, hs: vector<integer>, bounds: vector<ir::TypeT>) -> boolean {
+  for b in bounds {
+    for h in hs {
+      if el_types::type_mentions(e, b, h) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// `Function::subst_type`: the variable table's twin of `substitute`, which keeps the
+// placeholder's deps on the bound type — `[T ↦ C]` applied throughout, at every depth
+// (`@FR-G-Mono`).
+pub fn substitute_var(t: ir::TypeT, h: integer, bound: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyReference { n, dep } => if n == h { el_types::with_deps(bound, el_types::deps(bound) + dep) } else { t },
+    // (At every depth, as `subst_type` maps the children: a `vector<T["v"]>` keeps the element's
+    // borrow, `vector<text["v"]>`.)
+    TyVector { inner, dep } => ir::TyVector { inner: substitute_var(inner, h, bound), dep: dep },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { substitute_var(m, h, bound) }] },
+    TyOptional { inner } => {
+      so = substitute_var(inner, h, bound);
+      if (so is TyOptional) { so } else { ir::TyOptional { inner: so } }
+    },
+    TyRefVar { inner } => ir::TyRefVar { inner: substitute_var(inner, h, bound) },
+    _ => substitute(t, h, bound)
+  }
 }

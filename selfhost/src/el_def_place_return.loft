@@ -13,13 +13,15 @@ use el;
 use el_vars;
 use el_types;
 use el_ex_base;
-use el_ex_link;
 use el_ir;
 use own;
-use el_convert;
-use el_definitions;
 use el_type_text;
 use el_syntax_text;
+use el_ir_ask;
+use binds;
+use diagnostics;
+use el_ex_compound;
+use el_expr;
 
 // Why a `-> &T` exit roots in no parameter (`marks[1]`): a node the walk does not read (refused),
 // a computed value, an owned local (its number in `marks[3]`), or only `null` exits with no
@@ -47,7 +49,7 @@ const PLACE_CONST = 7;
 // `direct`: `n` is the returned value itself, or a value it is bound to — not a root a place
 // was resolved to (`resolve_place_leaf_root`), which the value-or-place census tells apart.
 fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir::Node>, marks: vector<integer>, direct: boolean = true) {
-  if direct && el_ex_link::check_missing_place_exit(e, vars, n, env) { marks[1] = PLACE_REFUSED; return; }
+  if direct && check_missing_place_exit(e, vars, n, env) { marks[1] = PLACE_REFUSED; return; }
   match el_ir::unspan(n) {
     NdNull => {},
     NdIf { t, f } => { place_leaf_roots(e, vars, t, env, marks, direct: direct); place_leaf_roots(e, vars, f, env, marks, direct: direct); },
@@ -121,13 +123,13 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       // root (a scalar, a text) is told as a copy in the frame instead.
       if direct && v >= 0 && v < len(vars.vars) {
         vb = el_types::base(el_vars::tp(vars, v));
-        roots = vb is TyRefVar || vb is TyReference || vb is TyVector || el_definitions::keyed(vb) || match vb { TyEnum { is_ref } => is_ref, _ => false };
+        roots = vb is TyRefVar || vb is TyReference || vb is TyVector || el_types::keyed(vb) || match vb { TyEnum { is_ref } => is_ref, _ => false };
         if (!vars.vars[v].argument || roots) && el_binder_refusal::refuse_binder_link(e, vars, v, "return", marks[6]!) {
           marks[1] = PLACE_REFUSED;
           return;
         }
       }
-      if v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ex_base::hidden_param(e, vars, v) {
+      if v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ir_ask::hidden_param(e, vars, v) {
         // @PLN236 value-or-place census: a place return of a whole plain parameter.
         if direct {
           el_vp_census::place_return(e, vars, v);
@@ -139,7 +141,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
           pat = el::def(e, e.context).attributes[pa]!.typedef[0] ?? ir::TyVoid;
           pab = el_types::base(pat);
           val_struct = match pab { TyReference { n: pd } => e.value_structs.contains(pd), _ => false };
-          if !(pab is TyRefVar || pab is TyReference || pab is TyVector || el_definitions::keyed(pab) || match pab { TyEnum { is_ref } => is_ref, _ => false }) || val_struct {
+          if !(pab is TyRefVar || pab is TyReference || pab is TyVector || el_types::keyed(pab) || match pab { TyEnum { is_ref } => is_ref, _ => false }) || val_struct {
             if marks[1] == 0 { marks[1] = PLACE_BYVAL; marks[3] = v; }
             return;
           }
@@ -165,7 +167,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       // the exits are checked, a later pass making it a view where only read.  Here it may
       // already borrow, so only a `&` the program wrote makes it a link, or the record held for one.
       amp_made = vars.amp_places.contains(v) || vars.amp_vectors.contains(v) || vars.amp_keyed.contains(v) || len([for h in vars.links.held if h.held == v { 1 }]) > 0;
-      if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !el_vars::is_compiler_generated(vars, v) && !(el_types::base(el_vars::tp(vars, v)) is TyRefVar) && (len(el_types::deps(el_vars::tp(vars, v))) == 0 || !amp_made) && !el_definitions::bound_to_ref_call(e, env, v) {
+      if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !el_vars::is_compiler_generated(vars, v) && !(el_types::base(el_vars::tp(vars, v)) is TyRefVar) && (len(el_types::deps(el_vars::tp(vars, v))) == 0 || !amp_made) && !el_ir_ask::bound_to_ref_call(e, env, v) {
         if marks[1] == 0 {
           marks[1] = PLACE_LOCAL;
           marks[3] = v;
@@ -243,7 +245,7 @@ fn collect_return_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector
 
 pub fn tuple_elem_carries_heap(t: ir::TypeT) -> boolean {
   b = el_types::base(t);
-  if b is TyVector || b is TyReference || b is TyFunction || el_definitions::keyed(b) || el_convert::struct_enum(b) {
+  if b is TyVector || b is TyReference || b is TyFunction || el_types::keyed(b) || el_types::struct_enum(b) {
     return true;
   }
   match b {
@@ -288,7 +290,7 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
   bl = match code { NdBlock { block } => block[0], _ => return code };
   if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
     tail_tp = bl.result[0] ?? (vars.tail_tp[0] ?? rt);
-    prep = el_ex_link::prepare_place_return_expr(e, vars, bl.operators[-1]!, tail_tp, rt);
+    prep = prepare_place_return_expr(e, vars, bl.operators[-1]!, tail_tp, rt);
     if prep != null {
       bl.operators[-1] = prep!.code;
       bl.result = [prep!.tp];
@@ -305,7 +307,7 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
     cand: vector<integer> = [];
     for a in el::def(e, e.context).attributes {
       ab = el_types::base(a.typedef[0] ?? ir::TyVoid);
-      ok = !a.hidden && !starts_with(own::attr_label(a), "__") && (ab is TyRefVar || ab is TyReference || ab is TyVector || el_definitions::keyed(ab) || match ab { TyEnum { is_ref } => is_ref, _ => false });
+      ok = !a.hidden && !starts_with(own::attr_label(a), "__") && (ab is TyRefVar || ab is TyReference || ab is TyVector || el_types::keyed(ab) || match ab { TyEnum { is_ref } => is_ref, _ => false });
       if ok { cand += [a#index]; }
     }
     if len(cand) == 1 { marks[0] = cand[0]!; } else { marks[1] = PLACE_NO_PARAM; }
@@ -315,25 +317,25 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
     upd = el_types::with_deps(cur, [marks[0]!]);
     e.b.data.definitions[e.context].returned = [upd];
     e.b.data.definitions[e.context].returned_ref_param = marks[0]!;
-    if el_ex_link::hands_back_slot_cell(e, e.context, upd) {
-      bl.operators = [for o in bl.operators { el_ex_link::lower_slot_in_returns(e, vars, o, upd) }];
+    if hands_back_slot_cell(e, e.context, upd) {
+      bl.operators = [for o in bl.operators { lower_slot_in_returns(e, vars, o, upd) }];
       if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
-        bl.operators[-1] = el_ex_link::lower_slot_return_leaf(e, vars, bl.operators[-1]!, upd);
+        bl.operators[-1] = lower_slot_return_leaf(e, vars, bl.operators[-1]!, upd);
       }
       code = ir::NdBlock { block: [bl] };
     } else if !el_types::is_nullable_wrapper(e, upd) {
       saw_ool = false;
-      ok_ool = el_ex_link::returns_all_ool(e, code, saw_ool);
+      ok_ool = returns_all_ool(e, code, saw_ool);
       if ok_ool && len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
-        ok_ool = el_ex_link::leaf_is_ool_or_null(e, bl.operators[-1]!, saw_ool);
+        ok_ool = leaf_is_ool_or_null(e, bl.operators[-1]!, saw_ool);
       }
       if ok_ool && saw_ool {
         if !e.returned_ref_ool.contains(e.context) {
           e.returned_ref_ool += [e.context];
         }
-        bl.operators = [for o in bl.operators { el_ex_link::strip_ool_in_returns(e, o) }];
+        bl.operators = [for o in bl.operators { strip_ool_in_returns(e, o) }];
         if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
-          bl.operators[-1] = el_ex_link::strip_ool_leaf(e, bl.operators[-1]!);
+          bl.operators[-1] = strip_ool_leaf(e, bl.operators[-1]!);
         }
       }
     }
@@ -373,5 +375,780 @@ fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt
     el::diag_error_pos(e, at.file, at.line, at.pos, "'{fname}' is declared `-> &{rd}` and must borrow a place from one parameter");
   } else {
     el::refuse(e, "a `&` return that does not name a place in one parameter");
+  }
+}
+
+// `address_repeatable`: can `n` be evaluated twice with one answer and no effect — built-in
+// operators over locals and constants only?
+pub fn address_repeatable(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr } => { if !starts_with(el::def(e, def_nr).name, "Op") { return false; } },
+    NdCallRef { var: _ } => return false,
+    NdSet { var: _ } => return false,
+    NdBlock { block: _ } => return false,
+    NdLoop { block: _ } => return false,
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if !address_repeatable(e, c) {
+      return false;
+    }
+  }
+  true
+}
+
+// `lower_asserted_return`: `h.l[i]!` answered as a place (`@FR-B-RefType-Return`, `@FR-N-Present`).
+// The value is read and tested first, and then the place it was read from is the answer.  The
+// place is found twice, so an index or key a second reading could answer otherwise (a call) is
+// read once, into a name of its own.
+pub fn asserted_return(e: el::El, vars: el_vars::Vars, block: ir::Block, expected: ir::TypeT) -> ir::Node {
+  bl = block;
+  at = -1;
+  tmp = -1;
+  read = ir::NdNull;
+  for op in bl.operators {
+    if at < 0 {
+      match el_ir::unspan(op) {
+        NdSet { var: sv, inner: from } => { at = op#index; tmp = sv; read = from; },
+        _ => {}
+      }
+    }
+  }
+  if len(bl.operators) == 0 {
+    return ir::NdBlock { block: [bl] };
+  }
+  if at < 0 {
+    // A link asserted present (`r!`) is tested and answered as itself.
+    bl.operators[-1] = lower_refvar_return_leaves(e, vars, bl.operators[-1]!, expected);
+    bl.result = [expected];
+    return ir::NdBlock { block: [bl] };
+  }
+  if !match el_ir::unspan(bl.operators[-1]!) { NdVar { n: last } => last == tmp, _ => false } {
+    return ir::NdBlock { block: [bl] };
+  }
+  held: vector<ir::Node> = [];
+  place = ir::NdNull;
+  link = -1;
+  match el_ir::unspan(read) {
+    NdBlock { block: calls } => {
+      call = calls[0];
+      if call.name == "place_ref_call" && len(call.operators) >= 2 {
+        match el_ir::unspan(call.operators[-2]!) { NdSet { var: lv } => { link = lv; }, _ => {} }
+        if link >= 0 {
+          held = call.operators[0..len(call.operators) - 1];
+          read = call.operators[-1]!;
+        }
+      }
+    },
+    _ => {}
+  }
+  if link >= 0 {
+    place = el::cl(e, "OpVarRef", [ir::NdVar { n: link }]);
+  } else {
+    if !is_amp_receiver(e, read) {
+      return ir::NdBlock { block: [bl] };
+    }
+    read = hold_picks(e, vars, read, held);
+    place = lower_refvar_return_leaves(e, vars, read, expected);
+  }
+  held += [ir::NdSet { var: tmp, inner: read }];
+  bl.operators = bl.operators[0..at] + held + bl.operators[at + 1..len(bl.operators) - 1] + [place];
+  bl.result = [expected];
+  ir::NdBlock { block: [bl] }
+}
+
+// `@FR-B-RefType-Return`: refuse `-> &T?` writable place exits
+// from index/key lookups, dense fields, or `&T?` value-cell parameters.
+pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, env: vector<ir::Node>) -> boolean {
+  if e.first_pass || e.context < 0 || env_variable("LOFT_NO_SLOT_EXIT_CHECK") != null {
+    return false;
+  }
+  def = el::def(e, e.context);
+  ret = def.returned[0] ?? ir::TyVoid;
+  slot = el_types::is_nullable_wrapper(e, ret);
+  ret_base = el_types::base(ret);
+  is_rec_or_enum = (ret_base is TyReference) || (match ret_base { TyEnum { is_ref } => is_ref, _ => false });
+  if !def.returned_ref || def.returned_const || (!slot && !(ret is TyOptional)) || (!slot && !is_rec_or_enum) {
+    return false;
+  }
+  cur = el_ir::unspan(leaf);
+  d_guard = 0;
+  #decreases 9 - d_guard
+  while d_guard < 8 {
+    d_guard += 1;
+    cv = match cur { NdVar { n: cv0 } => cv0, _ => -1 };
+    if cv >= 0 && cv < len(vars.vars) && el_vars::is_compiler_generated(vars, cv) && !vars.vars[cv].argument {
+      er = env_rhs_of(env, cv);
+      if er != null {
+        cur = el_ir::unspan(er!);
+        continue;
+      }
+    }
+    break;
+  }
+  what = "";
+  why = "";
+  if slot {
+    match cur {
+      NdVar { n: pv } => if pv >= 0 && pv < len(vars.vars) && vars.vars[pv].argument && (el_types::base(el_vars::tp(vars, pv)) is TyRefVar) {
+        what = "its `&` parameter";
+        why = ", but a `&` parameter holds the caller's value rather than its slot, so a write through the place returned could not reach it; return the field or element itself (`h.inner`), with its holder as the parameter";
+      },
+      _ => {}
+    }
+  }
+  if what == "" {
+    match cur {
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if nm == "OpGetVector" || nm == "OpVectorRef" {
+          what = "an element by index";
+          why = ", and this place holds a value that may be missing: declare `-> &{{tau}}` to write it (a miss reads null and a write to it is lost), or `-> const &{{tau}}?` to read it";
+        } else if nm == "OpGetRecord" || nm == "OpGetHash" || nm == "OpGetSorted" || nm == "OpGetIndex" || nm == "OpGetRadix" {
+          what = "a lookup by key";
+          why = ", and this place holds a value that may be missing: declare `-> &{{tau}}` to write it (a miss reads null and a write to it is lost), or `-> const &{{tau}}?` to read it";
+        } else if nm == "OpGetField" && len(args) == 3 {
+          is_enum_slot = !(slot) && (match ret_base { TyEnum { is_ref } => is_ref, _ => false });
+          if !is_enum_slot && !is_tagged_nullable_slot_node(e, cur, env, 0) && !is_tagged_nullable_slot_node(e, args[0]!, env, 0) {
+            what = "a field";
+            why = ", and this field holds a value that is never null: declare `-> &{{tau}}` to write it, or `-> const &{{tau}}?` to read it";
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  if what == "" {
+    return false;
+  }
+  tau = if slot {
+    pay = el_types::nullable_payload(e, el_types::struct_enum_def(ret));
+    if pay >= 0 { el::def(e, pay).name } else { el_type_text::display_type_name(e, ret_base) }
+  } else {
+    el_type_text::display_type_name(e, ret_base)
+  };
+  why_sub = why.replace("{{tau}}", tau);
+  fn_name = el_type_text::original_name(def.name);
+  sp = match leaf { NdSpan { pos } => pos, _ => def.position };
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'{fn_name}' returns {what} as a writable `&{tau}?` — the `?` of a writable place return is what the place holds{why_sub}", sp.file, sp.line, sp.pos);
+  true
+}
+
+pub fn env_rhs_of(env: vector<ir::Node>, v: integer) -> ir::Node? {
+  i = len(env) - 1;
+  #decreases i + 1
+  while i >= 0 {
+    match el_ir::unspan(env[i]!) {
+      NdSet { var: sv, inner: srhs } => if sv == v { return srhs; },
+      _ => {}
+    }
+    i -= 1;
+  }
+  null
+}
+
+pub fn hands_back_slot_cell(e: el::El, d_nr: integer, returned: ir::TypeT) -> boolean {
+  if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
+    return false;
+  }
+  s = binds::out_of_line_def(e.b, returned);
+  if s == null {
+    return false;
+  }
+  for a in el::def(e, d_nr).attributes {
+    if !a.hidden && binds::slot_link_def(e.b, a.typedef[0] ?? ir::TyVoid) == s {
+      return true;
+    }
+  }
+  false
+}
+
+// `hold_picks`: each argument of the steps of `place` that a second reading could answer
+// otherwise is held in a name set in `held`; the receiver chain itself stays in place.
+pub fn hold_picks(e: el::El, vars: el_vars::Vars, place: ir::Node, held: &vector<ir::Node>) -> ir::Node {
+  match place {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: hold_picks(e, vars, inner, held) },
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return place;
+      }
+      base = args[0]!;
+      // A record asserted present on the way (`h.r[i]!.o!`) is held as it is.
+      match el_ir::unspan(base) {
+        NdBlock { block } => {
+          if block[0].name == "ncr" && len(block[0].operators) > 0 {
+            held += block[0].operators[0..len(block[0].operators) - 1];
+            base = block[0].operators[-1]!;
+          }
+        },
+        _ => {}
+      }
+      out = [hold_picks(e, vars, base, held)];
+      for pick in args {
+        if pick#index > 0 {
+          if address_repeatable(e, pick) {
+            out += [pick];
+          } else {
+            t = el_vars::create_unique(vars, "__place_ix", el_ex_compound::value_type(e, vars, pick));
+            held += [ir::NdSet { var: t, inner: pick }];
+            out += [ir::NdVar { n: t }];
+          }
+        }
+      }
+      ir::NdCall { def_nr: def_nr, args: out }
+    },
+    _ => place
+  }
+}
+
+// Does `n` name a place a `&` can link?  A variable, a
+// tuple member, a place return's block, a field, element or scalar read of a place, and a
+// `-> &T` call whose BORROWED argument is itself a place (`@FR-B-RefType-Return`).
+pub fn is_amp_place(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => is_amp_place(e, inner),
+    NdVar { n: _ } => true,
+    NdTupleGet { var: _ } => true,
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name == "place_ref_call" || bl.name == "place_ref_ret") && len(bl.operators) >= 2 {
+        for op in bl.operators[0..len(bl.operators) - 1] {
+          ok = match el_ir::unspan(op) {
+            NdSet { inner: rhs } => is_amp_place(e, rhs),
+            NdIf { t: it } => match el_ir::unspan(it) { NdBlock { block: tb } => tb[0]!.name == "slot_tag_repoint", _ => false },
+            _ => false
+          };
+          if !ok {
+            return false;
+          }
+        }
+        return true;
+      }
+      if bl.name == "nullable_slot_read" && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) { NdSet { inner: rd } => is_amp_place(e, rd), _ => false };
+      }
+      false
+    },
+    NdCallRef { args } => len([for a in args if is_amp_place(e, a) { 1 }]) > 0,
+    // `@FR-B-Ref-Lvalue` — a field of a variant not proven held reads off a guarded receiver; the
+    // guard changes the receiver only, so the field is the place it was.
+    NdIf { t, f } => el_ir_ask::calls(e, f, "OpNullRefSentinel") && is_amp_place(e, t),
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(e.b.data.definitions) {
+        return false;
+      }
+      if el::def(e, def_nr).returned_ref {
+        // (`returned_ref_param`: the one parameter the return type borrows.)
+        p = el::def(e, def_nr).returned_ref_param;
+        if p < len(args) {
+          return is_amp_place(e, args[p]!);
+        }
+        return len([for a in args if is_amp_place(e, a) { 1 }]) > 0;
+      }
+      nm = el::def(e, def_nr).name;
+      listed = nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpGetRef" || nm == "OpGetDbRef" || nm == "OpGetVectorNullable" || nm == "OpRefFromChildRec" || nm == "OpSlotTag" || nm == "OpGetText" || nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpGetStackRef" || nm == "OpGetSlotRef";
+      (listed || scalar_read(e, n)) && len(args) > 0 && is_amp_receiver(e, args[0]!)
+    },
+    _ => false
+  }
+}
+
+// `is_amp_receiver`: is `n` a place to read below (`@FR-N-Present`), also one asserted present, as the
+// element in `&e.ds[0]!.n`?  The assertion answers the record it tested, so what lies below is a place of
+// that record.
+pub fn is_amp_receiver(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => if block[0]!.name == "ncr" {
+      len([for op in block[0]!.operators if match el_ir::unspan(op) { NdSet { inner: read } => is_amp_receiver(e, read), _ => false } { 1 }]) > 0
+    } else {
+      is_amp_place(e, n)
+    },
+    _ => is_amp_place(e, n)
+  }
+}
+
+pub fn is_place_read_node(e: el::El, n: ir::Node) -> boolean {
+  cur = n;
+  for _ in 0..64 {
+    u = el_ir::unspan(cur);
+    match u {
+      NdVar => return true,
+      NdCall { def_nr, args } => {
+        if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref {
+          return true;
+        }
+        nm = el::def(e, def_nr).name;
+        if (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpVarRef") && len(args) > 0 {
+          cur = args[0]!;
+          continue;
+        }
+        return false;
+      },
+      NdBlock { block } => {
+        bl = block[0];
+        stepped = false;
+        if (bl.name == "place_ref_call" || bl.name == "place_ref_ret") && len(bl.operators) >= 2 {
+          i = len(bl.operators) - 2;
+          while i >= 0 && !stepped {
+            match el_ir::unspan(bl.operators[i]!) {
+              NdSet { inner: c } => {
+                cu = el_ir::unspan(c);
+                if (cu is NdCall) || (cu is NdCallRef) {
+                  cur = cu;
+                  stepped = true;
+                }
+              },
+              _ => {}
+            }
+            i -= 1;
+          }
+        }
+        if stepped {
+          continue;
+        }
+        return false;
+      },
+      _ => return false
+    }
+  }
+  false
+}
+
+pub fn is_tagged_nullable_slot_node(e: el::El, n: ir::Node, env: vector<ir::Node>, depth: integer) -> boolean {
+  if depth > 8 {
+    return false;
+  }
+  u = el_ir::unspan(n);
+  match u {
+    NdVar { n: v } => {
+      er = env_rhs_of(env, v);
+      if er != null {
+        return is_tagged_nullable_slot_node(e, er!, env, depth + 1);
+      }
+      false
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetField" && len(args) == 3 {
+        kt = match el_ir::unspan(args[2]!) { NdInt { n: k } => k, _ => -1 };
+        if kt >= 0 {
+          for dd in e.b.data.definitions {
+            if dd.def_type == el::DT_ENUM && dd.known_type == kt && starts_with(dd.name, "__nullable<") {
+              return true;
+            }
+          }
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+pub fn leaf_is_ool_or_null(e: el::El, n: ir::Node, saw_ool: &boolean) -> boolean {
+  match el_ir::unspan(n) {
+    NdNull => true,
+    NdIf { t, f } => leaf_is_ool_or_null(e, t, saw_ool) && leaf_is_ool_or_null(e, f, saw_ool),
+    NdBlock { block } => len(block[0].operators) > 0 && leaf_is_ool_or_null(e, block[0].operators[-1]!, saw_ool),
+    NdInsert { items } => len(items) > 0 && leaf_is_ool_or_null(e, items[-1]!, saw_ool),
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if len(args) == 0 && (nm == "OpNullRefSentinel" || nm == "OpConvRefFromNull") {
+        return true;
+      }
+      if nm == "OpRefFromChildRec" && len(args) == 1 {
+        saw_ool = true;
+        return true;
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+pub fn lower_refvar_return_leaves(e: el::El, vars: el_vars::Vars, expr: ir::Node, expected: ir::TypeT) -> ir::Node {
+  match expr {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lower_refvar_return_leaves(e, vars, inner, expected) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: lower_refvar_return_leaves(e, vars, t, expected), f: lower_refvar_return_leaves(e, vars, f, expected) },
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name == "place_ref_call" && len(bl.operators) >= 2 {
+        match el_ir::unspan(bl.operators[-2]!) {
+          NdSet { var: tmp } => {
+            bl.operators[-1] = el::cl(e, "OpVarRef", [ir::NdVar { n: tmp }]);
+            bl.result = [el_vars::tp(vars, tmp)];
+            bl.name = "place_ref_ret";
+            return ir::NdBlock { block: [bl] };
+          },
+          _ => {}
+        }
+      }
+      if bl.name == "ncr" {
+        return asserted_return(e, vars, bl, expected);
+      }
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+        bl.operators[-1] = lower_refvar_return_leaves(e, vars, bl.operators[-1]!, expected);
+        if !(el_types::base(bl.result[0] ?? ir::TyVoid) is TyVoid) && !(el_types::base(bl.result[0] ?? ir::TyVoid) is TyNever) {
+          bl.result = [expected];
+        }
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        out = items;
+        out[-1] = lower_refvar_return_leaves(e, vars, out[-1]!, expected);
+        return ir::NdInsert { items: out };
+      }
+      expr
+    },
+    NdNull => el::cl(e, "OpNullRefSentinel", []),
+    NdVar { n: v } => {
+      if el_types::base(el_vars::tp(vars, v)) is TyRefVar {
+        return el::cl(e, "OpVarRef", [ir::NdVar { n: v }]);
+      }
+      expr
+    },
+    NdTupleGet { var: tv_in, idx: ti } => {
+      tv = tv_in;
+      vt = el_types::base(el_vars::tp(vars, tv));
+      if vt is TyTuple || match vt { TyRefVar { inner: tvi } => el_types::base(tvi) is TyTuple, _ => false } {
+        if e.first_pass && vars.vars[tv].argument && match vt { TyTuple { elems: btes } => len([for btm in btes if el_types::base(btm) is TyText { 1 }]) > 0, _ => false } {
+          tv = el_vars::promote_tuple_param(vars, tv);
+        }
+        return el::cl(e, "OpCreateStack", [ir::NdTupleGet { var: tv, idx: ti }]);
+      }
+      expr
+    },
+    _ => {
+      rvi = match expected { TyRefVar { inner } => inner, _ => ir::TyVoid };
+      if el_types::base(rvi) is TyText {
+        tp = text_place(e, expr);
+        if tp != null {
+          return tp!;
+        }
+      }
+      sp = scalar_place(e, expr);
+      if sp != null {
+        return sp!;
+      }
+      expr
+    }
+  }
+}
+
+pub fn lower_slot_in_returns(e: el::El, vars: el_vars::Vars, node: ir::Node, expected: ir::TypeT) -> ir::Node {
+  match node {
+    NdReturn { inner } => ir::NdReturn { inner: lower_slot_return_leaf(e, vars, inner, expected) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lower_slot_in_returns(e, vars, inner, expected) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: lower_slot_in_returns(e, vars, t, expected), f: lower_slot_in_returns(e, vars, f, expected) },
+    NdLoop { block } => { bl = block[0]; bl.operators = [for o in bl.operators { lower_slot_in_returns(e, vars, o, expected) }]; ir::NdLoop { block: [bl] } },
+    NdBlock { block } => { bl = block[0]; bl.operators = [for o in bl.operators { lower_slot_in_returns(e, vars, o, expected) }]; ir::NdBlock { block: [bl] } },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { lower_slot_in_returns(e, vars, o, expected) }] },
+    _ => node
+  }
+}
+
+pub fn lower_slot_return_leaf(e: el::El, vars: el_vars::Vars, node: ir::Node, expected: ir::TypeT) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lower_slot_return_leaf(e, vars, inner, expected) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: lower_slot_return_leaf(e, vars, t, expected), f: lower_slot_return_leaf(e, vars, f, expected) },
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name == "place_ref_call" && len(bl.operators) > 0 {
+        match el_ir::unspan(bl.operators[-1]!) {
+          NdVar { n: tmp } => {
+            vref = el::cl(e, "OpVarRef", [ir::NdVar { n: tmp }]);
+            bl.operators[-1] = el::cl(e, "OpGetStackRef", [vref, ir::NdInt { n: 0 }]);
+            bl.result = [expected];
+            bl.name = "place_ref_ret";
+            return ir::NdBlock { block: [bl] };
+          },
+          _ => {}
+        }
+      }
+      if bl.name != "ncr" && len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+        bl.operators[-1] = lower_slot_return_leaf(e, vars, bl.operators[-1]!, expected);
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        out = items;
+        out[-1] = lower_slot_return_leaf(e, vars, out[-1]!, expected);
+        return ir::NdInsert { items: out };
+      }
+      node
+    },
+    NdNull => el::cl(e, "OpSlotTag", [el::cl(e, "OpNullRefSentinel", [])]),
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if len(args) == 0 && (nm == "OpNullRefSentinel" || nm == "OpConvRefFromNull") {
+        return el::cl(e, "OpSlotTag", [el::cl(e, "OpNullRefSentinel", [])]);
+      }
+      if nm == "OpRefFromChildRec" && len(args) == 1 {
+        return el::cl(e, "OpSlotTag", [args[0]!]);
+      }
+      node
+    },
+    NdVar { n: v } => {
+      if binds::slot_link_def(e.b, el_vars::tp(vars, v)) != null {
+        return el::cl(e, "OpGetStackRef", [el::cl(e, "OpVarRef", [ir::NdVar { n: v }]), ir::NdInt { n: 0 }]);
+      }
+      for so in vars.slot_of {
+        if so == v {
+          sv = vars.slot_vars[so#index] ?? -1;
+          if sv >= 0 {
+            return el::cl(e, "OpSlotTag", [ir::NdVar { n: sv }]);
+          }
+        }
+      }
+      node
+    },
+    _ => node
+  }
+}
+
+pub fn prepare_place_return_expr(e: el::El, vars: el_vars::Vars, expr: ir::Node, t: ir::TypeT, expected: ir::TypeT) -> el_expr::Ex? {
+  match el_types::base(expected) {
+    TyReference { n: d } => {
+      if starts_with(el::def(e, d).name, "__tuple<") && el_types::base(t) is TyTuple {
+        code = unbox_tuple_place_leaves(e, expr, el_types::base(expected));
+        out_tp = if t is TyOptional { ir::TyOptional { inner: el_types::base(expected) } } else { expected };
+        return el_expr::ex(code, out_tp);
+      }
+    },
+    TyRefVar => {
+      code = lower_refvar_return_leaves(e, vars, expr, el_types::base(expected));
+      return el_expr::ex(code, expected);
+    },
+    _ => {}
+  }
+  null
+}
+
+pub fn returns_all_ool(e: el::El, n: ir::Node, saw_ool: &boolean) -> boolean {
+  match el_ir::unspan(n) {
+    NdReturn { inner } => leaf_is_ool_or_null(e, inner, saw_ool),
+    _ => {
+      for c in el_ir::children(n) {
+        if !returns_all_ool(e, c, saw_ool) {
+          return false;
+        }
+      }
+      true
+    }
+  }
+}
+
+// `is_amp_place`'s scalar reads: an `OpGet<scalar>` of a place in a store — every narrow read
+// op included (loft#1567, `NarrowIntKind::is_get_op`).
+pub fn scalar_read(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr } => {
+      nm = el::def(e, def_nr).name;
+      nm == "OpGetInt" || nm == "OpGetInt4" || nm == "OpGetInt4Raw" || nm == "OpGetInt4Full" || nm == "OpGetShort" || nm == "OpGetShortRaw" || nm == "OpGetShortFull" || nm == "OpGetByte" || nm == "OpGetByteNullable" || nm == "OpGetFloat" || nm == "OpGetSingle" || nm == "OpGetCharacter" || nm == "OpGetBoolean" || nm == "OpGetEnum"
+    },
+    _ => false
+  }
+}
+
+pub fn stored_tuple_dest_node(code: ir::Node) -> ir::Node? {
+  match el_ir::unspan(code) {
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name == "tvtupleread" && len(bl.operators) == 1 {
+        return bl.operators[0]!;
+      }
+      if bl.name == "tuple_field_place" && len(bl.operators) > 0 {
+        match el_ir::unspan(bl.operators[0]!) {
+          NdDrop { inner } => { return inner; },
+          _ => {}
+        }
+      }
+      if bl.name == "tuple_unbox" && len(bl.operators) > 0 {
+        match el_ir::unspan(bl.operators[0]!) {
+          NdSet { inner } => { return inner; },
+          _ => {}
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+pub fn strip_ool_in_returns(e: el::El, node: ir::Node) -> ir::Node {
+  match node {
+    NdReturn { inner } => ir::NdReturn { inner: strip_ool_leaf(e, inner) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: strip_ool_in_returns(e, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: strip_ool_in_returns(e, t), f: strip_ool_in_returns(e, f) },
+    NdBlock { block } => { bl = block[0]; bl.operators = [for o in bl.operators { strip_ool_in_returns(e, o) }]; ir::NdBlock { block: [bl] } },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { strip_ool_in_returns(e, o) }] },
+    _ => node
+  }
+}
+
+pub fn strip_ool_leaf(e: el::El, node: ir::Node) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: strip_ool_leaf(e, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: strip_ool_leaf(e, t), f: strip_ool_leaf(e, f) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+        bl.operators[-1] = strip_ool_leaf(e, bl.operators[-1]!);
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        out = items;
+        out[-1] = strip_ool_leaf(e, out[-1]!);
+        return ir::NdInsert { items: out };
+      }
+      node
+    },
+    NdNull => el::cl(e, "OpNullRefSentinel", []),
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpRefFromChildRec" && len(args) == 1 { args[0]! } else { node },
+    _ => node
+  }
+}
+
+pub fn unbox_tuple_place_leaves(e: el::El, expr: ir::Node, expected: ir::TypeT) -> ir::Node {
+  dest = stored_tuple_dest_node(expr);
+  if dest != null && is_place_read_node(e, dest!) {
+    return dest!;
+  }
+  match expr {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: unbox_tuple_place_leaves(e, inner, expected) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: unbox_tuple_place_leaves(e, t, expected), f: unbox_tuple_place_leaves(e, f, expected) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+        bl.operators[-1] = unbox_tuple_place_leaves(e, bl.operators[-1]!, expected);
+        if !(el_types::base(bl.result[0] ?? ir::TyVoid) is TyVoid) && !(el_types::base(bl.result[0] ?? ir::TyVoid) is TyNever) {
+          bl.result = [expected];
+        }
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        out = items;
+        out[-1] = unbox_tuple_place_leaves(e, out[-1]!, expected);
+        return ir::NdInsert { items: out };
+      }
+      expr
+    },
+    _ => expr
+  }
+}
+
+// `@FR-B-Ref-Lvalue`, `@FR-L-CapHeap` — the root variable of a place a `&` link names,
+// following `OpGetDbRef` (a closure capture's pointer slot) as well as repeatable projections.
+pub fn amp_place_root(e: el::El, n: ir::Node) -> integer {
+  r0 = el_ex_base::place_root(e, n);
+  if r0 >= 0 {
+    return r0;
+  }
+  match n {
+    NdSpan { inner } => amp_place_root(e, inner),
+    NdIf { t, f } => if el_ir_ask::calls(e, el_ir::unspan(f), "OpNullRefSentinel") { amp_place_root(e, t) } else if el_ir_ask::calls(e, el_ir::unspan(t), "OpNullRefSentinel") { amp_place_root(e, f) } else { -1 },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name == "nullable_slot_read" || bl.name == "ncr") && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) {
+          NdSet { inner: rhs } => amp_place_root(e, rhs),
+          _ => amp_place_root(e, bl.operators[0]!),
+        };
+      }
+      -1
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if (el_ex_base::projection_op(nm) || nm == "OpGetDbRef" || nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpGetStackRef" || nm == "OpGetSlotRef") && len(args) > 0 {
+        return amp_place_root(e, args[0]!);
+      }
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref {
+        p = el::def(e, def_nr).returned_ref_param;
+        if p < len(args) {
+          return amp_place_root(e, args[p]!);
+        }
+        for a in args {
+          ra = amp_place_root(e, a);
+          if ra >= 0 {
+            return ra;
+          }
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+// `Parser::scalar_place_ref` outside a tuple: the place a scalar read in a store reads.  A bare
+// element op is the place; an `OpGet*(x, fld, …)` read is its field `OpGetField(x, fld)` — through
+// an element accessor at field 0 the element itself, whose address the field shares.  A narrow
+// read's third operand is decoding, not address.  Null for anything that is not a place read.
+pub fn scalar_place(e: el::El, n: ir::Node) -> ir::Node? {
+  inner = el_ir::unspan(n);
+  match inner {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetVector" || nm == "OpVectorRef" {
+        return inner;
+      }
+      if !nm.starts_with("OpGet") || len(args) < 2 {
+        return null;
+      }
+      b0 = el_ir::unspan(args[0]);
+      base_is_elem = match b0 {
+        NdCall { def_nr: bd } => {
+          bnm = el::def(e, bd).name;
+          bnm == "OpGetVector" || bnm == "OpVectorRef" || bnm == "OpVarRef" || el::def(e, bd).returned_ref
+        },
+        _ => false
+      };
+      if base_is_elem {
+        if el_ir::unspan(args[1]) == ir::NdInt { n: 0 } {
+          return args[0];
+        }
+      }
+      el::cl(e, "OpGetField", [args[0], args[1]])
+    },
+    _ => null
+  }
+}
+
+// The place a text read in a store reads: `OpGetText(r, pos)` of a record is its field
+// (`OpGetField(r, pos)`), `OpGetText(OpGetVector(v, 4, i), 0)` its element; null otherwise.
+pub fn text_place(e: el::El, n: ir::Node) -> ir::Node? {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name != "OpGetText" || len(args) != 2 {
+        return null;
+      }
+      inner = el_ir::unspan(args[0]);
+      // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the place `l`
+      // links: `OpVarRef(l)` itself.)
+      // (A written capture's cell, `OpGetText(OpGetDbRef(__closure, pos), 0)`, is the
+      // variable's own place — P17-G7.)
+      if !el_ir_ask::calls(e, inner, "OpVarRef") && amp_place_root(e, inner) < 0 && !el_ir_ask::reads_a_capture_whole(e, inner) {
+        return null;
+      }
+      match inner {
+        NdCall { def_nr: id } => {
+          inm = el::def(e, id).name;
+          if (inm == "OpGetVector" || inm == "OpVectorRef" || inm == "OpVarRef" || el::def(e, id).returned_ref) && el_ir::unspan(args[1]) == ir::NdInt { n: 0 } {
+            return inner;
+          }
+        },
+        _ => {}
+      }
+      el::cl(e, "OpGetField", [args[0], args[1]])
+    },
+    _ => null
   }
 }

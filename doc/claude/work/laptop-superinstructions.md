@@ -4,16 +4,31 @@ How to work, offer and claim: [README.md](README.md).
 
 Merge `origin/tuxedo-merger` before you go on.
 
-**#3777 is a regression: `2026.12.0` answers its program right, and the January release waits for it.**  Your branch has both halves.
-Offer it first, by itself if the rest is not ready.
+**Leave #3777 now: `tester` finishes it, with your last commit in it.**  Its offer has your forms (the same variant written again, a
+captured variable handed on to a `&` function, a text captured inside the closure).  The same for issues #3335 and #3769 to #3771.
 
-**Offer what you have now.**  The two reviews for the January release are written on your branch, with issues #3335 and #3769 to #3771:
-merge `origin/tuxedo-merger`, run the quick checks below, and offer.  If the issues are not ready, offer the reviews by themselves
-first, since the release waits for them.
+**The two reviews are joined** (reference and skills), but for two claims of the `loft-write` skill about a field bound by `is` beside
+`and` and `or`: they hold only with your change to those conditions, so offer them with it.  `tester` also takes issues #3335 and #3769
+to #3771 from your branch, because #3777 is built on them.  What is left there for you to offer: the names bound beside `and`,
+`or` and in a guard (with issue #3768).  Drop the moves of parser files: those functions have gone to other files on `tuxedo-merger`.
 
 **After that offer, in this order:**
 
-1. The patch updates in `Cargo.lock` that `scripts/thirdparty.py` counts, in one offer with the tests that read them.
+**Your offer of the patch updates is read, and wants one change before it is joined.**  Every checksum matches the index of crates.io,
+and your text says well what was not tested.  But sixteen of the versions are younger than two weeks, five of them from the last day of
+the year, and no update names a security fix.  A hijacked package is mostly found within days, and the release goes out with our signature.
+So offer it again with the versions that are at least two weeks old: block-buffer 0.12.3, cpufeatures 0.3.2, getrandom 0.4.4, hybrid-array
+0.4.16, memchr 2.8.4, rustls 0.23.49, schannel 0.1.31, tar 0.4.47 and zlib-rs 0.6.10, with `r-efi` where getrandom needs it.
+Leave the others at what `tuxedo-merger` has (`cargo update -p <name> --precise <version>`), so `tokio` stays out and the `wasm-bindgen`
+family stays with the browser bundle that was built.  The others come after the release.
+
+1. For the January release, so before the `is` names: the patch updates in `Cargo.lock` that `scripts/thirdparty.py` counts, in one offer
+   with the tests that read them.  Then the release row `A-consumer-review` (`doc/claude/CONSUMER_REVIEW.md`): what its tool finds in the
+   libraries, and in the games as far as you can read them.  Write the findings down in a page; change nothing in a game.
+   After that, three of the oldest issues without a cure, each run on the current line first, because its answer may have changed:
+   #3363 (the claim on it is yours, from `laptop`: a file named in a constant table is not packed), #3361 (an absent record written
+   through a `&` link leaves the old one in place, and says nothing) and #3372 (a function that answers a closure is read as `fn()`).
+   Take the last two with `scripts/claim.py take`.  Both halves, a cell each.
 2. **Tree copies that need not be made.**  A third of what loft in loft does is copying trees.  `speed` makes the copy itself
    cheaper and writes down which routines make the copies, in the commit text of its offer.  Yours is the step after it: which of those
    copies can go, by your own rule for a lent answer.  Measure `lil_elab` and `lil_middle` before and after.

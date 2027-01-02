@@ -39,7 +39,7 @@ current entries).  So a library with a new suspending import needs its name adde
 loft, not a `wasm-opt` run of its own; an import that suspends while off the list corrupts the
 stack.
 
-**`yield_frame()` only sets a flag; it does not suspend.**  Only an import on the list unwinds the
+**`yield_frame()` does nothing in a compiled program; it does not suspend.**  Only an import on the list unwinds the
 stack, so a suspending call has an import of its own (`loft_web.ws_yield` is the model).  An
 "await" that returns at once, or hangs, is almost always this.
 

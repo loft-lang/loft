@@ -1,0 +1,643 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What is asked of a tail before it is delivered: which of its arms hold a variable, a null or a list of their
+// own, which buffers its calls take, and what it must be respelled to.  Part of the parser (`@I58`).
+
+use ir;
+use binds;
+use el;
+use el_ex_base;
+use el_ex_copy;
+use el_ir;
+use el_ir_ask;
+use el_schema;
+use el_types;
+use el_vars;
+use own;
+
+pub fn all_arms_var(n: ir::Node, v: integer) -> boolean {
+  work = [n];
+  wi = 0;
+  saw_var = false;
+  #ends "each round pushes only children of the IR node it reads: the IR is a finite tree, so wi catches up with len(work)"
+  while wi < len(work) {
+    match el_ir::unspan(work[wi]!) {
+      NdIf { t, f } => { work += [t, f]; },
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 { return false; }
+        work += [block[0].operators[-1]!];
+      },
+      NdInsert { items } => {
+        if len(items) == 0 { return false; }
+        work += [items[-1]!];
+      },
+      NdVar { n: vn } => {
+        if vn != v { return false; }
+        saw_var = true;
+      },
+      NdCall { args } => if len(args) != 0 { return false; },
+      _ => return false
+    }
+    wi += 1;
+  }
+  saw_var
+}
+
+// A `one_buffer_chain` block answering buffer `w`.
+pub fn chain_answers(n: ir::Node, w: integer) -> boolean {
+  match n {
+    NdBlock { block } => block[0].name == "one_buffer_chain" && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) == ir::NdVar { n: w },
+    _ => false
+  }
+}
+
+pub fn deliver_opt_vector_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, nrow: integer) -> ir::Node? {
+  match n {
+    NdSpan { pos, inner } => {
+      r = deliver_opt_vector_arm(e, vars, inner, rb, nrow);
+      if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } }
+    },
+    NdIf { cond, t, f } => {
+      a = deliver_opt_vector_arm(e, vars, t, rb, nrow);
+      b = deliver_opt_vector_arm(e, vars, f, rb, nrow);
+      if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } }
+    },
+    NdNull => el::cl(e, "OpNullRefSentinel", []),
+    NdVar { n: av } => if av >= 0 && av < len(vars.vars) && !vars.vars[av].argument && el_types::base(el_vars::tp(vars, av)) is TyVector {
+      av_bk = -1;
+      for avd in el_types::deps(el_vars::tp(vars, av)) {
+        if av_bk < 0 && avd >= 0 && avd < len(vars.vars) && !vars.vars[avd].argument && starts_with(el_vars::label(vars, avd), "__ref_") {
+          av_bk = avd;
+        }
+      }
+      vb = ir::NdVar { n: rb };
+      vitems: vector<ir::Node> = [el::cl(e, "OpClearVector", [vb]), el::cl(e, "OpAppendVector", [vb, ir::NdVar { n: av }, ir::NdInt { n: nrow }])];
+      if av_bk >= 0 {
+        vitems += [el::cl(e, "OpFreeRef", [ir::NdVar { n: av_bk }])];
+      }
+      vitems += [vb];
+      ir::NdInsert { items: vitems }
+    } else {
+      null
+    },
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpNullRefSentinel" {
+      n
+    } else if len(args) > 0 && len(el::def(e, def_nr).attributes) == len(args) && el::def(e, def_nr).attributes[-1]!.hidden && el::def(e, def_nr).attributes[-1]!.name != "" {
+      cw = match el_ir::unspan(args[-1]!) { NdVar { n: cwn } => if cwn >= 0 && cwn < len(vars.vars) && !vars.vars[cwn].argument && starts_with(el_vars::label(vars, cwn), "__ref_") { cwn } else { -1 }, _ => -1 };
+      if cw >= 0 {
+        na = [for ca in args { ca }];
+        na[len(na) - 1] = ir::NdVar { n: rb };
+        ir::NdCall { def_nr: def_nr, args: na }
+      } else {
+        null
+      }
+    } else {
+      null
+    },
+    NdBlock { block } => {
+      ab = block[0];
+      if ab.name == "ncc" && len(ab.operators) > 0 {
+        narm = deliver_opt_vector_arm(e, vars, ab.operators[-1]!, rb, nrow);
+        if narm == null {
+          return null;
+        }
+        ab.operators[-1] = narm!;
+        return ir::NdBlock { block: [ab] };
+      }
+      if ab.name != "slice_binding" || len(ab.operators) == 0 {
+        return null;
+      }
+      av = match el_ir::unspan(ab.operators[-1]!) { NdVar { n: vn } => vn, _ => -1 };
+      if av < 0 || !nullable_vector(el_vars::tp(vars, av)) {
+        return null;
+      }
+      b = ir::NdVar { n: rb };
+      cp = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, ir::NdVar { n: av }, ir::NdInt { n: nrow }]), b] };
+      ab.operators[-1] = el_ir::respan(ab.operators[-1]!, el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: av }]), el::cl(e, "OpNullRefSentinel", []), cp));
+      ir::NdBlock { block: [ab] }
+    },
+    _ => null
+  }
+}
+
+// The content type an element is appended as (`append_elem_tp`): a record's own row, any other
+// element's content type; -1 where it has none.
+pub fn element_content(e: el::El, elem: ir::TypeT) -> integer {
+  nm = el_types::elem_name(e, elem);
+  match el_types::base(elem) {
+    TyReference { n } => el::def(e, n).known_type,
+    _ => if el_ex_base::has_nullable_vec_elem(elem) { el_schema::content_type(e, el_types::base(elem)) } else if nm == "" { -1 } else { el_schema::content_type(e, elem) }
+  }
+}
+
+// `collect_hidden_ref_args`: the call's arguments that are a buffer of its own (`__ref_N`, a work
+// ref of this body).
+pub fn hidden_ref_args(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
+  r: vector<integer> = [];
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      for a in args {
+        match el_ir::unspan(a) {
+          NdVar { n: av } => { if starts_with(el_vars::label(vars, av), "__ref_") && !vars.vars[av].argument { r += [av]; } },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  r
+}
+
+// Is `t`, a parameter's type, one a vector answer may be a view into: a record, a vector or a
+// struct enum?  (`tail_call_borrows_temp_subject`; a keyed collection, a tuple and a function
+// handed to the call leave its buffer free to be the caller's.)
+pub fn may_be_viewed(t: ir::TypeT) -> boolean {
+  match t { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false }
+}
+
+// The visible parameter an `"ncr"` (`x!`) vector block borrows (`v!`, `x[0]!`, `s.v!`), or -1.
+pub fn ncr_param_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdBlock { block: nb } => {
+      if nb[0].name != "ncr" || len(nb[0].operators) == 0 || !(el_types::base(nb[0].result[0] ?? ir::TyVoid) is TyVector) {
+        return -1;
+      }
+      match el_ir::unspan(nb[0].operators[-1]!) {
+        NdVar { n: nv } => if nv >= 0 && nv < len(vars.vars) && vars.vars[nv]!.argument && !el_ir_ask::hidden_param(e, vars, nv) {
+          return nv;
+        },
+        _ => {}
+      }
+      ds = el_types::deps(nb[0].result[0] ?? ir::TyVoid);
+      if len(ds) == 0 {
+        return -1;
+      }
+      for dv in ds {
+        if dv < 0 || dv >= len(vars.vars) || !vars.vars[dv]!.argument || el_ir_ask::hidden_param(e, vars, dv) {
+          return -1;
+        }
+      }
+      ds[0]!
+    },
+    _ => -1
+  }
+}
+
+// A `vector<T>?` local's type.
+pub fn nullable_vector(t: ir::TypeT) -> boolean {
+  match t { TyOptional { inner } => el_types::base(inner) is TyVector, _ => false }
+}
+
+// Peel spans, blocks, inserts and returns to the tail expression.
+pub fn peel_tail_call(n0: ir::Node) -> ir::Node {
+  match n0 {
+    NdSpan { inner } => peel_tail_call(inner),
+    NdBlock { block } => if len(block[0].operators) == 0 { ir::NdNull } else { peel_tail_call(block[0].operators[-1]!) },
+    NdInsert { items } => if len(items) == 0 { ir::NdNull } else { peel_tail_call(items[-1]!) },
+    NdReturn { inner } => peel_tail_call(inner),
+    _ => n0
+  }
+}
+
+// `n` with its innermost node replaced by `inner`, its position spans kept.
+pub fn respan(n: ir::Node, inner: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner: i } => ir::NdSpan { pos: pos, inner: respan(i, inner) },
+    _ => inner
+  }
+}
+
+pub fn rewrite_defining_call_buf(n: ir::Node, buf_v: integer) -> ir::Node? {
+  match n {
+    NdSpan { pos, inner } => {
+      r = rewrite_defining_call_buf(inner, buf_v);
+      if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } }
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return null;
+      }
+      a2 = [for a in args { a }];
+      a2[len(a2) - 1] = ir::NdVar { n: buf_v };
+      ir::NdCall { def_nr: def_nr, args: a2 }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "ncr" || len(bl.operators) == 0 {
+        return null;
+      }
+      tv = match el_ir::unspan(bl.operators[-1]!) { NdVar { n: tn } => tn, _ => -1 };
+      if tv < 0 {
+        return null;
+      }
+      ops = [for o in bl.operators { o }];
+      done = false;
+      for o in ops {
+        if !done {
+          match el_ir::unspan(o) {
+            NdSet { var: sv, inner: sr } => if sv == tv && (el_ir::unspan(sr) is NdCall) {
+              rc = rewrite_defining_call_buf(sr, buf_v);
+              if rc != null {
+                ops[o#index] = el_ir::respan(o, ir::NdSet { var: sv, inner: rc! });
+                done = true;
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+      if !done {
+        return null;
+      }
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    _ => null
+  }
+}
+
+pub fn sets_not_null(n: ir::Node, w: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => (var == w && !(el_ir::unspan(inner) is NdNull)) || sets_not_null(inner, w),
+    NdSpan { pos: _, inner } => sets_not_null(inner, w),
+    NdReturn { inner } => sets_not_null(inner, w),
+    NdIf { cond, t, f } => sets_not_null(cond, w) || sets_not_null(t, w) || sets_not_null(f, w),
+    NdBlock { block } => { for o in block[0].operators { if sets_not_null(o, w) { return true; } } false },
+    NdLoop { block } => { for o in block[0].operators { if sets_not_null(o, w) { return true; } } false },
+    NdInsert { items } => { for o in items { if sets_not_null(o, w) { return true; } } false },
+    NdCall { def_nr: _, args } => { for o in args { if sets_not_null(o, w) { return true; } } false },
+    _ => false
+  }
+}
+
+// The hidden buffer of a tail call (through blocks and returns) answering a dense vector, one of
+// whose visible record, vector or struct-enum arguments is no plain variable; else -1.
+pub fn temp_subject_any(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  hr = hidden_ref_args(e, vars, peel_tail_call(n));
+  if len(hr) == 0 {
+    return -1;
+  }
+  match peel_tail_call(n) {
+    NdCall { def_nr, args } => {
+      cd = el::def(e, def_nr);
+      if !((cd.returned[0] ?? ir::TyVoid) is TyVector) {
+        return -1;
+      }
+      for a in args {
+        at = cd.attributes[a#index];
+        if at != null && !at!.hidden && may_be_viewed(at!.typedef[0] ?? ir::TyVoid) && !(el_ir::unspan(a) is NdVar) {
+          return hr[0]!;
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+pub fn param_proj_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
+  r = 0;
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdReturn { inner } => {
+        match el_ir::unspan(inner) {
+          NdCall { def_nr } => {
+            proot = el_ex_base::place_root(e, el_ir::unspan(inner));
+            if el_ir::projection_op(el::def(e, def_nr).name) && proot >= 0 && proot < len(vars.vars) && vars.vars[proot]!.argument && !el_ir_ask::hidden_param(e, vars, proot) {
+              r += 1;
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+    r += param_proj_returns_in(e, vars, el_ir::children(op));
+  }
+  r
+}
+
+// `@FR-O-Opaque`, `@FR-O-Buffer`: an arm calling through a function value, or a native or any
+// other call that takes no buffer, answers a store of its own (`materialize_vector_arms_collect`'s
+// value-call leg).
+pub fn own_list_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  if n is NdSpan || n is NdReturn {
+    return false;
+  }
+  if el_ex_base::calls_through_a_value(vars, n) {
+    return env_variable("LOFT_NO_VALUE_CALL_ARM_COPY") == null;
+  }
+  el_ir_ask::exits_fill_the_buffer() && el_ex_base::answers_beside_buffer(e, vars, n)
+}
+
+// `Parser::fill_buffer_from`: the ops that fill the vector return buffer `buf` from `fwd`, a store
+// a forwarded call answered.  A function answering `vector<T>?` replaces the buffer, which keeps
+// an absent answer absent (`@FR-N-Road`); every other buffer is cleared and adopts it.
+pub fn fill_buffer_from(e: el::El, buf: integer, fwd: integer, rec_tp: integer) -> vector<ir::Node> {
+  args = [ir::NdVar { n: buf }, ir::NdVar { n: fwd }, ir::NdInt { n: rec_tp }];
+  if (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional {
+    return [el::cl(e, "OpReplaceVector", args)];
+  }
+  [el::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), el::cl(e, "OpAdoptVector", args)]
+}
+
+// A lambda body whose tail is a read of its closure record's field — a value that belongs to the
+// frame that built the closure, so handing it back would be no fresh one (loft#1485): the tail
+// copied into the buffer `rb` (`{ rb = null; OpDatabase(rb, kt); OpCopyRecord(cap, rb, kt); rb }`) where the
+// capture is present, the null sentinel where not; null for any other tail.
+pub fn closure_rooted(e: el::El, n: ir::Node) -> boolean {
+  if e.closure_var < 0 {
+    return false;
+  }
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return false;
+      }
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetDbRef" {
+        return el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var };
+      }
+      el_ir::projection_op(nm) && (el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var } || closure_rooted(e, args[0]!))
+    },
+    _ => false
+  }
+}
+
+// `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
+// `__ref_N` the body names nowhere but inside a `one_buffer_chain`, or as the buffer its tail
+// call is handed — is the caller's too, so a literal builds into it.  -1 for any other function.
+// A record with a `__nullable<…>` field is left out (`record_is_fully_written_by_a_literal`):
+// its literal relies on a zeroed record.
+pub fn chain_buffer(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
+  if env_variable("LOFT_NO_LITERAL_EXIT_BUFFER") != null {
+    return -1;
+  }
+  def = el::def(e, e.context);
+  if def.def_type != el::DT_FUNCTION || len(ops) == 0 || def.name.contains("__lambda") {
+    return -1;
+  }
+  ba = binds::hidden_return_buffer_attr(def) ?? -1;
+  if ba < 0 {
+    return -1;
+  }
+  a = def.attributes[ba]!;
+  td = el_ir_ask::heap_def(a.typedef[0] ?? ir::TyVoid);
+  if !starts_with(own::attr_label(a), "__ref_") || starts_with(own::attr_label(a), "__ref_p2_") || td < 0 || td != el_ir_ask::heap_def(def.returned[0] ?? ir::TyVoid) || !fully_written_by_literal(e, td) {
+    return -1;
+  }
+  w = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+  if w < 0 || !vars.vars[w].argument {
+    return -1;
+  }
+  for op in ops {
+    if el_ir::names_outside_chain(op, w) && !(op#index == len(ops) - 1 && tail_hands_on(op, w)) {
+      return -1;
+    }
+  }
+  w
+}
+
+// `record_is_fully_written_by_a_literal`: a literal writes every byte of a `td` record — none
+// of its fields (any variant's, for an enum) is a `__nullable<…>`, whose absent spelling is the
+// zeroed bytes a fresh record has and an offered one may not.
+pub fn fully_written_by_literal(e: el::El, td: integer) -> boolean {
+  if td < 0 {
+    return false;
+  }
+  if el::def(e, td).def_type == el::DT_ENUM {
+    for c in e.b.data.definitions {
+      if c.def_type == el::DT_ENUM_VALUE && c.parent == td && has_nullable_field(e, c#index) {
+        return false;
+      }
+    }
+    return true;
+  }
+  !has_nullable_field(e, td)
+}
+
+pub fn has_nullable_field(e: el::El, td: integer) -> boolean {
+  if td < 0 {
+    return true;
+  }
+  for a in el::def(e, td).attributes {
+    match el_types::base(a.typedef[0]) {
+      TyEnum { n } => { if starts_with(el::def(e, n).name, "__nullable<") { return true; } },
+      _ => {}
+    }
+  }
+  false
+}
+
+// `Parser::tail_hands_on`: is `n` a call handed `v` as its buffer, behind any argument lifts,
+// every other argument leaving `v` alone?
+pub fn tail_hands_on(n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdInsert { items } => len(items) > 0 && len([for l in items[..-1] if el_ir::names_outside_chain(l, v) { 1 }]) == 0 && tail_hands_on(items[-1]!, v),
+    NdCall { def_nr: _, args } => {
+      handed = [for g in args if el_ir::unspan(g) == ir::NdVar { n: v } { 1 }];
+      naming = [for g in args if el_ir::names_outside_chain(g, v) { 1 }];
+      len(handed) > 0 && len(naming) == len(handed)
+    },
+    _ => false
+  }
+}
+
+// The tail deliveries `vector_return` takes before its literal and local ones: a whole vector
+// parameter copied into the buffer (`borrow_tail_copy_104`), an `if` whose every arm is a literal
+// True when every leaf of `n` is a written `null` (`NdNull`, `OpNullRefSentinel()`, or `OpConv*FromNull()`).
+pub fn all_leaves_null(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdNull => true,
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      len(args) == 0 && (nm == "OpNullRefSentinel" || (starts_with(nm, "OpConv") && ends_with(nm, "FromNull")))
+    },
+    NdIf { t, f } => all_leaves_null(e, t) && all_leaves_null(e, f),
+    NdBlock { block } => len(block[0]!.operators) > 0 && all_leaves_null(e, block[0]!.operators[-1]!),
+    NdInsert { items } => len(items) > 0 && all_leaves_null(e, items[-1]!),
+    _ => false
+  }
+}
+
+// The arms of an `if` chain, in order.
+pub fn branch_arms(n: ir::Node, out: vector<ir::Node>) -> vector<ir::Node> {
+  match n {
+    NdSpan { inner } => branch_arms(inner, out),
+    NdIf { cond: _, t, f } => branch_arms(f, out + [t]),
+    _ => out + [n]
+  }
+}
+
+// Does the arm bind `v` among its statements (a local of its own)?
+pub fn arm_defines(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSpan { inner } => arm_defines(inner, v),
+    NdBlock { block } => {
+      for op in block[0].operators {
+        if arm_defines(op, v) {
+          return true;
+        }
+      }
+      false
+    },
+    NdSet { var } => var == v,
+    NdInsert { items } => { for it in items { if arm_defines(it, v) { return true; } } false },
+    _ => false
+  }
+}
+
+// `Parser::return_tail_is_join`: an `if` at the tail, through blocks.
+pub fn tail_is_join(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdReturn { inner } => tail_is_join(inner),
+    NdBlock { block } => len(block[0].operators) > 0 && tail_is_join(el_ir::last(block[0].operators)),
+    NdInsert { items } => len(items) > 0 && tail_is_join(items[-1]!),
+    NdIf { cond: _ } => true,
+    _ => false
+  }
+}
+
+// An `if`, or a `match` (a block whose tail is its `if` chain).
+pub fn branch_value(x: ir::Node) -> boolean {
+  match x {
+    NdIf { cond: _ } => true,
+    NdBlock { block } => block[0].name.ends_with("match") && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) is NdIf,
+    _ => false
+  }
+}
+
+// `materialize_return_into` for a record local `v`: `{ buf = null; OpDatabase(buf, tp);
+// OpCopyRecord(x, buf, tp); buf }`, behind a null test where the local may be absent.
+pub fn copy_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, v: integer, buf: integer, ret: ir::TypeT, may_alias: boolean = false) -> ir::Node? {
+  td = el_ir_ask::heap_def(ret);
+  if td < 0 {
+    return null;
+  }
+  kt = ir::NdInt { n: el::def(e, td).known_type };
+  b = ir::NdVar { n: buf };
+  owned = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [buf]);
+  copy = el_ir::v_block([el_ir::v_set(buf, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [x, b, kt]), b], owned, "materialized_view_return");
+  // loft#2673.
+  if may_alias && (el_ir::unspan(x) is NdVar) {
+    copy = el_ir::v_if(el::cl(e, "OpDistinctStore", [ir::NdVar { n: v }, b]), copy, b);
+  }
+  if v != vars.copy_present && el_ex_copy::record_may_be_absent(e, vars, v, []) {
+    copy = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpNullRefSentinel", []), copy);
+  }
+  copy
+}
+
+// Is the vector a `vector_match` walks a LOCAL of this function (its length read, `OpLengthVector
+// (v)`)?  A parameter's elements are the caller's: its view is renamed onto, no exit work ref.
+pub fn match_subject_is_local(vars: el_vars::Vars, n: ir::Node) -> boolean {
+  sv = match_subject_var(n);
+  sv >= 0 && sv < len(vars.vars) && !vars.vars[sv].argument
+}
+
+pub fn match_subject_var(n: ir::Node) -> integer {
+  match n {
+    NdCall { args } => {
+      for a in args {
+        match el_ir::unspan(a) { NdVar { n: av } => { return av; }, _ => {} }
+      }
+      for a in args {
+        r = match_subject_var(a);
+        if r >= 0 {
+          return r;
+        }
+      }
+      -1
+    },
+    _ => {
+      for c in el_ir::children(n) {
+        r = match_subject_var(c);
+        if r >= 0 {
+          return r;
+        }
+      }
+      -1
+    }
+  }
+}
+
+// `Parser::own_joined_call_arms` (loft#1019): a record join that borrows gives each arm whose
+// value is a call answering a fresh record a home in this frame — the call's hidden `__ref_N`
+// buffer, or else a fresh inline `__ref_p2_N` — as `{ buf = call; buf }`, so the store the
+// arm made is freed.  Descends through nested `if`s and to a block's tail.  The join stays a
+// view, which formal/ownership.md calls correct because the owned arm is materialised: this
+// frame holds the store on every path (`@FR-O-Complete`).  The fresh work ref is written by
+// the call before its one read, so it is inline: its null-init mints no store (loft#1872).
+pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT) -> ir::Node {
+  match arm {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: own_join_arm(e, vars, inner, tp) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: own_join_arm(e, vars, t, tp), f: own_join_arm(e, vars, f, tp) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 {
+        bl.operators[len(bl.operators) - 1] = own_join_arm(e, vars, bl.operators[-1] ?? ir::NdNull, tp);
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    NdCall { def_nr, args } => {
+      d = el::def(e, def_nr);
+      d_body = el::body(e, def_nr);
+      // `@FR-G-Own` — a generator step hands over a store of its own, as an owning call does.
+      if d.name != "OpCoroutineNext" && (!binds::loft_named(d.name) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) || el_ir_ask::returns_argument_view(d)) {
+        return arm;
+      }
+      // (A vector call that delivers into this frame's buffer has its home there.)
+      if el_types::base(tp) is TyVector && el_ex_base::takes_hidden_buffer(vars, args) {
+        return arm;
+      }
+      buf = el_ex_base::hidden_ref_arg(vars, args);
+      if buf < 0 {
+        buf = el_vars::work_ref_p2(vars, el_types::without_deps(el_types::base(tp)));
+        el_vars::mark_inline(vars, buf, "materialise_owned_call");
+      }
+      el_ir::v_block([el_ir::v_set(buf, arm), ir::NdVar { n: buf }], tp, "join-arm-owner")
+    },
+    _ => arm
+  }
+}
+
+pub fn any_step(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => any_step(e, inner),
+    NdIf { t, f } => any_step(e, t) || any_step(e, f),
+    NdBlock { block } => len(block[0].operators) > 0 && any_step(e, block[0].operators[-1]!),
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpCoroutineNext",
+    _ => false
+  }
+}
+
+// Null where an arm answers anything else.
+pub fn step_arms(e: el::El, n: ir::Node) -> ir::Node? {
+  match n {
+    NdSpan { pos, inner } => {
+      r = step_arms(e, inner);
+      if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } }
+    },
+    NdIf { cond, t, f } => {
+      a = step_arms(e, t);
+      b = step_arms(e, f);
+      if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } }
+    },
+    NdBlock { block } => {
+      ab = block[0];
+      if len(ab.operators) == 0 {
+        return null;
+      }
+      r = step_arms(e, ab.operators[-1]!);
+      if r == null {
+        return null;
+      }
+      ab.operators[-1] = r!;
+      ir::NdBlock { block: [ab] }
+    },
+    NdNull => el::cl(e, "OpNullRefSentinel", []),
+    NdCall { def_nr } => if el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpCoroutineNext" { n } else { null },
+    _ => null
+  }
+}

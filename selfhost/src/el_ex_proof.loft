@@ -8,12 +8,11 @@ use ir;
 use el;
 use el_ir;
 use el_vars;
-use el_ex_vector;
 use el_head_cells;
 use el_types;
-use el_ex_assign;
 use el_ex_report;
 use el_expr::*;
+use el_ir_ask;
 
 // What a finished statement proves for the rest of its block (`parse_block_inner`): a guard
 // clause — an `if` with no else whose block cannot fall through — proves its condition false,
@@ -261,10 +260,10 @@ pub fn projection_proof(e: el::El, test: ir::Node) -> ProjProof? {
             n2 = el::def(e, d2).name;
             if len(a2) == 1 && el_ir::unspan(a2[0]) is NdCall {
               if starts_with(n2, "OpConvBoolFrom") {
-                return ProjProof { place: bare(a2[0]), then: false };
+                return ProjProof { place: el_ir_ask::bare(a2[0]), then: false };
               }
               if n2 == "OpRefIsNull" || n2 == "OpVectorIsNull" {
-                return ProjProof { place: bare(a2[0]), then: true };
+                return ProjProof { place: el_ir_ask::bare(a2[0]), then: true };
               }
             }
           },
@@ -276,10 +275,10 @@ pub fn projection_proof(e: el::El, test: ir::Node) -> ProjProof? {
         return null;
       }
       if starts_with(nm, "OpConvBoolFrom") {
-        return ProjProof { place: bare(a), then: true };
+        return ProjProof { place: el_ir_ask::bare(a), then: true };
       }
       if nm == "OpRefIsNull" || nm == "OpVectorIsNull" {
-        return ProjProof { place: bare(a), then: false };
+        return ProjProof { place: el_ir_ask::bare(a), then: false };
       }
       null
     },
@@ -312,7 +311,7 @@ fn proof_subject(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   if hv >= 0 || len(e.capture_reads) == 0 || !(el_ir::unspan(n) is NdCall) {
     return hv;
   }
-  read = bare(n);
+  read = el_ir_ask::bare(n);
   for cr in e.capture_reads {
     if cr.code == read {
       return CAPTURE_KEY + cr#index;
@@ -378,7 +377,7 @@ pub fn capture_proven(e: el::El, vars: el_vars::Vars, c: el::Capture, cell: bool
   }
   key = proof_subject(e, vars, read);
   if key < 0 {
-    e.capture_reads += [el::CaptureRead { code: bare(read), name: c.name }];
+    e.capture_reads += [el::CaptureRead { code: el_ir_ask::bare(read), name: c.name }];
     return false;
   }
   vars.present.contains(key)
@@ -559,7 +558,7 @@ pub fn end_proofs_of_pointed(e: el::El, vars: el_vars::Vars, v: integer) {
 }
 
 // `end_proofs_of` or `end_proofs_of_pointed`, as `w` was made.
-fn end_proofs_again(e: el::El, vars: el_vars::Vars, w: el::ProofWrite) {
+pub fn end_proofs_again(e: el::El, vars: el_vars::Vars, w: el::ProofWrite) {
   if w.place { end_proofs_of(e, vars, w.v); } else { end_proofs_of_pointed(e, vars, w.v); }
 }
 
@@ -671,7 +670,7 @@ pub fn loop_writes_end(e: el::El, key: text) {
   keep_writes_ahead(e, key, written);
 }
 
-fn keep_writes_ahead(e: el::El, key: text, written: vector<el::ProofWrite>) {
+pub fn keep_writes_ahead(e: el::El, key: text, written: vector<el::ProofWrite>) {
   if e.writes_ahead[key] != null {
     e.writes_ahead[key] = null;
   }
@@ -745,38 +744,6 @@ pub fn literal_opens(e: el::El, vars: el_vars::Vars, base: integer) -> Facts {
   f
 }
 
-// `@FR-E-Record` — an update's `..base`, reduced before the field values written ahead of it: read
-// under the facts where the literal opened (`literal_opens`).
-pub fn update_base(e: el::El, vars: el_vars::Vars, opened: Facts, base: integer) -> Ex {
-  parse_as_at(e, vars, opened, ahead_key(e, base), base)
-}
-
-// `@FR-N-Guard` × `@FR-E-Record` — read code that RUNS where `at` was taken, though it is written
-// later: an update's `..base` is reduced before its field values.  It reads the facts as they
-// stood there, and the writes it makes end the live proofs after it.  The field values were read
-// before it, so the first pass records those writes under `key`, the literal, for the second to
-// apply where the literal opens (`apply_writes_ahead`).
-pub fn parse_as_at(e: el::El, vars: el_vars::Vars, at: Facts, key: text, node: integer) -> Ex {
-  live = facts_snapshot(vars);
-  restore_facts(vars, at);
-  outer_on = vars.proof_log_on;
-  outer_log = [for x in vars.proof_log { x }];
-  vars.proof_log_on = true;
-  vars.proof_log = [];
-  r = el_ex_assign::expression(e, vars, node);
-  written = [for x in vars.proof_log { x }];
-  vars.proof_log_on = outer_on;
-  vars.proof_log = outer_log;
-  restore_facts(vars, live);
-  if e.first_pass {
-    keep_writes_ahead(e, key, written);
-  }
-  for w in written {
-    end_proofs_again(e, vars, w);
-  }
-  r
-}
-
 // `collect_guard_pairs` (`@FR-N-Index` through `@FR-N-Guard`): the (index local, vector) pairs
 // `test` proves in range where it holds — `i < len(v)`, each conjunct of an `&&`.
 pub fn guard_pairs(e: el::El, test: ir::Node) -> vector<el_vars::Bound> {
@@ -847,7 +814,7 @@ pub fn bound_of(e: el::El, idx: ir::Node, len_side: ir::Node) -> vector<el_vars:
       match el_ir::unspan(len_side) {
         NdCall { def_nr, args } => {
           nm = plain_op(el::def(e, def_nr).name);
-          if len(args) == 1 && (el_ex_vector::is_len(nm) || nm == "OpLengthVector") && vec_keyed(e, args[0]) {
+          if len(args) == 1 && (el_ir_ask::is_len(nm) || nm == "OpLengthVector") && vec_keyed(e, args[0]) {
             return [el_vars::Bound { var: n, vec: el_ir::unspan(args[0]) }];
           }
         },
@@ -877,7 +844,7 @@ pub fn push_bounds(vars: el_vars::Vars, pairs: vector<el_vars::Bound>) {
 // Is `vec[i]` in range by a pair a test proved (`index_bounded`)?
 pub fn bounded_by_guard(e: el::El, vars: el_vars::Vars, i: integer, vec: ir::Node) -> boolean {
   for b in vars.bounded {
-    if b.var == i && el_ex_vector::same_vector(e, b.vec, vec) {
+    if b.var == i && el_ir_ask::same_vector(e, b.vec, vec) {
       return true;
     }
   }

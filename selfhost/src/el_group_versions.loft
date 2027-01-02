@@ -24,6 +24,8 @@ use lex;
 use per_file;
 use diagnostics;
 use el_type_text;
+use el_layout_ask;
+use el_group_ask;
 
 // Parameter `at` of a call is handed the field `field` of a record of `def`; `record` reads that
 // record where the call stands.
@@ -208,7 +210,7 @@ fn collect(e: el::El, vars: el_vars::Vars, n: ir::Node, handed: &vector<integer>
 
 fn in_group(e: el::El, vars: el_vars::Vars, bind: ir::Node) -> boolean {
   hs = el_group::holders(e, vars, el_group::checked_read(bind) ?? bind);
-  len(hs) > 0 && len(el_group::members(e, hs[0]!)) >= 2
+  len(hs) > 0 && len(el_group_ask::members(e, hs[0]!)) >= 2
 }
 
 // What link `v` names, where it is a member of a linked group: the record is held in a variable, as
@@ -240,15 +242,15 @@ fn handed_link(e: el::El, vars: el_vars::Vars, whole: ir::Node, v: integer) -> H
     return beside_record(e, v, slot);
   }
   hs = el_group::holders(e, vars, el_group::checked_read(bind) ?? bind);
-  if len(hs) == 0 || len(el_group::members(e, hs[0]!)) < 2 {
+  if len(hs) == 0 || len(el_group_ask::members(e, hs[0]!)) < 2 {
     return null;
   }
   h = hs[0]!;
-  def = el_group::record_def(e, h.tp);
+  def = el_group_ask::record_def(e, h.tp);
   if def < 0 {
     return null;
   }
-  field = el_schema::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.name;
+  field = el_layout_ask::struct_fields(e, h.tp)[el_group_ask::field_at(e, h.tp, h.off)]!.name;
   kept = e.held_record;
   none: vector<ir::Node> = [];
   e.held_record = none;
@@ -487,7 +489,7 @@ fn read_as_version(e: el::El, d: integer, written: integer, name: text, handed: 
 
 fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vector<Handed>, home: integer, call: ir::Position) -> integer {
   open = match e.p.nodes[node] { SFn { body } => match e.p.nodes[body!] { SBlock { at: bat } => bat, _ => 0 }, _ => 0 };
-  args: vector<el_definitions::Argument> = [];
+  args: vector<el_types::Argument> = [];
   links: vector<integer> = [];
   several: vector<el::LinkParameter> = [];
   for a in el::def(e, d).attributes {
@@ -502,13 +504,13 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
       }
     }
     if at_h < 0 {
-      args += [el_definitions::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
+      args += [el_types::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
       continue;
     }
     held = "__of_{label}";
-    args += [el_definitions::Argument { name: held, typedef: ir::TyReference { n: handed[at_h]!.def, dep: [] }, constant: false, name_made: true }];
+    args += [el_types::Argument { name: held, typedef: ir::TyReference { n: handed[at_h]!.def, dep: [] }, constant: false, name_made: true }];
     if handed[at_h]!.several {
-      args += [el_definitions::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
+      args += [el_types::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
       several += [el::LinkParameter { link: label, record: held, field: handed[at_h]!.field }];
       continue;
     }

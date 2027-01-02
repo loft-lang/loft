@@ -29,3 +29,4 @@ registered	loft#2075	The port answers as the Rust does, on both backends: `rules
 registered	loft#2424	The port answers as the Rust does, on both backends: `rules/binding/B-Ref-Alias/one-place-named-through-ref-parameters-and-links-is-one-place.loft`.
 registered	loft#2425	The port answers as the Rust does, on both backends: `rules/binding/B-Ref-Repoint/2425-a-write-before-a-repoint-writes-the-first-place.loft`.
 registered	loft#2520	The port names the case in this file.	selfhost/src/el_ex_match.loft
+port	selfhost/src/el_def_place_return.loft

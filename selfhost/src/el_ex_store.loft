@@ -14,7 +14,6 @@ use el_types;
 use el_schema;
 use el_trace;
 use el_ex_assign;
-use el_left_values;
 use el_group;
 use el_group_several;
 use el_ex_instance_rewrite;
@@ -22,12 +21,14 @@ use el_ex_format;
 use el_ex_member;
 use el_ex_null;
 use el_ex_object;
-use el_ex_vector;
 use el_ex_tuple;
-use el_ex_substitute;
 use el_ex_report;
 use el_type_text;
 use el_expr::*;
+use el_captures;
+use el_ex_operator;
+use el_group_ask;
+use el_left_values;
 
 // `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
 // bytes `x` occupies — a vector's or a sorted collection's elements times their stride
@@ -161,7 +162,7 @@ fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, place: ir::Node, index
   eb = el_types::base(elm_tp);
   rd = record_elem_def(e, eb);
   if eb is TyFunction {
-    if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, elem) {
+    if !e.first_pass && el_captures::fn_ref_source_captures(e, vars, elem) {
       // Refused where it is written.
       return StagedInsert { steps: steps, index: idx, elem: elem, staged: false };
     }
@@ -188,7 +189,7 @@ fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, place: ir::Node, index
     TyVector { inner: vin } => {
       owned = ir::TyVector { inner: vin, dep: [] };
       t3 = el_vars::create_unique(vars, "_ins_src", owned);
-      steps += [el_ir::v_set(t3, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: t3 }, elem, ir::NdInt { n: el_ex_vector::append_row(e, vin) }])];
+      steps += [el_ir::v_set(t3, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: t3 }, elem, ir::NdInt { n: el_ex_base::append_row(e, vin) }])];
       return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t3 }, staged: true };
     },
     _ => {}
@@ -235,7 +236,7 @@ fn shares_a_variable(n: ir::Node, elem: ir::Node) -> boolean {
 fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyEnum { n, is_ref } => if is_ref && n >= 0 { n } else { -1 },
-    _ => struct_ref(e, t)
+    _ => el_types::struct_ref(e, t)
   }
 }
 
@@ -253,10 +254,10 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
       xel = ux!;
     }
   }
-  val0: ir::Node? = if ib is TyFunction { xel.code } else { stored(e, vars, xel, inner) };
+  val0: ir::Node? = if ib is TyFunction { xel.code } else { el_ex_operator::stored(e, vars, xel, inner) };
   stride = el_ex_member::elem_stride(e, inner);
   db = el_schema::content_type(e, ib);
-  ed = el_ex_substitute::type_def_nr(e, ib);
+  ed = el_types::type_def_nr(e, ib);
   if val0 == null || stride < 0 || db < 0 || ed < 0 {
     return null;
   }
@@ -304,7 +305,7 @@ fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, place: ir:
     TyVector { inner: vin } => {
       // A vector element is a vector FIELD at offset 0 of the fresh slot, the value copied into
       // it element by element — the lowering `vv[i] = w` has, with nothing to clear.
-      set = el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: db }]), val, ir::NdInt { n: el_ex_vector::append_row(e, vin) }]);
+      set = el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: db }]), val, ir::NdInt { n: el_ex_base::append_row(e, vin) }]);
     },
     _ => {
       if len(telems) > 0 {
@@ -327,7 +328,7 @@ fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, place: ir:
   }
   // The new slot is set to the defaults of its row, a tuple's too: it holds the bytes of the element that stood there,
   // and a hash written over them would release that element's.
-  hs: vector<el_group::Holder> = if grouped { el_group::holders(e, vars, el_ir::unspan(vec)) } else { [] };
+  hs: vector<el_group_ask::Holder> = if grouped { el_group::holders(e, vars, el_ir::unspan(vec)) } else { [] };
   if len(hs) > 0 && !(hs[0]!.link is NdNull) {
     return el_ir::v_block(ahead + staged.steps + el_group_several::inserted(e, vars, hs[0]!, staged.index, tmp, set), ir::TyVoid, "insert");
   }
