@@ -20,8 +20,10 @@ value is handed over at the rebind, the rebind does it.  A value that some paths
 (`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has owner slots for the
 first function's captures alone, so each of them owns its copy or none does.  A value that cannot be copied waits for the
 rebind only where its slot has an owner slot beside it, and goes to the record at the build elsewhere.  A hook runs at the release of the last holder, ahead of the copy that a later
-closure takes aside.  No comparison is emitted that was not there.  Still open: a value that cannot be copied (it is written,
-or has a hook) in a union record, or one whose closure is built on some paths only.  Switch:
+closure takes aside.  No comparison is emitted that was not there.  A written value is refused
+where the closure is built, and the local gets another value, on some paths only (`Why::SomePaths`, `loop_captures`), if the
+record has an owner slot for it; 2026.12.0 compared the stores at run time there.  Still open: a value that cannot be copied
+(it is written, or has a hook) in a union record, or two plain `if`s in a row.  Switch:
 `LOFT_NO_DISPLACED_OWNER_RELEASE=1`.
 
 ### An instance built twice ends as one built once

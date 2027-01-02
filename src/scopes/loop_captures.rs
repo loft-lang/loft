@@ -55,6 +55,8 @@ struct Build {
     node: *const Value,
     /// Is the closure written into a struct's field?
     field: bool,
+    /// The place of that field.
+    place: Option<Value>,
     record: u16,
     /// The captured locals written into the record, each with its slot's offset.
     captures: Vec<(i32, u16)>,
@@ -75,6 +77,9 @@ enum Why {
     Part,
     /// A part of a value nothing names, that needs a copy where it is bound and is bound twice.
     ReboundPart,
+    /// A closure in a struct's field may be written over with the value still named or with another
+    /// in its place, and only the run knows which.  The field, as the program writes it.
+    SomePaths(Option<String>),
 }
 
 /// What each build that needs it does with a value from outside its pass.
@@ -157,6 +162,18 @@ pub(super) fn refusals(
             let x = vars.name(x);
             let read = format!("read what it needs of `{x}` into a variable of the loop first");
             let (why, cure) = match why {
+                Why::SomePaths(field) => {
+                    let field = field.map_or("a struct's field".to_string(), |f| format!("`{f}`"));
+                    return ReshapeRefusal {
+                        file: def.position.file.to_string(),
+                        line: if line == 0 { def.position.line } else { line },
+                        message: format!(
+                            "a closure in {field} cannot share `{x}` here: the closure is made, and \
+                             `{x}` gets another value, on some paths only, and `{x}` is written in \
+                             between — copy it first (`own = {x}`) and use that in the closure"
+                        ),
+                    };
+                }
                 Why::Written => (
                     format!("`{x}` is written after the closure is made"),
                     format!(
@@ -430,6 +447,15 @@ fn plan(
                 plan.copies.entry(b.node).or_default().push(x);
                 continue;
             }
+            // (`@C219` keeps the closure's own writes with the closure: no copy either.)
+            if displaced.unsettled(data, vars, b.record, x)
+                && matches!(refused(code, b, x, &builds, vars, data), Some(Why::Written))
+            {
+                let field = (b.place.as_ref()).and_then(|p| place_name(p, vars, data, database));
+                let why = Why::SomePaths(field.map(|f| f.0));
+                plan.refused.push((b.at.line, u16::MAX, x, why));
+                continue;
+            }
             let part = nameless(x).is_some();
             let twin = twin(x);
             let beside = beside(x);
@@ -657,6 +683,48 @@ fn built(b: &Block, data: &Data) -> Option<(u32, u16)> {
     Some((lambda?, record))
 }
 
+/// The place of the struct's field that closure build `n` writes: what it takes the record from.
+fn field_place(n: &Value, data: &Data) -> Option<Value> {
+    let child_rec = data.def_nr("OpChildRec");
+    let mut place = None;
+    n.walk(&mut |v| {
+        if let Value::Call(d, args) = v
+            && *d == child_rec
+        {
+            place = args.first().cloned();
+        }
+    });
+    place
+}
+
+/// Place `p` as the program writes it, with its type: a local, or a field of such a place.
+fn place_name(
+    p: &Value,
+    vars: &Function,
+    data: &Data,
+    database: &Stores,
+) -> Option<(String, Type)> {
+    match p.unspan() {
+        Value::Var(v) => Some((vars.written_name(*v).to_string(), vars.tp(*v).clone())),
+        Value::Call(d, args) if data.def(*d).name() == "OpGetField" => {
+            let (host, tp) = place_name(args.first()?, vars, data, database)?;
+            let (Type::Reference(r, _), Value::Int(at)) = (tp.base(), args.get(1)?.unspan()) else {
+                return None;
+            };
+            let kt = data.def(*r).known_type();
+            // (A function's field holds its number, and the closure's record behind that.)
+            let a = (0..data.def(*r).attributes().len()).find(|&a| {
+                let start = i32::from(database.position(kt, &data.attr_name(*r, a)));
+                let function = matches!(data.attr_type(*r, a).base(), Type::Function(..));
+                start == *at || function && start + 4 == *at
+            })?;
+            let field = format!("{host}.{}", data.attr_name(*r, a));
+            Some((field, data.attr_type(*r, a).clone()))
+        }
+        _ => None,
+    }
+}
+
 /// The closure builds of `n`; `at` as [`Body::walk`] counts loops and assignments.
 fn find(n: &Value, at: &At, loops: &mut u32, sets: &mut usize, data: &Data, out: &mut Vec<Build>) {
     let n = n.unspan();
@@ -669,6 +737,7 @@ fn find(n: &Value, at: &At, loops: &mut u32, sets: &mut usize, data: &Data, out:
         out.push(Build {
             node: std::ptr::from_ref(n),
             field: b.name == FIELD_BUILD,
+            place: field_place(n, data),
             record,
             captures: b
                 .operators

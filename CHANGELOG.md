@@ -45,6 +45,12 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A closure in a struct's field cannot share a struct that is replaced on some paths only.**  In a loop with
+`if a { h.f = fn() { p.n } }`, then `p.n += 1`, then `if b { p = P { … } }`, only the run knows whether the closure or `p` holds
+a struct last.  The program is refused now and the message names `h.f` and `p`.  Copy the struct first, `own = p`, and use
+`own` in the closure; it then keeps the value of that moment, where it followed the later `p.n += 1` before.  A struct that
+nothing writes after the closure is made needs no change.  2026.12.0 ran such a program (loft#3736).
+
 **A sandboxed script reads a field that holds a function only where you marked it.**  Which function `b.act` is, is known
 as the program runs, so its effects cannot be judged.  Mark the field (`act: fn(integer) ui#read`) and grant the mark, or
 hand the function to the script as a parameter.
