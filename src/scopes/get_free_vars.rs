@@ -464,25 +464,9 @@ impl Scopes<'_> {
             // is never-free.  A returned local is skipped above like any other: the store is
             // handed up, and the witness is not released for it.
             if let Some(&w) = self.owner_witness.get(&v) {
-                // @FR-L-CapOwn, loft#1464 — the second route to the same missing release.  A
-                // witnessed local that a closure record ADOPTED gives its store up at the
-                // build (`built_here` resets the witness to the sentinel there), so on a run
-                // that skips a CONDITIONAL build neither party holds it: the witness names
-                // nothing and the cascade never ran.  Same conditional release as the
-                // suppression site below, declining by store identity where the witness is
-                // about to release the store itself.
-                if adoption_build_is_conditional(function, &self.capture_build_backing, v)
-                    && let records = owning_record_locals(
-                        data,
-                        function,
-                        self.d_nr,
-                        &self.capture_build_backing,
-                        v,
-                    )
-                    && !records.is_empty()
-                {
-                    guarded.push(free_unless_record_built(v, &records, Some(w), None, data));
-                }
+                // @FR-L-CapOwn — a closure built on a path takes the store from the witness there
+                // (`built_here`), so on a run that skips the build the witness still names it, and a
+                // value the local got later is its buffer's.  The local owes nothing of its own.
                 ls.push(release_witness(
                     w,
                     unless_moved(w, self.witness_hook(function, data, v, w)),
@@ -924,7 +908,7 @@ impl Scopes<'_> {
                             None => call("OpFreeRef", v, data),
                         }
                     } else {
-                        free_unless_record_built(v, &waits, None, hook, data)
+                        free_unless_record_built(v, &waits, hook, data)
                     }));
                 }
                 if function.is_skip_free(v) && inject_free_skipfree() == Some(function.name(v)) {
@@ -1587,7 +1571,7 @@ impl Scopes<'_> {
                         let hook = data
                             .any_closure_drop()
                             .then(|| call("OpDropFnRef", v, data));
-                        let release = free_unless_record_built(v, &records, None, hook, data);
+                        let release = free_unless_record_built(v, &records, hook, data);
                         guarded.push(if made_here.any_of {
                             release_each(release, &made_here.records, function, data)
                         } else {

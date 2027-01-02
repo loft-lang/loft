@@ -1443,6 +1443,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A captured value is released once when this run makes no closure over it.**  With `if build { g = fn() { size(e) } }` and
+then another value for `e`, a run that skipped the `if` freed a value twice and stopped the program: for an enum with fields,
+and for a struct whose closure goes into a field that another function fills too.  2026.12.0 did the same (loft#3801).
+
 **A closure written again into a struct's field lets go of what the old one held.**  In `for i in 0..3 { h.f = fn() { p.n + i };
 p = P { n: i }; }` every `P` that the replaced closures had captured stayed in memory, and two such writes one after the
 other freed the value twice and stopped the program.  The `drop` of a captured struct ran twice where a later closure took
