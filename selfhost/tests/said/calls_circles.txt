@@ -244,18 +244,18 @@ use mid;
 fn main() { println("{mid::m()}"); }
 --- loft 3 LOFT_NO_CACHE=1 --lib <d>/lib --interpret main.loft
 error: Library 'far' not found — searched lib/, lib_dirs, and sibling packages; declare `far` under `[dependencies]` in the `loft.toml` of `mid`
-  --> lib/mid/src/mid.loft:1:9
+  --> lib/mid/src/mid.loft:1:9|1
   |
 1 | use far;
-  |         ^
+%%^
 
 error: aborting due to 1 previous error
 --- loft 3 LOFT_NO_CACHE=1 --lib <d>/lib --native main.loft
 error: Library 'far' not found — searched lib/, lib_dirs, and sibling packages; declare `far` under `[dependencies]` in the `loft.toml` of `mid`
-  --> lib/mid/src/mid.loft:1:9
+  --> lib/mid/src/mid.loft:1:9|1
   |
 1 | use far;
-  |         ^
+%%^
 
 error: aborting due to 1 previous error
 === a_library_another_package_loads_is_not_found_when_it_stands_last
@@ -291,18 +291,18 @@ use mid;
 fn main() { println("{mid::m()}"); }
 --- loft 3 LOFT_NO_CACHE=1 --lib <d>/lib --interpret main.loft
 error: Library 'far' not found — searched lib/, lib_dirs, and sibling packages; declare `far` under `[dependencies]` in the `loft.toml` of `mid`
-  --> lib/mid/src/mid.loft:2:9
+  --> lib/mid/src/mid.loft:2:9|1
   |
 2 | use far;
-  |         ^
+%%^
 
 error: aborting due to 1 previous error
 --- loft 3 LOFT_NO_CACHE=1 --lib <d>/lib --native main.loft
 error: Library 'far' not found — searched lib/, lib_dirs, and sibling packages; declare `far` under `[dependencies]` in the `loft.toml` of `mid`
-  --> lib/mid/src/mid.loft:2:9
+  --> lib/mid/src/mid.loft:2:9|1
   |
 2 | use far;
-  |         ^
+%%^
 
 error: aborting due to 1 previous error
 === a_file_of_a_dependency_is_no_library_read_before_it
@@ -334,18 +334,18 @@ use top;
 fn main() { println("{top::sum()}"); }
 --- loft 3 LOFT_NO_CACHE=1 --lib <d> --interpret main.loft
 error: Library 'part' not found — searched lib/, lib_dirs, and sibling packages; `part.loft` is a file of `base`: let `base` hand its names on (`pub use part::*;`), and write `use base;` here
-  --> top/src/inner.loft:1:10
+  --> top/src/inner.loft:1:10|1
   |
 1 | use part;
-  |          ^
+%%^
 
 error: aborting due to 1 previous error
 --- loft 3 LOFT_NO_CACHE=1 --lib <d> --native main.loft
 error: Library 'part' not found — searched lib/, lib_dirs, and sibling packages; `part.loft` is a file of `base`: let `base` hand its names on (`pub use part::*;`), and write `use base;` here
-  --> top/src/inner.loft:1:10
+  --> top/src/inner.loft:1:10|1
   |
 1 | use part;
-  |          ^
+%%^
 
 error: aborting due to 1 previous error
 === a_file_of_a_dependency_is_no_library_read_after_it
@@ -377,18 +377,18 @@ use top;
 fn main() { println("{top::sum()}"); }
 --- loft 3 LOFT_NO_CACHE=1 --lib <d> --interpret main.loft
 error: Library 'part' not found — searched lib/, lib_dirs, and sibling packages; `part.loft` is a file of `base`: let `base` hand its names on (`pub use part::*;`), and write `use base;` here
-  --> top/src/inner.loft:1:10
+  --> top/src/inner.loft:1:10|1
   |
 1 | use part;
-  |          ^
+%%^
 
 error: aborting due to 1 previous error
 --- loft 3 LOFT_NO_CACHE=1 --lib <d> --native main.loft
 error: Library 'part' not found — searched lib/, lib_dirs, and sibling packages; `part.loft` is a file of `base`: let `base` hand its names on (`pub use part::*;`), and write `use base;` here
-  --> top/src/inner.loft:1:10
+  --> top/src/inner.loft:1:10|1
   |
 1 | use part;
-  |          ^
+%%^
 
 error: aborting due to 1 previous error
 === a_dependency_hands_the_names_of_its_file_on
@@ -435,33 +435,33 @@ use nope;
 fn main() { println("{low::l()}"); }
 --- loft 3 LOFT_NO_CACHE=1 --interpret m.loft
 error: Library 'nope' not found — searched lib/, lib_dirs, and sibling packages
-  --> m.loft:1:10
+  --> m.loft:1:10|1
   |
 1 | use nope;
-  |          ^
+%%^
 
 error: aborting due to 1 previous error
 --- loft 3 LOFT_NO_CACHE=1 --native m.loft
 error: Library 'nope' not found — searched lib/, lib_dirs, and sibling packages
-  --> m.loft:1:10
+  --> m.loft:1:10|1
   |
 1 | use nope;
-  |          ^
+%%^
 
 error: aborting due to 1 previous error
 --- loft 3 LOFT_NO_CACHE=1 --interpret m2.loft
 error: Library 'nope' not found — searched lib/, lib_dirs, and sibling packages
-  --> m2.loft:2:10
+  --> m2.loft:2:10|1
   |
 2 | use nope;
-  |          ^
+%%^
 
 error: aborting due to 1 previous error
 --- loft 3 LOFT_NO_CACHE=1 --native m2.loft
 error: Library 'nope' not found — searched lib/, lib_dirs, and sibling packages
-  --> m2.loft:2:10
+  --> m2.loft:2:10|1
   |
 2 | use nope;
-  |          ^
+%%^
 
 error: aborting due to 1 previous error

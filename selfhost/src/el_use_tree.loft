@@ -62,7 +62,8 @@ pub fn read(e: el::El) {
 // The files that the file `e.file` uses, each with the place of its `use` line.
 fn used_by(e: el::El, place: text) -> vector<Used> {
   out: vector<Used> = [];
-  toks = lex::lex(el::source_text(e, e.file) ?? "");
+  src = el::source_text(e, e.file) ?? "";
+  toks = lex::lex(use_tree::head(src));
   lines = use_tree::use_lines(toks);
   for l in lines {
     f = el_def_package::file_of_use(e, l.id, l.own);
@@ -73,7 +74,8 @@ fn used_by(e: el::El, place: text) -> vector<Used> {
     }
   }
   if len(lines) == 0 {
-    for name in el_auto_use::names_of(e, toks.src) {
+    // Without a `use`, what the whole file names is asked for.
+    for name in el_auto_use::names_of(e, lex::lex(src).src) {
       f = el_def_package::loads_by_itself(e, name);
       if f != "" {
         out += [Used { path: f, line: 0, col: 0 }];

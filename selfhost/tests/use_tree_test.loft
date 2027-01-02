@@ -50,6 +50,17 @@ fn the_use_lines_stand_above_all_definitions() {
   assert(len(use_lines(lex::lex(""))) == 0, "an empty file");
 }
 
+// Only the head of a file is read for its `use` lines, so it must hold every one of them.
+#test
+fn the_head_of_a_file_holds_its_use_lines() {
+  uses = "#width 32\n\n  // a note; with a semicolon\nuse one; // why\npub use two::{{f, // first\n  g as h}};\nuse three\n  ;\n";
+  assert(head("{uses}fn f() {{ }}\nuse five;\n") == uses, head("{uses}fn f() {{ }}\nuse five;\n"));
+  assert(head("fn f() {{ }}\n") == "", "a file without a use");
+  assert(head("use one;") == "use one;", "no end of line");
+  assert(head("use é;\nfn f() {{ }}\n") == "use é;\n", "a letter of two bytes");
+  assert(head("") == "", "an empty file");
+}
+
 #test
 fn a_file_is_built_after_the_files_it_uses() {
   t = tree(["p", "b", "a", "c"], ["p>b", "p>a", "b>c", "a>c"]);

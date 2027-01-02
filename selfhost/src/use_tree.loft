@@ -54,6 +54,26 @@ struct Reached {
   edge: integer
 }
 
+// The lines of `src` up to its first definition: all that `use_lines` asks for.  A `use` may go on over several lines.
+pub fn head(src: text) -> text {
+  start = 0;
+  open = false;
+  for c in src {
+    if c != '\n' {
+      continue;
+    }
+    line = src[start..c#index].trim();
+    used = open || line.starts_with("use ") || line.starts_with("pub use ");
+    if !used && line != "" && !line.starts_with("//") && !line.starts_with("#") {
+      return src[..start];
+    }
+    told = line.find("//") ?? size(line);
+    open = used && !line[..told].contains(";");
+    start = c#index + 1;
+  }
+  src
+}
+
 // The `use` lines, which stand above all definitions.
 pub fn use_lines(t: const Toks) -> vector<UseLine> {
   out: vector<UseLine> = [];
