@@ -22,6 +22,12 @@ the last reds of the corpus is joined, with its cells in the language suite.
 an empty commit with that line when nothing more comes to it, and they are joined at the next look.  Two things I add in the join: a
 line in the changelog for the new data text of an enum value without fields, and the cells in the language suite.
 
+**Two reds of yours on `integration-ready`, ahead of the scope cut.**  Both cells are red in the corpus jobs of the round on the tools
+with your cures in them.
+- `F-Visible/3620-a-program-reads-all-of-its-stack-frames`, interpreted only: the assertion on `here.file` fails.  The jobs start the
+  program by a full path, and the Rust gives the path relative to the folder it runs in; look at that first.
+- `G-Own/3704-a-closure-yielded-in-a-tuple-stays-the-generators`: six stores are not freed, interpreted and compiled.
+
 **The scope cut may start: this is your first task now.**  The large offer of `projects` and the generics of `fixer` are both on
 `tuxedo-merger`; merge it and cut by `SCOPE_CUT.md`, in small offers, the moves that hand nothing down first, each joined the same
 day.  The other agents leave `scope_*` alone, with one exception: a cure of a regression for the January release may still change a
