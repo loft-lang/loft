@@ -60,3 +60,4 @@ registered	@PLN253	A plan tag, which the port does not write; the port keeps the
 registered	loft#2983	the port mints the backing in the pass that needs it	selfhost/src/scope_capture_binds.loft
 registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound where the assignment is read (`el_vars::LenLocal`).	selfhost/src/el_ex_assign.loft
 registered	loft#3461	The port finds the loop of the variable itself and answers for no other.	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ir_ask.loft

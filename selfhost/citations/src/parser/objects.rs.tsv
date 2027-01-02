@@ -54,3 +54,4 @@ registered	loft#2085	the port refuses a short lambda whose position types nothin
 registered	loft#2497	the port does not refuse a bare variant for want of a context type on either pass (it resolves the name by its enum, el_ex_name::global_name), so it has no first-pass report to defer
 port	selfhost/src/el_closure_slots.loft
 port	selfhost/src/el_captures.loft
+port	selfhost/src/el_field_read.loft

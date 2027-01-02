@@ -16,14 +16,11 @@ use el_types;
 use el_length;
 use el_trace;
 use own;
-use el_ex_assign;
-use el_expressions;
-use el_ex_into;
 use ir_same_read;
 use ir_vr_shape;
-use el_ex_tail_view;
-use el_retpromo;
 use el_ir_ask;
+use el_field_read;
+use el_walk;
 
 // A returned call copied into the return buffer `rb` builds its answer in a buffer of this
 // frame's own, never in `rb`: handed `rb`, the copy
@@ -82,7 +79,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   // A field read deferred to each instance (`tvfield`) is one read: its operands name the
   // template and the receiver, and none of them is what the tail yields.
   deferred = match ln { NdBlock { block: db } => db[0].name == "tvfield", _ => false };
-  if !deferred && (leaving || el_expressions::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n)) {
+  if !deferred && (leaving || el_ir_ask::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n)) {
     match n {
       NdSpan { pos, inner } => {
         ci = copy_arms(e, vars, inner, rb, td, owned, may_alias: may_alias);
@@ -108,7 +105,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
         // condition proved present — `OpConvBoolFromRef(x)`, `OpNot(OpRefIsNull(x))` — is copied
         // with no absence test.)
         keep_present = vars.copy_present;
-        pv = el_expressions::present_tested(e, cond);
+        pv = el_ir_ask::present_tested(e, cond);
         tv = match el_ir::unspan(t) { NdVar { n: tn } => tn, NdBlock { block: tbb } => if len(tbb[0].operators) > 0 { match el_ir::unspan(tbb[0].operators[-1]) { NdVar { n: tbn } => tbn, _ => -1 } } else { -1 }, _ => -1 };
         if pv >= 0 && pv == tv {
           vars.copy_present = pv;
@@ -139,7 +136,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
         if el_ir::unspan(n) is NdNull {
           return el::cl(e, "OpNullRefSentinel", []);
         }
-        if el_expressions::branch_yields_null(e, n) {
+        if el_ir_ask::branch_yields_null(e, n) {
           return n;
         }
       }
@@ -147,7 +144,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   }
   hn = hand_call_a_frame_buffer(e, vars, n, rb);
   x = el_ir::unspan(hn);
-  user = el_ex_into::any_user_call(e, [x]);
+  user = el_ir_ask::any_user_call(e, [x]);
   // `bind_return_source` (loft#2006, loft#2561): a source with a user call in it cannot be read
   // again to test it, so it is read ONCE first — a read path whose root is that call binds the
   // call (`_ret_root_N`); a read path rooted at a variable or at a lifted container, and a
@@ -218,18 +215,18 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
         }
       }
     } else if record_read(e, x) {
-      root = el_ex_tail_view::read_root(e, x);
+      root = read_root(e, x);
       root_deps = match root { NdBlock { block: rb2 } => el_types::deps(rb2[0].result[0] ?? ir::TyVoid), _ => [] };
       rt = match root {
         NdCall { def_nr } => if !starts_with(el::def(e, def_nr).name, "Op") && el_ir_ask::heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0 { el::def(e, def_nr).returned[0] ?? ir::TyVoid } else { ir::TyVoid },
         _ => ir::TyVoid
       };
-      pr = el_ex_assign::projection_root(e, x);
+      pr = el_ir_ask::projection_root(e, x);
       if rt != ir::TyVoid && pr != null && el_ir::unspan(pr!) == root {
         rr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(el_types::base(rt)));
         el_vars::set_defined(vars, rr);
         binds = [el_ir::v_set(rr, root)];
-        src = el_ex_assign::replace_projection_root(e, x, ir::NdVar { n: rr });
+        src = el_ir_ask::replace_projection_root(e, x, ir::NdVar { n: rr });
       } else if rt != ir::TyVoid {
         // (A read the two root finders do not agree on: not carried.)
         return null;
@@ -273,7 +270,7 @@ pub fn copy_needs_test(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   x = el_ir::unspan(n);
   match x {
     NdVar { n: v } => v != vars.copy_present && record_may_be_absent(e, vars, v, []),
-    _ => !el_ex_into::any_user_call(e, [x]) && !source_is_present(e, vars, x)
+    _ => !el_ir_ask::any_user_call(e, [x]) && !source_is_present(e, vars, x)
   }
 }
 
@@ -449,7 +446,7 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
       }
       // (A call that hands back the capture it was given, `Set { inner } => un(inner)`, answers a view
       // of the parameter as the capture itself does.)
-      for cd in el_retpromo::call_result_deps(e, el_ir::unspan(n)) {
+      for cd in el_ir_ask::call_result_deps(e, el_ir::unspan(n)) {
         if !vars.vars[cd]!.argument && !starts_with(el_vars::label(vars, cd), "__") && views_an_argument(vars, cd) && !views_local(vars, cd) {
           return 1;
         }
@@ -544,7 +541,7 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
                 for aid in 0..len(el::def(e, td).attributes) {
                   vattr = el::def(e, td).attributes[aid]!;
                   if el_types::base(vattr.typedef[0] ?? ir::TyVoid) is TyVector && el_types::field_position(e, el::def(e, td).known_type, vattr.name) == off {
-                    vfg = el_ex_base::field_get(e, td, aid, ir::NdVar { n: buf });
+                    vfg = el_field_read::field_get(e, td, aid, ir::NdVar { n: buf });
                     if vfg != null {
                       cur = el::cl(e, "OpClearVector", [vfg!]);
                     }
@@ -786,7 +783,7 @@ pub fn param_record_readers(vars: el_vars::Vars, p: integer) -> vector<integer> 
 
 // The shape of a body's tail, naming a refusal.
 pub fn tail_kind(e: el::El, vars: el_vars::Vars, code: ir::Node) -> text {
-  t = el_expressions::body_tail(code);
+  t = el_ir_ask::body_tail(code);
   match t {
     NdVar { n } => if vars.vars[n].argument { "parameter" } else if len(el_types::deps(el_vars::tp(vars, n))) > 0 { "a borrowing local" } else { "an owned local" },
     NdCall { def_nr } => "call {el::def(e, def_nr).name}",
@@ -1715,6 +1712,43 @@ fn is_null_value(e: el::El, n: ir::Node) -> boolean {
       nm = el::def(e, def_nr).name;
       nm == "OpNullRefSentinel" || (starts_with(nm, "OpConv") && nm.ends_with("FromNull"))
     },
+    _ => false
+  }
+}
+
+// `bind_return_source`'s `root_of`: what a read path reads out of, behind every `OpGet…`.
+pub fn read_root(e: el::El, n: ir::Node) -> ir::Node {
+  x = el_ir::unspan(n);
+  match x {
+    NdCall { def_nr, args } => if record_read(e, x) { read_root(e, args[0]!) } else { x },
+    _ => x
+  }
+}
+
+// `callee_forwards_foreign_store`: a function with no body (a native), or one whose body ends
+// in a call of such a function, answers a store of its own making, whatever buffer it is handed (loft#3360).
+pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean {
+  if depth > 8 || d < 0 {
+    return false;
+  }
+  def = el::def(e, d);
+  def_body = el::body(e, d);
+  if !binds::loft_named(def.name) {
+    return false;
+  }
+  // A callee placed from its header (@PLN249 B10) answers what its body answered.
+  fact = own::placed_fact(e.b, d, "forwards_foreign");
+  if fact != null {
+    return fact! != own::ABSENT;
+  }
+  code = def_body.code[0] ?? ir::NdNull;
+  // (A function whose body this walk has not read yet has one: it takes the buffer it is handed.)
+  if code is NdNull {
+    return !e.bodied_ahead.contains(d) && !el_walk::body_unread(e, d);
+  }
+  t = match code { NdBlock { block } => if len(block[0].operators) > 0 { el_ir::unspan(el_ir::last(block[0].operators)) } else { ir::NdNull }, _ => ir::NdNull };
+  match t {
+    NdCall { def_nr } => forwards_foreign_store(e, def_nr, depth + 1),
     _ => false
   }
 }

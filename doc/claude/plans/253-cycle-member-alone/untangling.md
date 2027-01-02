@@ -20,7 +20,7 @@ compile of a single file cannot carry.
 |---|---|---|
 | The C writer, about 45 files in `lib/loft_cgen` | `cloud-no-rust` | first |
 | The scope pass, about 68 files `scope_*` | `cloud-no-rust` | second, after the open offers that change `scope_*` are joined |
-| The parser, about 150 files `el_*` | nobody yet | the trial of step 3 of [the order](README.md#the-order-of-the-work) comes first, and its result goes to the owner |
+| The parser, 61 files `el_*` | `tuxedo-loft2` | moves that hand nothing down go on; handing a function down waits for the owner ([below](#the-parsers-group)) |
 
 `el_types` is the exception in the last row: it uses only `el_schema` (three functions and a constant) and
 `el_ex_substitute` (one function) of the files above it.  Once it uses none, the scope pass can read types from it
@@ -43,6 +43,11 @@ Files of the scope pass that open work still changes, so they are cut last: for 
 `scope_fresh_passes`; for #3740 `scope_buffers` and `scope_stored_refs`; for #3706 and #3636 `scope_call_writes`,
 `scope_const_fn`, `scope_lent_answer`, `scope_phase`, `scope_placed_facts`, `scope_told_copies` and `scope_view_walk`.
 The others are free once the join that this page comes with is merged.
+
+## The parser's group
+
+What holds it together, what takes it apart and what the owner decides:
+[inventory.md](inventory.md#what-holds-the-parsers-files-together).
 
 ## Rules for each cut
 

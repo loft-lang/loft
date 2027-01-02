@@ -45,7 +45,7 @@ fn surface_of(dir: text, name: text) -> el_triggers::Surface {
   }
   entry = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[library]", 0, "entry"));
   f = if entry != "" { "{dir}/{entry}" } else { "{dir}/src/{name}.loft" };
-  el_triggers::derive(file(f).content() ?? "", el_def_package::toml_string_list(el_package_files::toml_raw(toml, "[triggers]", 0, "builders")))
+  el_triggers::derive(file(f).content() ?? "", el_package_files::toml_string_list(el_package_files::toml_raw(toml, "[triggers]", 0, "builders")))
 }
 
 fn first_package(dirs: vector<text>, dep: text) -> text {

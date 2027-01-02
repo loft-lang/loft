@@ -19,11 +19,11 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_base;
 use el_ex_frame_release;
 use el_ex_substitute;
 use el_function_names;
 use el_layout_ask;
+use el_field_read;
 
 // Which hook a cascade runs: its name, the cascade's suffix, and whether the members go first
 // to last (a copy) or last to first (a release).
@@ -680,7 +680,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
     if tg < 0 {
       continue;
     }
-    field = el_ex_base::field_get(e, t, a, me);
+    field = el_field_read::field_get(e, t, a, me);
     if field == null {
       return;
     }
@@ -713,7 +713,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
       if walk < 0 {
         continue;
       }
-      kfield = el_ex_base::field_get(e, t, ka, me);
+      kfield = el_field_read::field_get(e, t, ka, me);
       if kfield == null {
         return;
       }
@@ -744,7 +744,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
     field = if el_types::base(at.typedef[0] ?? ir::TyVoid) is TyTuple || el_types::base(at.typedef[0] ?? ir::TyVoid) is TyIterator {
       el::cl(e, "OpGetField", [me, ir::NdInt { n: foff }, ir::NdInt { n: el::def(e, fd).known_type }])
     } else {
-      el_ex_base::field_get(e, t, a, me)
+      el_field_read::field_get(e, t, a, me)
     };
     if field == null {
       return;

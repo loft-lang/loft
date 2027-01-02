@@ -7,7 +7,6 @@ registered	@FR-B-Ref-Uniform	The port keeps the rule in this file.	selfhost/src/
 registered	@FR-C-Ref	The port keeps the rule in this file.	lib/loft_bgen/src/bgen.loft
 registered	@FR-H-FreeTwice	The port keeps the rule in this file.	selfhost/src/scope_get_free_vars.loft
 registered	@FR-H-Removed	The port keeps the rule in this file.	selfhost/src/el_ex_assign.loft
-registered	@FR-L-CapHeap	The port keeps the rule in this file.	selfhost/src/el_ex_vector.loft
 registered	STORE_RECORDS.md	A page the comment points at; the port points at it in this file.	lib/loft_cgen/src/cgen_par.loft
 registered	loft#1105	The port names the case in this file.	selfhost/src/scope_args.loft
 registered	loft#1367	The port names the case in this file.	selfhost/src/el_walk_places.loft
@@ -15,3 +14,4 @@ registered	loft#2443	The port names the case in this file.	selfhost/src/el_ex_de
 registered	loft#2447	The port names the case in this file.	lib/loft_ir/src/own.loft
 registered	loft#2577	The port names the case in this file.	selfhost/src/el_ex_binary.loft
 registered	loft#896	The port names the case in this file.	lib/loft_ir/src/binds.loft
+port	selfhost/src/el_field_read.loft

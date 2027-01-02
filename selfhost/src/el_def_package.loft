@@ -5,7 +5,6 @@
 // names, found beside the program, on the `--lib` path, through the package's `loft.toml`
 // and lock file or in the registry, loaded once — and the imports the region queues.
 use const_off;
-use component_rows;
 use ir;
 use lex::*;
 use syntax::*;
@@ -347,7 +346,7 @@ fn use_decl(e: el::El, it: integer) {
       missing = "library-not-found\t{e.source}\t{lib}";
       if e.ambiguity_reported.contains(missing) { return; }
       for d in [for f in e.flag_lib_dirs { f }] + [for l in e.lib_dirs { l }] + [root] {
-        if d != "" { tell_faults(e, "{d}/{lib}/loft.toml"); }
+        if d != "" { el_package_files::tell_faults(e, "{d}/{lib}/loft.toml"); }
       }
       tell_once(e, use_at, missing, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages{declare_here(e, e.file, lib)}" }}");
       return;
@@ -712,87 +711,6 @@ pub fn missing_import(e: el::El, lib: integer, name: text, by: text) -> text {
   }
   kept = el::qualified_refusal(e, lib, lib_name, name, by, spelled: "`use {lib_name}::({name})`");
   if kept != "" { kept } else { "Name '{name}' not found in library" }
-}
-
-// `manifest::split_list`.
-pub fn toml_string_list(v: text) -> vector<text> {
-  lil_manifest::strings_of(v)
-}
-
-// What the package's manifest at `toml` holds that it cannot, once each (`Parser::report_manifest_errors`).
-pub fn tell_faults(e: el::El, toml: text) {
-  if !exists(toml) || e.manifests_told.contains(toml) {
-    return;
-  }
-  e.manifests_told += [toml];
-  for f in lil_manifest::faults(file(toml).content() ?? "") {
-    diagnostics::add_at(e.diags, diagnostics::DG_ERROR, f.message, toml, f.line, f.col);
-  }
-}
-
-// `Parser::register_c_libraries`: record `[c] libs`, `shim`, `optional-libs` and `[native] component` of `f`'s package
-// once per bundle so emitted C carries the same `loft_clibs` / `loft_cboundlibs` metadata as Rust.
-pub fn register_package_c_libraries(e: el::El, f: text) {
-  if e.default || f == "" {
-    return;
-  }
-  pkg_dir = el_package_files::package_root(el::absolute(f));
-  if pkg_dir == "" {
-    return;
-  }
-  toml = "{pkg_dir}/loft.toml";
-  tell_faults(e, toml);
-  c_libs = toml_string_list(el_package_files::toml_raw(toml, "[c]", 0, "libs"));
-  c_shims = toml_string_list(el_package_files::toml_raw(toml, "[c]", 0, "shim"));
-  c_opt = toml_string_list(el_package_files::toml_raw(toml, "[c]", 0, "optional-libs"));
-  component = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[native]", 0, "component"));
-  if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 && component == "" {
-    return;
-  }
-  for cl in e.b.c_libraries {
-    if cl.pkg_dir == pkg_dir {
-      return;
-    }
-  }
-  pkg_name = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "name"));
-  if pkg_name == "" {
-    slash = pkg_dir.rfind("/") ?? -1;
-    pkg_name = if slash >= 0 { pkg_dir[slash + 1..] } else { pkg_dir };
-  }
-  pkg_ver = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "version"));
-  if pkg_ver == "" {
-    pkg_ver = "0";
-  }
-  for l in c_libs {
-    e.b.c_libraries += [ir::ImageCLib {
-      name: l, pkg_dir: pkg_dir, optional: false, shim: "",
-      shipped: "", links: "", bound: "", archive: "", variants: "",
-      package: pkg_name, version: pkg_ver, export_dynamic: ""
-    }];
-  }
-  if len(c_shims) > 0 {
-    // (Whole paths: a relative one would be read from where the program runs, loft#2234.)
-    abs_shims = [for sh in c_shims { if starts_with(sh, "/") { sh } else { "{pkg_dir}/{sh}" } }];
-    e.b.c_libraries += [ir::ImageCLib {
-      name: "", pkg_dir: pkg_dir, optional: false, shim: join(abs_shims, "\n"),
-      shipped: "", links: "", bound: "", archive: "", variants: "",
-      package: pkg_name, version: pkg_ver, export_dynamic: ""
-    }];
-  }
-  if component != "" {
-    e.b.c_libraries += [ir::ImageCLib {
-      name: component, pkg_dir: pkg_dir, optional: false, shim: "",
-      shipped: "", links: "", bound: "", archive: component_rows::MARK, variants: "",
-      package: pkg_name, version: pkg_ver, export_dynamic: ""
-    }];
-  }
-  for ol in c_opt {
-    e.b.c_libraries += [ir::ImageCLib {
-      name: ol, pkg_dir: pkg_dir, optional: true, shim: "",
-      shipped: "", links: "", bound: "", archive: "", variants: "",
-      package: pkg_name, version: pkg_ver, export_dynamic: ""
-    }];
-  }
 }
 
 // `manifest::inline_field`: one `field = "…"` of an inline-table dependency value, "".

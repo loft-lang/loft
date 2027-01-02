@@ -17,14 +17,13 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_if;
-use el_group;
-use el_group_several;
 use el_walk_places;
 use el_captured_slot;
 use el_type_text;
 use el_field_places;
 use el_layout_ask;
+use el_ir_ask;
+use el_group_ask;
 
 // `LinkBind::same_struct`: do two binds name a list of one struct?  Its lists of one element type are
 // one group.
@@ -95,7 +94,7 @@ pub fn note_bind(e: el::El, vars: el_vars::Vars, link: integer, code: ir::Node) 
     note_first(e, el_vars::name_of(vars, link), struct_read(e, vars, code), moved);
     return;
   }
-  bind = el::LinkBind { held: el_group::held_of(vars, link) };
+  bind = el::LinkBind { held: el_group_ask::held_of(vars, link) };
   for o in vars.mv_origins {
     if o == link {
       bind.read = vars.mv_origin_reads[o#index]!;
@@ -247,7 +246,7 @@ pub fn join(vars: el_vars::Vars, before: vector<el::LinkReach>, after: vector<el
 pub fn set_binds(vars: el_vars::Vars, binds: vector<el::LinkReach>) {
   for r in binds {
     if len(r.binds) > 0 {
-      el_group::aim(vars, r.link, r.binds[len(r.binds) - 1]!);
+      el_group_ask::aim(vars, r.link, r.binds[len(r.binds) - 1]!);
     }
   }
   vars.links.binds = binds;
@@ -265,7 +264,7 @@ fn leaves_function(e: el::El, code: ir::Node) -> boolean {
     },
     _ => {}
   }
-  el_ex_if::ends_in_halt(e, code)
+  el_ir_ask::ends_in_halt(e, code)
 }
 
 // `Parser::note_link_write`: a write at `at` to a member of the group behind the link `link`.
@@ -340,7 +339,7 @@ pub fn hand_over(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
   }
   v = match el_ir::unspan(code) { NdVar { n } => n, _ => -1 };
   if v < 0 {
-    c = el_group_several::captured(e, code);
+    c = el_group_ask::captured(e, code);
     if c == null {
       note_handed_capture(e, code);
     } else {
@@ -352,7 +351,7 @@ pub fn hand_over(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
   el_ex_proof::end_proofs_of(e, vars, v);
   binds = reaching(vars, v);
   // Where the binds name lists of two structs the write above is refused.
-  if len(binds) == 0 || len([for b in binds if el_group::owes_a_group(e, b) { 1 }]) == 0 || len([for b in binds if !same_struct(e, b, binds[0]!) { 1 }]) > 0 {
+  if len(binds) == 0 || len([for b in binds if el_group_ask::owes_a_group(e, b) { 1 }]) == 0 || len([for b in binds if !same_struct(e, b, binds[0]!) { 1 }]) > 0 {
     return code;
   }
   if names_several(e, binds) {
@@ -383,7 +382,7 @@ fn hand_over_several(e: el::El, v: integer, off: integer, read: ir::Node, def: i
   args = match read { NdCall { args: ra } => ra, _ => return };
   at = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => return };
   tp = el::def(e, def).known_type;
-  field = el_layout_ask::struct_fields(e, tp)[el_group::field_at(e, tp, at)]!.name;
+  field = el_layout_ask::struct_fields(e, tp)[el_group_ask::field_at(e, tp, at)]!.name;
   e.several_handed = [for h in e.several_handed if h.ctx != e.context || h.link != v || h.off != off { h }] + [el::SeveralHanded { ctx: e.context, link: v, off: off, def: def, field: field, record: args[0]! }];
 }
 
@@ -404,8 +403,8 @@ pub fn link_parameters(e: el::El, vars: el_vars::Vars) {
     def2 = el_types::struct_ref(e, el_types::base(el_vars::tp(vars, held)));
     read = el::cl(e, "OpGetField", [ir::NdVar { n: held }, ir::NdInt { n: el_field_places::field_position(e, def2, p.field) }, ir::NdInt { n: el_layout_ask::field_content(e, el::def(e, def2).known_type, p.field) }]);
     vars.links.held += [el::HeldRecord { link: link, held: held }];
-    el_group::record_origin(vars, link, read, def2);
-    el_group::record_target(e, vars, link, held, p.field);
+    el_group_ask::record_origin(vars, link, read, def2);
+    el_group_ask::record_target(e, vars, link, held, p.field);
     set_reaching(vars, link, [el::LinkBind { read: read, def: def2, held: held, target: vars.field_link_syn[el_vars::field_link_at(vars, link)]!, several: true }]);
   }
 }
@@ -448,7 +447,7 @@ fn report(e: el::El, last: boolean) {
       if other < 0 && !same_struct(e, b, w.binds[0]!) {
         other = b#index;
       }
-      if el_group::owes_a_group(e, b) {
+      if el_group_ask::owes_a_group(e, b) {
         owes = true;
       }
     }
@@ -514,10 +513,6 @@ pub fn note_capture(e: el::El, vars: el_vars::Vars, c: el::Capture, outer: el::C
   c.link = el::CapturedLink { held: last.held, def: last.def, read: last.read, target: len(e.p.nodes) - 1, several: names_several(e, binds) };
 }
 
-// The ending of the slot that holds a captured link itself, beside the record its list lies in: which of
-// the record's lists it names is not known.
-pub const LINK_SLOT = "#link";
-
 // `Parser::add_captured_link_slots`: the slots of the links function `parent` binds more than once, in
 // every lambda that captures one, a lambda in a lambda among them.
 pub fn add_link_slots(e: el::El) {
@@ -548,20 +543,14 @@ pub fn add_link_slots(e: el::El) {
       for l in e.links_bound_again {
         again = again || (l.ctx == e.context && l.name == a.name);
       }
-      if !again || a.hidden || el_types::attr_nr(el::def(e, rec), "{a.name}{LINK_SLOT}") >= 0 {
+      if !again || a.hidden || el_types::attr_nr(el::def(e, rec), "{a.name}{el_field_places::LINK_SLOT}") >= 0 {
         continue;
       }
-      slot = el::attribute("{a.name}{LINK_SLOT}", a.typedef[0] ?? ir::TyVoid);
+      slot = el::attribute("{a.name}{el_field_places::LINK_SLOT}", a.typedef[0] ?? ir::TyVoid);
       slot.hidden = true;
       e.b.data.definitions[rec].attributes += [slot];
     }
   }
-}
-
-// The read of the slot that holds the captured link `c` itself.
-pub fn captured_link(e: el::El, c: el::Capture) -> ir::Node {
-  slot = "{el_captured_slot::capture_slot(e, e.context, e.closure_rec, c.name)}{LINK_SLOT}";
-  el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: el_field_places::field_position(e, e.closure_rec, slot) }])
 }
 
 // One of the lists the captured link `c` may name, read from the record in its slot.
@@ -592,22 +581,7 @@ pub fn slot_read(e: el::El, c: el::Capture) -> ir::Node {
 
 // `Parser::captured_link_place`: the list of the captured link `c`, whose slot reads as `slot`.
 pub fn captured_place(e: el::El, c: el::Capture, slot: ir::Node) -> ir::Node {
-  if c.link.several { captured_link(e, c) } else if c.link.held < 0 { slot } else { el_walk_places::replace_var_with_expr(c.link.read, c.link.held, slot) }
-}
-
-// `Parser::captured_record_type`: the type of the record a lambda reads by `place` from the slot of a
-// link it captured; null for any other place.
-pub fn captured_record(e: el::El, place: ir::Node) -> ir::TypeT? {
-  known = el_captured_slot::handed_record(e, place);
-  if known != null {
-    return known;
-  }
-  itself = el_group_several::captured(e, place);
-  if itself != null {
-    return itself!.tp;
-  }
-  c = el_captured_slot::slot_capture(e, place);
-  if c == null || c!.link.held < 0 { null } else { el_captured_slot::link_record(e, c!) }
+  if c.link.several { el_group_ask::captured_link(e, c) } else if c.link.held < 0 { slot } else { el_walk_places::replace_var_with_expr(c.link.read, c.link.held, slot) }
 }
 
 // Does a write to the absent keyed collection `v` first make it a store?  A link owns none
@@ -615,4 +589,42 @@ pub fn captured_record(e: el::El, place: ir::Node) -> ir::TypeT? {
 // `LOFT_NO_LINK_WITHOUT_STORE=1` makes one for a link.
 pub fn mints_store(vars: el_vars::Vars, v: integer) -> boolean {
   !vars.amp_keyed.contains(v) || env_variable("LOFT_NO_LINK_WITHOUT_STORE") != null
+}
+
+// The link that `place` is a list of, where that link may name another list of the record too: the link
+// itself, or a list read from the record held for it, which is held for nothing else.  In a lambda both
+// are slots of the closure record.  Null for any other place.
+pub fn link_of(e: el::El, vars: el_vars::Vars, place: ir::Node) -> ir::Node {
+  if e.first_pass {
+    return ir::NdNull;
+  }
+  read = el_ir::unspan(place);
+  match read {
+    NdVar { n } => return if names_several(e, reaching(vars, n)) { read } else { ir::NdNull },
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpGetDbRef" {
+        return if el_group_ask::captured(e, read) == null { ir::NdNull } else { read };
+      }
+      if el::def(e, def_nr).name != "OpGetField" || len(args) != 3 {
+        return ir::NdNull;
+      }
+      match el_ir::unspan(args[0]!) {
+        NdVar { n: record } => {
+          for h in vars.links.held {
+            if h.held == record && names_several(e, reaching(vars, h.link)) {
+              return ir::NdVar { n: h.link };
+            }
+          }
+        },
+        _ => {
+          c = el_captured_slot::slot_capture(e, args[0]!);
+          if c != null && c!.link.several {
+            return el_group_ask::captured_link(e, c!);
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  ir::NdNull
 }

@@ -5,7 +5,6 @@
 // of `e is V { f, g: p }` a name alone binds its field and `field: pattern` tests it, with the
 // patterns an arm of a `match` takes at that position (`@FR-P-Position`).  What a pattern below the
 // field would bind is refused: the one name an `is` gives a field is the field's own.
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
@@ -16,6 +15,7 @@ use el_diag;
 use el_ex_match;
 use el_ex_pattern;
 use el_ex_subpattern;
+use el_field_read;
 
 // The tests `tests` ask of the variant `vd` the subject `stable` holds, and-ed; null where none can
 // say no.  (A mistake among them is reported, and its field tests nothing.)
@@ -48,7 +48,7 @@ pub fn field_tests(e: el::El, vars: el_vars::Vars, vd: integer, tests: vector<in
 // `before` and the test the pattern `pat` asks of the field `fa` (`is_field_test`).
 fn field_test(e: el::El, vars: el_vars::Vars, vd: integer, fa: integer, name: text, pat: integer, stable: ir::Node, before: ir::Node?) -> ir::Node? {
   ft = el_ex_pattern::forward_field_type(e, el_types::stored_ref_read(e, el::def(e, vd).attributes[fa]!.typedef[0]));
-  read = field_get(e, vd, fa, stable);
+  read = el_field_read::field_get(e, vd, fa, stable);
   if read == null {
     return before;
   }

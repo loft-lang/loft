@@ -1,0 +1,547 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The read of one field of a record or a tuple, and what the slot it reads from asks: an enum's slot with its
+// tag, a nullable one, and whether the place may be read twice.  Part of the parser (`@I58`).
+
+use ir;
+use el;
+use el_ex_base;
+use el_ex_report;
+use el_field_places;
+use el_ir;
+use el_layout_ask;
+use el_schema;
+use el_types;
+use el_vars;
+use own;
+use scope_pure;
+
+pub fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: boolean) -> integer {
+  if e.first_pass || !wanted || repeatable_place(e, el_ir::unspan(value)) {
+    return -1;
+  }
+  match el_ir::unspan(value) {
+    NdCall { def_nr: gd, args: ga } => {
+      if el::def(e, gd).name != "OpGetField" || len(ga) != 3 {
+        return -1;
+      }
+      match el_ir::unspan(ga[0]!) {
+        NdCall { def_nr: cd } => {
+          hd = match el_types::base(el::def(e, cd).returned[0] ?? ir::TyVoid) { TyReference { n: hn } => hn, _ => -1 };
+          if hd < 0 {
+            return -1;
+          }
+          nv = el_vars::work_ref(vars, ir::TyReference { n: hd, dep: [] });
+          el_vars::mark_inline(vars, nv, "read_through_enum_slot");
+          if el_ex_base::views_its_container(el::def(e, cd).name) {
+            el_vars::set_skip_free(vars, nv, "read_through_enum_slot");
+          }
+          nv
+        },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+// `read_through_enum_slot` (`@FR-L-Null-Which`, loft#1529): a struct enum's `E?` FIELD read
+// leaving its slot for a position that is no slot (a field read's base, a local) is the pointer —
+// the null sentinel where the slot's first word is zero: `if OpGetInt4(r, pos) == 0 nullref else
+// OpGetField(r, pos, E)`.  On the second pass, for a slot off a place a test may read twice.
+pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::Vars? = null) -> ir::Node {
+  if e.first_pass || !(tp is TyOptional) || el_types::struct_enum_def(el_types::base(tp)) < 0 || el_types::is_nullable_wrapper(e, tp) {
+    return code;
+  }
+  if vars != null && call_returns_enum_slot(e, vars, code) {
+    named_c = el_vars::work_ref(vars!, el_types::base(tp));
+    el_vars::set_skip_free(vars!, named_c, "enum_slot_read");
+    el_vars::mark_inline(vars!, named_c, "enum_slot_read");
+    absent_c = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: named_c }]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: named_c }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
+    return el_ir::v_block([el_ir::v_set(named_c, code), el_ir::v_if(absent_c, el::cl(e, "OpNullRefSentinel", []), ir::NdVar { n: named_c })], tp, "enum_slot_read_named");
+  }
+  match el_ir::unspan(code) {
+    // (A variable viewing a `vector<E?>` element slot — a `for e in v` loop variable — or a `&`
+    // link to an `E?` slot is a sub-reference into the slot: absent where its handle is null or its tag is zero.)
+    NdVar { n: sv } => {
+      if vars != null && var_holds_enum_slot(vars!, sv, tp) {
+        absent = el_ir::v_if(el::cl(e, "OpRefIsNull", [code]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [code, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
+        return el_ir::v_if(absent, el::cl(e, "OpNullRefSentinel", []), code);
+      }
+    },
+    NdCall { def_nr: gd, args: ga } => {
+      if el::def(e, gd).name == "OpGetField" && len(ga) == 3 {
+        if repeatable_place(e, el_ir::unspan(code)) {
+          return el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ga[0]!, ga[1]!]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), if e.first_pass { code } else { el_ex_report::silence_all(e, code) });
+        }
+        if vars != null {
+          named = enum_slot_name(e, vars!, code, true);
+          if named >= 0 {
+            slot = el::cl(e, "OpGetField", [ir::NdVar { n: named }, ga[1]!, ga[2]!]);
+            absent = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: named }, ga[1]!]), ir::NdInt { n: 0 }]);
+            return el_ir::v_block([el_ir::v_set(named, ga[0]!), el_ir::v_if(absent, el::cl(e, "OpNullRefSentinel", []), slot)], el_types::with_deps(tp, [named]), "enum_slot_read_named");
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  code
+}
+
+// A tagged `S?` slot of type `wt` that may be read twice, as the value a tuple's member is: its
+// payload, or the absent record (`@FR-L-Null-Tag`).
+pub fn nullable_member_read(e: el::El, slot: ir::Node, wt: ir::TypeT) -> ir::Node {
+  syn = el_types::struct_enum_def(wt);
+  sd = el_types::nullable_payload(e, syn);
+  some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
+  nullable_pick(e, slot, el_types::field_position(e, some_kt, "payload"), el::def(e, sd).known_type, homed: el_layout_ask::payload_has_home(e, sd))
+}
+
+// `nullable_pick`: the payload of slot `slot` where its discriminant says present, else the
+// reference null sentinel.
+pub fn nullable_pick(e: el::El, slot: ir::Node, payload_pos: integer, s_kt: integer, homed: boolean = false) -> ir::Node {
+  present = el::cl(e, "OpNot", [el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [slot, ir::NdInt { n: 0 }])]), ir::NdInt { n: 0 }])]);
+  raw = el::cl(e, "OpGetField", [slot, ir::NdInt { n: payload_pos }, ir::NdInt { n: s_kt }]);
+  // `@FR-E-Report` — the tag's read of the slot reports, the payload's is silent.
+  payload = el_ex_report::silence_all(e, if homed { el::cl(e, "OpRefFromChildRec", [raw]) } else { raw });
+  el_ir::v_if(present, payload, el::cl(e, "OpNullRefSentinel", []))
+}
+
+pub fn call_returns_enum_slot(e: el::El, vars: el_vars::Vars?, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdCall { def_nr } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).def_type == el::DT_FUNCTION {
+        def = el::def(e, def_nr);
+        return enum_slot_form(e, def.returned[0] ?? ir::TyVoid, def.returned_ref, def.returned_const);
+      }
+      false
+    },
+    NdCallRef { var } => {
+      if vars == null || var < 0 || var >= len(vars!.vars) {
+        return false;
+      }
+      match el_types::base(el_vars::tp(vars!, var)) {
+        TyFunction { result, consts } => enum_slot_form(e, result, ((consts >> 32) & 1) != 0, ((consts >> 33) & 1) != 0),
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+pub fn enum_slot_form(e: el::El, returned: ir::TypeT, ret_ref: boolean, ret_const: boolean) -> boolean {
+  if !ret_ref || ret_const || !(returned is TyOptional) || len(env_variable("LOFT_NO_ENUM_SLOT_RETURN")) > 0 {
+    return false;
+  }
+  match el_types::base(returned) {
+    TyEnum { n, is_ref } => is_ref && !starts_with(el::def(e, n).name, "__nullable<") && el::def(e, n).name != "JsonValue",
+    _ => false
+  }
+}
+
+pub fn var_holds_enum_slot(vars: el_vars::Vars, v: integer, t: ir::TypeT) -> boolean {
+  views_nullable_element_slot(vars, t) || (v >= 0 && v < el_vars::count(vars) && (vars.amp_places.contains(v) || vars.vars[v]!.amp_link || (vars.vars[v]!.argument && (el_types::base(el_vars::tp(vars, v)) is TyRefVar))))
+}
+
+// `views_a_nullable_element_slot`: does a value of type `t` view the slot of a `vector<τ?>`?
+// The walk follows deps three levels and stops at the first collection it reaches.  Only a
+// nullable element answers yes: a value viewing a dense vector is a whole handle whose absence
+// is the store sentinel, so a local bound from a view-returning call is not read as a slot
+// (loft#1421).
+pub fn views_nullable_element_slot(vars: el_vars::Vars, t: ir::TypeT) -> boolean {
+  deps = el_types::deps(t);
+  seen: vector<integer> = [];
+  for _ in 0..3 {
+    next: vector<integer> = [];
+    for d in deps {
+      if d >= el_vars::count(vars) || seen.contains(d) {
+        continue;
+      }
+      seen += [d];
+      dt = el_vars::tp(vars, d);
+      db = el_types::base(dt);
+      if el_types::is_collection(db) {
+        return match db { TyVector { inner } => inner is TyOptional, _ => false };
+      }
+      next += el_types::deps(dt);
+    }
+    if len(next) == 0 {
+      return false;
+    }
+    deps = next;
+  }
+  false
+}
+
+// `Parser::reads_only_value`: computing `n` again gives the same value and changes nothing — no
+// `Set`, no user function, no call through a fn-ref, only the operators that read
+// (`scope_pure::reads_only`).  Every leaf, a literal or a variable, reads the same twice.
+pub fn reads_only_value(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: _ } => false,
+    NdCallRef { var: _ } => false,
+    NdYield { inner: _ } => false,
+    NdParallel { arms: _ } => false,
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if !nm.starts_with("Op") || !scope_pure::reads_only(nm) {
+        return false;
+      }
+      for a in args {
+        if !reads_only_value(e, a) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => {
+      for c in el_ir::children(u) {
+        if !reads_only_value(e, c) {
+          return false;
+        }
+      }
+      true
+    }
+  }
+}
+
+// `Parser::is_repeatable_place`: a local, or a projection chain off one (a field, an element —
+// either IR spelling of a projection, a call or a stack tuple's `TupleGet`), which a test may
+// read twice.
+pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
+  at = n;
+  #ends "each round steps into a projection's base or a `tvfield` block's place: the IR is a finite tree, so another node returns"
+  while !(at is NdVar) {
+    match at {
+      NdTupleGet { var: _ } => { return true; },
+      NdBlock { block } => {
+        if len(block) == 0 {
+          return false;
+        }
+        bl = block[0]!;
+        rt = bl.result[0] ?? ir::TyVoid;
+        if bl.name == "tvfield" && len(bl.operators) >= 3 && (!(rt is TyOptional) || el_types::base(rt) is TyVector || el_types::keyed_kind(el_types::base(rt))) {
+          at = el_ir::unspan(bl.operators[2]!);
+        } else {
+          return false;
+        }
+      },
+      NdCall { def_nr, args } => {
+        // `@FR-L-CapHeap` — a capture is read out of the closure record at a fixed offset: the
+        // lambda's name for the value, as a variable is the frame's.
+        if el::def(e, def_nr).name == "OpGetDbRef" {
+          return len(args) == 2 && el_ir::unspan(args[0]!) is NdVar && el_ir::unspan(args[1]!) is NdInt;
+        }
+        if !own::is_projection_op(e.b, def_nr) || len(args) == 0 {
+          return false;
+        }
+        // The base must be a place, and every other operand — the index, a field's position —
+        // free to compute again: `v[step(c)]` calls `step` and reads another element each time
+        // (`@FR-E-Once`, P5-D6).
+        for a in args {
+          if a#index > 0 && !reads_only_value(e, a) {
+            return false;
+          }
+        }
+        at = el_ir::unspan(args[0]!);
+      },
+      _ => { return false; }
+    }
+  }
+  true
+}
+
+pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -> ir::Node? {
+  items: vector<ir::Node> = [];
+  for ta in el::def(e, td).attributes {
+    mpos = ir::NdInt { n: base + el_field_places::field_position(e, td, ta.name) };
+    if el_layout_ask::out_of_line(e, td, ta#index) {
+      mfd = el_layout_ask::out_of_line_content(e, ta.typedef[0] ?? ir::TyVoid);
+      mkt = if e.first_pass || mfd < 0 { 65535 } else { el::def(e, mfd).known_type };
+      items += [el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mkt }])])];
+      continue;
+    }
+    mt = el_types::base(ta.typedef[0]);
+    mop = match mt {
+      TyText { dep: _ } => "OpGetText",
+      TyBoolean => "OpGetBoolean",
+      TyFloat => "OpGetFloat",
+      TySingle => "OpGetSingle",
+      TyCharacter => "OpGetCharacter",
+      TyIterator { step: _ } => "OpGetDbRef",
+      TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpGetEnum" },
+      _ => ""
+    };
+    match mt {
+      TyInteger { spec: ms } => {
+        msl = el_ex_base::int_slot(e, ms, ta.alias_d_nr, ta.nullable);
+        items += [if el_ex_base::slot_takes_min(msl.kind) { el::cl(e, "OpGet{msl.kind}", [r, mpos, ir::NdInt { n: msl.min }]) } else { el::cl(e, "OpGet{msl.kind}", [r, mpos]) }];
+      },
+      TyReference { n: mrd } => {
+        if el_types::is_pointer(ta.typedef[0]) {
+          items += [el::cl(e, "OpGetDbRef", [r, mpos])];
+        } else if !(ta.typedef[0] is TyOptional) && mrd >= 0 && (el::def(e, mrd).def_type == el::DT_STRUCT || el::def(e, mrd).def_type == el::DT_ENUM_VALUE) {
+          items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, mrd).known_type }])];
+        } else if e.first_pass && (ta.typedef[0] is TyOptional) && mrd >= 0 && (el::def(e, mrd).def_type == el::DT_STRUCT || el::def(e, mrd).def_type == el::DT_ENUM_VALUE) {
+          items += [ir::NdNull];
+        } else {
+          el::refuse(e, "a tuple field with a member that is no plain scalar or text");
+          return null;
+        }
+      },
+      // A fn member is its 4-byte function id with no closure half (`get_val`'s fn arm, `@FR-L-Ref`).
+      TyFunction { args: _ } => {
+        items += [el_ir::v_block([el::cl(e, "OpGetInt4", [r, mpos]), el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(ta.typedef[0]), "fn_ref_field_read")];
+      },
+      TyVector { inner: mvin } => {
+        // (An absent list is the null its place holds, so a `τ?` is read as its own type is.)
+        mvkt = el_schema::vector_type(e, el_schema::content_type(e, mvin));
+        items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mvkt }])];
+      },
+      TyTuple { elems: sub_e } => {
+        sub_td = el_types::tuple_def_of(e, [for sm in sub_e { el_types::without_deps(sm) }]);
+        sub_rd = if sub_td >= 0 { tuple_field_read_at(e, r, base + el_field_places::field_position(e, td, ta.name), sub_td) } else { null };
+        if sub_rd == null {
+          return null;
+        }
+        items += [sub_rd!];
+      },
+      _ => {
+        if el_types::keyed_kind(mt) {
+          items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, mt) } }])];
+        } else if !e.first_pass && el_types::is_nullable_wrapper(e, mt) && repeatable_place(e, el_ir::unspan(r)) {
+          // An `S?` member is its tagged slot, read as the record or the absent one (`@FR-L-Null-Tag`).
+          items += [nullable_member_read(e, el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }]), mt)];
+        } else if el_types::struct_enum_def(mt) >= 0 && !(ta.typedef[0] is TyOptional) {
+          items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }])];
+        } else if el_types::struct_enum_def(mt) >= 0 && (e.first_pass || repeatable_place(e, el_ir::unspan(r))) {
+          // An `E?` member is absent where its slot's tag is zero (`@FR-L-Null-Which`).
+          mslot = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }]);
+          items += [enum_slot_read(e, mslot, ta.typedef[0] ?? ir::TyVoid)];
+        } else if mop == "" {
+          el::refuse(e, "a tuple field with a member that is no plain scalar or text");
+          return null;
+        } else {
+          items += [el::cl(e, mop, [r, mpos])];
+        }
+      }
+    }
+  }
+  ir::NdTuple { items: items }
+}
+
+// `Parser::get_val` of field `a` of record `d` at `r`: a collection or record field is the place
+// itself (`OpGetField` with the field's store type), a plain field its read.  Null where the
+// field's type is refused.
+#long "inherited"
+pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
+  def = el::def(e, d);
+  if el_types::is_open_instance(e, d) || def.def_type == el::DT_TYPE_TEMPLATE || (def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && (el_types::is_open_instance(e, def.parent) || el::def(e, def.parent).def_type == el::DT_TYPE_TEMPLATE)) {
+    return el_ir::v_block([ir::NdInt { n: d }, ir::NdInt { n: a }, r], def.attributes[a]!.typedef[0] ?? ir::TyVoid, "tvfield");
+  }
+  pos = ir::NdInt { n: el_field_places::field_position(e, d, def.attributes[a]!.name) };
+  ft = el_types::base(def.attributes[a]!.typedef[0]);
+  // A field typed by a forward reference is resolved after the file: untyped on the first pass.
+  if e.first_pass && el_types::is_unknown(ft) {
+    return ir::NdNull;
+  }
+  // `out_of_line_read` (`@FR-L-OutOfLine`): the child record the field's number names, a view
+  // in the host's store — the field's `OpGetField` carrying the content's row.
+  if el_layout_ask::out_of_line(e, d, a) {
+    fd = el_layout_ask::out_of_line_content(e, ft);
+    kt = if e.first_pass || fd < 0 { 65535 } else { el::def(e, fd).known_type };
+    return el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: kt }])]);
+  }
+  if el_types::keyed_kind(ft) {
+    return el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, ft) } }]);
+  }
+  match ft {
+    TyVector { inner } => {
+      // The schema is laid out after the first pass, whose code is not kept.
+      // A vector field of a linked record is its own `array<T>` (laid out by id).
+      ak = if e.first_pass || def.known_type == el::NO_TYPE { -1 } else { el_schema::array_field_type(e, def.known_type, def.attributes[a]!.name) };
+      i4 = match inner { TyInteger { spec: isp } => el_types::int4(isp), _ => false };
+      fc4 = if i4 && !e.first_pass { el_layout_ask::field_content(e, def.known_type, def.attributes[a]!.name) } else { -1 };
+      vk = if e.first_pass { 0 } else if ak >= 0 { ak } else if fc4 >= 0 { fc4 } else { el_ex_base::vector_store(e, inner, el_types::elem_name(e, inner)) };
+      if vk < 0 && !e.first_pass && def.known_type != el::NO_TYPE {
+        vk = el_layout_ask::field_content(e, def.known_type, def.attributes[a]!.name);
+      }
+      if vk < 0 {
+        el::refuse(e, "a field read of a vector the library has no rows for");
+        return null;
+      }
+      el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: vk }])
+    },
+    TyReference { n: fd, dep } => {
+      // A pointer field (`reference<T>`) reads the record it names.
+      if len(dep) > 0 {
+        return el::cl(e, "OpGetDbRef", [r, pos]);
+      }
+      if el::def(e, fd).def_type != el::DT_STRUCT && el::def(e, fd).def_type != el::DT_ENUM_VALUE {
+        el::refuse(e, "a field read of this type");
+        return null;
+      }
+      el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, fd).known_type }])
+    },
+    // A tuple field lies in the record as its `__tuple<…>` struct: read member by member, each
+    // at the field's position plus its own.
+    TyTuple { elems } => {
+      td = el_types::tuple_def_of(e, elems);
+      // (A member the first pass cannot type yet — `pair: (Pt, integer)` with `Pt` declared
+      // below — has no record until the stubs resolve: `get_tuple_field` reads on, and the second
+      // pass reads the field, `@FR-F-Order`.  Neither has a tuple inside a tuple that no
+      // declaration names: it is laid out with the tuple around it, between the passes.)
+      if td < 0 && e.first_pass {
+        return ir::NdNull;
+      }
+      if td < 0 {
+        el::refuse(e, "a field read of a tuple with no record");
+        return null;
+      }
+      base = el_field_places::field_position(e, d, def.attributes[a]!.name);
+      tup_opt = tuple_field_read_at(e, r, base, td);
+      if tup_opt == null {
+        return null;
+      }
+      tup_val = tup_opt!;
+      ret_tup_place = e.context >= 0 && e.context < len(e.b.data.definitions) && env_variable("LOFT_NO_TUPLE_PLACE_RETURN") == null && el::def(e, e.context).returned_ref && match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyReference { n: rtn } => starts_with(el::def(e, rtn).name, "__tuple<"), _ => false };
+      if ret_tup_place && el_ex_base::ref_tuple_record_ok(elems) {
+        return el_ir::v_block([ir::NdDrop { inner: el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, td).known_type }]) }, tup_val], ir::TyTuple { elems: elems }, "tuple_field_place");
+      }
+      tup_val
+    },
+    TyInteger { spec } => {
+      fa = def.attributes[a]!;
+      sl = el_ex_base::int_slot(e, spec, fa.alias_d_nr, fa.nullable);
+      if el_ex_base::slot_takes_min(sl.kind) {
+        el::cl(e, "OpGet{sl.kind}", [r, pos, ir::NdInt { n: sl.min }])
+      } else {
+        el::cl(e, "OpGet{sl.kind}", [r, pos])
+      }
+    },
+    _ => {
+      op = match ft {
+        TyText { dep: _ } => "OpGetText",
+        TyBoolean => "OpGetBoolean",
+        TyFloat => "OpGetFloat",
+        TySingle => "OpGetSingle",
+        TyCharacter => "OpGetCharacter",
+        TyIterator { step: _ } => "OpGetDbRef",
+        TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpGetEnum" },
+        _ => ""
+      };
+      // A struct-enum field is the place itself, at the enum's store type.
+      if el_types::struct_enum_def(ft) >= 0 {
+        return el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(ft)).known_type }]);
+      }
+      // A function-valued field (a variant's payload field reaches here, `enum_field`) reads as
+      // `member_inner`'s fn arm does: its number, and its closure half — the child record of a
+      // field a capturing lambda is assigned to, else the null sentinel (`fn_ref_field_read`).
+      if ft is TyFunction {
+        ld = def.attributes[a]!.assigned_lambda_d_nr;
+        split = !e.first_pass && ld != el::NONE && ld >= 0 && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE;
+        fpos = match pos { NdInt { n: fpn } => fpn, _ => 0 };
+        half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else if !e.first_pass && el_types::attr_nr(def, "{def.attributes[a]!.name}__clos") >= 0 {
+          // loft#1869 — a closure record's captured function reads its closure half from the
+          // `<name>__clos` capture beside it.
+          el::cl(e, "OpGetDbRef", [r, ir::NdInt { n: el_field_places::field_position(e, d, "{def.attributes[a]!.name}__clos") }])
+        } else { el::cl(e, "OpNullRefSentinel", []) };
+        return el_ir::v_block([el::cl(e, "OpGetInt4", [r, pos]), half], el_types::without_deps(def.attributes[a]!.typedef[0]), "fn_ref_field_read");
+      }
+      if op == "" {
+        el::refuse(e, "a field read of this type");
+        return null;
+      }
+      el::cl(e, op, [r, pos])
+    }
+  }
+}
+
+pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT, all: vector<el_types::TypeBinding> = []) -> ir::Node {
+  if len(bl.operators) < 3 {
+    return ir::NdBlock { block: [bl] };
+  }
+  open_d = match el_ir::unspan(bl.operators[0]!) { NdInt { n: dn } => dn, _ => -1 };
+  fnr = match el_ir::unspan(bl.operators[1]!) { NdInt { n: fn0 } => fn0, _ => -1 };
+  recv = bl.operators[2]!;
+  if open_d < 0 || fnr < 0 {
+    return ir::NdBlock { block: [bl] };
+  }
+  cd = el_schema::close_open_def(e, open_d, h, bound, all: all);
+  if el_types::is_open_instance(e, cd) || (el::def(e, cd).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, cd).parent)) {
+    ft = if fnr < len(el::def(e, cd).attributes) { el::def(e, cd).attributes[fnr]!.typedef[0] ?? ir::TyVoid } else { bl.result[0] ?? ir::TyVoid };
+    return el_ir::v_block([ir::NdInt { n: cd }, ir::NdInt { n: fnr }, recv], ft, "tvfield");
+  }
+  field_get(e, cd, fnr, recv) ?? ir::NdNull
+}
+
+// `null_test`'s enum arms — `x == null` of an enum `x` (base type `vb`), or null when `vb` is
+// no enum.  A plain enum is a discriminant byte with two absent spellings (0 and the written
+// null), which `OpConvBoolFromEnum` reads both of; the shape comes from the enum's own
+// definition (`is_value_enum`), since a field read of one arrives as a reference.  A nullable
+// struct enum (`Shape?`, loft#1065) is a handle holding the reference sentinel a nullable
+// struct does, and its null is spelled by where it lives: discriminant 0 in an inline `__nullable<S>`
+// (`@PLN25`, which `!` reaches through `unary` too), the
+// slot's record pointer 0 in a field, and in a handle the store sentinel or, for a slot it
+// may view, a zero first word.
+pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT) -> ir::Node? {
+  en = match vb { TyEnum { n } => n, _ => -1 };
+  if en < 0 {
+    return null;
+  }
+  d = el::def(e, en);
+  if starts_with(d.name, "__nullable<") {
+    disc = el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [x, ir::NdInt { n: 0 }])]);
+    return el::cl(e, "OpEqInt", [disc, ir::NdInt { n: 0 }]);
+  }
+  value = match d.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false };
+  if value {
+    return el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromEnum", [x])]);
+  }
+  ux = el_ir::unspan(x);
+  if call_returns_enum_slot(e, vars, ux) {
+    // (Typed as the call is, with what it borrows: a borrow lives in the test's own block.)
+    w_es = el_vars::work_ref(vars, vb);
+    el_vars::set_skip_free(vars, w_es, "enum_null_test");
+    el_vars::mark_inline(vars, w_es, "enum_null_test");
+    w_empty = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: w_es }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);
+    return el_ir::v_block([el_ir::v_set(w_es, x), el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: w_es }]), ir::NdBoolean { b: true }, w_empty)], ir::TyBoolean, "enum slot call null-test");
+  }
+  holds_slot = match ux { NdVar { n: sv } => var_holds_enum_slot(vars, sv, vb), _ => false };
+  if !holds_slot {
+    match ux {
+      NdCall { def_nr, args } => {
+        if el::def(e, def_nr).name == "OpGetField" && len(args) >= 2 {
+          return slot_word_absent(e, vars, args[0]!, args[1]!);
+        }
+      },
+      _ => {}
+    }
+    if !repeatable_place(e, ux) {
+      // A call result is a handle its callee built: read once.
+      return el::cl(e, "OpRefIsNull", [x]);
+    }
+  }
+  empty = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [x, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);
+  el_ir::v_if(el::cl(e, "OpRefIsNull", [x]), ir::NdBoolean { b: true }, empty)
+}
+
+// Is the slot at `pos` of the place `base` absent: its first word 0, or the place itself not
+// there, whose word is null (`@FR-E-Truthy`: an absent element is falsy)?  A record a local holds is
+// there unless its type says it may not be.
+pub fn slot_word_absent(e: el::El, vars: el_vars::Vars, base: ir::Node, pos: ir::Node) -> ir::Node {
+  word = el::cl(e, "OpGetInt4", [base, pos]);
+  there = match el_ir::unspan(base) { NdVar { n } => !(el_vars::tp(vars, n) is TyOptional), _ => false };
+  if there {
+    el::cl(e, "OpEqInt", [word, ir::NdInt { n: 0 }])
+  } else if repeatable_place(e, el_ir::unspan(base)) {
+    el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [base]), el::cl(e, "OpEqInt", [word, ir::NdInt { n: 0 }]), ir::NdBoolean { b: true })
+  } else {
+    // `@FR-E-Once` — a place that runs code (`v[next(c)]`) is read once: `1 / word` is null for a
+    // word of `0` and for a word that is null, and for no other.
+    el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [el::cl(e, "OpDivIntNullable", [ir::NdInt { n: 1 }, word])])])
+  }
+}

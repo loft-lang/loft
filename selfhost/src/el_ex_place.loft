@@ -8,7 +8,6 @@
 // place, `el_ex_place_type` what a place is, `el_ex_place_compound` a compound assignment,
 // `el_ex_declare` a declaration.
 use binds;
-use el_place_write;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -33,15 +32,12 @@ use el_ex_loop;
 use el_ex_literal;
 use el_ex_vector;
 use el_diag;
-use el_ex_deliver;
 use scope_fn;
 use el_ex_into;
 use el_ex_append;
 use el_ex_name;
-use el_retpromo;
 use el_ex_link;
 use scope_nested_refs;
-use scope_pure;
 use el_ex_tuple;
 use el_self;
 use el_walk_replace;
@@ -49,7 +45,6 @@ use diagnostics;
 use el_ex_frame_release;
 use el_place_node;
 use el_ex_format;
-use el_ex_substitute;
 use el_ex_place_write;
 use el_ex_slot;
 use el_ex_place_record;
@@ -63,6 +58,9 @@ use el_captures;
 use el_field_places;
 use el_layout_ask;
 use el_ir_ask;
+use el_field_read;
+use el_deliver_ask;
+use el_place_write;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
@@ -496,7 +494,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     match el_ir::unspan(p.code) {
       NdCall { def_nr: tgd, args: tga } => {
         el0 = el_ir::unspan(tga[0] ?? ir::NdNull);
-        if starts_with(el::def(e, tgd).name, "OpGet") && (len(tga) == 2 || len(tga) == 3) && el_ir_ask::calls(e, el0, "OpGetVector") && el_ex_into::any_user_call(e, [el0]) && place_root(e, el0) >= 0 {
+        if starts_with(el::def(e, tgd).name, "OpGet") && (len(tga) == 2 || len(tga) == 3) && el_ir_ask::calls(e, el0, "OpGetVector") && el_ir_ask::any_user_call(e, [el0]) && place_root(e, el0) >= 0 {
           pt0 = el_types::base(el_ex_place_type::place_type(e, vars, match el0 { NdCall { args: ea } => ea[0] ?? ir::NdNull, _ => ir::NdNull }));
           pt1 = match pt0 { TyRefVar { inner: rvi0 } => el_types::base(rvi0), _ => pt0 };
           ttd = match pt1 { TyVector { inner: vin } => match vin { TyTuple { elems: tes } => el_types::tuple_def_of(e, tes), _ => -1 }, _ => -1 };
@@ -510,7 +508,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           // (A member of the tuple a `-> &(…)` call names, `pair(h).0 += 10`: the call runs once.)
           ptd = el_ir_ask::heap_def(match el0 { NdCall { def_nr: pcd } => el::def(e, pcd).returned[0] ?? ir::TyVoid, _ => ir::TyVoid });
           if ptd >= 0 {
-            f3c = el_vars::create_unique(vars, "_place", ir::TyReference { n: ptd, dep: el_retpromo::call_result_deps(e, el0) });
+            f3c = el_vars::create_unique(vars, "_place", ir::TyReference { n: ptd, dep: el_ir_ask::call_result_deps(e, el0) });
             vars.place_setup = [el_ir::v_set(f3c, el0)];
             p.code = ir::NdCall { def_nr: tgd, args: [ir::NdVar { n: f3c }, tga[1]!] };
           }
@@ -547,7 +545,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         // element.  `field_append` holds the place of a list written out.)
         appends_whole = op == "+=" && el::def(e, gd).name == "OpGetField" && el_ir::unspan(ga[1]!) == ir::NdInt { n: 0 } && el_types::base(p.tp) is TyVector && !(e.p.nodes[rhs] is SVecLit);
         // (So where the accessor writes — a block index with a side effect, loft#2581.)
-        if starts_with(el::def(e, gd).name, "OpGet") && (len(ga) == 2 || len(ga) == 3 && (scope_nested_refs::is_narrow_get_op(el::def(e, gd).name) || appends_whole)) && el_ir_ask::calls(e, el_ir::unspan(ga[0]!), "OpGetVector") && (el_ex_into::any_user_call(e, [el_ir::unspan(ga[0]!)]) || addressing_has_effects(e, el_ir::unspan(ga[0]!))) {
+        if starts_with(el::def(e, gd).name, "OpGet") && (len(ga) == 2 || len(ga) == 3 && (scope_nested_refs::is_narrow_get_op(el::def(e, gd).name) || appends_whole)) && el_ir_ask::calls(e, el_ir::unspan(ga[0]!), "OpGetVector") && (el_ir_ask::any_user_call(e, [el_ir::unspan(ga[0]!)]) || el_ir_ask::addressing_has_effects(e, el_ir::unspan(ga[0]!))) {
           // (Typed as the vector itself — `parent_tp.base()` — its element's own `?` kept.)
           f2vt = match el_ir::unspan(ga[0]!) { NdCall { args: f2a } => el_types::base(el_ex_place_type::place_type(e, vars, f2a[0] ?? ir::NdNull)), _ => ir::TyVoid };
           f2in = match f2vt { TyVector { inner: f2i } => el_types::without_deps(f2i), _ => el_types::without_deps(el_types::base(p.tp)) };
@@ -573,7 +571,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if !e.first_pass && op == "=" && el_types::is_collection(el_types::base(p.tp)) {
     match el_ir::unspan(p.code) {
       NdCall { def_nr: lfd, args: lfa } => {
-        if el::def(e, lfd).name == "OpGetField" && len(lfa) == 3 && addressing_has_effects(e, lfa[0]!) && !(addressing_only_reads(e, el_ir::unspan(p.code)) && rhs_effect_free(e, rhs)) {
+        if el::def(e, lfd).name == "OpGetField" && len(lfa) == 3 && el_ir_ask::addressing_has_effects(e, lfa[0]!) && !(addressing_only_reads(e, el_ir::unspan(p.code)) && rhs_effect_free(e, rhs)) {
           lifted = lift_index_temps(e, vars, lfa[0]!);
           if lifted == null {
             // A place whose effect is not an index — a `!` unwrap (`u!.v = [9]`), a call's
@@ -646,7 +644,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         _ => {}
       }
       vx = el_ex_tuple::as_other_tuple(e, vars, vx, el_ex_tuple::tuple_hint_type(e, ir::TyTuple { elems: velems })) ?? vx;
-      vw = el_place_write::tuple_place_write(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_index_set");
+      vw = tuple_place_write(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_index_set");
       if vw == null && el_convert::refuse_field_apart(e, vx.tp, ir::TyTuple { elems: velems }, "", el::past_statement(e)) {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -859,7 +857,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       vars.comp_place = [];
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if cfroot >= 0 && !apart && !(el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, cfroot)) || el_ex_place_type::alias_reads(e, vars, cfroot, cfin, [rhs])) {
+    if cfroot >= 0 && !apart && !(el_syntax_text::syntax_names(e, rhs, el_vars::name_of(vars, cfroot)) || el_ex_place_type::alias_reads(e, vars, cfroot, cfin, [rhs])) {
       vars.comp_place = [cfplace];
       cfc = el_ex_loop::comprehension_into(e, vars, -1, rhs, declared: cfin, field_deps: [cfroot]);
       vars.comp_place = [];
@@ -954,7 +952,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if op == "=" && el_ex_link::call_returns_enum_slot(e, vars, el_ir::unspan(p.code)) {
+  if op == "=" && el_field_read::call_returns_enum_slot(e, vars, el_ir::unspan(p.code)) {
     esed = el_types::struct_enum_def(el_types::base(p.tp));
     el_ex_place_literal::unqualify_literal(e, rhs);
     if e.p.nodes[rhs] is SNull {
@@ -983,7 +981,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         es_pre += [el_ir::v_set(es_sw, ex_s.code)];
         es_src = ir::NdVar { n: es_sw };
       }
-      es_abs = el_ex_null::enum_null_test(e, vars, es_src, es_xb) ?? el::cl(e, "OpRefIsNull", [es_src]);
+      es_abs = el_field_read::enum_null_test(e, vars, es_src, es_xb) ?? el::cl(e, "OpRefIsNull", [es_src]);
       es_step = el_ir::v_if(es_abs, el::cl(e, "OpSetInt4", [ir::NdVar { n: es_pl }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [es_src, ir::NdVar { n: es_pl }, ir::NdInt { n: es_kt }]));
       return ex(ir::NdInsert { items: es_pre + [es_step] }, ir::TyVoid);
     }
@@ -1127,7 +1125,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // place is named once for each write, so one that runs code is built apart and copied in,
   // `@FR-E-Once`.)
   lit_recv = match el_ir::unspan(p.code) { NdCall { args: lra } => el_ir::unspan(lra[0] ?? ir::NdNull), _ => ir::NdNull };
-  if op == "=" && lit_sed >= 0 && el_ir_ask::calls(e, el_ir::unspan(p.code), "OpGetField") && el_ex_name::reads_only_value(e, p.code) && el_ex_literal::variant_literal(e, rhs) {
+  if op == "=" && lit_sed >= 0 && el_ir_ask::calls(e, el_ir::unspan(p.code), "OpGetField") && el_field_read::reads_only_value(e, p.code) && el_ex_literal::variant_literal(e, rhs) {
     lfs: vector<integer> = [];
     lvd = -1;
     match e.p.nodes[rhs] {
@@ -1298,7 +1296,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     vars.compound_place = el_ir::unspan(p.code);
     vars.compound_type = pt;
-    c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
+    c = el_ex_operator::call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
     c = el_ex_binary::width32_op(e, op[..-1], pt, x.tp, c);
     el_ex_binary::refuse_defaulted_divisor(e, op, target, rhs, el::past_node(e, target), pt, x.tp);
     if !e.first_pass && !el_ex_place_compound::check_compound_result(e, op[..-1], pt, x.tp, c.tp) {
@@ -1331,7 +1329,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     return ex(p1wr ?? ir::NdNull, ir::TyVoid);
   }
   // An element of a type variable takes what its bound's operator composed as `v[i] = x` does.
-  if op != "=" && el_ex_substitute::generic_holder(e, el_types::base(pt)) >= 0 && (el_ir_ask::calls(e, el_ir::unspan(p.code), "OpGetVector") || el_ir_ask::calls(e, el_ir::unspan(p.code), "OpVectorRef")) {
+  if op != "=" && el_types::generic_holder(e, el_types::base(pt)) >= 0 && (el_ir_ask::calls(e, el_ir::unspan(p.code), "OpGetVector") || el_ir_ask::calls(e, el_ir::unspan(p.code), "OpVectorRef")) {
     return el_ex_place_record::record_place_write(e, vars, el_ir::unspan(p.code), el_types::base(pt), x);
   }
   // A compound step into an integer slot is written as the slot's type, its composed value
@@ -1441,7 +1439,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if pt is TyOptional && !el_ir_ask::calls(e, el_ir::unspan(p.code), "OpGetDbRef") {
     pb = el_types::base(pt);
     rd_place = el_ir::unspan(p.code);
-    tew = if op == "=" { el_ex_place_record::template_element_write(e, vars, rd_place, pt, x) } else { null };
+    tew = if op == "=" { template_element_write(e, vars, rd_place, pt, x) } else { null };
     if tew != null {
       return tew!;
     }
@@ -1472,7 +1470,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       prev_f0 = e.nstore_at;
       e.nstore_at = vars.from;
-      nv0 = stored(e, vars, if field_place || elem_nullable { ex(x.code, el_types::base(x.tp)) } else { x }, pb);
+      nv0 = el_ex_operator::stored(e, vars, if field_place || elem_nullable { ex(x.code, el_types::base(x.tp)) } else { x }, pb);
       e.nstore_what = prev_w;
       e.nstore_at = prev_f0;
       if nv0 != null {
@@ -1497,18 +1495,18 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         // receiver's (`v[i].typedef`, a `u16`) takes the value as its base does.)
         if nullable_narrow_read(e, rd_place) {
           vars.assign_seam = true;
-          nv = stored(e, vars, x, pt);
+          nv = el_ex_operator::stored(e, vars, x, pt);
           // (Rust's place assignment converts the value twice, the first answer dropped: a
           // checked cast mints its `__dn4_N` both times, the first left unscoped.)
           if nv != null && !e.first_pass && match el_ir::unspan(nv!) { NdBlock { block: nvb } => nvb[0].name == "dn4cast", _ => false } {
-            nv = stored(e, vars, x, pt);
+            nv = el_ex_operator::stored(e, vars, x, pt);
           }
           vars.assign_seam = false;
           if nv != null && !e.first_pass {
             nv = el_convert::guard_range(e, nv!, pt, el_convert::guard_source(vars, nv!, x.tp), true);
           }
         } else {
-          nv = stored(e, vars, x, pb);
+          nv = el_ex_operator::stored(e, vars, x, pb);
         }
       }
       if nv != null {
@@ -1529,7 +1527,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     // A plain enum into its `τ?` field or element is written as its byte, a `null` as the
     // enum's own null byte (`OpConvEnumFromNull`, `@FR-L-Null`).
-    if op == "=" && el_convert::plain_enum(pb) && ((x.tp is TyNull && (field_place || elem_nullable)) || (el_convert::plain_enum(el_types::base(x.tp)) && el_types::type_def_nr(e, el_types::base(x.tp)) == el_types::type_def_nr(e, pb))) {
+    if op == "=" && el_types::plain_enum(pb) && ((x.tp is TyNull && (field_place || elem_nullable)) || (el_types::plain_enum(el_types::base(x.tp)) && el_types::type_def_nr(e, el_types::base(x.tp)) == el_types::type_def_nr(e, pb))) {
       enl = if x.tp is TyNull { el_expr::null_of(e, pb) } else { x.code };
       we = if enl == null { null } else { el_ex_place_type::place_write(e, rd_place, enl!) };
       if we != null {
@@ -1560,7 +1558,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           // unless a call gives its store away and the name owns it (`@FR-E-Once`, `@FR-L-Null`).
           fpre: vector<ir::Node> = [];
           fxc = x.code;
-          if !(el_ir::unspan(x.code) is NdVar) && !el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
+          if !(el_ir::unspan(x.code) is NdVar) && !el_field_read::repeatable_place(e, el_ir::unspan(x.code)) {
             fnw = el_vars::work_ref(vars, fxbase);
             if !(el_ir::unspan(x.code) is NdCall && el_ir_ask::gives_away_its_store(e, x.code)) {
               el_vars::set_skip_free(vars, fnw, "maybe_absent_source");
@@ -1569,7 +1567,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
             fpre = [el_ir::v_set(fnw, x.code)];
             fxc = ir::NdVar { n: fnw };
           }
-          fabsent = el_ex_null::enum_null_test(e, vars, fxc, fxbase) ?? el::cl(e, "OpRefIsNull", [fxc]);
+          fabsent = el_field_read::enum_null_test(e, vars, fxc, fxbase) ?? el::cl(e, "OpRefIsNull", [fxc]);
           fwrite = el_ir::v_if(fabsent, el::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [fxc, rd_place, ir::NdInt { n: el::def(e, fsed).known_type }]));
           return ex(if len(fpre) == 0 { fwrite } else { ir::NdInsert { items: fpre + [fwrite] } }, ir::TyVoid);
         }
@@ -1600,14 +1598,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     // mi(5)` with `p: P?`: `copy_ref`, whose copy lands nowhere when the holder is absent; into a field declared `P`,
     // the holder may be a name as well, `o.p = p` with `o: Q?`.)
     if op == "=" && field_place && el_types::struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && el_types::struct_ref(e, el_types::base(x.tp)) >= 0 && el_ir_ask::calls(e, rd_place, "OpGetField") && (!el_ex_object::field_declared_nullable(e, vars, rd_place) || !(e.p.nodes[rhs] is SStructLit) && match rd_place { NdCall { args: nha } => el_ir::unspan(nha[0] ?? ir::NdNull) is NdIf, _ => false }) {
-      return el_ex_place_record::record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, x);
+      return el_ex_place_record::record_place_write(e, vars, el_deliver_ask::respan(p.code, rd_place), pb, x);
     }
     // (…or into a record field of an element, `v[i].k = mk(50)`.)
     if op == "=" && !field_place && el_types::struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && el_types::struct_ref(e, el_types::base(x.tp)) == el_types::struct_ref(e, pb) && el_ir_ask::calls(e, rd_place, "OpGetField") && !(e.p.nodes[rhs] is SStructLit) {
-      return el_ex_place_record::record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, x);
+      return el_ex_place_record::record_place_write(e, vars, el_deliver_ask::respan(p.code, rd_place), pb, x);
     }
     if op == "=" && !field_place && el_types::struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && el_types::struct_ref(e, el_types::base(x.tp)) >= 0 && (el_ir_ask::calls(e, rd_place, "OpGetVector") || el_ir_ask::calls(e, rd_place, "OpVectorRef")) && (!(e.p.nodes[rhs] is SStructLit) || el_ex_place_record::grouped_vector_elem(e, vars, rd_place)) {
-      return el_ex_place_record::record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, x);
+      return el_ex_place_record::record_place_write(e, vars, el_deliver_ask::respan(p.code, rd_place), pb, x);
     }
     if op == "=" && !field_place && el_ex_append::nullable_vec_senum_elem_set(e, vars, rd_place, pb, x) != null { return el_ex_append::nullable_vec_senum_elem_set(e, vars, rd_place, pb, x)!; }
     // …and a NULLABLE record of the element's own struct (`v[i] = mp(0)`, `mp -> P?`): the
@@ -1620,12 +1618,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       if el_types::is_unknown(xd.tp) {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      return el_ex_place_record::record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, xd);
+      return el_ex_place_record::record_place_write(e, vars, el_deliver_ask::respan(p.code, rd_place), pb, xd);
     }
     if op == "=" && !field_place && el_types::struct_ref(e, pb) >= 0 && x.tp is TyNull && el::def(e, el_types::struct_ref(e, pb)).def_type == el::DT_STRUCT && (el_ir_ask::calls(e, rd_place, "OpGetVector") || el_ir_ask::calls(e, rd_place, "OpVectorRef")) {
-      nd = el_group::null_elem_default(e, vars, pb);
+      nd = null_elem_default(e, vars, pb);
       if nd != null {
-        return el_ex_place_record::record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, nd!);
+        return el_ex_place_record::record_place_write(e, vars, el_deliver_ask::respan(p.code, rd_place), pb, nd!);
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -1834,7 +1832,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           gstage = [el_ir::v_set(gtmp, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: gtmp }, ir::NdInt { n: gsrc_kt + kbit }])];
           gsrc = ir::NdVar { n: gtmp };
         }
-        gfop = keyed_fill_op(e, vars, kplace, gsrc, keyed_src: true, tp_override: if gowned_var { knr + kbit } else { knr });
+        gfop = el_group::keyed_fill_op(e, vars, kplace, gsrc, keyed_src: true, tp_override: if gowned_var { knr + kbit } else { knr });
         if gfop != null {
           return ex(ir::NdInsert { items: gstage + gclears + [gfop!] }, ir::TyVoid);
         }
@@ -1862,7 +1860,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   prev_pf = e.nstore_at;
   // (Whoever named what is stored, as `insert` does, has said where its value stands.)
   e.nstore_at = if prev_pw != "" && prev_pf >= 0 { prev_pf } else { vars.from };
-  v = if nullw != null { nullw } else { stored(e, vars, x, pt) };
+  v = if nullw != null { nullw } else { el_ex_operator::stored(e, vars, x, pt) };
   e.nstore_what = prev_pw;
   e.nstore_at = prev_pf;
   if v == null {
@@ -1898,9 +1896,9 @@ pub fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::
 // (`val: null`) where evaluating it has an effect; for a record write, see `record_place_turn`.
 fn index_takes_turn(e: el::El, vars: el_vars::Vars, a: ir::Node, val: ir::Node?) -> boolean {
   if val == null {
-    return addressing_has_effects(e, a);
+    return el_ir_ask::addressing_has_effects(e, a);
   }
-  addressing_has_effects(e, a) && !addressing_only_reads(e, a) || value_changes_index(e, vars, val!, a)
+  el_ir_ask::addressing_has_effects(e, a) && !addressing_only_reads(e, a) || value_changes_index(e, vars, val!, a)
 }
 
 // `Parser::lift_index_temps_where`.
@@ -1972,7 +1970,7 @@ fn value_changes_index(e: el::El, vars: el_vars::Vars, val: ir::Node, index: ir:
   for x in el_ir::vars_read(index, []) {
     t = el_vars::tp(vars, x);
     if scope_fn::is_dbref(el_types::base(t)) || el_types::base(t) is TyRefVar {
-      if el_ex_into::any_user_call(e, [val]) || writes_through(e, val, x) {
+      if el_ir_ask::any_user_call(e, [val]) || writes_through(e, val, x) {
         return true;
       }
     } else if el_ex_compound::writes_var(e, val, x) || vars.captured.contains(x) && calls_a_value(val) {
@@ -2000,7 +1998,7 @@ fn writes_through(e: el::El, val: ir::Node, x: integer) -> boolean {
   match el_ir::unspan(val) {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      if starts_with(nm, "Op") && !op_reads_only(nm) && len(args) > 0 && el_ir::vars_read(args[0]!, []).contains(x) {
+      if starts_with(nm, "Op") && !el_ir_ask::op_reads_only(nm) && len(args) > 0 && el_ir::vars_read(args[0]!, []).contains(x) {
         return true;
       }
     },
@@ -2008,44 +2006,6 @@ fn writes_through(e: el::El, val: ir::Node, x: integer) -> boolean {
   }
   for c in el_ir::children(el_ir::unspan(val)) {
     if writes_through(e, c, x) {
-      return true;
-    }
-  }
-  false
-}
-
-// An operator that only reads its operands and answers a value, each comparison with it.
-pub fn op_reads_only(nm: text) -> boolean {
-  nm.starts_with("OpEq") || nm.starts_with("OpNe") || scope_pure::reads_only(nm)
-}
-
-// `Parser::addressing_has_effects`: a user call or a bind anywhere (`ir_has_user_call`), a removal that answers
-// (`w[if v.remove(0) { 1 } else { 0 }]`, loft#3685), or a block holding a write (`w[{ c.calls += 1; 1 }]`).
-pub fn addressing_has_effects(e: el::El, n: ir::Node) -> boolean {
-  el_ex_into::any_user_call(e, [n]) || block_writes(e, n, false)
-}
-
-fn block_writes(e: el::El, n: ir::Node, inside: boolean) -> boolean {
-  removes = match n { NdCall { def_nr: called, args: _ } => el::def(e, called).name.starts_with("OpRemove"), _ => false };
-  if removes {
-    return true;
-  }
-  inb = inside || n is NdBlock || n is NdInsert;
-  if inb {
-    match n {
-      NdCall { def_nr } => {
-        nm = el::def(e, def_nr).name;
-        if starts_with(nm, "Op") && !op_reads_only(nm) {
-          return true;
-        }
-      },
-      NdYield { inner: _ } => { return true; },
-      NdParallel { arms: _ } => { return true; },
-      _ => {}
-    }
-  }
-  for c in el_ir::children(n) {
-    if block_writes(e, c, inb) {
       return true;
     }
   }
@@ -2081,7 +2041,7 @@ fn addressing_only_reads(e: el::El, v: ir::Node) -> boolean {
 fn call_only_reads(e: el::El, d: integer) -> boolean {
   df = el::def(e, d);
   df_body = el::body(e, d);
-  if op_reads_only(df.name) {
+  if el_ir_ask::op_reads_only(df.name) {
     return true;
   }
   code = df_body.code[0] ?? ir::NdNull;
@@ -2094,7 +2054,7 @@ fn call_only_reads(e: el::El, d: integer) -> boolean {
 fn body_acts(e: el::El, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr } => {
-      if !op_reads_only(el::def(e, def_nr).name) {
+      if !el_ir_ask::op_reads_only(el::def(e, def_nr).name) {
         return true;
       }
     },
@@ -2204,21 +2164,6 @@ fn element_rooted(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// `OpFillKeyed(parent, src, knr, struct_kt, field_nr)` for `kplace = OpGetField(parent, off, knr)`.
-pub fn keyed_fill_op(e: el::El, vars: el_vars::Vars, kplace: ir::Node, src: ir::Node, keyed_src: boolean = false, tp_override: integer = -1) -> ir::Node? {
-  args = match kplace { NdCall { args: pa } => pa, _ => [] };
-  if len(args) != 3 {
-    return null;
-  }
-  knr = if tp_override >= 0 { tp_override } else { match el_ir::unspan(args[2]!) { NdInt { n } => n, _ => -1 } };
-  hs = el_group::holders(e, vars, kplace);
-  if knr < 0 || len(hs) == 0 {
-    return null;
-  }
-  h = hs[0]!;
-  el_group::fill_field(e, vars, kplace, args[0]!, src, knr, h.tp, el_group::field_at(e, h.tp, h.off), if keyed_src { 32768 } else { 0 })
-}
-
 fn assign_iter_dbref(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex, pv: ir::Node, fallback: ir::Node) -> Ex {
   args = match place { NdCall { args: ga } => ga, _ => [] };
   if len(args) != 2 {
@@ -2242,4 +2187,82 @@ fn assign_iter_dbref(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::Ty
 // Does record `d` have a field that is a function value?
 fn holds_functions(e: el::El, d: integer) -> boolean {
   len([for a in el::def(e, d).attributes if !a.hidden && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction { 1 }]) > 0
+}
+
+// port: fn tuple_place_write
+// The write of the tuple `val` into the place at `base` of the live record `r`.  The right side is
+// evaluated first, then stored: a member that reads the place would read what an earlier one has
+// just written, so such a value is built apart — in a tuple local where every member is a scalar,
+// else in a record of the place's own tuple type.
+pub fn tuple_place_write(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, r: ir::Node, base: integer, val: ir::Node, vt: ir::TypeT, name: text) -> ir::Node? {
+  if !el_place_write::members_may_read(e, vars, r, elems, val) {
+    return el_ex_object::tuple_field_set(e, vars, elems, r, base, val, vt, name);
+  }
+  scalars = true;
+  for m in elems {
+    if !el_ir_ask::is_scalar(el_types::base(m)) {
+      scalars = false;
+    }
+  }
+  if scalars {
+    held = ir::TyTuple { elems: elems };
+    tmp = el_vars::work_ref(vars, held);
+    stored = el_ex_object::tuple_field_set(e, vars, elems, r, base, ir::NdVar { n: tmp }, held, name);
+    if stored == null || e.first_pass {
+      return stored;
+    }
+    return el_ir::v_block([el_ir::v_set(tmp, el_ex_if::convert_tuple_nulls(e, val, vt, held))] + el_place_write::writes_of(stored!, name), ir::TyVoid, name);
+  }
+  td = el_types::tuple_def_of(e, elems);
+  if td < 0 || el_types::is_open_instance(e, td) {
+    return el_ex_object::tuple_field_set(e, vars, elems, r, base, val, vt, name);
+  }
+  rec = ir::TyReference { n: td, dep: [] };
+  w = el_vars::work_ref(vars, rec);
+  if e.first_pass {
+    return ir::NdNull;
+  }
+  built = el_expressions::boxed_tail_into(e, vars, val, w, td) ?? return null;
+  copy = el_ex_object::tuple_field_set(e, vars, elems, r, base, ir::NdVar { n: w }, rec, name) ?? return null;
+  el_ir::v_block([built] + el_place_write::writes_of(copy, name), ir::TyVoid, name)
+}
+
+// `@C163` — `null` stored into a dense record element slot takes the record's default (`S {}`), or
+// diagnoses when the record has no default.
+pub fn null_elem_default(e: el::El, vars: el_vars::Vars, pb: ir::TypeT) -> Ex? {
+  if e.first_pass {
+    return null;
+  }
+  sd = el_types::struct_ref(e, pb);
+  if sd < 0 || el::def(e, sd).def_type != el::DT_STRUCT {
+    return null;
+  }
+  reason = el_diag::has_default_err(e, pb);
+  spelled = el_type_text::source_type_name(e, pb);
+  if reason != "" {
+    el::diag_error(e, e.at, "`null` is stored into a `{spelled}` slot, which has no null and no default ({reason}) — write a value, or declare the slot `{spelled}?`");
+    return null;
+  }
+  _ = el_convert::nstore_null_report(e, pb, "the assignment target", e.at, consequence: "the slot takes `{spelled}`'s default, as `?` gives it");
+  dval = el_ex_object::object_expr(e, vars, el::def(e, sd).name, "", [], null);
+  if el_types::is_unknown(dval.tp) { null } else { dval }
+}
+
+// `@FR-G-Mono`, `@FR-L-Null-Tag` — `v[i] = x` over a template's `vector<T?>`: `x` is stored as the
+// `T?` it is, at the row of the element's holder, and each instance says how the slot holds it
+// (`el_ex_instance_rewrite::nullable_element_write`).  Null for any other place.
+pub fn template_element_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex? {
+  slot = match place {
+    NdBlock { block } => if block[0].name == "tvelemread" && len(block[0].operators) == 1 { el_ir::unspan(block[0].operators[0]!) } else { return null },
+    _ => return null
+  };
+  tv = el_types::type_var(e, el_types::base(pt));
+  if tv < 0 {
+    return null;
+  }
+  v = el_ex_operator::stored(e, vars, x, el_types::without_deps(pt));
+  if v == null {
+    return null;
+  }
+  ex(el::cl(e, "OpCopyRecord", [v!, slot, ir::NdInt { n: el::def(e, el_types::element_holder(e, tv)).known_type }]), ir::TyVoid)
 }
