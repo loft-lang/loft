@@ -480,7 +480,7 @@ fn main() {
   first(s).hp = 5;
 }
 --- loft 0 --explain --interpret acc.loft
-warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. A function that returns a struct or a list hands back a COPY; write the element itself, or bind the result and read it back.
   --> acc.loft:6
   |
 6 |   first(s).hp = 5;
@@ -488,7 +488,7 @@ warning[lost-write]: this writes into the value RETURNED by a call — a tempora
   fix  write the element itself instead of a call that returns it   needs: the write is meant to reach what the call read it from   [reference · @F21]
   fix  declare `first`'s return `-> &Enemy`   needs: every caller of `first` means to reach the element: a plain bind of its result then views the element instead of copying it   [reference · @F21]
 --- or
-warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. A function that returns a struct or a list hands back a COPY; write the element itself, or bind the result and read it back.
   --> acc.loft:6:3
   |
 6 |   first(s).hp = 5;
