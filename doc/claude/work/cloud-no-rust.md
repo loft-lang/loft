@@ -13,15 +13,13 @@ program is read and refuses some that compile by the order of their `use` lines,
 has been used.  Do not rework it: go on with what stands below, and what you offer for the release stands on `origin/tuxedo-merger`,
 without the tree in it.
 
-**The five cells of the store records that do not catch their defect are with `fixer` now.**  If you have a cure or a finding already, push it
-under `refs/keep/records-five-cells` and say so in the commit; otherwise leave them.
+**Your small offer is joined.  Next, for the release if it is ready in time: issue #3817**, which you filed: its five records stay in
+memory, and the last release left none, so it is a regression.  First say which change did it; a cut by itself on `origin/tuxedo-merger`,
+without the tree of files, both halves, decided at compile time.  Then #3814, #3815 and #3816, which the last release has too: they are
+one family with #3797, so look for the one cause before the three cures, and take them with `scripts/claim.py take`.  The five cells of
+the store records are with `fixer`.
 
-**First, two programs that only loft in loft gets wrong:** the circle of calls in
-`O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner` (take your second cause out again, or give it its missing
-half), and `selfhost/tests/called_parsed_once_test.loft` on built tools.  `lang_construct_test.loft` is green by your own run.
-Two more came out of the same corpus jobs, and nobody has them: `selfhost/tests/called_layouts_test.loft`, where the call
-`lost_write_offers_place_return_fix_on_value_accessor` says something else than was recorded (the recorded text may be the old one), and
-`selfhost/tests/called_whole_test.loft`, the test that the store records can speak.  `store_records_test.loft` only ran out of its time.
+**Behind them, programs that only loft in loft gets wrong:** `called_parsed_once_test` on built tools.
 Four more in the corpus jobs on `integration-ready` compare with a recorded text: `called_test`, `called_libraries_test`,
 `called_compiled_test` and `called_placed_test` (its case `a_function_no_backend_carries_is_refused_by_its_name`: a refused build stops
 now and says so).  For each, hold both halves beside the rule, and record the text again only where both say the right thing.
