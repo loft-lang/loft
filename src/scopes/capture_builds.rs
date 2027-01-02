@@ -2613,8 +2613,18 @@ pub(super) fn captured_local(
     taken.unwrap_or_else(|| named(&name))
 }
 
-/// Did the build of `record_local` put a copy of its own in slot `a` (`loop_captures`)?  The copy
-/// is named as what it copies, so [`captured_local`] answers the program's own local.
+/// Is captured local `c` a copy that a closure build took for its record (`loop_captures`)?  Named
+/// as what it copies, and the record's to release: the frame has no free of it.
+pub(super) fn copied_for_a_build(function: &Function, c: u16) -> bool {
+    !crate::keys::displaced_owner_release_off()
+        && function.is_skip_free(c)
+        && function.is_captured(c)
+        && !function.label(c).is_empty()
+        && !function.label(c).starts_with('_')
+}
+
+/// Did the build of `record_local` put such a copy in slot `a`?  [`captured_local`] answers the
+/// program's own local of that name.
 pub(super) fn captured_a_copy(
     data: &Data,
     function: &Function,
@@ -2625,16 +2635,7 @@ pub(super) fn captured_a_copy(
 ) -> bool {
     let name = capture_name(data, function, record, a);
     builds.adopted.get(&record_local).is_some_and(|caps| {
-        let mut held = caps
-            .iter()
-            .filter(|c| goes_by(function, c.0, &name))
-            .peekable();
-        held.peek().is_some()
-            && held.all(|&(c, _)| {
-                function.is_skip_free(c)
-                    && function.owner_witness(c).is_none()
-                    && function.holds_record_of(c).is_none()
-            })
+        (caps.iter()).any(|c| copied_for_a_build(function, c.0) && goes_by(function, c.0, &name))
     })
 }
 

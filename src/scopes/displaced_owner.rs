@@ -201,7 +201,7 @@ pub(super) struct Displaced {
     pub(super) mixed: HashSet<(u16, u16)>,
     /// The closure may hold what it read after the local is given another value, and another
     /// closure holds it too; or the field is one that several closures are written into, whose
-    /// record has no owner slots, and a write of it may displace or outlive the local's value.
+    /// record has no owner slots.
     pub(super) outlived: HashSet<(u16, u16)>,
     /// The `mixed` pairs whose closure is there wherever the local is given another value.
     pub(super) handed_late: HashSet<(u16, u16)>,
@@ -238,10 +238,8 @@ pub(super) fn displaced_while_named(data: &Data, vars: &Function, code: &Value) 
     // A record of several closures says nothing of what it owns, so they all own theirs or none does.
     let united =
         |p: &&(u16, u16)| record_of(vars, p.0).is_some_and(|r| data.def(r).is_union_record());
-    let left: HashSet<u16> = (paths.rebound.iter().chain(&paths.found))
-        .filter(united)
-        .map(|p| p.1)
-        .collect();
+    // (A value the local keeps stays the frame's, and they all borrow it.)
+    let left: HashSet<u16> = paths.rebound.iter().filter(united).map(|p| p.1).collect();
     let mut outlived: HashSet<(u16, u16)> = (paths.captured.iter())
         .filter(|p| united(p) && left.contains(&p.1))
         .copied()

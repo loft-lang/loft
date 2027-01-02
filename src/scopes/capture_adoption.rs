@@ -2558,9 +2558,7 @@ fn adopted_store_key(
         (u32::from(record_local) << 16) | (a as u32 & 0xFFFF),
     );
     // loft#3736 — a copy the build took is a store no other record holds.
-    if !crate::keys::displaced_owner_release_off()
-        && super::capture_builds::captured_a_copy(data, function, builds, record_local, record, a)
-    {
+    if super::capture_builds::captured_a_copy(data, function, builds, record_local, record, a) {
         return unique;
     }
     let capture =
@@ -3165,6 +3163,9 @@ pub(crate) fn field_host_builds(
             });
         }
     });
+    let owns_a_copy = |w: u16| {
+        (lives.captured(w).iter()).any(|&c| super::capture_builds::copied_for_a_build(function, c))
+    };
     host_of
         .into_iter()
         .map(|(w, h, field, tp)| HandedBuild {
@@ -3174,9 +3175,14 @@ pub(crate) fn field_host_builds(
             field,
             tp,
             leaves: function.is_argument(h) || leaving.contains(&h),
-            outlived: lives.outlive(w, &follow_on(&held_in, h)),
+            // (A copy the build took is the record's own, wherever the frame made it.)
+            outlived: lives.outlive(w, &follow_on(&held_in, h)) && !owns_a_copy(w),
             captured: lives.captured(w),
-            outlived_by: lives.outlived_by(w, &follow_on(&held_in, h)),
+            outlived_by: {
+                let mut by = lives.outlived_by(w, &follow_on(&held_in, h));
+                by.retain(|&c| !super::capture_builds::copied_for_a_build(function, c));
+                by
+            },
             repeated: lives.rebuilt_in_a_loop(w, h),
             rebuilt: whole.contains(&w) && lives.rebuilt_in_a_loop(w, h),
             each_pass: lives.built_in_a_loop(w) && follow_on(&kept_in, h).len() == 1,

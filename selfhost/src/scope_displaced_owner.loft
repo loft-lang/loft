@@ -41,7 +41,7 @@ pub struct Displaced {
   pub mixed: vector<integer>,
   // The closure may hold what it read after the local is given another value, and another closure
   // holds it too; or the field is one that several closures are written into, whose record has no
-  // owner slots, and a write of it may displace or outlive the local's value.
+  // owner slots.
   pub outlived: vector<integer>,
   // The `mixed` pairs whose closure is there wherever the local is given another value.
   pub handed_late: vector<integer>
@@ -279,7 +279,8 @@ pub fn displaced_while_named(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
   mixed = [for a in p.found if scope_fn::has(p.rebound, a) { a }];
   // A record of several closures says nothing of what it owns, so they all own theirs or none does.
   united = [for a in p.captured if is_union_record(b, record_of(f, a / 65536)) { a }];
-  left = [for a in united if scope_fn::has(p.rebound, a) || scope_fn::has(p.found, a) { a % 65536 }];
+  // (A value the local keeps stays the frame's, and they all borrow it.)
+  left = [for a in united if scope_fn::has(p.rebound, a) { a % 65536 }];
   outlived = [for a in united if scope_fn::has(left, a % 65536) { a }];
   for a in p.rebound {
     if scope_fn::has(p.together, a) {
