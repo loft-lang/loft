@@ -20,6 +20,10 @@ invariants, internal phase numbers)?  See
 so one of them called a library it did not declare, and nothing said so.  Give both the same path, or choose the copy
 with `--lib`.  In 2026.12.0 the interpreter gave each package its own copy and `--native` did not (loft#3754).
 
+**`:j` writes an enum value without fields as an object.**  `"{kind:j}"` wrote the bare name `Dot`, which is no JSON, where
+the same value inside a list was `{"Dot":{}}`.  It is `{"Dot":{}}` in both places now.  A program that reads the bare
+name back writes `{kind}` instead (loft#3780).
+
 **A package's dependencies are its own.**  A library that one package declares with a `path` was found for every other
 file of the program too, also before the copy in a `LOFT_LIB` directory, and which one depended on the order of the
 `use` lines.  A file that is no longer given such a library says so, and names the `loft.toml` to declare it in
