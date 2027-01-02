@@ -39,6 +39,8 @@ use el_ir_ask;
 use el_field_read;
 use el_tag_read;
 use el_tuple_read;
+use el_slot_write;
+use el_member_write;
 
 fn no_such_variant(e: el::El, pattern: integer, vname: text, element: ir::TypeT) {
   if vname == "" {
@@ -1118,7 +1120,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
       el_vars::depend(vars, rv, tdb);
     }
     el_vars::set_var_type(vars, tev, ir::TyReference { n: std, dep: [if tin_buffer { rv } else { tdb }] });
-    tput = el_ex_object::tuple_field_set(e, vars, tes, ir::NdVar { n: tev }, 0, ir::NdVar { n: tfv }, vt_inner, "tuple_elem_set");
+    tput = el_member_write::tuple_field_set(e, vars, tes, ir::NdVar { n: tev }, 0, ir::NdVar { n: tfv }, vt_inner, "tuple_elem_set");
     if tput == null {
       el::refuse(e, "a slice pattern rest of this element type: {el_types::type_kind(vt_inner)}");
       return null;
@@ -1201,10 +1203,10 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
       ivt = el_schema::content_type(e, el_types::base(vt_inner));
       el::cl(e, "OpCopyRecord", [ir::NdVar { n: fv }, w, ir::NdInt { n: ivt + 16384 }])
     } else if el_types::base(vt_inner) is TyFunction {
-      el_ex_object::fn_element_put(e, vars, w, ir::NdInt { n: 0 }, ir::NdVar { n: fv }, vt_inner)
+      el_member_write::fn_element_put(e, vars, w, ir::NdInt { n: 0 }, ir::NdVar { n: fv }, vt_inner)
     } else if narrow_elem {
       // (A narrow element is written with its width's setter at its range's start.)
-      el_ex_literal::elem_write(e, vt_inner, w, ir::NdVar { n: fv })
+      el_slot_write::elem_write(e, vt_inner, w, ir::NdVar { n: fv })
     } else {
       el::cl(e, el_ex_object::tuple_set_op(vt_inner), [w, ir::NdInt { n: 0 }, ir::NdVar { n: fv }])
     },

@@ -11,3 +11,4 @@ port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/scope_place_result.loft
 port	selfhost/src/el_ex_record_answers.loft
+port	selfhost/src/el_answer_views.loft

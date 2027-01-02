@@ -59,3 +59,5 @@ port	selfhost/src/el_tuple_copy.loft
 port	selfhost/src/el_schema.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_member_write.loft
+port	selfhost/src/el_slot_write.loft

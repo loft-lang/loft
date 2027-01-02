@@ -60,6 +60,8 @@ use el_return_buffer;
 use el_fit;
 use el_tag_read;
 use el_tuple_read;
+use el_slot_write;
+use el_member_write;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in
@@ -1912,11 +1914,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             x = el_ex_assign::expression(e, vars, fe!);
             if x.tp is TyNull {
               if !e.first_pass {
-                list += [el_ex_slot::nullable_set_null(e, vars, sed, slot_ref)];
+                list += [el_slot_write::nullable_set_null(e, vars, sed, slot_ref)];
               }
             } else if el_types::struct_ref(e, el_types::peel_link(x.tp)) == el_types::nullable_payload(e, sed) {
               if !e.first_pass {
-                list += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, x.code);
+                list += el_slot_write::nullable_slot_write(e, vars, sed, slot_ref, x.code);
               }
             } else if el_ex_slot::copies_slot(e, x, sed) {
               if !e.first_pass {
@@ -2219,7 +2221,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               xu = ex(td_f!, el_types::base(at));
             }
           }
-          ts = el_ex_object::tuple_field_set(e, vars, match el_types::base(at) { TyTuple { elems: te } => te, _ => [] }, r, el_field_places::field_position(e, d, fname), xu.code, xu.tp, "tuple_field_set");
+          ts = el_member_write::tuple_field_set(e, vars, match el_types::base(at) { TyTuple { elems: te } => te, _ => [] }, r, el_field_places::field_position(e, d, fname), xu.code, xu.tp, "tuple_field_set");
           if ts == null {
             el::refuse(e, "a tuple field given something other than a tuple of plain scalars and texts");
             return null;
@@ -3627,7 +3629,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         }
         nsyn = el_types::struct_enum_def(el_types::base(ft));
         nslot = el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: el::def(e, nsyn).known_type }]);
-        return el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, nc!.code);
+        return el_slot_write::nullable_slot_write(e, vars, nsyn, nslot, nc!.code);
       }
       // A plain struct: the function's answer copied into the field, the function handed a
       // `__ref_N` of the struct's type.
@@ -3636,7 +3638,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       if is_dflt && ft is TyTuple {
         btd = match el_types::base(el::def(e, hd).returned[0] ?? ir::TyVoid) { TyReference { n: btrn } => btrn, _ => -1 };
         if btd < 0 {
-          tfs = el_ex_object::tuple_field_set(e, vars, match ft { TyTuple { elems: fte } => fte, _ => [] }, r, pos, ir::NdCall { def_nr: hd, args: pre_c }, ft, "tuple_field_set");
+          tfs = el_member_write::tuple_field_set(e, vars, match ft { TyTuple { elems: fte } => fte, _ => [] }, r, pos, ir::NdCall { def_nr: hd, args: pre_c }, ft, "tuple_field_set");
           if tfs == null {
             el::refuse(e, "a hoisted field default of this type: {el_types::type_kind(ft)}");
             return null;
@@ -3879,7 +3881,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
     if el_ex_object::unkept_closure(e, vars, val) {
       return null;
     }
-    fw = el_ex_object::fn_number_write(e, vars, r, ir::NdInt { n: pos }, val, ft ?? ir::TyVoid);
+    fw = el_member_write::fn_number_write(e, vars, r, ir::NdInt { n: pos }, val, ft ?? ir::TyVoid);
     if fw == null {
       el::refuse(e, "a function-valued field default of this form");
       return null;
@@ -3891,7 +3893,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   // one's members each at their own default.
   if el_types::base(ft ?? ir::TyVoid) is TyTuple {
     dtes = match el_types::base(ft ?? ir::TyVoid) { TyTuple { elems: dte } => dte, _ => [] };
-    dtfs = el_ex_object::tuple_field_set(e, vars, dtes, r, pos, val, ir::TyTuple { elems: dtes }, "tuple_field_set");
+    dtfs = el_member_write::tuple_field_set(e, vars, dtes, r, pos, val, ir::TyTuple { elems: dtes }, "tuple_field_set");
     if dtfs == null {
       el::refuse(e, "a tuple field default of this form");
       return null;
@@ -4640,9 +4642,9 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           } else {
             nx = el_ex_assign::expression(e, vars, fe!);
             if nx.tp is TyNull {
-              out += [el_ex_slot::nullable_set_null(e, vars, sed, slot_ref)];
+              out += [el_slot_write::nullable_set_null(e, vars, sed, slot_ref)];
             } else if el_types::struct_ref(e, el_types::peel_link(nx.tp)) == el_types::nullable_payload(e, sed) {
-              out += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, nx.code);
+              out += el_slot_write::nullable_slot_write(e, vars, sed, slot_ref, nx.code);
             } else if el_ex_slot::copies_slot(e, nx, sed) {
               out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];
             } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
@@ -4697,7 +4699,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           if el_convert::refuse_field_apart(e, tx.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
             return null;
           }
-          tw = el_ex_object::tuple_field_set(e, vars, elems, r, fpos, tx.code, tx.tp, "tuple_field_set_via_assign");
+          tw = el_member_write::tuple_field_set(e, vars, elems, r, fpos, tx.code, tx.tp, "tuple_field_set_via_assign");
           if tw == null {
             return null;
           }

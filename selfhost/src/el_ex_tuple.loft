@@ -54,6 +54,7 @@ use el_tuple_copy;
 use el_fit;
 use el_tag_read;
 use el_tuple_read;
+use el_tuple_members;
 
 // A tuple type with a `fn(…)` member at any depth: the declared type a nested tuple literal
 // passes on, so a short lambda inside it can read its parameter types.
@@ -801,7 +802,7 @@ pub fn joined_member_deps(a: ir::TypeT, b: ir::TypeT) -> ir::TypeT {
 // borrows that record beside what the other arm does; else `t`'s own.
 pub fn joined_tuple_arms(t: Ex, f: Ex) -> ir::TypeT {
   none: vector<integer> = [];
-  if (el_types::base(t.tp) is TyTuple) && (el_types::base(f.tp) is TyTuple) && len(unbox_sources(f.code, unbox_sources(t.code, none))) > 0 { joined_member_deps(t.tp, f.tp) } else { t.tp }
+  if (el_types::base(t.tp) is TyTuple) && (el_types::base(f.tp) is TyTuple) && len(el_tuple_members::unbox_sources(f.code, el_tuple_members::unbox_sources(t.code, none))) > 0 { joined_member_deps(t.tp, f.tp) } else { t.tp }
 }
 
 // A chain of tuple members (`w[0].1.1`) whose innermost subject is an index, an unwrapped one
@@ -1283,49 +1284,6 @@ pub fn note_late_call_join(e: el::El, vars: el_vars::Vars, op: text, v: integer,
   e.last_forward_call = "";
 }
 
-// The `__tuple<…>` record that `answered` is, where it is the one that holds the tuple `t`; else -1.
-pub fn boxed_as(e: el::El, answered: ir::TypeT, t: ir::TypeT) -> integer {
-  elems = match el_types::base(t) { TyTuple { elems: te } => te, _ => { return -1; } };
-  d = match el_types::base(answered) { TyReference { n } => n, _ => -1 };
-  if d >= 0 && starts_with(el::def(e, d).name, "__tuple<") && el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]) == d { d } else { -1 }
-}
-
-// port: record_of_unbox — the record of `td` a tuple value `v` is only read out of, member by
-// member: written to a place of the same shape it is one record copy (`@FR-T-Record`).  Null where
-// a member is a copy already, and for a tuple with a droppable member, whose hook runs once however
-// the record is copied.
-pub fn record_of_unbox(e: el::El, vars: el_vars::Vars, v: ir::Node, td: integer) -> ir::Node? {
-  if e.first_pass || td < 0 {
-    return null;
-  }
-  match el_ir::unspan(v) {
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name != "tuple_unbox" || len(bl.operators) != 2 || copies_a_member(bl.operators[1]!) {
-        return null;
-      }
-      match el_ir::unspan(bl.operators[0]!) {
-        NdSet { var: cursor, inner: record } => match el_vars::tp(vars, cursor) {
-          TyReference { n: held } => if held == td && !el_types::type_owns(e, ir::TyReference { n: td, dep: [] }, []) { record } else { null },
-          _ => null
-        },
-        _ => null
-      }
-    },
-    _ => null
-  }
-}
-
-// Is a member among the reads `n` a copy the tuple owns?
-fn copies_a_member(n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdTuple { items } => len([for m in items if copies_a_member(m) { 1 }]) > 0,
-    NdBlock { block } => block[0].name == "tuple_member_copy" || len([for op in block[0].operators if copies_a_member(op) { 1 }]) > 0,
-    NdSet { inner } => copies_a_member(inner),
-    _ => false
-  }
-}
-
 // port: record_as_tuple — the tuple record `x` as the written tuple a literal's member is: its
 // members read off the record a call filled, or off a copy of the place `x` names (`@FR-T-Cons`).
 // Null for a value of any other type.
@@ -1350,201 +1308,6 @@ fn record_as_tuple(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   if own_copy == null { null } else { el_tuple_read::unbox_tuple_dbref(e, vars, own_copy!.code, td, elems, owners: el_types::deps(own_copy!.tp)) }
 }
 
-// The work-refs the unboxes `n` answers bind, one per arm of a branch.
-pub fn unbox_sources(n: ir::Node, out: vector<integer>) -> vector<integer> {
-  binds: vector<ir::Node> = [];
-  unbox_sources_in(n, binds, out)
-}
-
-// `binds` are the binds of the blocks around `n`: `{ x = <unbox>; …; x }` (`v[1]!`) answers that unbox.
-fn unbox_sources_in(n: ir::Node, binds: vector<ir::Node>, out: vector<integer>) -> vector<integer> {
-  match el_ir::unspan(n) {
-    NdBlock { block } => {
-      ops = block[0].operators;
-      if block[0].name == "tuple_unbox" && len(ops) > 0 {
-        return match el_ir::unspan(ops[0]!) { NdSet { var } => out + [var], _ => out };
-      }
-      unbox_sources_last(ops, binds, out)
-    },
-    NdInsert { items } => unbox_sources_last(items, binds, out),
-    NdIf { cond: _, t, f } => unbox_sources_in(f, binds, unbox_sources_in(t, binds, out)),
-    NdVar { n: x } => {
-      for o in rev(binds) {
-        match o {
-          // (Only the names bound before it can stand in what it was bound to.)
-          NdSet { var, inner } => if var == x {
-            return unbox_sources_in(inner, binds[0..o#index], out);
-          },
-          _ => {}
-        }
-      }
-      out
-    },
-    _ => out
-  }
-}
-
-fn unbox_sources_last(ops: vector<ir::Node>, binds: vector<ir::Node>, out: vector<integer>) -> vector<integer> {
-  if len(ops) == 0 {
-    return out;
-  }
-  unbox_sources_in(el_ir::last(ops), binds + [for o in ops if (el_ir::unspan(o) is NdSet) { el_ir::unspan(o) }], out)
-}
-
-// `t` as a read of the records `held` name; a tuple in a tuple reads its members there.
-pub fn member_view(t: ir::TypeT, held: vector<integer>) -> ir::TypeT {
-  match t {
-    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { member_view(m, held) }] },
-    _ => if el_ir_ask::heap_def(t) >= 0 || el_types::is_collection(el_types::base(t)) { el_types::with_deps(t, held) } else { t }
-  }
-}
-
-// `unboxed_member_types` (`@FR-B-View`): the members `elems` a tuple local bound from `code` has,
-// each a read of the record the unbox's work-ref keeps.  Any other `code` answers `elems`.
-pub fn unboxed_member_types(code: ir::Node, elems: vector<ir::TypeT>) -> vector<ir::TypeT> {
-  if env_variable("LOFT_NO_UNBOX_MEMBER_DEPS") != null {
-    return elems;
-  }
-  none: vector<integer> = [];
-  held = unbox_sources(code, none);
-  literal = el_ir::unspan(code) is NdTuple;
-  out: vector<ir::TypeT> = [];
-  for m in elems {
-    of = if literal { held } else { copied_member_owners(code, m#index, built_member_owners(code, m#index, m, held)) };
-    out += [if len(of) == 0 { m } else { member_view(m, of) }];
-  }
-  out
-}
-
-// The member lists of the tuple literals `code` ends in, one per arm of a branch.
-fn literal_tails(code: ir::Node, out: vector<ir::Node>) {
-  match el_ir::unspan(code) {
-    NdTuple { items: _ } => { out += [el_ir::unspan(code)]; },
-    NdBlock { block } => if block[0].name != "tuple_unbox" && len(block[0].operators) > 0 {
-      literal_tails(el_ir::last(block[0].operators), out);
-    },
-    NdInsert { items } => if len(items) > 0 {
-      literal_tails(el_ir::last(items), out);
-    },
-    NdIf { cond: _, t, f } => {
-      literal_tails(t, out);
-      literal_tails(f, out);
-    },
-    _ => {}
-  }
-}
-
-// port: built_member_owners — `@FR-H-FreeTwice`: what a LIST member `i` (`tp`) of the tuple `code`
-// answers from behind a block or a branch was built in: its buffer releases it, so a holder of the
-// tuple borrows.  A record's work-ref hands its record over instead (`tuple_call_mints`).
-fn built_member_owners(code: ir::Node, i: integer, tp: ir::TypeT, held: vector<integer>) -> vector<integer> {
-  if !(el_types::base(tp) is TyVector) {
-    return held;
-  }
-  ends: vector<ir::Node> = [];
-  literal_tails(code, ends);
-  out = [for h in held { h }];
-  for t in ends {
-    out += literal_owners(t, i);
-  }
-  out
-}
-
-// What member `i` of the tuple literal `lit` was built in.
-fn literal_owners(lit: ir::Node, i: integer) -> vector<integer> {
-  items = match lit { NdTuple { items: its } => its, _ => [] };
-  if i >= len(items) {
-    return [];
-  }
-  match el_ir::unspan(items[i]!) {
-    NdBlock { block } => el_types::deps(block[0].result[0] ?? ir::TyVoid),
-    _ => []
-  }
-}
-
-// Item `i` of the tuple literal `lit`, null for any other value.
-fn tuple_item(lit: ir::Node, i: integer) -> ir::Node {
-  match el_ir::unspan(lit) {
-    NdTuple { items } => if i < len(items) { items[i]! } else { ir::NdNull },
-    _ => ir::NdNull
-  }
-}
-
-// port: copy_backing — the stores the member copy `item` was made in, read off the copy itself: an
-// instance of a generic carries the copies of its template, with types that name no owner (loft#3130).
-fn copy_backing(item: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
-  match el_ir::unspan(item) {
-    NdBlock { block } => if block[0].name == "tuple_member_copy" && len(block[0].operators) > 0 {
-      match el_ir::unspan(el_ir::last(block[0].operators)) {
-        NdVar { n } => { out += [n]; },
-        NdTuple { items } => {
-          for m in items {
-            out += copy_backing(m);
-          }
-        },
-        _ => {}
-      }
-    },
-    _ => {}
-  }
-  out
-}
-
-// The local a hold takes its tuple from; a choice's is its first arm's.
-fn held_from(n: ir::Node) -> integer {
-  match el_ir::unspan(n) {
-    NdVar { n: v } => v,
-    NdTupleGet { var } => var,
-    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { held_from(el_ir::last(block[0].operators)) },
-    NdIf { cond: _, t, f } => { first = held_from(t); if first >= 0 { first } else { held_from(f) } },
-    _ => -1
-  }
-}
-
-// Member `i` of the copy `ops`, where the instance needs none and reads it off the hold
-// (`collapse_parametric_tuple_member_copies` has run): a view of the tuple the hold was read out of.
-fn collapsed_member_owner(ops: vector<ir::Node>, i: integer) -> vector<integer> {
-  hold = match el_ir::unspan(tuple_item(el_ir::last(ops), i)) { NdTupleGet { var } => var, _ => -1 };
-  if hold < 0 {
-    return [];
-  }
-  for op in ops {
-    match el_ir::unspan(op) {
-      NdSet { var, inner } => if var == hold {
-        of = held_from(inner);
-        return if of >= 0 { [of] } else { [] };
-      },
-      _ => {}
-    }
-  }
-  []
-}
-
-// port: copied_member_owners — what the copy a block hands on for its own local
-// (`{ w = (L { … }, 5); w }`) was made in, for member `i` of the tuple `code` answers.
-fn copied_member_owners(code: ir::Node, i: integer, held: vector<integer>) -> vector<integer> {
-  match el_ir::unspan(code) {
-    NdBlock { block } => {
-      if block[0].name == "tuple_member_copy" {
-        return match el_types::base(block[0].result[0] ?? ir::TyVoid) {
-          TyTuple { elems } => if i >= len(elems) {
-            held
-          } else if len(el_types::deps(elems[i]!)) > 0 || env_variable("LOFT_NO_NESTED_MEMBER_OWNER") != null {
-            held + el_types::deps(elems[i]!)
-          } else {
-            held + collapsed_member_owner(block[0].operators, i) + copy_backing(tuple_item(el_ir::last(block[0].operators), i))
-          },
-          _ => held
-        };
-      }
-      if block[0].name == "tuple_unbox" || len(block[0].operators) == 0 { held } else { copied_member_owners(el_ir::last(block[0].operators), i, held) }
-    },
-    NdIf { cond: _, t, f } => copied_member_owners(f, i, copied_member_owners(t, i, held)),
-    _ => held
-  }
-}
-
 // port: nested_member_type — the type a name taking member `i` of the tuple `code` gets where that
 // member is a tuple itself: `tp`, its records and lists naming what the literal built them in.
 // `(a, z) = ((L { … }, 1), 5)` released the record beside its work-ref (`@FR-H-FreeTwice`).
@@ -1553,7 +1316,7 @@ pub fn nested_member_type(code: ir::Node, i: integer, tp: ir::TypeT) -> ir::Type
     return tp;
   }
   ends: vector<ir::Node> = [];
-  literal_tails(code, ends);
+  el_tuple_members::literal_tails(code, ends);
   named_by(tp, member_nodes(ends, i))
 }
 

@@ -20,7 +20,6 @@ use el_rebind;
 use el_types;
 use el_convert;
 use el_ex_assign;
-use el_ex_object;
 use el_ex_place;
 use el_ex_vector;
 use el_self;
@@ -28,6 +27,7 @@ use el_expr::*;
 use el_ex_operator;
 use el_field_read;
 use el_fit;
+use el_member_write;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
 // bounds (`integer` and `integer not null` share one cell), a text without its borrows, a plain
@@ -206,7 +206,7 @@ pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
       // A tuple parameter's cell is filled member by member from the argument (`tuple_cell_seed`).
       if vt is TyTuple {
         tel = match vt { TyTuple { elems } => elems, _ => [] };
-        fill = el_ex_object::tuple_field_set(e, vars, tel, ir::NdVar { n: sh }, 0, ir::NdVar { n: v }, vt, "tuple_field_set");
+        fill = el_member_write::tuple_field_set(e, vars, tel, ir::NdVar { n: sh }, 0, ir::NdVar { n: v }, vt, "tuple_field_set");
         tops: vector<ir::Node> = [el_ir::v_set(sh, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: sh }, ir::NdInt { n: el::def(e, cd).known_type }])];
         if fill != null {
           tops += match fill! { NdBlock { block: fb } => fb[0].operators, _ => [fill!] };

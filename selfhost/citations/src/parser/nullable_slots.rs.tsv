@@ -1,7 +1,6 @@
 uncarried	0
 port	selfhost/src/el_arm_owner.loft
 port	selfhost/src/el_ex_slot.loft
-registered	@C182	The port keeps the decision in this file.	selfhost/src/el_ex_link.loft
 registered	@FR-B-Copy	The port keeps the rule in this file.	selfhost/src/scope_view_walk.loft
 registered	@FR-B-Ref-Uniform	The port keeps the rule in this file.	selfhost/src/el_ex_vector.loft
 registered	@FR-C-Ref	The port keeps the rule in this file.	lib/loft_bgen/src/bgen.loft
@@ -16,3 +15,5 @@ registered	loft#2577	The port names the case in this file.	selfhost/src/el_ex_bi
 registered	loft#896	The port names the case in this file.	lib/loft_ir/src/binds.loft
 port	selfhost/src/el_field_read.loft
 port	selfhost/src/el_tag_read.loft
+port	selfhost/src/el_member_write.loft
+port	selfhost/src/el_slot_write.loft

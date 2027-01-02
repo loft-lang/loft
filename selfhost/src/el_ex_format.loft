@@ -16,7 +16,6 @@ use el_types;
 use el_schema;
 use el_convert;
 use el_ex_assign;
-use el_ex_object;
 use el_ex_null;
 use el_ex_match;
 use el_ex_loop;
@@ -33,6 +32,7 @@ use el_ir_ask;
 use el_overloads;
 use el_field_read;
 use el_fit;
+use el_member_write;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.  A nullable one is no target:
 // `c: Cmd? = "b{n}"` is refused, as Rust refuses it.
@@ -852,7 +852,7 @@ fn tuple_to_render(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, val
 
 // The writes of the tuple `val` into the record `w` (`emit_tuple_set_ops`).
 fn tuple_written(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, w: integer, val: ir::Node, tp: ir::TypeT) -> vector<ir::Node> {
-  built = el_ex_object::tuple_field_set(e, vars, elems, ir::NdVar { n: w }, 0, val, tp, "tuple_field_set");
+  built = el_member_write::tuple_field_set(e, vars, elems, ir::NdVar { n: w }, 0, val, tp, "tuple_field_set");
   if built == null {
     el::refuse(e, "a formatted tuple of these members");
     return [];

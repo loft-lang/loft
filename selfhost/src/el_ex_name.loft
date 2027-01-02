@@ -8,7 +8,6 @@
 // A part of `el_ex_assign`.
 use el_ex_base::*;
 use ir;
-use per_file;
 use syntax::*;
 use el;
 use el_captured_slot;
@@ -32,7 +31,6 @@ use el_cell;
 use el_ex_assign;
 use el_ex_closure;
 use el_ex_tuple;
-use el_ex_bind;
 use el_ex_into;
 use el_ex_deliver_syntax;
 use el_diag;
@@ -41,7 +39,6 @@ use el_ex_proof;
 use el_ex_deliver_exit;
 use el_ex_generic;
 use el_ex_substitute;
-use el_ex_slot;
 use diagnostics;
 use el_ex_report;
 use el_ex_is_fields;
@@ -59,6 +56,8 @@ use el_field_read;
 use el_field_write;
 use el_fit;
 use el_tag_read;
+use el_slot_write;
+use el_member_write;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -224,16 +223,7 @@ fn const_has_slot_var(n: ir::Node) -> boolean {
 // a definition anew for each program that places it, and a bare number cannot be told from an
 // integer the author wrote (`Parser::named_fn_value`).
 pub fn named_fn_value(e: el::El, d: integer) -> ir::Node {
-  fn_number_value(e, d, el_types::function_value_type(e, d))
-}
-
-// `named_fn_value` of the function numbered `d`, of type `tp`.
-pub fn fn_number_value(e: el::El, d: integer, tp: ir::TypeT) -> ir::Node {
-  if e.context >= 0 && per_file::body_travels(e.b, e.context) {
-    ir::NdFnRef { def_nr: d, var: el::NO_TYPE, t: [tp] }
-  } else {
-    ir::NdInt { n: d }
-  }
+  el_member_write::fn_number_value(e, d, el_types::function_value_type(e, d))
 }
 
 // The type a `pending_type` block holds.
@@ -399,7 +389,7 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
   if el_types::type_var(e, el_types::base(x.tp)) >= 0 {
     return sizeof_value(e, x.tp, -1, int_t);
   }
-  if !(el_types::base(x.tp) is TyTuple) && elm_def(e, x.tp) < 0 {
+  if !(el_types::base(x.tp) is TyTuple) && el_member_write::elm_def(e, x.tp) < 0 {
     el::refuse(e, "a `sizeof` of a value of this type: {el_types::type_kind(x.tp)}");
     return ex(ir::NdNull, int_t);
   }
@@ -479,7 +469,7 @@ pub fn packed_size(e: el::El, t: ir::TypeT, alias: integer) -> integer {
     },
     _ => {}
   }
-  d = elm_def(e, t);
+  d = el_member_write::elm_def(e, t);
   kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
   if kt == el::NO_TYPE { -1 } else { e.b.types[kt]!.size }
 }
@@ -491,28 +481,6 @@ pub fn collection_size(e: el::El, t: ir::TypeT) -> integer {
   }
   v = el::def_nr(e, "vector");
   if v >= 0 && el::def(e, v).forced_size > 0 { el::def(e, v).forced_size } else { -1 }
-}
-
-// `Data::type_elm`: the definition a type's values are sized and stored by, or -1.
-pub fn elm_def(e: el::El, t: ir::TypeT) -> integer {
-  match el_types::base(t) {
-    TyInteger { spec: _ } => el::source_nr(e, el::STD_SOURCE, "integer"),
-    TyBoolean => el::source_nr(e, el::STD_SOURCE, "boolean"),
-    TyFloat => el::source_nr(e, el::STD_SOURCE, "float"),
-    TyText { dep: _ } => el::source_nr(e, el::STD_SOURCE, "text"),
-    TySingle => el::source_nr(e, el::STD_SOURCE, "single"),
-    TyCharacter => el::source_nr(e, el::STD_SOURCE, "character"),
-    TyEnum { n } => n,
-    TyReference { n } => if el_types::type_var(e, el_types::base(t)) >= 0 { -1 } else { n },
-    TyRoutine { n } => n,
-    TyVector { inner } => match inner { TyReference { n } => n, _ => el_types::type_def_nr(e, inner) },
-    TySorted { n } => n,
-    TyIndex { n } => n,
-    TyHash { n } => n,
-    TyRadix { n } => n,
-    TyTrie { n } => n,
-    _ => -1
-  }
 }
 
 struct IsArmInfo {
@@ -1671,7 +1639,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   if copy_into >= 0 {
     dd = el_ir_ask::heap_def(el_vars::tp(vars, copy_into));
     vd = el_ir_ask::heap_def(el_vars::tp(vars, v));
-    if dd >= 0 && vd >= 0 && el_ex_bind::copies_as(e, dd, vd) {
+    if dd >= 0 && vd >= 0 && el_ir_ask::copies_as(e, dd, vd) {
       el_vars::make_independent(vars, copy_into, v);
       // `@FR-C-Var` — a name typed as a variant, bound to its enum's value, widens to the enum
       // (`@FR-N-Join`) or is refused where it is declared: the value keeps its own type.
@@ -2375,18 +2343,18 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 nkt0 = ir::NdInt { n: el::def(e, nsed0).known_type };
                 nslot0 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt0]);
                 if ftp is TyNull {
-                  list += [el_ex_slot::nullable_set_null(e, vars, nsed0, nslot0)];
+                  list += [el_slot_write::nullable_set_null(e, vars, nsed0, nslot0)];
                 } else if el_types::is_nullable_wrapper(e, ftp) {
                   list += [el::cl(e, "OpCopyRecord", [fval, nslot0, nkt0])];
                 } else {
-                  list += el_ex_slot::nullable_slot_write(e, vars, nsed0, nslot0, fval);
+                  list += el_slot_write::nullable_slot_write(e, vars, nsed0, nslot0, fval);
                 }
               } else if (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
                 sd0 = if el_types::base(at) is TyReference { el_types::struct_ref(e, el_types::base(at)) } else { el_types::struct_enum_def(el_types::base(at)) };
                 skt0 = el::def(e, sd0).known_type;
                 list += [el::cl(e, "OpCopyRecord", [fval, el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: skt0 }]), ir::NdInt { n: skt0 }])];
               } else if at is TyTuple { elems } {
-                tw0 = el_ex_object::tuple_field_set(e, vars, elems, r, fpos, fval, ftp, "tuple_field_set_via_assign");
+                tw0 = el_member_write::tuple_field_set(e, vars, elems, r, fpos, fval, ftp, "tuple_field_set_via_assign");
                 if tw0 != null {
                   list += [tw0!];
                 }
@@ -2402,14 +2370,14 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
               // (The record is newly made, so the slot is empty already.)
               if ftp is TyNull {
-                list += [el_ex_slot::nullable_set_null(e, vars, nsed1, nslot1)];
+                list += [el_slot_write::nullable_set_null(e, vars, nsed1, nslot1)];
               } else if el_types::is_nullable_wrapper(e, ftp) {
                 list += [el::cl(e, "OpCopyRecord", [fval, nslot1, nkt1])];
               } else {
-                list += el_ex_slot::nullable_slot_write(e, vars, nsed1, nslot1, fval);
+                list += el_slot_write::nullable_slot_write(e, vars, nsed1, nslot1, fval);
               }
             } else if at is TyTuple { elems } {
-              tw1 = el_ex_object::tuple_field_set(e, vars, elems, r, fpos, fval, ftp, "tuple_field_set");
+              tw1 = el_member_write::tuple_field_set(e, vars, elems, r, fpos, fval, ftp, "tuple_field_set");
               if tw1 != null {
                 list += [tw1!];
               }

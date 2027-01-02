@@ -97,6 +97,7 @@ use el_fit;
 use el_tag_read;
 use el_ex_assign;
 use el_tuple_read;
+use el_answer_views;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -1033,7 +1034,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // @P236 (`unify_if_branches_work_refs`): a body's `if` tail over a heap result whose arm
   // terminals are all work references delivers through one of them, wrapped in a `return`.
   // Arms ending in two or more different work references are renamed onto the first.
-  if !e.first_pass && context == "return from block" && len(l) > 0 && dbref_type(el_types::base(result)) && el_ir::unspan(l[-1]) is NdIf {
+  if !e.first_pass && context == "return from block" && len(l) > 0 && el_answer_views::dbref_type(el_types::base(result)) && el_ir::unspan(l[-1]) is NdIf {
     terms: vector<integer> = [];
     branch_terminals(el_ir::unspan(l[-1]), terms);
     work = len(terms) > 0;
@@ -1126,16 +1127,6 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     return ex(el_ir::v_block(l, result, "block"), t);
   }
   ex(el_ir::v_block(l, t, "block"), t)
-}
-
-// `data::is_dbref`: a value held as a store reference.
-pub fn dbref_type(t: ir::TypeT) -> boolean {
-  match t {
-    TyReference { n: _ } => true,
-    TyVector { inner: _ } => true,
-    TyEnum { is_ref } => is_ref,
-    _ => el_types::keyed_kind(t)
-  }
 }
 
 // `collect_branch_terminal_vars`: the variable each arm of an `if` chain ends in, once each.

@@ -20,7 +20,7 @@ compile of a single file cannot carry.
 |---|---|---|
 | The C writer, about 45 files in `lib/loft_cgen` | `cloud-no-rust` | first |
 | The scope pass, about 68 files `scope_*` | `cloud-no-rust` | second, after the open offers that change `scope_*` are joined |
-| The parser, 61 files `el_*` | `tuxedo-loft2` | moves that hand nothing down go on; handing a function down waits for the owner ([below](#the-parsers-group)) |
+| The parser, 55 files `el_*` | `tuxedo-loft2` | moves that hand nothing down go on; handing a function down waits for the owner ([below](#the-parsers-group)) |
 
 `el_types` is the exception in the last row: it uses only `el_schema` (three functions and a constant) and
 `el_ex_substitute` (one function) of the files above it.  Once it uses none, the scope pass can read types from it

@@ -15,9 +15,9 @@ use el_ir_ask;
 use binds;
 use el_deliver_ask;
 use el_ex_base;
-use el_ex_tuple;
 use scope_fn;
 use el_tuple_read;
+use el_tuple_members;
 
 // What the omitted parameters of one call read: `seen` names each argument again (itself, or the
 // variable that holds it) and `held` the arguments that are in a variable already.
@@ -159,7 +159,7 @@ pub fn hold(e: el::El, vars: el_vars::Vars, callee: integer, default: ir::Node, 
       continue;
     }
     // A call's tuple still in its record is read out of it first, and read there again.
-    td = el_ex_tuple::boxed_as(e, t, pt);
+    td = el_tuple_members::boxed_as(e, t, pt);
     if td >= 0 && !is_var(given[k]!) {
       whole = el_tuple_read::unbox_tuple_dbref(e, vars, given[k]!, td, match el_types::base(pt) { TyTuple { elems } => elems, _ => [] });
       if whole != null {

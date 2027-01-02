@@ -12,28 +12,19 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_ex_copy;
-use el_ex_generic;
 use el_ex_handed;
 use el_ex_instance_rewrite;
-use el_ex_tail_view;
-use el_ex_tuple;
 use el_ir_ask;
 use el_tuple_read;
-
-// The `__tuple<…>` record a type names, -1 for any other type.
-fn tuple_record_of(e: el::El, t: ir::TypeT) -> integer {
-  match el_types::base(t) {
-    TyReference { n } => if n >= 0 && starts_with(el::def(e, n).name, "__tuple<") { n } else { -1 },
-    _ => -1
-  }
-}
+use el_answer_views;
+use el_tuple_members;
 
 // Does a call to template `from`, aimed at instance `to`, answer the record where the template's
 // code reads the stack tuple?
 pub fn answer_became_record(e: el::El, from: integer, to: integer) -> boolean {
   // (Its template answers a tuple, or a type variable this instance binds to one.)
   answered = match el_types::base(el::def(e, from).returned[0] ?? ir::TyVoid) { TyTuple => true, TyReference { n } => el_types::is_type_var_placeholder(e, n), _ => false };
-  answered && tuple_record_of(e, el::def(e, to).returned[0] ?? ir::TyVoid) >= 0
+  answered && el_answer_views::tuple_record_of(e, el::def(e, to).returned[0] ?? ir::TyVoid) >= 0
 }
 
 // `@FR-F-Ret`, `@FR-G-Mono` (loft#3169) — a nested generic call read as the stack tuple its
@@ -45,7 +36,7 @@ pub fn unbox_record_answers(e: el::El, vars: el_vars::Vars, code: ir::Node, boxe
   if len(boxed) == 0 {
     return code;
   }
-  own = tuple_record_of(e, el::def(e, d).returned[0] ?? ir::TyVoid);
+  own = el_answer_views::tuple_record_of(e, el::def(e, d).returned[0] ?? ir::TyVoid);
   before = [for b in vars.work_refs { b }];
   ctx = e.context;
   fp = e.first_pass;
@@ -95,7 +86,7 @@ fn unbox_answers_in(e: el::El, vars: el_vars::Vars, n: ir::Node, boxed: vector<i
       if !boxed.contains(def_nr) {
         return call;
       }
-      rec = tuple_record_of(e, el::def(e, def_nr).returned[0] ?? ir::TyVoid);
+      rec = el_answer_views::tuple_record_of(e, el::def(e, def_nr).returned[0] ?? ir::TyVoid);
       if rec < 0 || (tail && rec == own) {
         return call;
       }
@@ -160,7 +151,7 @@ fn type_bound_answer(vars: el_vars::Vars, v: integer, rhs: ir::Node) {
   match el_types::base(vt) {
     TyTuple { elems } => {
       // (The tuple in a tuple, `n.1` of `(integer, (integer, T))`.)
-      held = match member { TyTuple { elems: inner } => inner, _ => el_ex_tuple::unboxed_member_types(rhs, elems) };
+      held = match member { TyTuple { elems: inner } => inner, _ => el_tuple_members::unboxed_member_types(rhs, elems) };
       if held != elems {
         el_vars::set_var_type(vars, v, ir::TyTuple { elems: held });
       }
@@ -170,31 +161,6 @@ fn type_bound_answer(vars: el_vars::Vars, v: integer, rhs: ir::Node) {
         el_vars::set_var_type(vars, v, el_types::with_deps(vt, el_types::deps(member)));
       }
     }
-  }
-}
-
-// `@FR-F-Ret`, `@FR-B-View` (loft#3169, loft#3195) — is `leaf` read out of a store this frame keeps
-// by the deps of a local: `t.1` of `t = pair(x, y)`, the same read of a call or of an element, or a
-// name bound to a part (`m = b.d`, a destructured name)?  The store ends with the frame, so such a
-// leaf is copied.
-pub fn views_kept_store(e: el::El, vars: el_vars::Vars, leaf: ir::Node) -> boolean {
-  match el_ir::unspan(leaf) {
-    NdTupleGet { var: tv, idx } => match el_types::base(el_vars::tp(vars, tv)) {
-      TyTuple { elems } => len([for dp in el_types::deps(elems[idx] ?? ir::TyVoid) if frame_keeps(e, vars, dp) { 1 }]) > 0,
-      _ => false
-    },
-    // (A work ref the lowering made is the local's own store; a tuple's record, read by an unbox,
-    // is not.)
-    NdVar { n: v } => v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && len([for dp in el_types::deps(el_vars::tp(vars, v)) if frame_keeps(e, vars, dp) && ((dp != v && !el_vars::is_compiler_generated(vars, dp)) || tuple_record_of(e, el_vars::tp(vars, dp)) >= 0 || el_vars::tp(vars, dp) is TyTuple) { 1 }]) > 0,
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name == "tuple_tmp" && len(bl.operators) > 0 {
-        return views_kept_store(e, vars, el_ir::last(bl.operators));
-      }
-      bl.name == "tuple_unbox" && match el_ir::unspan(bl.operators[0] ?? ir::NdNull) { NdSet { var: w } => frame_keeps(e, vars, w), _ => false }
-    },
-    NdCall { def_nr } => len([for hv in el_ex_handed::handed_views(e, leaf) if frame_keeps(e, vars, hv) { 1 }]) > 0,
-    _ => false
   }
 }
 
@@ -284,7 +250,7 @@ fn drop_arm_owners_of_views(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::
       bl = block[0];
       if bl.name == "join-arm-owner" && len(bl.operators) == 2 {
         call = match bl.operators[0]! { NdSet { inner } => inner, _ => ir::NdNull };
-        if views_kept_store(e, vars, call) {
+        if el_answer_views::views_kept_store(e, vars, call) {
           return call;
         }
       }
@@ -310,7 +276,7 @@ fn bind_handed_views(e: el::El, vars: el_vars::Vars, n: ir::Node, rebound: vecto
     NdSet { var: v, inner } => {
       tp = el_vars::tp(vars, v);
       bt = el_types::base(tp);
-      if !vars.vars[v]!.argument && len(el_types::deps(tp)) == 0 && (bt is TyVector || el_types::keyed_kind(bt)) && views_kept_store(e, vars, inner) {
+      if !vars.vars[v]!.argument && len(el_types::deps(tp)) == 0 && (bt is TyVector || el_types::keyed_kind(bt)) && el_answer_views::views_kept_store(e, vars, inner) {
         if rebound.contains(v) {
           part = el_ex_handed::collection_copy(e, v, inner, bt);
           return if part == null { n } else { part! };
@@ -379,10 +345,6 @@ fn copy_returned_name(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, 
   }
 }
 
-fn frame_keeps(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
-  v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && (len(el_types::deps(el_vars::tp(vars, v))) == 0 || el_ex_tail_view::ls_views_local(e, vars, [v]))
-}
-
 fn is_record_param_leaf(vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: x } => {
@@ -397,7 +359,7 @@ fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir:
   td = el_ir_ask::heap_def(ret);
   // One buffer for the view and the parameter: two owners, each kept for the return, were each
   // freed by the block the other arm stood in, before it was handed up.
-  if tail && td >= 0 && (el_ex_generic::is_view_return_leaf(e, vars, n) || is_record_param_leaf(vars, n)) {
+  if tail && td >= 0 && (el_answer_views::is_view_return_leaf(e, vars, n) || is_record_param_leaf(vars, n)) {
     w = held_copy(vars, td, held);
     copied = el_ex_copy::copy_arms(e, vars, n, w, td, ir::TyReference { n: td, dep: [w] });
     if copied == null {
@@ -481,7 +443,7 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
         }
         // And of two names that each own a store, the one a path does not answer is nobody's.
         several = len([for y in 0..len(vars.vars) if !vars.vars[y].argument && el_types::is_collection(el_types::base(el_vars::tp(vars, y))) && el_ex_handed::yields_var(bl.operators, y) { 1 }]) > 1;
-        if several || len(yielded) > 0 || len([for o in bl.operators if el_ex_generic::has_view_return_leaf(e, vars, o, o#index + 1 == k) { 1 }]) > 0 {
+        if several || len(yielded) > 0 || len([for o in bl.operators if el_answer_views::has_view_return_leaf(e, vars, o, o#index + 1 == k) { 1 }]) > 0 {
           for o in bl.operators {
             el_ex_handed::view_lent_arm_owners(e, vars, o);
           }

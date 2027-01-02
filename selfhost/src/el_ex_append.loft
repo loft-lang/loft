@@ -33,7 +33,6 @@ use el_ex_declare;
 use el_place_node;
 use el_ex_elsewhere;
 use el_ex_slot;
-use el_ex_name;
 use el_type_text;
 use el_expr::*;
 use el_syntax_text;
@@ -43,6 +42,9 @@ use el_field_read;
 use el_group_ask;
 use el_tuple_copy;
 use el_fit;
+use el_tuple_members;
+use el_slot_write;
+use el_member_write;
 
 // `field += [items]` on a collection field of a record local (`parse_vector_inner` with
 // `is_field`): no room made first; a scalar item pushed onto the field's place; a text or a
@@ -191,7 +193,7 @@ fn number_held(e: el::El, vars: el_vars::Vars, ls: vector<ir::Node>, d: integer,
   tmp = el_vars::create_unique(vars, "__fn_ref_tmp", plain);
   el_vars::set_defined(vars, tmp);
   el_vars::set_skip_free(vars, tmp, "fn_ref_slot_dnr");
-  ls += [el_ir::v_set(tmp, el_ex_name::fn_number_value(e, d, plain))];
+  ls += [el_ir::v_set(tmp, el_member_write::fn_number_value(e, d, plain))];
   tmp
 }
 
@@ -358,7 +360,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           }
           opst += [
             el_ir::v_set(evelmt, el::cl(e, "OpNewRecord", [recvt, ir::NdInt { n: el_ex_base::made_row(e, ev_rowst!) }, ir::NdInt { n: 65535 }])),
-            el_ex_literal::elem_write(e, ev_inner, evatt, evst!),
+            el_slot_write::elem_write(e, ev_inner, evatt, evst!),
             el::cl(e, "OpFinishRecord", [recvt, evatt, ir::NdInt { n: el_ex_base::made_row(e, ev_rowst!) }, ir::NdInt { n: 65535 }])
           ];
         }
@@ -416,7 +418,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           evx = el_ex_assign::expression(e, vars, evit2);
           if ev_is_tup {
             ev_tel = match el_types::base(ev_adopted) { TyTuple { elems: tel0 } => tel0, _ => [] };
-            ev_tfs = el_ex_object::tuple_field_set(e, vars, ev_tel, evat2, 0, evx.code, evx.tp, "tuple_elem_set");
+            ev_tfs = el_member_write::tuple_field_set(e, vars, ev_tel, evat2, 0, evx.code, evx.tp, "tuple_elem_set");
             if ev_tfs == null {
               el::refuse(e, "a tuple item appended of this shape: {el_types::type_kind(evx.tp)}");
               return ex(ir::NdNull, ir::TyVoid);
@@ -1112,13 +1114,13 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       ls += [el::cl(e, "OpPushInt4", [place, fn_item])];
     } else if el_types::base(inner) is TyFunction {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
-      ls += [el_ex_object::fn_element_write(e, vars, at, ir::NdInt { n: 0 }, x.code, inner)];
+      ls += [el_member_write::fn_element_write(e, vars, at, ir::NdInt { n: 0 }, x.code, inner)];
       ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
     } else if push != "" && !enum_holder {
       ls += [el::cl(e, push, el_ex_literal::push_args(e, vars, inner, place, x.code))];
     } else if push != "" || el_types::base(inner) is TyText || el_types::plain_scalar(el_types::base(inner)) || el_types::plain_enum(el_types::base(inner)) {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
-      ls += [el_ex_literal::elem_write(e, inner, at, x.code)];
+      ls += [el_slot_write::elem_write(e, inner, at, x.code)];
       ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
     } else if el_types::struct_ref(e, inner) >= 0 {
       el_vars::set_var_type(vars, elm, ir::TyReference { n: el_types::struct_ref(e, inner), dep: elm_dep });
@@ -1185,7 +1187,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         continue;
       }
       // (A tuple that is a record of the element's own shape is copied as that record.)
-      t_rec = if t_def < 0 || el_types::is_open_instance(e, t_def) { null } else if el_types::struct_ref(e, el_types::base(x.tp)) == t_def { x.code } else { el_ex_tuple::record_of_unbox(e, vars, x.code, t_def) };
+      t_rec = if t_def < 0 || el_types::is_open_instance(e, t_def) { null } else if el_types::struct_ref(e, el_types::base(x.tp)) == t_def { x.code } else { el_tuple_members::record_of_unbox(e, vars, x.code, t_def) };
       if t_rec != null {
         t_copy = el_ex_link::record_item_copy(e, vars, elm, t_def, ex(t_rec!, ir::TyReference { n: t_def, dep: [] }));
         if t_copy != null {
@@ -1195,7 +1197,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           continue;
         }
       }
-      tfs_a = el_ex_object::tuple_field_set(e, vars, t_el, at, 0, x.code, x.tp, "tuple_elem_set");
+      tfs_a = el_member_write::tuple_field_set(e, vars, t_el, at, 0, x.code, x.tp, "tuple_elem_set");
       if tfs_a == null {
         el::refuse(e, "a tuple item appended of this shape: {el_types::type_kind(x.tp)}");
         return ex(ir::NdNull, ir::TyVoid);
@@ -1716,7 +1718,7 @@ pub fn field_null_append(e: el::El, vars: el_vars::Vars, p: Ex) -> Ex {
     at = ir::NdVar { n: elm };
     return ex(ir::NdInsert { items: [
       el_ir::v_set(elm, el::cl(e, "OpNewRecord", [holder, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])),
-      el_ex_literal::elem_write(e, inner, at, nl1!),
+      el_slot_write::elem_write(e, inner, at, nl1!),
       el_group::finish_record(e, vars, p.code, holder, at, pkt, fnr)
     ] }, ir::TyVoid);
   }
@@ -1777,7 +1779,7 @@ fn keyed_field_elem_append(e: el::El, vars: el_vars::Vars, p: Ex, dest: ir::Type
   el_vars::set_skip_free(vars, elm, "parse_vector_inner");
   at = ir::NdVar { n: elm };
   if el_types::is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_types::struct_ref(e, el_types::peel_link(x.tp)) == el_types::nullable_payload(e, el_d) {
-    steps = el_ex_slot::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
+    steps = el_slot_write::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
     return ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [holder, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + steps + [el_group::finish_record(e, vars, p.code, holder, at, pkt, fnr)] }, ir::TyVoid);
   }
   kcopy = el_ex_link::record_item_copy(e, vars, elm, el_d, x);
@@ -1957,48 +1959,6 @@ pub fn local_collection_append(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     el_convert::reject_retype(e, vars, v, prev_vt, x0.tp, e.at);
   }
   ex(ir::NdInsert { items: [] }, ir::TyVoid)
-}
-
-pub fn nullable_vec_senum_elem_set(e: el::El, vars: el_vars::Vars, rd_place: ir::Node, pb: ir::TypeT, x: Ex) -> Ex? {
-  sed = el_types::struct_enum_def(pb);
-  dsp = if el_ir_ask::calls(e, rd_place, "OpGetField") { match rd_place { NdCall { args: dfa } => el_ir::unspan(dfa[0] ?? ir::NdNull), _ => rd_place } } else { rd_place };
-  if sed < 0 || !(el_ir_ask::calls(e, dsp, "OpGetVector") || el_ir_ask::calls(e, dsp, "OpVectorRef")) {
-    return null;
-  }
-  if x.tp is TyNull {
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    return ex(el_ex_slot::enum_slot_clear(e, rd_place), ir::TyVoid);
-  }
-  fxbase = el_types::base(x.tp);
-  f_is_enum = el_types::struct_enum_def(fxbase) == sed;
-  f_is_var = match fxbase { TyReference { n: vn } => vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == sed, _ => false };
-  if !f_is_enum && !f_is_var {
-    return null;
-  }
-  if e.first_pass {
-    return ex(ir::NdNull, ir::TyVoid);
-  }
-  if x.tp is TyOptional {
-    fpre: vector<ir::Node> = [];
-    fxc = x.code;
-    if !(el_ir::unspan(x.code) is NdVar) && !el_field_read::repeatable_place(e, el_ir::unspan(x.code)) {
-      fnw = el_vars::work_ref(vars, fxbase);
-      if !(el_ir::unspan(x.code) is NdCall && el_ir_ask::gives_away_its_store(e, x.code)) {
-        el_vars::set_skip_free(vars, fnw, "maybe_absent_source");
-      }
-      el_vars::mark_inline(vars, fnw, "maybe_absent_source");
-      fpre = [el_ir::v_set(fnw, x.code)];
-      fxc = ir::NdVar { n: fnw };
-    }
-    fabsent = el_field_read::enum_null_test(e, vars, fxc, fxbase) ?? el::cl(e, "OpRefIsNull", [fxc]);
-    fwrite = el_ir::v_if(fabsent, el_ex_slot::enum_slot_clear(e, rd_place), el::cl(e, "OpCopyRecord", [fxc, rd_place, ir::NdInt { n: el::def(e, sed).known_type }]));
-    return ex(if len(fpre) == 0 { fwrite } else { ir::NdInsert { items: fpre + [fwrite] } }, ir::TyVoid);
-  }
-  xc = el_ir::unspan(x.code);
-  fresh = match xc { NdCall { def_nr: xd } => starts_with(el::def(e, xd).name, "n_") && !el_ir::is_null(el::body(e, xd).code[0] ?? ir::NdNull) && !el::def(e, xd).returned_ref && !el_ir_ask::returns_argument_view(el::def(e, xd)), _ => false };
-  ex(el::cl(e, "OpCopyRecord", [x.code, rd_place, ir::NdInt { n: el::def(e, sed).known_type + (if fresh { 32768 } else { 0 }) }]), ir::TyVoid)
 }
 
 pub fn dense_senum_null_set(e: el::El, place: ir::Node, pt: ir::TypeT) -> Ex? {
