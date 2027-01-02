@@ -1,14 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN253 S3, S4 — per-file parse accounting (`per_file::note_parsed`, `note_placed`,
-// `format_parse_lines`), settled `.stat` header source verification without reopening `.loft`
-// text (`per_file::source_unchanged`), and live `lil_elab` single-parse verification across a
-// mutual `use` cycle and `use own` companion file (`LOFT_REPORT_PARSES=1`).
+// @I58 — @PLN253 S3, S4: per-file parse accounting (`per_file::note_parsed`, `note_placed`,
+// `format_parse_lines`) and settled `.stat` header source verification without reopening `.loft`
+// text (`per_file::source_unchanged`).  Live `lil_elab` single-parse verification runs beside the
+// built port tools in `selfhost/tests/called_parsed_once_test.loft`.
 //
-// @ARGS: --lib lib/loft_ir/src --lib lib/process/src
+// @ARGS: --lib lib/loft_ir/src
 use per_file;
-use process;
 
 fn clean_dir(dir: text) {
   for nm in list_dir(dir) ?? [] {
@@ -47,52 +46,5 @@ fn test_parse_counts_and_settled_stat_sidecar() {
   assert(per_file::source_unchanged(hdr_f, src_f, src_txt.size(), h), "settled .stat verifies unchanged source");
   assert(!per_file::source_unchanged(hdr_f, src_f, src_txt.size() + 1, h), "size mismatch invalidates .stat");
   assert(!per_file::source_unchanged(hdr_f, "{root}/missing.loft", src_txt.size(), h), "missing source fails");
-  clean_dir(root);
-}
-
-#test
-fn test_lil_elab_parses_cycle_and_own_companion_once() {
-  elab_bin = env_variable("LOFT_SELFHOST_ELAB") ?? "";
-  std_img = env_variable("LOFT_SELFHOST_STD") ?? "target/selfhost-tools/std.store";
-  if elab_bin == "" || !exists(elab_bin) || !exists(std_img) {
-    return;
-  }
-  root = "{temp_dir() ?? "."}/loft-s3-elab-{now()}-{ticks()}";
-  pkg_dir = "{root}/lib/pairpkg/src";
-  _ = mkdir_all(pkg_dir);
-  _ = file("{root}/lib/pairpkg/loft.toml").write("[package]\nname = \"pairpkg\"\nversion = \"0.1.0\"\n");
-  _ = file("{pkg_dir}/pairpkg.loft").write(
-    "use helper;\nuse own extra;\npub fn entry_sum(x: integer) -> integer {{ helper::boost(x) + extra_step(x) }}\npub fn base_val(x: integer) -> integer {{ below_val(x) }}\nfn below_val(x: integer) -> integer {{ x + 1 }}\n"
-  );
-  _ = file("{pkg_dir}/extra.loft").write(
-    "#package\npub fn extra_step(x: integer) -> integer {{ x + 10 }}\n"
-  );
-  _ = file("{pkg_dir}/helper.loft").write(
-    "use pairpkg;\npub fn boost(x: integer) -> integer {{ pairpkg::base_val(x) * 2 }}\n"
-  );
-  main_f = "{root}/main.loft";
-  _ = file(main_f).write(
-    "use pairpkg;\nfn main() {{\n  assert(pairpkg::entry_sum(3) == 21, \"sum\");\n}}\n"
-  );
-  raw_out = "{root}/out.raw.store";
-  c: process::Command = "env LOFT_PER_FILE=0 LOFT_REPORT_PARSES=1 {process::path(elab_bin)} --emit-raw --mode quiet --no-warnings --lib {process::path("{root}/lib")} --lib {process::path(pkg_dir)} {process::path(raw_out)} {process::path(main_f)} {process::path(std_img)}";
-  r = c.run(timeout: 60000);
-  assert(r.code == 0, "lil_elab failed ({r.code}): {r.stdout}\n{r.stderr}");
-  seen_main = false;
-  seen_pair = false;
-  seen_extra = false;
-  seen_helper = false;
-  for ln in r.stderr.split('\n') {
-    t = ln.trim();
-    if t.starts_with("1  ") {
-      if t.ends_with("/main.loft") { seen_main = true; }
-      if t.ends_with("/pairpkg.loft") { seen_pair = true; }
-      if t.ends_with("/extra.loft") { seen_extra = true; }
-      if t.ends_with("/helper.loft") { seen_helper = true; }
-    } else if len(t) > 3 && t.byte_at(0) >= 50 && t.byte_at(0) <= 57 && t.find("  ") != null {
-      assert(false, "S3 violated — file parsed more than once: {ln}\n{r.stderr}");
-    }
-  }
-  assert(seen_main && seen_pair && seen_extra && seen_helper, "expected 1 parse for all 4 files:\n{r.stderr}");
   clean_dir(root);
 }
