@@ -12797,16 +12797,97 @@ fn copied_place_callee(data: &Data, func: &Function, arg: &Value) -> Option<u32>
     // variant's return names none of the parameters it answers a copy of: its mask does.
     let copied = data.twins.copied_params(*fn_nr);
     let author_arg = |j: usize| {
-        inner_args.get(j).is_some_and(
-            |a| matches!(a.unspan(), Value::Var(v) if !func.label(*v).starts_with('_')),
-        )
+        inner_args.get(j).is_some_and(|a| {
+            let place = match a.unspan() {
+                Value::Call(op, args) if data.def(*op).name() == "OpCreateStack" => args.first(),
+                _ => Some(a),
+            };
+            place
+                .and_then(|p| projected_base(data, p))
+                .is_some_and(|v| !func.label(v).starts_with('_'))
+        })
     };
     (def.returned()
         .depend()
         .iter()
         .any(|&j| author_arg(j as usize))
-        || (0..64).any(|j| copied & (1u64 << j) != 0 && author_arg(j)))
+        || (0..64).any(|j| copied & (1u64 << j) != 0 && author_arg(j))
+        || copied_list_params(data, *fn_nr)
+            .iter()
+            .any(|&j| author_arg(j as usize)))
     .then_some(*fn_nr)
+}
+
+/// `@FR-F-Ret` — the parameters whose list, or a list in them, function `fn_nr` answers a copy of.
+///
+/// The return type of such a function names the buffer the copy is made in, not the parameter,
+/// so the body is asked: an exit empties the buffer, appends the one list to it and answers it.
+/// A list put together of several appends is a new value and names nothing here; so does a
+/// function without a body (one placed from its file's header), which only leaves a lost write
+/// unreported.
+fn copied_list_params(data: &Data, fn_nr: u32) -> Vec<u16> {
+    let body = data.body(fn_nr);
+    let func = &body.variables;
+    let mut found = Vec::new();
+    body.code.walk(&mut |n| {
+        let statements = match n {
+            Value::Block(bl) | Value::Loop(bl) => &bl.operators,
+            // An arm of a `match` is written so.
+            Value::Insert(ops) => ops,
+            _ => return,
+        };
+        let ops: Vec<&Value> = statements
+            .iter()
+            .map(Value::unspan)
+            .filter(|o| {
+                !matches!(o, Value::Line(_))
+                    && !matches!(o, Value::Call(d, _) if data.def(*d).name().starts_with("OpFree"))
+            })
+            .collect();
+        for w in ops.windows(3) {
+            if let Value::Call(clear, emptied) = w[0]
+                && data.def(*clear).name() == "OpClearVector"
+                && let [Value::Var(buffer)] = emptied.as_slice()
+                && func.is_argument(*buffer)
+                && let Value::Call(append, filled) = w[1]
+                && data.def(*append).name() == "OpAppendVector"
+                && matches!(filled.first(), Some(Value::Var(b)) if b == buffer)
+                && let answer = match w[2] {
+                    Value::Return(v) => v.unspan(),
+                    other => other,
+                }
+                && matches!(answer, Value::Var(b) if b == buffer)
+                && let Some(from) = filled.get(1).and_then(|f| projected_base(data, f))
+                && func.is_argument(from)
+                && !func.label(from).starts_with('_')
+            {
+                found.push(from);
+            }
+        }
+    });
+    found
+}
+
+/// The user call whose answer the place `n` lies in: the call itself, a part of it, or the block
+/// that holds its answer for the rest of the statement (`inline_container`).
+fn answering_call<'a>(data: &Data, n: &'a Value) -> Option<&'a Value> {
+    match n.unspan() {
+        Value::Call(op, args) if data.def(*op).name().starts_with("OpGet") => {
+            answering_call(data, args.first()?)
+        }
+        Value::Call(op, _) if data.def(*op).name().starts_with("Op") => None,
+        call @ Value::Call(..) => Some(call),
+        Value::Block(bl) => {
+            let Value::Var(held) = bl.operators.last()?.unspan() else {
+                return None;
+            };
+            bl.operators.iter().find_map(|o| match o.unspan() {
+                Value::Set(v, rhs) if v == held => answering_call(data, rhs),
+                _ => None,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The call each `__lift_N` temporary (and each `__place_N` a compound assignment binds) holds,
@@ -12832,13 +12913,9 @@ fn lifted_call_results(
             // `__place_N` is a compound assignment's place, bound once (`s.first().hp -= 10`):
             // bound to a call, it is that call's result as a `__lift_N` is.
             && (func.label(*v).starts_with("__lift_") || func.label(*v).starts_with("__place_"))
-            && let Value::Call(d, _) = rhs.unspan()
-            && !data.def(*d).name().starts_with("Op")
+            && let Some(call) = answering_call(data, rhs)
         {
-            bound
-                .entry(*v)
-                .or_default()
-                .push((rhs.unspan().clone(), line));
+            bound.entry(*v).or_default().push((call.clone(), line));
         }
     });
     bound
@@ -12953,8 +13030,8 @@ pub fn warn_lost_temp_writes(
                     crate::diagnostics::Level::Warning,
                     Some("lost-write"),
                     "this writes into the value RETURNED by a call — a temporary that is freed at \
-                     the end of this statement, so the write is LOST. Returning a struct hands \
-                     back a COPY; write the element itself, or bind the result and read it back.",
+                     the end of this statement, so the write is LOST. A function that returns a \
+                     struct or a list hands back a COPY; write the element itself, or bind the result and read it back.",
                     file,
                     line,
                     col,
@@ -12979,7 +13056,7 @@ pub fn warn_lost_temp_writes(
             let msg = format!(
                 "`{fn_name}` writes to `{param_name}`, but the argument here is a value RETURNED \
                  by a call — a temporary that is freed at the end of this statement, so the write \
-                 is LOST. Returning a struct hands back a COPY; pass the element itself, or \
+                 is LOST. A function that returns a struct or a list hands back a COPY; pass the element itself, or \
                  bind the result and read it back."
             );
             diags.add_at_coded(
@@ -13029,7 +13106,7 @@ fn projected_base(data: &Data, place: &Value) -> Option<u16> {
 
 /// Walk `node` for calls whose argument at a write-through parameter is a `__lift_N`
 /// temporary, and for writes into such a temporary itself. Collects `(callee, parameter
-/// var, position)`; a direct write is `(u32::MAX, the temporary, position)`.
+/// var, position)`; a write into the answer itself is `(u32::MAX, u16::MAX, position)`.
 fn scan_lost_temp_writes(
     data: &Data,
     func: &Function,
@@ -13043,15 +13120,17 @@ fn scan_lost_temp_writes(
     if let Value::Call(op, args) = node
         && crate::parser::writes_its_first_argument(data.def(*op).name())
         && let Some(target) = args.first()
-        && let Some(v) = projected_base(data, target)
-        && let Some((rhs, lift_at)) = lifted.get(&v)
+        && let Some((rhs, lift_at)) = match projected_base(data, target) {
+            Some(v) => lifted.get(&v).map(|(rhs, p)| (rhs, p.as_ref())),
+            None => answering_call(data, target).map(|call| (call, None)),
+        }
         && let Some(acc) = copied_place_callee(data, func, rhs)
     {
         out.push((
             u32::MAX,
-            v,
+            u16::MAX,
             acc,
-            node.span_pos().or(lift_at.as_ref()).or(at).copied(),
+            node.span_pos().or(lift_at).or(at).copied(),
         ));
     }
     if let Value::Call(callee, args) = node {
@@ -13071,6 +13150,10 @@ fn scan_lost_temp_writes(
                     };
                     if written.contains(&(i as u16))
                         && let Some(acc) = copied_place_callee(data, func, asked)
+                        // A list that is written and then answered from is not lost:
+                        // `longer(tail(v))` counts what it appended.
+                        && (matches!(def.returned().base(), Type::Void)
+                            || !matches!(data.def(acc).returned().base(), Type::Vector(..)))
                     {
                         out.push((
                             *callee,
@@ -13083,8 +13166,25 @@ fn scan_lost_temp_writes(
             }
         }
     }
+    // A statement without a span of its own is at the line marked before it.
+    let mut marked: Option<Position> = None;
     node.for_each_child(&mut |child| {
-        scan_lost_temp_writes(data, func, child, params, lifted, here, out);
+        if let Value::Line(line) = child {
+            marked = Some(Position {
+                file: crate::lexer::no_file(),
+                line: *line,
+                pos: 0,
+            });
+        }
+        scan_lost_temp_writes(
+            data,
+            func,
+            child,
+            params,
+            lifted,
+            marked.as_ref().or(here),
+            out,
+        );
     });
 }
 

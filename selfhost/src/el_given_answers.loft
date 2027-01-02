@@ -13,6 +13,7 @@
 // Part of the parser (`@I58`).
 use diagnostics;
 use el;
+use el_closure_flow;
 use el_convert;
 use el_dispatch;
 use el_types;

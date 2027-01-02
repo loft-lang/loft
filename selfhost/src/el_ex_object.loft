@@ -1335,8 +1335,10 @@ pub fn fn_field_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Node
 // `fn_number_write` (@PLN199 G0b-2): a named function stored at `pos` of `r` — bound to a
 // `__fn_ref_tmp` first, so the write is that variable's projection (`FnRefDnr`).  Null for a
 // value that is no bare function name (a local, a lambda, a call: not carried).  `h.f = inc`
-// writes the field's place, as its literal does (loft#1072).
-pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Node, val: ir::Node, ft: ir::TypeT) -> ir::Node? {
+// writes the field's place, as its literal does (loft#1072).  A list `item` takes its number from
+// any value, a choice, a tuple's member or a call through a function value too (`@FR-H-Stride`):
+// the caller has asked what it captures.
+pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Node, val: ir::Node, ft: ir::TypeT, item: boolean = false) -> ir::Node? {
   // A function-value LOCAL is written as its own projection (`fn_ref_slot_dnr`'s variable arm).
   match el_ir::unspan(val) {
     NdVar { n: fv } => {
@@ -1353,7 +1355,10 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
     NdInt { n: _ } => true,
     NdFnRef { def_nr: _, var: fw } => fw == el::NO_TYPE,
     NdCall { def_nr: _, args: _ } => true,
-    NdBlock { block: vb } => vb[0].name == "fn_ref_field_read" || vb[0].name == "fn_ref_field_base",
+    NdBlock { block: vb } => vb[0].name == "fn_ref_field_read" || vb[0].name == "fn_ref_field_base" || item,
+    NdIf { cond: _ } => item,
+    NdCallRef { var: _ } => item,
+    NdTupleGet { var: _ } => item,
     _ => false
   };
   if !through_temp {
@@ -1366,7 +1371,32 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
     NdInt { n: d } => if d > 0 { el_ex_name::fn_number_value(e, d, el_types::with_deps(el_types::base(ft), [])) } else { val },
     _ => val
   };
-  el_ir::v_block([el_ir::v_set(tmp, src), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, "fn_number_write")
+  el_ir::v_block([el_ir::v_set(tmp, src), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, if item { "fn_ref_slot_set" } else { "fn_number_write" })
+}
+
+// port: fn_element_write — the write of function value `src` into the list element `at` names
+// (`@FR-H-Stride`): its number.  One that holds captures is refused, as in a list literal (@C116).
+pub fn fn_element_write(e: el::El, vars: el_vars::Vars, at: ir::Node, pos: ir::Node, src: ir::Node, ft: ir::TypeT) -> ir::Node {
+  if !e.first_pass && fn_ref_source_captures(e, vars, src) {
+    el::diag_error(e, -1, CAPTURING_IN_COLLECTION);
+    return ir::NdNull;
+  }
+  fn_element_put(e, vars, at, pos, src, ft)
+}
+
+// port: fn_element_put — `fn_element_write` of a value known to hold no captures: one read out of
+// a list, or a local whose source was asked.
+pub fn fn_element_put(e: el::El, vars: el_vars::Vars, at: ir::Node, pos: ir::Node, src: ir::Node, ft: ir::TypeT) -> ir::Node {
+  match el_ir::unspan(src) {
+    NdVar { n: pv } => { return el::cl(e, "OpSetInt4", [at, pos, ir::NdFnRefDnr { n: pv }]); },
+    _ => {}
+  }
+  w = fn_number_write(e, vars, at, pos, src, ft, item: true);
+  if w == null {
+    el::refuse(e, "a list item of a function type from this value");
+    return ir::NdNull;
+  }
+  w!
 }
 
 // (@C116, `@FR-L-Escape`).
@@ -1438,6 +1468,15 @@ pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) ->
       TyFunction { args: _, result: _, dep, consts: _ } => len(dep) > 0,
       _ => false
     },
+    NdTupleGet { var: _ } => stored_tuple_member_captures(e, vars, code),
+    // A call through a function value: the value's own type says what its answer brings.
+    NdCallRef { var: cv } => match el_types::base(el_vars::tp(vars, cv)) {
+      TyFunction { result: cr } => match el_types::base(cr) { TyFunction { dep: crd } => len(crd) > 0, _ => false },
+      _ => false
+    },
+    // A block hands on its last value, and a choice the value of either arm.
+    NdBlock { block: cb } => el_types::base(cb[0].result[0] ?? ir::TyVoid) is TyFunction && len(cb[0].operators) > 0 && fn_ref_source_captures(e, vars, cb[0].operators[-1]!),
+    NdIf { cond: _, t: ct, f: cf } => fn_ref_source_captures(e, vars, ct) || fn_ref_source_captures(e, vars, cf),
     // (A fn read out of a struct field that can hold a closure is refused where it is read
     // unless it is called there, `@FR-L-FieldCall`; a plain one brings no record.)
     _ => false
@@ -2661,7 +2700,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     srec_pl = struct_ref(e, etb) >= 0 && !(et is TyOptional);
     svec_pl = (etb is TyVector) && !(et is TyOptional);
     // (A plain enum member, `(c, n) = pick(8)`, is its byte, bound as a scalar is.)
-    if nm == "" && (el_convert::plain_scalar(etb) || (etb is TyText) || srec_pl || svec_pl) {
+    if nm == "" && (el_convert::plain_scalar(etb) || (etb is TyText) || etb is TyFunction || srec_pl || svec_pl) {
       px = el_ex_assign::expression(e, vars, pl);
       if e.first_pass {
         continue;
@@ -2678,6 +2717,18 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         _ => {}
       }
       msrc = ex(mread, et);
+      if etb is TyFunction {
+        // An item of a list takes the function's number (`@FR-H-Stride`).
+        fslot = match rd_pl { NdBlock { block: fpb } => if fpb[0].name == "fn_ref_field_read" { fpb[0].operators[0] ?? ir::NdNull } else { ir::NdNull }, _ => ir::NdNull };
+        fat = match el_ir::unspan(fslot) { NdCall { args: fga } => fga, _ => [] };
+        in_list = len(fat) == 2 && match el_ir::unspan(fat[0]!) { NdCall { def_nr: fed } => el::def(e, fed).name == "OpGetVector", _ => false };
+        if !in_list {
+          el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        steps += [fn_element_write(e, vars, fat[0]!, fat[1]!, mread, etb)];
+        continue;
+      }
       if srec_pl {
         steps += [el_ex_place_record::record_place_write(e, vars, rd_pl, el_types::base(px.tp), msrc).code];
         continue;

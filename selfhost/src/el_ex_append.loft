@@ -1117,6 +1117,10 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     enum_holder = el_types::struct_enum_def(el_types::base(el_ex_place_type::place_type(e, vars, holder))) >= 0;
     if el_types::base(inner) is TyFunction && !(fn_item is NdNull) {
       ls += [el::cl(e, "OpPushInt4", [place, fn_item])];
+    } else if el_types::base(inner) is TyFunction {
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+      ls += [el_ex_object::fn_element_write(e, vars, at, ir::NdInt { n: 0 }, x.code, inner)];
+      ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
     } else if push != "" && !enum_holder {
       ls += [el::cl(e, push, el_ex_literal::push_args(e, vars, inner, place, x.code))];
     } else if push != "" || el_types::base(inner) is TyText || el_convert::plain_scalar(el_types::base(inner)) || el_convert::plain_enum(el_types::base(inner)) {
