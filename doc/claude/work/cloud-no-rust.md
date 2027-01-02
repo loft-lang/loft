@@ -18,6 +18,10 @@ the last reds of the corpus is joined, with its cells in the language suite.
    compiler can see that the copy is not needed and makes it all the same, file it as a performance defect.
 4. The scope pass, as said below.
 
+**Your five issues (#3780, #3781, #3345, #3782, #3786) are read and look right, but the commit has no `Ready-to-merge:` line.**  Push
+an empty commit with that line when nothing more comes to it, and they are joined at the next look.  Two things I add in the join: a
+line in the changelog for the new data text of an enum value without fields, and the cells in the language suite.
+
 **The scope cut may start: this is your first task now.**  The large offer of `projects` and the generics of `fixer` are both on
 `tuxedo-merger`; merge it and cut by `SCOPE_CUT.md`, in small offers, the moves that hand nothing down first, each joined the same
 day.  The other agents leave `scope_*` alone, with one exception: a cure of a regression for the January release may still change a
