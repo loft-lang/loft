@@ -179,6 +179,19 @@ pub(crate) enum AmpHead {
     StoredRefField,
 }
 
+/// The operand of a `&` whose target stores the reference.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) enum AmpStored {
+    /// No such `&` is being read.
+    #[default]
+    No,
+    /// Its operand is being read.
+    Open,
+    /// The operand read last is this value: a place, asserted present by a `!`
+    /// (`@FR-N-Present`).
+    Asserted(Value),
+}
+
 /// The slot a store-flavoured [`Parser::convert`] writes into — what `(N-Store)`'s diagnostic
 /// names, where it anchors, and whether this seam may escalate to an ERROR at a narrow width
 /// (`never_error`: loft#1232's collection-literal seam warns at every width, and so does every
@@ -772,6 +785,9 @@ pub struct Parser {
     /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
     /// check and reads `x` present for the rest of the block.  Cleared per statement.
     pub(crate) amp_present: Option<Value>,
+    /// What a `&` stored into a `reference<τ>` field stands before
+    /// (`@FR-B-Ref-StoredRef`), from its token to the end of its operand.
+    pub(crate) amp_stored: AmpStored,
     /// The variables whose FIRST binding is the assignment being parsed, innermost last.  A
     /// lambda on that right-hand side is created before the variable holds anything, so the
     /// name is not a capture there (`go = fn(i) { go(i - 1) }`); a rebinding is not listed and
@@ -3134,6 +3150,7 @@ impl Parser {
             choice_binds_inside: false,
             unlink_word: false,
             amp_present: None,
+            amp_stored: AmpStored::No,
             first_bind_targets: Vec::new(),
             lambda_self_targets: Vec::new(),
             nested_fns: std::collections::HashMap::new(),
