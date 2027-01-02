@@ -886,6 +886,20 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     if !e.first_pass && !bound_renders(e, el_types::type_var(e, b)) {
       tvn = el::def(e, el_types::type_var(e, b)).name;
       tvn = tvn[0..(tvn.find("#") ?? len(tvn))];
+      // `@FR-G-Companion` — a companion's bound stands in its interface, which a program can not
+      // change where the standard library declares it.
+      point = tvn.find(".");
+      if point != null {
+        iface = tvn[..point];
+        item = tvn[point + 1..];
+        owner = el::def_nr(e, iface);
+        if owner >= 0 && el::def(e, owner).source == el::STD_SOURCE {
+          el::diag_error(e, -1, "companion type {tvn} cannot be formatted — `{iface}` gives it no bound that renders it; take a function that writes it as a parameter: `write: fn(T.{item}) -> text`, `T` being the type bounded by `{iface}`");
+        } else {
+          el::diag_error(e, -1, "companion type {tvn} cannot be formatted — `\"{{…}}\"` needs a bound that renders it; write `type {item}: Printable;` in `interface {iface}` (every built-in satisfies it, and a user type does by defining `operator to_text(self: …) -> text`)");
+        }
+        return;
+      }
       el::diag_error(e, -1, "generic type {tvn} cannot be formatted — `\"{{…}}\"` needs a bound that renders it; write `<{tvn}: Printable>` (every built-in satisfies it, and a user type does by defining `operator to_text(self: {tvn}) -> text`)");
       return;
     }
@@ -1040,10 +1054,14 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         return;
       }
       kt = el::def(e, n).known_type;
-      // A scalar enum is cast to text before the spec applies, so `:j` renders its name
-      // unquoted (loft#768).
+      // A scalar enum is cast to text here; `:j` puts its name in the object that it is inside a
+      // list (`@FR-F-Mode`).
       if kt == el_schema::NO_TYPE || !is_ref {
-        list += [format_text_as(e, start, w, el::cl(e, "OpCastTextFromEnum", [val, ir::NdInt { n: kt }]), f)];
+        name = el::cl(e, "OpCastTextFromEnum", [val, ir::NdInt { n: kt }]);
+        if f.radix < 0 && !e.first_pass {
+          name = text_fn_call(e, vars, el::def_nr(e, "n___variant_as_json"), [name]);
+        }
+        list += [format_text_as(e, start, w, name, f)];
       } else {
         list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
       }
@@ -1108,11 +1126,19 @@ fn cut_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text,
   wv = el_vars::work_text(vars);
   list += [el_ir::v_set(wv, ir::NdText { s: "" })];
   list += [format_text_as(e, "OpFormat", ir::NdVar { n: wv }, val, plain_fmt())];
-  slice = el::def_nr(e, "t_4text_char_slice");
+  cut = text_fn_call(e, vars, el::def_nr(e, "t_4text_char_slice"), [ir::NdVar { n: wv }, ir::NdInt { n: 0 }, prec]);
+  outer = f;
+  outer.width = width;
+  outer.float = false;
+  list += [format_text_as(e, start, w, cut, outer)];
+}
+
+// `text_fn_call`: a call of the loft function `d` that answers a text, with a work text of the caller's
+// for each hidden buffer it takes.
+pub fn text_fn_call(e: el::El, vars: el_vars::Vars, d: integer, visible: vector<ir::Node>) -> ir::Node {
   cargs: vector<ir::Node> = [];
-  visible = [ir::NdVar { n: wv }, ir::NdInt { n: 0 }, prec];
   k = 0;
-  for ca in el::def(e, slice).attributes {
+  for ca in el::def(e, d).attributes {
     if el_types::base(ca.typedef[0] ?? ir::TyVoid) is TyRefVar {
       cwv = el_vars::caller_text_buf(vars);
       cargs += [el_ir::v_block([el_ir::v_set(cwv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: cwv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [cwv] }, "text_fn_work")];
@@ -1121,10 +1147,7 @@ fn cut_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text,
       k += 1;
     }
   }
-  outer = f;
-  outer.width = width;
-  outer.float = false;
-  list += [format_text_as(e, start, w, ir::NdCall { def_nr: slice, args: cargs }, outer)];
+  ir::NdCall { def_nr: d, args: cargs }
 }
 
 pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir::Node {

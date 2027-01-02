@@ -201,6 +201,19 @@ pub fn sty_to_expr_node(e: el::El, st: integer) -> integer {
   }
 }
 
+// Does the value kept for constant `d` name a local of the frame that read its declaration?
+fn const_names_slot(e: el::El, d: integer) -> boolean {
+  if len(el::body(e, d).code) == 0 {
+    return false;
+  }
+  for v in 0..len(el::body(e, d).variables.variables) {
+    if el_ir::reads_var(el::body(e, d).code[0]!, v) {
+      return true;
+    }
+  }
+  false
+}
+
 fn const_has_slot_var(n: ir::Node) -> boolean {
   u = el_ir::unspan(n);
   if u is NdVar {
@@ -1217,6 +1230,11 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     above_decl = upos.file == dpos.file && (upos.line < dpos.line || (upos.line == dpos.line && upos.pos < dpos.pos));
     cret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 };
     unresolved_const = len(el::body(e, d).code) == 0 || (!(cret is TyOptional) && !(cret is TyNull) && el_ir::is_null(el_ir::unspan(el::body(e, d).code[0]!))) || el_types::is_unknown(cret) || const_has_slot_var(el::body(e, d).code[0]!);
+    // A value that names a slot of its own declaration is refused there, which is the one error
+    // (loft#3345): the use is poisoned and adds none.
+    if above_decl && !(el_types::base(cret) is TyReference) && !(el_types::base(cret) is TyText) && const_names_slot(e, d) {
+      return ex(ir::NdNull, ir::TyNever);
+    }
     if above_decl && !(el_types::base(cret) is TyReference) && unresolved_const {
       el::diag_error(e, e.at, "constant '{name}' is read here, above its declaration at {dpos.file}:{dpos.line}:{dpos.pos}, and that declaration reads a name of its own that is only known later — move `{name}`'s declaration above this use");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });

@@ -2031,13 +2031,15 @@ impl Parser {
     /// The filter of a loop, `for x in c if t { … }`, or null where there is none — in the
     /// statement, a comprehension and a formatted text alike.  It is a CONDITION, read as `if` and
     /// `while` read theirs (@C130): a store is refused, a heap handle is present or absent.  The
-    /// fields an `is V { f }` in it binds are the body's ([`Self::take_is_captures`]).
-    pub(crate) fn loop_filter(&mut self) -> Value {
+    /// fields an `is V { f }` in it binds are the body's ([`Self::take_is_captures`]).  The loop
+    /// variable is one here as it is in the body, so no link is made of it (`@FR-B-Ref-Source`).
+    pub(crate) fn loop_filter(&mut self, for_var: u16) -> Value {
         if !self.lexer.has_token("if") {
             return Value::Null;
         }
         let mut test = Value::Null;
         let at = self.lexer.peek().position;
+        self.vars.set_filter_var(for_var);
         let tp = self.expression(&mut test);
         self.convert_condition_at(&mut test, &tp, "the filter of a loop", Some(&at));
         self.refuse_negated_captures();

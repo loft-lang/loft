@@ -5291,7 +5291,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             None => Vec::new(),
         };
         let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
-        let mut if_step = self.loop_filter();
+        let mut if_step = self.loop_filter(for_var);
         // Captured BEFORE `iterator` rewrites `create_iter`: the collection as written, so
         // the length-based break re-reads the SOURCE rather than the iterator state.
         // Mirrors the `for` statement's `orig_coll_expr`.
