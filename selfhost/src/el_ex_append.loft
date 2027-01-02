@@ -90,7 +90,7 @@ fn own_buffer_item(e: el::El, vars: el_vars::Vars, inner: ir::TypeT, elm: intege
   rows = vector_rows(e, bare, 0, true);
   rd = heap_def(bare);
   if rows == null || rd < 0 {
-    el::refuse(e, "a field append built apart of this element type: {type_kind(inner)}");
+    el::refuse(e, "a field append built apart of this element type: {el_types::type_kind(inner)}");
     return null;
   }
   vec = el_vars::create_unique(vars, "vec", ir::TyVector { inner: inner, dep: [] });
@@ -247,7 +247,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         in_el_v = match el_types::base(ev_inner) { TyVector { inner: iev } => iev, _ => ir::TyVoid };
         ivt_v = el_ex_vector::append_row(e, el_types::base(ev_inner));
         if ev_rows_v == null || ivt_v < 0 {
-          el::refuse(e, "an appended vector item of this element type: {type_kind(in_el_v)}");
+          el::refuse(e, "an appended vector item of this element type: {el_types::type_kind(in_el_v)}");
           return ex(ir::NdNull, ir::TyVoid);
         }
         el_vars::set_var_type(vars, evelm_v, ir::TyVector { inner: in_el_v, dep: if evr_v >= 0 { [evr_v] } else { [] } });
@@ -325,7 +325,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         for ev in evals {
           evs = stored(e, vars, ev, ev_inner);
           if evs == null {
-            refuse_known(e, ev.tp, "an item appended to an element of another type: {type_kind(ev.tp)}");
+            refuse_known(e, ev.tp, "an item appended to an element of another type: {el_types::type_kind(ev.tp)}");
             return ex(ir::NdNull, ir::TyVoid);
           }
           ops += [el::cl(e, el_ex_literal::push_op(ev_inner), el_ex_literal::push_args(e, vars, ev_inner, recv, evs!))];
@@ -360,7 +360,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         for evt in evalst {
           evst = stored(e, vars, evt, ev_inner);
           if evst == null {
-            refuse_known(e, evt.tp, "an item appended to an element of another type: {type_kind(evt.tp)}");
+            refuse_known(e, evt.tp, "an item appended to an element of another type: {el_types::type_kind(evt.tp)}");
             return ex(ir::NdNull, ir::TyVoid);
           }
           opst += [
@@ -374,7 +374,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       ev_adopted = el_types::adopted(e, ev_inner);
       ev_rd = struct_ref(e, ev_adopted);
       // (A nullable record's item is stored with its tag, which the joined list below does.)
-      ev_sen = if is_nullable_wrapper(e, ev_adopted) { -1 } else { el_types::struct_enum_def(el_types::base(ev_adopted)) };
+      ev_sen = if el_types::is_nullable_wrapper(e, ev_adopted) { -1 } else { el_types::struct_enum_def(el_types::base(ev_adopted)) };
       ev_is_tup = el_types::base(ev_adopted) is TyTuple;
       if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && len(ev_items) > 0 && (ev_rd >= 0 || ev_sen >= 0 || ev_is_tup) && len([for evxr in ev_items if (e.p.nodes[evxr] is SRepeat) { 1 }]) == 0 {
         evr2 = place_root(e, el_ir::unspan(eva[0]!));
@@ -425,7 +425,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
             ev_tel = match el_types::base(ev_adopted) { TyTuple { elems: tel0 } => tel0, _ => [] };
             ev_tfs = el_ex_object::tuple_field_set(e, vars, ev_tel, evat2, 0, evx.code, evx.tp, "tuple_elem_set");
             if ev_tfs == null {
-              el::refuse(e, "a tuple item appended of this shape: {type_kind(evx.tp)}");
+              el::refuse(e, "a tuple item appended of this shape: {el_types::type_kind(evx.tp)}");
               return ex(ir::NdNull, ir::TyVoid);
             }
             ops2 += [el_ir::v_set(evelm2, el::cl(e, "OpNewRecord", [recv2, ev_row2, ir::NdInt { n: 65535 }]))];
@@ -445,7 +445,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           }
           ev_ok = if ev_rd >= 0 { struct_ref(e, el_types::base(evx.tp)) == ev_rd } else { el_types::struct_enum_def(el_types::base(evx.tp)) == ev_sen || el_types::variant_parent(e, el_types::base(evx.tp)) == ev_sen };
           if !ev_ok {
-            refuse_known(e, evx.tp, "an item appended to an element of another type: {type_kind(evx.tp)}");
+            refuse_known(e, evx.tp, "an item appended to an element of another type: {el_types::type_kind(evx.tp)}");
             return ex(ir::NdNull, ir::TyVoid);
           }
           ops2 += [el_ir::v_set(evelm2, el::cl(e, "OpNewRecord", [recv2, ev_row2, ir::NdInt { n: 65535 }]))];
@@ -511,7 +511,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   }
   if !e.first_pass && (rec < 0 || pd < 0 || (el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE)) {
     hk = match el_ir::unspan(holder) { NdCall { def_nr } => el::def(e, def_nr).name, NdVar { n: _ } => "a local", NdNull => "no holder", _ => "a value" };
-    el::refuse(e, "an append to a collection that is not a field of a record: {hk} of {type_kind(el_ex_place_type::place_type(e, vars, holder))}");
+    el::refuse(e, "an append to a collection that is not a field of a record: {hk} of {el_types::type_kind(el_ex_place_type::place_type(e, vars, holder))}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   pkt = if pd >= 0 { el::def(e, pd).known_type } else { -1 };
@@ -533,7 +533,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   forward_elem = e.first_pass && el_types::base(p.tp) is TyVector && el_types::is_unknown(inner);
   tuple_member_vec = fnr < 0 && pos >= 0 && el_ex_literal::push_op(inner) != "" && !(el_types::struct_enum_def(el_types::base(el_ex_place_type::place_type(e, vars, holder))) >= 0);
   if !forward_elem && ((fnr < 0 && !tuple_member_vec && !e.first_pass) || el_types::is_unknown(inner)) {
-    el::refuse(e, "an append to a collection of this type: {type_kind(p.tp)}");
+    el::refuse(e, "an append to a collection of this type: {el_types::type_kind(p.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   items: vector<integer> = [];
@@ -600,7 +600,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     }
     arow = el_ex_vector::append_row(e, inner);
     if arow < 0 {
-      el::refuse(e, "a field append of this element type: {type_kind(inner)}");
+      el::refuse(e, "a field append of this element type: {el_types::type_kind(inner)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     return apart_append(e, vars, p.code, built.code, inner, arow, replaces);
@@ -706,7 +706,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       break;
     }
     // An item of a `vector<S?>` field (`parse_item`'s tagged arms, as `vector_build` has them).
-    if is_nullable_wrapper(e, inner) {
+    if el_types::is_nullable_wrapper(e, inner) {
       tsyn = el_types::struct_enum_def(inner);
       pay = el_ex_into::nullable_payload(e, tsyn);
       steps: vector<ir::Node> = [];
@@ -727,7 +727,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         written = el_ex_slot::nullable_item_write(e, vars, tsyn, at, tx);
         if written == null {
           if !el_types::is_unknown(tx.tp) {
-            el::refuse(e, "an item of a vector of nullable records that is no record of it: {type_kind(tx.tp)}");
+            el::refuse(e, "an item of a vector of nullable records that is no record of it: {el_types::type_kind(tx.tp)}");
           }
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -976,7 +976,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       for sx in sxs {
         sv = stored(e, vars, sx, in2);
         if sv == null {
-          refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {type_kind(sx.tp)}");
+          refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {el_types::type_kind(sx.tp)}");
           return ex(ir::NdNull, ir::TyVoid);
         }
         nbody += [el::cl(e, el_ex_literal::push_op(in2), el_ex_literal::push_args(e, vars, in2, at, sv!))];
@@ -1117,6 +1117,10 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     enum_holder = el_types::struct_enum_def(el_types::base(el_ex_place_type::place_type(e, vars, holder))) >= 0;
     if el_types::base(inner) is TyFunction && !(fn_item is NdNull) {
       ls += [el::cl(e, "OpPushInt4", [place, fn_item])];
+    } else if el_types::base(inner) is TyFunction {
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+      ls += [el_ex_object::fn_element_write(e, vars, at, ir::NdInt { n: 0 }, x.code, inner)];
+      ls += [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
     } else if push != "" && !enum_holder {
       ls += [el::cl(e, push, el_ex_literal::push_args(e, vars, inner, place, x.code))];
     } else if push != "" || el_types::base(inner) is TyText || el_convert::plain_scalar(el_types::base(inner)) || el_convert::plain_enum(el_types::base(inner)) {
@@ -1200,7 +1204,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       }
       tfs_a = el_ex_object::tuple_field_set(e, vars, t_el, at, 0, x.code, x.tp, "tuple_elem_set");
       if tfs_a == null {
-        el::refuse(e, "a tuple item appended of this shape: {type_kind(x.tp)}");
+        el::refuse(e, "a tuple item appended of this shape: {el_types::type_kind(x.tp)}");
         return ex(ir::NdNull, ir::TyVoid);
       }
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
@@ -1278,7 +1282,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       }
       wrow = el_ex_vector::append_row(e, inner);
       if wrow < 0 {
-        el::refuse(e, "a field append built apart of this element type: {type_kind(inner)}");
+        el::refuse(e, "a field append built apart of this element type: {el_types::type_kind(inner)}");
         return ex(ir::NdNull, ir::TyVoid);
       }
       if replaces {
@@ -1559,10 +1563,10 @@ pub fn holds_element(e: el::El, vars: el_vars::Vars, content: ir::TypeT, src: ir
   if el_types::is_equal(e, cb, sb) || variant_of(e, cb, sb) {
     return true;
   }
-  if is_nullable_wrapper(e, cb) && struct_ref(e, sb) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(cb)) {
+  if el_types::is_nullable_wrapper(e, cb) && struct_ref(e, sb) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(cb)) {
     return true;
   }
-  if is_nullable_wrapper(e, sb) && struct_ref(e, cb) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(sb)) {
+  if el_types::is_nullable_wrapper(e, sb) && struct_ref(e, cb) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(sb)) {
     return true;
   }
   if el_convert::plain_scalar(sb) && el_convert::plain_scalar(cb) && el_convert::convert(e, vars, ir::NdNull, sb, cb, false) != null {
@@ -1734,7 +1738,7 @@ pub fn field_null_append(e: el::El, vars: el_vars::Vars, p: Ex) -> Ex {
       el_group::finish_record(e, vars, p.code, holder, at2, pkt, fnr)
     ] }, ir::TyVoid);
   }
-  ed = if is_nullable_wrapper(e, inner) { el::variant_of(e, el_types::struct_enum_def(inner), "Some") } else if struct_ref(e, inner) >= 0 { struct_ref(e, inner) } else { el_types::struct_enum_def(el_types::base(inner)) };
+  ed = if el_types::is_nullable_wrapper(e, inner) { el::variant_of(e, el_types::struct_enum_def(inner), "Some") } else if struct_ref(e, inner) >= 0 { struct_ref(e, inner) } else { el_types::struct_enum_def(el_types::base(inner)) };
   elm3 = el_vars::create_unique(vars, "elm", ir::TyReference { n: if ed >= 0 { ed } else { 0 }, dep: elm_dep });
   el_vars::set_skip_free(vars, elm3, "parse_vector_inner");
   at3 = ir::NdVar { n: elm3 };
@@ -1779,7 +1783,7 @@ fn keyed_field_elem_append(e: el::El, vars: el_vars::Vars, p: Ex, dest: ir::Type
   elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: el_d, dep: elm_dep });
   el_vars::set_skip_free(vars, elm, "parse_vector_inner");
   at = ir::NdVar { n: elm };
-  if is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::peel_link(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
+  if el_types::is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::peel_link(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
     steps = el_ex_slot::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
     return ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [holder, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + steps + [el_group::finish_record(e, vars, p.code, holder, at, pkt, fnr)] }, ir::TyVoid);
   }
@@ -1827,7 +1831,7 @@ pub fn place_collection_append(e: el::El, vars: el_vars::Vars, p: Ex, x0: Ex, is
     }
     row = el_ex_vector::append_row(e, elem);
     if row < 0 {
-      el::refuse(e, "a vector append of this element type: {type_kind(elem)}");
+      el::refuse(e, "a vector append of this element type: {el_types::type_kind(elem)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (A comprehension appended to an open instance's field: the vector it builds stands for the
@@ -1933,7 +1937,7 @@ pub fn local_collection_append(e: el::El, vars: el_vars::Vars, v: integer, vt: i
       }
       rec = el_ex_vector::append_row(e, elem);
       if rec < 0 {
-        el::refuse(e, "a vector append of this element type: {type_kind(elem)}");
+        el::refuse(e, "a vector append of this element type: {el_types::type_kind(elem)}");
         return ex(ir::NdNull, ir::TyVoid);
       }
       lapp = el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: rec }]);
@@ -2406,7 +2410,7 @@ fn gives_holder(e: el::El, vars: el_vars::Vars, n: integer, name: text, place: i
 // a call of a function of the program that answers a value of its own; of a method, where every one
 // of that name does.
 fn items_are_own(e: el::El, inner: ir::TypeT, items: vector<integer>, counted: boolean) -> boolean {
-  if is_nullable_wrapper(e, inner) || el_ex_into::link_word_elem_def(e, inner) >= 0 || !el_ex_elsewhere::may_own_values(e, inner, len(items) + (if counted { 1 } else { 0 })) {
+  if el_types::is_nullable_wrapper(e, inner) || el_ex_into::link_word_elem_def(e, inner) >= 0 || !el_ex_elsewhere::may_own_values(e, inner, len(items) + (if counted { 1 } else { 0 })) {
     return false;
   }
   if el_ex_call::scalar(el_types::base(inner)) || el_types::base(inner) is TyText {
@@ -2604,7 +2608,7 @@ pub fn chain_built_in_field(e: el::El, vars: el_vars::Vars, v: integer, r: ir::N
   place = if a >= 0 { el_ex_base::field_get(e, d, a, r) } else { null };
   row = el_ex_vector::append_row(e, inner);
   if place == null || row < 0 {
-    el::refuse(e, "a vector concatenation of this element type: {type_kind(inner)}");
+    el::refuse(e, "a vector concatenation of this element type: {el_types::type_kind(inner)}");
     return null;
   }
   built! + [for p in parts! { el::cl(e, "OpAppendVector", [place!, p.code, ir::NdInt { n: row }]) }]
@@ -2700,14 +2704,14 @@ pub fn field_vec_chain_assign(e: el::El, vars: el_vars::Vars, op: text, p: Ex, r
   cparts = read!;
   crow = el_ex_vector::append_row(e, celm);
   if crow < 0 {
-    el::refuse(e, "a vector concatenation of this element type: {type_kind(celm)}");
+    el::refuse(e, "a vector concatenation of this element type: {el_types::type_kind(celm)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   chain_snap: vector<ir::Node> = [];
   if len([for cp2 in cparts if el_place_node::contains_place_node(e, cp2.code, fplace2) { 1 }]) > 0 {
     crows = vector_rows(e, celm, 0, true);
     if crows == null {
-      el::refuse(e, "a vector concatenation of this element type: {type_kind(celm)}");
+      el::refuse(e, "a vector concatenation of this element type: {el_types::type_kind(celm)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     csrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: celm, dep: [] });
@@ -2730,7 +2734,7 @@ pub fn field_vec_chain_assign(e: el::El, vars: el_vars::Vars, op: text, p: Ex, r
     }
     orows = vector_rows(e, celm, 0, true);
     if orows == null {
-      el::refuse(e, "a vector concatenation of this element type: {type_kind(celm)}");
+      el::refuse(e, "a vector concatenation of this element type: {el_types::type_kind(celm)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     otmp = el_vars::create_unique(vars, "__trail_tmp", ir::TyVector { inner: celm, dep: [] });

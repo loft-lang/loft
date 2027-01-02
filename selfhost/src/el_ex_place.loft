@@ -721,7 +721,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     if !elem_slot && el_ex_object::unkept_closure(e, vars, fx.code) {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    fw = if elem_slot { el_ex_object::fn_number_write(e, vars, fargs[0]!, fargs[1]!, if e.first_pass && !(el_ir::unspan(fx.code) is NdVar) { ir::NdInt { n: 0 } } else { fx.code }, p.tp) } else { el_ex_object::fn_field_write(e, vars, fargs[0]!, fargs[1]!, fx.code, p.tp) };
+    fw = if elem_slot { el_ex_object::fn_number_write(e, vars, fargs[0]!, fargs[1]!, if e.first_pass && !(el_ir::unspan(fx.code) is NdVar) { ir::NdInt { n: 0 } } else { fx.code }, p.tp, item: true) } else { el_ex_object::fn_field_write(e, vars, fargs[0]!, fargs[1]!, fx.code, p.tp) };
     if fw == null {
       if !e.first_pass && !elem_slot {
         is_branch_fn = e.p.nodes[rhs] is SIf || e.p.nodes[rhs] is SMatch || (e.p.nodes[rhs] is SBin && match e.p.nodes[rhs] { SBin { op: fbop } => fbop == "??", _ => false }) || el_ir::unspan(fx.code) is NdIf;
@@ -992,7 +992,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     es_bit = if !es_lit && el_ex_link::gives_away_its_store(e, ex_s.code) { 32768 } else { 0 };
     return ex(el::cl(e, "OpCopyRecord", [ex_s.code, p.code, ir::NdInt { n: es_kt + es_bit }]), ir::TyVoid);
   }
-  if op == "=" && is_nullable_wrapper(e, p.tp) {
+  if op == "=" && el_types::is_nullable_wrapper(e, p.tp) {
     syn = el_types::struct_enum_def(p.tp);
     place = el_ir::unspan(p.code);
     pay_sd = el_ex_into::nullable_payload(e, syn);
@@ -1072,7 +1072,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       cp_syn = el::cl(e, "OpCopyRecord", [src_syn, place, ir::NdInt { n: kt_syn }]);
       return ex(cp_syn, ir::TyVoid);
     }
-    refuse_known(e, x.tp, "a nullable record slot assigned {type_kind(x.tp)}");
+    refuse_known(e, x.tp, "a nullable record slot assigned {el_types::type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   // (An element at an index nothing proves reads as `τ?`; a literal is still written into it
@@ -1281,7 +1281,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
   }
   // `place! op= e` (`@FR-E-Asgn-Discharge`) at a tagged slot: the record in it is the place.
-  if op != "=" && vars.present_place == target_in && el_ex_base::is_nullable_wrapper(e, pt) {
+  if op != "=" && vars.present_place == target_in && el_types::is_nullable_wrapper(e, pt) {
     held = el_ex_slot::read_through_tag(e, vars, ex(el_ir::unspan(p.code), el_types::base(pt)));
     if held != null {
       p.code = held!.code;
@@ -1642,7 +1642,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
-    el::refuse(e, "an assignment to a nullable place: {if field_place { "a field" } else { "an element" }} of {type_kind(pb)} given {type_kind(x.tp)}{if op == "=" { "" } else { " by {op}" }}");
+    el::refuse(e, "an assignment to a nullable place: {if field_place { "a field" } else { "an element" }} of {el_types::type_kind(pb)} given {el_types::type_kind(x.tp)}{if op == "=" { "" } else { " by {op}" }}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   if op == "=" && is_tvfield {
@@ -1689,7 +1689,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     };
     w1 = if same { el_ex_place_type::place_write(e, el_ir::unspan(p.code), pv) } else { null };
     if w1 == null {
-      refuse_known(e, x.tp, "a pointer field set to this value: {type_kind(x.tp)}");
+      refuse_known(e, x.tp, "a pointer field set to this value: {el_types::type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     if !(x.tp is TyNull) {
@@ -1846,7 +1846,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       return ex(ir::NdNull, ir::TyVoid);
     }
-    refuse_known(e, x.tp, "a place assignment its type converts: {type_kind(x.tp)} to {type_kind(pt)}");
+    refuse_known(e, x.tp, "a place assignment its type converts: {el_types::type_kind(x.tp)} to {el_types::type_kind(pt)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   // (`null` into a dense plain-scalar place stores the type's own null — `v[1] = null` is
@@ -1875,7 +1875,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         }
         return ex(ir::NdNull, ir::TyVoid);
       }
-      refuse_known(e, x.tp, "a place assignment its type converts: {type_kind(x.tp)} to {type_kind(pt)}");
+      refuse_known(e, x.tp, "a place assignment its type converts: {el_types::type_kind(x.tp)} to {el_types::type_kind(pt)}");
     }
     return ex(ir::NdNull, ir::TyVoid);
   }

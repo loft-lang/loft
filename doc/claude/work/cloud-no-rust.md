@@ -2,43 +2,28 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your next task, ahead of all below: untangle the compiler's own files, the C writer first, then the scope pass** (the
-owner's order, in [untangling.md](../plans/253-cycle-member-alone/untangling.md): what holds each group together, and the
-rules for a cut).  It is the largest brake on every agent and on the compile of a single file, and the test ledger that you
-carried is nearly empty.  Your offer of
-the last reds of the corpus is joined, with its cells in the language suite.
+**The scope pass is joined, all three cuts, with your cure of #3790.**  Merge `origin/tuxedo-merger` before you go on.  The
+integration pass runs the cut on built tools for the first time; a red of that pass goes before everything below.
 
-1. Merge `origin/tuxedo-merger` and build your port again with the cured Rust.  Run the programs that were red on it once
-   more; offer a cure for what is still wrong, and nothing else, before the cut.
-2. The cut of the C writer by `C_WRITER_CUT.md`, which is read and right: every function keeps one home, and seven are
-   handed down.  Begin with the moves that need nothing handed down (`cgen_cx`, `cgen_seen`, `cgen_ask`), each an offer of
-   its own.  A move shares no commit with a change.
-3. A copy of both operands at each level, which you found in your measured tree, is a cost that a plain program pays too.
-   Say in the offer with which smallest program it shows, and whether `const` on the parameter takes it away.  If the
-   compiler can see that the copy is not needed and makes it all the same, file it as a performance defect.
-4. The scope pass, as said below.
+**Of your three reds, two have their cure in the join.**  Say whether the third is cured too: `F-Visible/3620-a-program-reads-all-of-its-stack-frames`,
+interpreted only, where the assertion on `here.file` fails.  The jobs start the program by a full path, and the Rust gives the path
+relative to the folder it runs in.
 
-**Your five issues (#3780, #3781, #3345, #3782, #3786) are joined**, with their cells in the language suite and a line in the changelog.
+**Owed by the cut, in one line of your next offer:** the copies in the C of `cgen` and `lil_middle` before and after, as `SCOPE_CUT.md`
+promises, and the instructions of both where you can count them.
 
-**Your first scope cut is read and fits the line but for one thing.**  The cure of two regressions (#3779, #3787) came in after it and
-touches `scope_args`, `scope_handoff`, `scope_join_rewrite`, `scope_lease_calls` and `scope_reshape_refusals`; the first three conflict.
-Merge `origin/tuxedo-merger`, carry those lines to where your cut put the functions, and write `Ready-to-merge: yes`; no whole run
-again for that.
+**First, seven programs that only loft in loft gets wrong** (red in the four corpus jobs of pull request #3792).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
+- `B-Copy/3706-a-copy-is-told-from-its-place-wherever-the-test-stands`: refused, interpreted and compiled.
+- `O-Opaque/3716-a-function-that-answers-its-linked-parameter-answers-a-value-of-its-own`: four stores left.
+- `O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner`, the test on a circle of calls: six stores left, and compiled
+  a wrong number of records.  The cure of #3710 gave such functions a copy of their own; see whether its loft half does the same.
+- `R-LentAnswer/3171-an-answer-whose-copy-can-be-told-is-copied`, compiled only: the test of a copy hook.
+- `selfhost/tests/called_parsed_once_test.loft`: "unexpected 'use'" in the library `pairpkg`, on its second line.
+- `selfhost/tests/called_prompt_test.loft`, the test of what a policy refuses, and `called_pages_test.loft`, one page of 48: these two may
+  be the texts that were recorded or the machine, and not the compiler.
+Run them on today's line first; offer what you have as one cure, and leave a hard one out of it.
 
-**Three reds of yours on `integration-ready`, ahead of the scope cut.**  They are red in the corpus jobs of the round on the tools
-with your cures in them.
-- `F-Visible/3620-a-program-reads-all-of-its-stack-frames`, interpreted only: the assertion on `here.file` fails.  The jobs start the
-  program by a full path, and the Rust gives the path relative to the folder it runs in; look at that first.
-- `G-Own/3704-a-closure-yielded-in-a-tuple-stays-the-generators`: six stores are not freed, interpreted and compiled.
-- `selfhost/tests/called_programs_test.loft`, compiled only: 1 of the 21 recorded answers of `calls_language` differs,
-  `any_all_and_count_if_are_no_methods_of_a_list`; the exit code is right and the text is not.
-
-**The scope cut may start: this is your first task now.**  The large offer of `projects` and the generics of `fixer` are both on
-`tuxedo-merger`; merge it and cut by `SCOPE_CUT.md`, in small offers, the moves that hand nothing down first, each joined the same
-day.  The other agents leave `scope_*` alone, with one exception: a cure of a regression for the January release may still change a
-few lines there.  Where such a cure meets your cut, I carry it over in the join.  The issues and the tree of files below come after it.
-
-**After the scope cut, ahead of the tree of files: issues #3347, #3349 and #3356, looked at as one set**, both halves: each is a
+**Your next task: issues #3347, #3349 and #3356, looked at as one set**, both halves: each is a
 choice with a part or a `??` in an arm, bound to a local or a field.  Of #3347:  A bind whose `if` has a part of a record in one
 arm and a literal in the other leaves the literal with its hidden buffer, so the buffer runs the drop hook one pass late and for
 the wrong record.  Run its program on today's loft first; the answer may have changed since it was filed.  It answers wrong and

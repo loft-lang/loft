@@ -9,7 +9,6 @@ use type_key;
 use ir;
 use el;
 use el_types;
-use el_ex_base;
 use el_walk_rec;
 use el_ir;
 use own;
@@ -1941,7 +1940,7 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       }
       // `@FR-L-Null-Tag`: pass 1 typed `r = &p.inner` as `I?` before `fill_all` synthesised
       // `__nullable<I>`; pass 2 resolves the slot link to `__nullable<I>`.
-      if !e.first_pass && v.amp_places.contains(nr) && el_ex_base::is_nullable_wrapper(e, el_types::base(t)) {
+      if !e.first_pass && v.amp_places.contains(nr) && el_types::is_nullable_wrapper(e, el_types::base(t)) {
         in_d = match inner { TyReference { n: cn } => cn, _ => -2 };
         syn_d = el_types::struct_enum_def(el_types::base(t));
         some_d = if syn_d >= 0 { el::variant_of(e, syn_d, "Some") } else { -1 };
@@ -2541,7 +2540,7 @@ fn place_key(t: ir::TypeT) -> text {
   match b {
     TyReference { n } => "R{n}",
     TyEnum { n } => "E{n}",
-    _ => el_ex_base::type_kind(b)
+    _ => el_types::type_kind(b)
   }
 }
 

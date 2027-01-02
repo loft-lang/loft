@@ -466,7 +466,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
   // instance's `vector<T?>` names the `vector<__nullable<S>>` its twin declares
   // (`resolve_type_var_in`'s `value`).
   // `@FR-L-Null`: a `__nullable<S>` value binds a type variable to the `S?` its author wrote.
-  if value && is_nullable_wrapper(e, a) {
+  if value && el_types::is_nullable_wrapper(e, a) {
     npay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(a));
     if npay >= 0 {
       bind_type_vars(e, p, ir::TyOptional { inner: ir::TyReference { n: npay, dep: [] } }, b, value);
@@ -493,7 +493,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
     // The element of a `vector<T?>` binds `T` to what the argument's element may lack.
     ev = el_types::element_holder_var(e, tv);
     if ev >= 0 {
-      pay = if is_nullable_wrapper(e, a) { el_ex_into::nullable_payload(e, el_types::struct_enum_def(a)) } else { -1 };
+      pay = if el_types::is_nullable_wrapper(e, a) { el_ex_into::nullable_payload(e, el_types::struct_enum_def(a)) } else { -1 };
       held = match el_types::base(a) { TyReference { n: ahn } => el_types::element_holder_var(e, ahn), _ => -1 };
       bind_type_vars(e, ir::TyReference { n: ev, dep: [] }, if pay >= 0 { ir::TyReference { n: pay, dep: [] } } else if held >= 0 { ir::TyReference { n: held, dep: [] } } else { el_types::base(a) }, b, value);
       return;
@@ -1824,7 +1824,7 @@ pub fn wrap_cursor_keep_count(e: el::El, def: ir::Definition, ret: ir::TypeT, no
 // as Rust's `i_…__nullable<S>_n_present(v: vector<ref(__nullable<S>)>)` does, not a `?` over it.
 pub fn wrapper_element_plain(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
-    TyVector { inner, dep } => ir::TyVector { inner: if inner is TyOptional && is_nullable_wrapper(e, el_types::base(inner)) { el_types::base(inner) } else { wrapper_element_plain(e, inner) }, dep: dep },
+    TyVector { inner, dep } => ir::TyVector { inner: if inner is TyOptional && el_types::is_nullable_wrapper(e, el_types::base(inner)) { el_types::base(inner) } else { wrapper_element_plain(e, inner) }, dep: dep },
     TyRefVar { inner } => ir::TyRefVar { inner: wrapper_element_plain(e, inner) },
     TyOptional { inner } => ir::TyOptional { inner: wrapper_element_plain(e, inner) },
     _ => t

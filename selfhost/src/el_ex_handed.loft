@@ -518,7 +518,16 @@ fn with_member_owners(tp: ir::TypeT, written: vector<Written>, whole: boolean) -
       continue;
     }
     kept = if whole && len(owners) == len(written) { el_types::without_deps(mt) } else { mt };
-    out += [el_types::with_deps(kept, [owners[-1]])];
+    // Beside the owners it keeps: `acc = init; acc = f(acc, x)` holds the copy at the first bind and
+    // lies in the call's buffer after it, and the buffer's rebind frees what the call still reads
+    // unless `acc` names it (`@FR-O-Detach`).  `LOFT_NO_KEPT_MEMBER_OWNERS=1` names the last copy alone.
+    all: vector<integer> = if env_variable("LOFT_NO_KEPT_MEMBER_OWNERS") == null { el_types::deps(kept) } else { [] };
+    for w in owners {
+      if !all.contains(w) {
+        all += [w];
+      }
+    }
+    out += [el_types::with_deps(kept, all)];
   }
   ir::TyTuple { elems: out }
 }

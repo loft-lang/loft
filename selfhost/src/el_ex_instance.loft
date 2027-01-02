@@ -169,7 +169,7 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   if !(el_ex_generic::scalar_type(bound) || nullable_ok || bound is TyText || record || plain_enum || struct_enum || scalar_vec || scalar_tuple || keyed || bound is TyIterator || bound is TyFunction) || (bound is TyOptional && !nullable_ok) || el_dispatch::open_identity(e, bound) == "" {
     // A reference says which definition kind it names: a struct-enum variant, a tuple's or a
     // nullable's synthetic record, a type variable not yet bound.
-    kind = match bound { TyReference { n } => "TyReference of a {def_kind(el::def(e, n))}", _ => type_kind(bound) };
+    kind = match bound { TyReference { n } => "TyReference of a {def_kind(el::def(e, n))}", _ => el_types::type_kind(bound) };
     return kind;
   }
   ""
@@ -900,7 +900,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     // (A parameter of function type (`f: fn(T) -> T`) is substituted as any other; a local of one
     // is not carried.)
     if !el_ex_substitute::bare_over(t, h, tuples: true) || (wrapper && !el_ex_instance_rewrite::writes_carried(e, bound)) {
-      why_local = if wrapper { "a vector store at {type_kind(el_types::base(bound))}" } else { "{type_kind(t)}" };
+      why_local = if wrapper { "a vector store at {el_types::type_kind(el_types::base(bound))}" } else { "{el_types::type_kind(t)}" };
       mint_nested_of_refused(e, g, h, bound, closing);
       el::refuse(e, "a generic local over the type variable in another shape or of a function type: {why_local}");
       return false;
@@ -2124,9 +2124,9 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
       }
       // A liveness / null test of the variable's value is the bound type's truth (`conv_bool_call`).
-      if !is_tv_bound && (nm == "OpConvBoolFromRef" || nm == "OpRefIsNull") && len(a2) == 1 && is_nullable_wrapper(e, bound) {
+      if !is_tv_bound && (nm == "OpConvBoolFromRef" || nm == "OpRefIsNull") && len(a2) == 1 && el_types::is_nullable_wrapper(e, bound) {
         w_cv = match el_ir::unspan(a2[0]!) { NdVar { n: wcv0 } => wcv0, _ => -1 };
-        if w_cv < 0 || w_cv >= len(vars.vars) || is_nullable_wrapper(e, el_types::base(el_types::peel_link(el_vars::tp(vars, w_cv)))) {
+        if w_cv < 0 || w_cv >= len(vars.vars) || el_types::is_nullable_wrapper(e, el_types::base(el_types::peel_link(el_vars::tp(vars, w_cv)))) {
           return el_ex_null::wrapper_null_test(e, a2[0]!, nm == "OpRefIsNull");
         }
       }
@@ -2153,6 +2153,8 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           TySingle => "OpConvBoolFromSingle",
           TyCharacter => "OpConvBoolFromCharacter",
           TyEnum { is_ref } => if is_ref { "" } else { "OpConvBoolFromEnum" },
+          // (A function's number says it is there, as a concrete `f[0]!` asks.)
+          TyFunction => "OpConvBoolFromInt",
           _ => ""
         };
         if conv != "" {
@@ -2413,7 +2415,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         saved_fp_er = e.first_pass;
         e.first_pass = false;
         er_out = ops[0]!;
-        if is_nullable_wrapper(e, er_slot) {
+        if el_types::is_nullable_wrapper(e, er_slot) {
           er_out = (el_ex_slot::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp))), src_tp: er_tp) ?? ex(ops[0]!, er_tp)).code;
         } else if el_types::struct_enum_def(er_slot) >= 0 {
           er_kt = el::def(e, el_types::struct_enum_def(er_slot)).known_type;

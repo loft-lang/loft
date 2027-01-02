@@ -576,13 +576,13 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // destination typed as a record, so a fresh local's first-pass bind still borrows the
   // subject (`@FR-B-Copy`) — and its answer stands.
   strip_into = l == vars.read_into && !vars.reads_part && l != vars.copy_into;
-  if strip_into && x.code is NdVar && (struct_ref(e, el_types::base(x.tp)) >= 0 || (el_convert::struct_enum(el_types::base(x.tp)) && !is_nullable_wrapper(e, x.tp))) {
+  if strip_into && x.code is NdVar && (struct_ref(e, el_types::base(x.tp)) >= 0 || (el_convert::struct_enum(el_types::base(x.tp)) && !el_types::is_nullable_wrapper(e, x.tp))) {
     x.tp = el_types::with_deps(x.tp, []);
   }
   // An `S?` slot's subject is the `S?` it holds (`read_through_tag`) — off a call's answer, a
   // view of the local that answer is bound to, and every type the `??` derives starts from
   // that view (loft#2577).
-  if is_nullable_wrapper(e, x.tp) {
+  if el_types::is_nullable_wrapper(e, x.tp) {
     rx = el_ex_slot::read_through_tag(e, vars, x);
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1317,7 +1317,7 @@ fn ordering_of_a_nullable(e: el::El, at: integer, op: text, lt: ir::TypeT, rt: i
 // type, so it is built as the slot's `Some` record and read through its tag as the slot is.
 // Null for any other pair of operands.
 fn slot_literal(e: el::El, vars: el_vars::Vars, op: text, lt: ir::TypeT, r: integer) -> Ex? {
-  syn = if op == "==" || op == "!=" { match lt { TyEnum { n } => if el_ex_base::is_nullable_wrapper(e, lt) { n } else { -1 }, _ => -1 } } else { -1 };
+  syn = if op == "==" || op == "!=" { match lt { TyEnum { n } => if el_types::is_nullable_wrapper(e, lt) { n } else { -1 }, _ => -1 } } else { -1 };
   if syn < 0 || !el_ex_into::literal_of(e, r, el_ex_into::nullable_payload(e, syn)) {
     return null;
   }

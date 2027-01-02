@@ -149,7 +149,7 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
-  refuse_known(e, coll, "an `insert` into this collection or of this element: {type_kind(coll)}");
+  refuse_known(e, coll, "an `insert` into this collection or of this element: {el_types::type_kind(coll)}");
   ex(ir::NdNull, ir::TyVoid)
 }
 
@@ -180,6 +180,17 @@ fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, place: ir::Node, index
   }
   eb = el_types::base(elm_tp);
   rd = record_elem_def(e, eb);
+  if eb is TyFunction {
+    if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, elem) {
+      // Refused where it is written.
+      return StagedInsert { steps: steps, index: idx, elem: elem, staged: false };
+    }
+    t4 = el_vars::create_unique(vars, "ins_val", elm_tp);
+    el_vars::set_defined(vars, t4);
+    el_vars::set_skip_free(vars, t4, "stage_insert_arguments");
+    steps += [el_ir::v_set(t4, elem)];
+    return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t4 }, staged: true };
+  }
   if eb is TyText || eb is TyTuple || el_convert::plain_scalar(eb) || match eb { TyEnum { is_ref } => !is_ref, _ => false } {
     t2 = el_vars::create_unique(vars, "ins_val", elm_tp);
     el_vars::set_defined(vars, t2);
@@ -262,7 +273,7 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
       xel = ux!;
     }
   }
-  val0 = stored(e, vars, xel, inner);
+  val0: ir::Node? = if ib is TyFunction { xel.code } else { stored(e, vars, xel, inner) };
   stride = el_ex_member::elem_stride(e, inner);
   db = el_schema::content_type(e, ib);
   ed = el_ex_substitute::type_def_nr(e, ib);
@@ -327,6 +338,8 @@ fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, place: ir:
         // (A record — a struct or a struct enum — is copied into the element.)
         k = ir::NdInt { n: el::def(e, record_elem_def(e, ib)).known_type };
         set = el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, k]), k]);
+      } else if ib is TyFunction {
+        set = el_ex_object::fn_element_write(e, vars, at, ir::NdInt { n: 0 }, val, it);
       } else {
         set = el_ex_instance_rewrite::primitive_setter(e, it, at, val);
       }
@@ -371,7 +384,7 @@ pub fn reverse_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
     },
     _ => {}
   }
-  refuse_known(e, coll, "a `reverse` of this collection: {type_kind(coll)}");
+  refuse_known(e, coll, "a `reverse` of this collection: {el_types::type_kind(coll)}");
   ex(ir::NdNull, ir::TyVoid)
 }
 
@@ -412,7 +425,7 @@ pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
   }
   stride = match coll { TyVector { inner } => el_ex_member::elem_stride(e, inner), _ => -1 };
   if len(list) != 2 || !(el_types::base(types[1] ?? ir::TyVoid) is TyInteger) || stride < 0 {
-    refuse_known(e, coll, "a `reserve` of this collection or with these arguments: {type_kind(coll)}");
+    refuse_known(e, coll, "a `reserve` of this collection or with these arguments: {el_types::type_kind(coll)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   // (Rust's call route leaves the op inside a span of the call's own, as `len(ix)`'s.)

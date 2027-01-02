@@ -1710,23 +1710,25 @@ fn walk_fn_lints(
     SAssign { at, op, target, e: rhs } => {
       tnd = cx.p.nodes[target]!;
       // Check lost write into a non-`&` call return temporary (`get_item().x = 1`, loft#894):
-      match tnd {
-        SMember { e: recv, call: tcall } => {
-          if !tcall && recv != null {
-            rc_fn = temp_copy_return_callee(cx, b, recv!);
+      // the call is the target itself (`same(v) += [1]`) or what the target is a part of.
+      answered = answering_call(cx.p, target);
+      match cx.p.nodes[answered]! {
+        SName { name: _ } => {},
+        _ => {
+          if answered >= 0 {
+            rc_fn = temp_copy_return_callee(cx, b, answered);
             if rc_fn != "" && !diagnostics::switched_off("LOFT_NO_LOST_TEMP_WRITE") {
               el::diag_warn(
                 cx,
                 "lost-write",
                 at,
-                "this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back."
+                "this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. A function that returns a struct or a list hands back a COPY; write the element itself, or bind the result and read it back."
               );
               diagnostics::fix_last(cx.diags, "write the element itself instead of a call that returns it", "the write is meant to reach what the call read it from", "reference · @F21");
-              place_return_fix(cx, b, find_callee_def(cx, b, recv!));
+              place_return_fix(cx, b, find_callee_def(cx, b, answered));
             }
           }
         }
-        _ => {}
       }
       rebind_var = match tnd {
         SName { name: tn, member: tm } => if op == "=" && tm == "" { tn } else { "" },
@@ -1908,6 +1910,97 @@ fn place_return_fix(e: el::El, b: ir::Bundle, d: integer) {
   }
 }
 
+// The call whose answer the place at `target` lies in (`f(a).x[1]` is a part of `f(a)`), or the place
+// at the root.
+fn answering_call(p: syntax::Syntax, target: integer) -> integer {
+  cur = target;
+  #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
+  while cur >= 0 && cur < len(p.nodes) {
+    match p.nodes[cur]! {
+      SMember { e, call } => {
+        if call || e == null { return cur; }
+        cur = e!;
+      },
+      SIndex { e } => {
+        if e == null { return cur; }
+        cur = e!;
+      },
+      SParen { e } => {
+        if e == null { return cur; }
+        cur = e!;
+      },
+      _ => { return cur; }
+    }
+  }
+  target
+}
+
+// The syntax node of what the call at `idx` is handed for parameter `j`: a method's receiver is the
+// first.
+fn argument_at(p: syntax::Syntax, idx: integer, j: integer) -> integer {
+  a = match p.nodes[idx]! {
+    SCall { args } => args[j] ?? -1,
+    SMember { e, args } => if j == 0 { e ?? -1 } else { args[j - 1] ?? -1 },
+    _ => -1
+  };
+  if a < 0 {
+    return -1;
+  }
+  match p.nodes[a]! { SArg { e: ae } => ae ?? a, _ => a }
+}
+
+// port: copied_list_params (`@FR-F-Ret`) — the parameters whose list, or a list in them, function
+// `d` answers a copy of.  The return type of such a function names the buffer the copy is made in,
+// not the parameter, so the body is asked: an exit empties the buffer, appends the one list to it
+// and answers it.  A list put together of several appends is a new value and names nothing here; so
+// does a function without a body, which only leaves a lost write unreported.
+fn copied_list_params(cx: el::El, b: ir::Bundle, d: integer) -> vector<integer> {
+  found: vector<integer> = [];
+  body = b.data.bodies[d]!;
+  copied_lists_in(cx, body.variables, body.code[0] ?? ir::NdNull, found);
+  found
+}
+
+fn copied_lists_in(cx: el::El, vars: ir::Function, n: ir::Node, found: &vector<integer>) {
+  stmts: vector<ir::Node> = match n { NdBlock { block } => block[0].operators, NdLoop { block } => block[0].operators, NdInsert { items } => items, _ => [] };
+  ops: vector<ir::Node> = [for o in stmts if !el_ir::is_line(o) && !op_named(cx, el_ir::unspan(o), "OpFree") { el_ir::unspan(o) }];
+  for i in 0..len(ops) - 2 {
+    buffer = match ops[i]! { NdCall { args } => if op_named(cx, ops[i]!, "OpClearVector") { var_of(args[0] ?? ir::NdNull) } else { -1 }, _ => -1 };
+    if buffer < 0 || !vars.variables[buffer]!.argument {
+      continue;
+    }
+    from = match ops[i + 1]! {
+      NdCall { args } => if op_named(cx, ops[i + 1]!, "OpAppendVector") && var_of(args[0] ?? ir::NdNull) == buffer { projected_from(cx, args[1] ?? ir::NdNull) } else { -1 },
+      _ => -1
+    };
+    answer = match ops[i + 2]! { NdReturn { inner } => var_of(inner), _ => var_of(ops[i + 2]!) };
+    if from >= 0 && answer == buffer && vars.variables[from]!.argument && !vars.variables[from]!.name.starts_with("_") {
+      found += [from];
+    }
+  }
+  for c in el_ir::children(n) {
+    copied_lists_in(cx, vars, c, found);
+  }
+}
+
+fn var_of(n: ir::Node) -> integer {
+  match el_ir::unspan(n) { NdVar { n: v } => v, _ => -1 }
+}
+
+fn op_named(cx: el::El, n: ir::Node, start: text) -> boolean {
+  match n { NdCall { def_nr } => def_nr >= 0 && el::def(cx, def_nr).name.starts_with(start), _ => false }
+}
+
+// The variable a place read by projections alone is a part of, or -1.
+fn projected_from(cx: el::El, n: ir::Node) -> integer {
+  u = el_ir::unspan(n);
+  match u {
+    NdVar { n: v } => v,
+    NdCall { args } => if op_named(cx, u, "OpGet") && len(args) > 0 { projected_from(cx, args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
 fn temp_copy_return_callee(cx: el::El, b: ir::Bundle, idx: integer) -> text {
   d = find_callee_def(cx, b, idx);
   if d < 0 {
@@ -1918,6 +2011,14 @@ fn temp_copy_return_callee(cx: el::El, b: ir::Bundle, idx: integer) -> text {
     return "";
   }
   rtp = el_types::base(cd.returned[0] ?? ir::TyVoid);
+  if rtp is TyVector {
+    for j in copied_list_params(cx, b, d) {
+      if syn_root_var(cx.p, argument_at(cx.p, idx, j)) != "" {
+        return cd.name;
+      }
+    }
+    return "";
+  }
   if !(rtp is TyReference || (rtp is TyEnum && match rtp { TyEnum { is_ref } => is_ref, _ => false })) {
     return "";
   }
@@ -2116,7 +2217,7 @@ fn walk_expr_structures(
                 cx,
                 "lost-write",
                 syn_node_at(cx.p, ae_idx),
-                "`{callee_nm}` writes to `{pname}`, but the argument here is a value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; pass the element itself, or bind the result and read it back."
+                "`{callee_nm}` writes to `{pname}`, but the argument here is a value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. A function that returns a struct or a list hands back a COPY; pass the element itself, or bind the result and read it back."
               );
               diagnostics::fix_last(cx.diags, "pass the element itself instead of a call that returns it", "the write is meant to reach what the call read it from", "reference · @F21");
               diagnostics::fix_last(cx.diags, "declare the parameter `&{pname}` so the write is delivered", "the accessor is meant to be written through", "reference · @F21");

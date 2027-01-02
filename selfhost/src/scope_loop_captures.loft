@@ -18,6 +18,7 @@
 // Where releasing the value runs a `drop` the program is refused: the author names the whole value and
 // the closure captures that (loft#3055, loft#3139).  Part of the scope and lifetime tracker (`@I60`).
 
+use scope_displaced_owner;
 use ir;
 use type_hooks;
 use walk_view;
@@ -176,7 +177,11 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   read(b, code, [], 0, w);
   parts = scope_nameless_parts::parts_of_nameless(b, code, f);
   parted = len([for k in parts if k != 0 { 1 }]) > 0;
-  if !parted && len([for m in w.builds if len(m.loops) > 0 { 1 }]) == 0 {
+  // loft#3736 — a write of the field may displace the closure with the local naming the value on one
+  // path and another value on another: who ends the value is a fact of the run.  The same holds where
+  // two closures in fields read one value that the local then leaves.
+  displaced = scope_displaced_owner::displaced_while_named(b, f, code);
+  if !parted && len(displaced.mixed) == 0 && len(displaced.outlived) == 0 && len([for m in w.builds if len(m.loops) > 0 { 1 }]) == 0 {
     return p;
   }
   body = scope_kept_closure::read_body(b, code);
@@ -221,6 +226,21 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
     }
     xs: vector<integer> = [];
     for x in m.captures {
+      held = outlived(displaced, m, x);
+      unsettled = (held || scope_fn::has(displaced.mixed, m.record * 65536 + x)) && !scope_fn::is_argument(f, x) && refused(b, code, m#index, x, w, f, cw_done, cw_mask) == "";
+      // (Of the closures that hold one value in fields, each takes a copy or none does.)
+      if unsettled && held {
+        for o in w.builds {
+          if scope_fn::has(o.captures, x) && outlived(displaced, o, x) && refused(b, code, o#index, x, w, f, cw_done, cw_mask) != "" {
+            unsettled = false;
+            break;
+          }
+        }
+      }
+      if unsettled {
+        xs += [x];
+        continue;
+      }
       part = kinds[x#index]! != 0;
       own = kept && own_of_pass(w, m, x, f, lifted);
       twinned = kept && shared(x, f) && twin(w, body, m, x, own, code, f);
@@ -259,6 +279,10 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
     }
   }
   p
+}
+
+fn outlived(displaced: scope_displaced_owner::Displaced, m: Build, x: integer) -> boolean {
+  m.field && scope_fn::has(displaced.outlived, m.record * 65536 + x)
 }
 
 // Another closure of the pass of build `m` captured the value of `x` too: which of the two is read last is a
@@ -367,6 +391,10 @@ fn has_a_plan(b: ir::Bundle, code: ir::Node, f: ir::Function) -> boolean {
   w = Walked { loops: 0, sets: 0, builds: [], fills: [] };
   read(b, code, [], 0, w);
   if len([for m in w.builds if len(m.loops) > 0 { 1 }]) > 0 {
+    return true;
+  }
+  displaced = scope_displaced_owner::displaced_while_named(b, f, code);
+  if len(displaced.mixed) > 0 || len(displaced.outlived) > 0 {
     return true;
   }
   parts = if len(w.builds) > 0 { scope_nameless_parts::parts_of_nameless(b, code, f) } else { [] };

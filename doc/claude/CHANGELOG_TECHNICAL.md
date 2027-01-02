@@ -10,6 +10,46 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A displaced closure releases what its owner slot holds (loft#3736)
+
+`(L-CapOwn)`, both halves.  A frame that replaces a closure record it built skips that record's cascade, since the captures
+are its own to release; what it had handed over at a rebind (`p__own`) was released by nobody.
+`src/scopes/displaced_owner.rs` walks the paths of a frame and says of each owner slot whether the local still names the
+value when the record is displaced.  Where it never does, the displaced record's owner slot is released with it; where the
+value is handed over at the rebind, the rebind does it.  A value that some paths still name is copied into the record
+(`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has no owner slot,
+so each of them owns its copy or none does.  A hook runs at the release of the last holder, ahead of the copy that a later
+closure takes aside.  No comparison is emitted that was not there.  Still open: a value that cannot be copied (it is written,
+or has a hook) in a union record, or one whose closure is built on some paths only.  Switch:
+`LOFT_NO_DISPLACED_OWNER_RELEASE=1`.
+
+### A list item that is a function is its four-byte number, for every writer (loft#3737)
+
+An item of `vector<fn(…)>` is the function's number (`@FR-H-Stride`, `@C116`); the value in a local also has a closure.
+Each operation that reads, moves or writes an item had its own idea of the two.  `element_store_size` asks the element's
+row, so `insert` and `reverse` step by four; every write of one item goes through `fn_element_write`, which refuses a
+value with captures and projects the number; a slice of functions is copied as bytes (`copied_as_bytes`); a walk over a
+slice, a list pattern and its rest read the item as `get_val` does; and an instance of a generic writes through
+`fn_element_put`.  `fn_ref_source_captures` also asks a block's last value, both arms of an `if`, a member of a tuple and
+what a called function value's type says of its answer.  The loft half has the same two writers in `el_ex_object.loft`,
+and carries the forms it refused by name.  A choice with one capturing arm is refused whichever arm runs.
+
+### A write into an answered list is a lost write (loft#3716)
+
+`scan_lost_temp_writes` asked the return type which parameter an answer copies.  Of a list the type names the buffer, so
+`copied_list_params` asks the body for an exit that empties the buffer, appends one list and answers it; a body that is
+not there (a file placed from its header) and a call through a function value leave the write unreported.
+`answering_call` finds the call behind a projection, a compound write's place and an `inline_container`.
+
+### A name keeps the call's buffer beside its first copy (loft#3793)
+
+`(O-Detach)`, `(G-Mono)`, both halves.  In an instance at a tuple, `acc = init; acc = f(acc, x)` holds a copy at the first
+bind and lies in the call's buffer after it.  `name_member_owners` gave each member the backing of that copy in place of the
+buffer, so the interpreter released the buffer ahead of the call that read it.  A member now keeps the owners it names and
+takes the backing beside them; it gives them up only where every tuple it can hold is a copy.  The store records read each
+member of a tuple that is handed to a call (`LOFT_RECORDS_NO_TUPLE_USE=1` reads the name alone), so they report such a
+release.  Switch: `LOFT_NO_KEPT_MEMBER_OWNERS=1`.
+
 ### One reading for the two ops that copy a record (loft#3779, loft#3787)
 
 `(H-Move)`, `(H-Copy-Refuse)`, `(H-Spent)`, both halves.  A field that holds the number of its record is written with
