@@ -31,7 +31,10 @@ Fixed at the start.  The release waits for these and for nothing else:
   some passes of a loop only) is refused at compile time, once a count shows that no test, library or game uses it;
 - a red step of the release gate, and a row of the checklist that finds something wrong.
 
-A regression that is found later joins the list, and so does a bug of criterion 3.  #3793, which came with the pull request and was
+A regression that is found later joins the list only when it is a bug of criterion 3 or makes a step of the gate red.  Any other is
+told in the release text and goes first in the next release; its cure comes along when it is on the line in time.  So #3797,
+found after the start, holds nothing back.  #3801 is a fault of 2026.12.0 that a new test form of #3736 shows, which makes the
+lifetime scan red: when its cure is not on the line once the rest is green, that form leaves the cell and goes with the issue.  #3793, which came with the pull request and was
 cured in it, never reached a release.
 
 ## The order

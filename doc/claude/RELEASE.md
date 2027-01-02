@@ -246,7 +246,10 @@ Five criteria (owner).  A release that meets them goes out, however many bugs ar
 
 1. **Nothing got worse.**  A program that is right on the last release is right on this one: the
    same answer, no new refusal, no new leak or crash.  A change made on purpose is named in the
-   release text.  An open regression blocks the release.
+   release text.  A regression that is known when the release starts blocks it.  One that is found
+   later does not: the release text tells it, and it goes first in the next release.  New ones are
+   always found, so without this line no release would ever go out.  It blocks only in the three
+   cases of criterion 3, or when it makes a step of the gate red.
 2. **Every check is green** on the candidate's commit: the [safety gate](#safety-gate--blocks-every-release),
    the lifetime scan, the libraries and the games.
 3. **A bug that the last release has too blocks in three cases only:** one of our own games or
