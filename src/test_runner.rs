@@ -1235,11 +1235,10 @@ pub(crate) fn run_tests(
         // source directory and the owning package a `use` resolves against.
         let mut bases: BTreeMap<(Vec<String>, String), BaseSlot> = BTreeMap::new();
 
-        // A file the C backend refuses built file by file goes back to the front, marked to be
-        // built whole, which answers for it as a run's refused per-file build is answered
-        // (`run_whole`, NATIVE.md § Native→interpreter fallback).
-        let mut queue: std::collections::VecDeque<_> = files.iter().map(|f| (f, false)).collect();
-        'files: while let Some((file_path, whole)) = queue.pop_front() {
+        // A file whose stored units held another layout of a type goes back to the front, with the
+        // times it did: those units are gone, and are built again.
+        let mut queue: std::collections::VecDeque<_> = files.iter().map(|f| (f, 0)).collect();
+        'files: while let Some((file_path, again)) = queue.pop_front() {
             // The hang guard bounds ONE file's compile and run (RUN_BOUNDS.md § Execution
             // timeout), so each file starts with the whole budget.
             loft::timeout::restart();
@@ -1316,20 +1315,18 @@ pub(crate) fn run_tests(
             // admission judges bodies, and a placed library has none (`@FR-Cap-Deny`).
             let sandbox_policy = Some(loft::sandbox::policy_of(&abs_file))
                 .filter(loft::sandbox::SandboxConfig::is_active);
-            let per_file = if per_file_build && !whole && sandbox_policy.is_none() {
+            let per_file = if per_file_build && sandbox_policy.is_none() {
                 match crate::per_file_build::prepare(
                     &abs_file,
                     &file_lib_dirs,
                     &stdlib_dir_of(default_dir),
                 ) {
                     Ok(prepared) => Some(prepared),
-                    // A library file the C backend or its own job refuses: the test file is
-                    // built whole, which answers for it as a whole build does.
                     Err(
-                        crate::per_file_build::Stop::Refused(_)
-                        | crate::per_file_build::Stop::Diagnosed(_),
-                    ) => None,
-                    Err(crate::per_file_build::Stop::Failed(why)) => {
+                        crate::per_file_build::Stop::Refused { why, .. }
+                        | crate::per_file_build::Stop::Diagnosed(why, _)
+                        | crate::per_file_build::Stop::Failed(why),
+                    ) => {
                         println!("  FAIL  {display_name}  ({why})");
                         dir_fail += 1;
                         total_files += 1;
@@ -1547,13 +1544,33 @@ pub(crate) fn run_tests(
                         }
                     }
                     // A unit built for another layout of a type is removed, and this file is
-                    // built whole; its next run builds that unit again (loft#3041).
-                    if let Some(prepared) = &per_file
-                        && crate::per_file_build::layouts_moved(prepared, &p.data, &p.database)
-                            != crate::per_file_build::Layouts::Agree
-                    {
-                        queue.push_front((file_path, true));
-                        continue 'files;
+                    // built again (loft#3041): the second time from nothing, so a third is a fault.
+                    if let Some(prepared) = &per_file {
+                        use crate::per_file_build::Layouts;
+                        let why = match crate::per_file_build::layouts_moved(
+                            prepared,
+                            &p.data,
+                            &p.database,
+                        ) {
+                            Layouts::Agree => None,
+                            Layouts::Moved if again < 3 => {
+                                queue.push_front((file_path, again + 1));
+                                continue 'files;
+                            }
+                            Layouts::Missing(why) => Some(format!(
+                                "a form that one file asks of another is not made: {why}"
+                            )),
+                            Layouts::Moved | Layouts::Stuck => Some(format!(
+                                "{}: the stored files hold another layout of a type",
+                                prepared.state.display()
+                            )),
+                        };
+                        if let Some(why) = why {
+                            println!("  FAIL  {display_name}  ({why})");
+                            dir_fail += 1;
+                            total_files += 1;
+                            continue 'files;
+                        }
                     }
                     final_round = Some((p, start_def, true));
                     break;
@@ -2068,16 +2085,6 @@ pub(crate) fn run_tests(
                         per_file.as_ref(),
                         &ann.user_args,
                     );
-                    if per_file.is_some()
-                        && !outcomes.is_empty()
-                        && outcomes
-                            .iter()
-                            .all(|(_, o)| o.as_ref().is_err_and(|m| m.starts_with(C_REFUSED)))
-                    {
-                        total_files -= 1;
-                        queue.push_front((file_path, true));
-                        continue;
-                    }
                     for (fn_name, outcome) in outcomes {
                         // A test expected to fail also passes when the C backend refuses to
                         // build it with one of its expected messages: the refusal is its failure.

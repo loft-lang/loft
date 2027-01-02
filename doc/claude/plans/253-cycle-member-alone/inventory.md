@@ -20,8 +20,8 @@ directory is named.  **S3, S6 and S7 are built in loft only**, for they change n
 | S7 | written C is read again: for linkage and names, for parts, for the tail, for tidying, for line numbers | `c/units.rs`, `split.rs`, `tidy.rs`, `tail.rs`, `link.rs`, and in `c/mod.rs` `strip_safepoints`, `walk_frame`, `resolve_line_resets`, `written_for_program` | `lib/loft_cgen`: `cgen_tidy.loft`, `cgen_text.loft` and their callers |
 | S8 | a question to a function is carried on to the functions it calls, also round a circle | `use_analysis.rs`: `hands_to_a_value_call`; `place_follow/list_forms.rs`: `calls_on_to`, `goes_round` | `scope_call_writes.loft`: `hands_to_a_value_call`; `el_place_fixup.loft`: the same two |
 | S8 | files of one circle of calls are built together, and a member built alone is refused | `in_call_cycles`; `parser/imports.rs`: `refuse_lone_cycles` | `in_call_cycles`; `el_headers.loft`: `refuse_lone_cycles` |
-| S9 | a refusal, a diagnostic, and a state that cannot be removed each lead to a whole build | `main.rs`: `run_whole`, `run_again(true, …)` | `lil_cli.loft`, `lil_per_file.loft` |
-| S9 | the test runner goes on without a word, and builds a program under a policy whole | `test_runner.rs` | `lil_native_tests.loft` |
+| S9 | a library file that names a module or a type only its loader gives, without a `use`, starts the build from an empty state | `per_file_build.rs`: `start_over` after `misses_loader` | `lil_per_file.loft`: the same |
+| S9 | a program under a `[sandbox]` policy is built whole | `main.rs`, `test_runner.rs` | `lil_cli.loft`, `lil_native_tests.loft` |
 | S10 | nothing known | | |
 | S11 | the compiler's own files use each other (278 of the 509 of the elaborator, in 11 groups); a program may do the same | nothing refuses it | the same |
 | S11 | a program's own file that its library uses has two names, `main` and its own; the second run of such a pair can fail (loft#3757, whose pair becomes a cell of the refusal) | `headers.rs`: `files_of` | `header_write.loft` |
@@ -91,6 +91,18 @@ The others, by the same question:
 - A written answer: neither.  The function answers nothing; the form hands out what it wrote, so that the caller sees it.
 - A written release: neither.  Whether the write happens is known only while the program runs, and only the callee is there.
 - The copy of a factory's closure: (b), for a function that answers its closure on one path and its own on another.
+
+### Made for where an argument lies
+
+| Form | What it does | Made by |
+|---|---|---|
+| `_pl<mask>` in C | takes a `&` parameter of a plain value as a store place, where the caller hands a field or an element | `c/place_form.rs` · `cgen_place.loft` |
+
+It decides no answer: the same body writes the same variable, and only the C type of the address differs, as a `&`
+parameter is a C pointer and a field may move while the callee runs.  Within a file each call asks for the parameters
+it needs.  Between files there is one such form, every `&` parameter of a plain value a store place, and the
+function's own file writes it, asked or not.  A variable handed over beside a field lies in a record of the caller's
+for that call, which the caller releases.
 
 ### Made for speed
 

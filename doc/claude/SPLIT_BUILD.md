@@ -141,8 +141,11 @@ per-file build runs the program twice, and only the second run tests placement. 
 is named by what it was generated from besides its source (`native_key::unit_inputs`: the
 switches that change generated code, and the components its package binds, found or absent,
 and where); a unit stored under other inputs is built again.  Where the C backend refuses any
-part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`), which answers
-as it is asked to; `LOFT_TRACE_PER_FILE` names the refusal.  A function a file's own build
+part of a per-file build, `--native` stops with exit 2 and says the file, the function and the
+reason.  The program is never built whole in its place: `LOFT_PER_FILE=0` asks for that.  A plain
+run, which asked for no native code, is interpreted (@C102).  An error a library file's own
+process finds stops a `--native` build with that process's diagnostics and exit code.  One case
+still starts from an empty state: a library file that names a module, or a type, that only the file loading it gives.  A function a file's own build
 leaves out of its unit, because the C refuses its reach and nothing that build runs reaches it,
 is carried by the file's header as refused (`headers::add_c_refusals`): a build that reaches it
 from another file is refused there, never linked to a unit that lacks it.  A check (`--check --native`) builds as

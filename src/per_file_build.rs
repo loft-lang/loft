@@ -36,7 +36,7 @@ pub(crate) struct Prepared {
     roots: String,
     /// The program's own file, which is no library of it where a library `use`s it.
     own: String,
-    state: PathBuf,
+    pub(crate) state: PathBuf,
     pub(crate) hdr: PathBuf,
     units: PathBuf,
     /// Where this build looks for libraries, as `main.uses` holds it ([`looked_in`]).
@@ -287,14 +287,22 @@ impl Prepared {
 /// A library file that does not compile: its process's diagnostics.
 /// Why a per-file build could not prepare its libraries.
 pub(crate) enum Stop {
-    /// The C backend refused a library file's unit, saying why: the whole build answers for
-    /// the program, as it would have been asked to.
-    Refused(String),
-    /// A library file's process refused it, with these diagnostics.  It read the file by itself,
-    /// so they say nothing of the program yet: the whole build answers.
-    Diagnosed(String),
+    /// The C backend refused a library file's unit, saying which file and why.
+    Refused { file: String, why: String },
+    /// A library file's process found errors in it: these diagnostics, and its exit code.
+    Diagnosed(String, i32),
     /// Anything else, said as it is to be printed.
     Failed(String),
+}
+
+/// What the C backend refused in a build file by file, for the person who asked for the build: the
+/// file, the reason, and the two ways to run the program all the same.  Nothing else is built in
+/// its place: a build answers what was asked, or says why it does not.
+pub(crate) fn refusal(file: &str, why: &str) -> String {
+    format!(
+        "{file}: {why}\n  LOFT_PER_FILE=0 builds all files of the program together; \
+         --interpret runs it without a build."
+    )
 }
 
 impl From<String> for Stop {
@@ -478,9 +486,9 @@ pub(crate) fn prepare(
             &dirty,
             &before,
         ) {
-            Err(Stop::Diagnosed(why)) if loft::per_file::misses_library(&why) => {
+            Err(Stop::Diagnosed(why, _)) if loft::per_file::misses_loader(&why) => {
                 if trace() {
-                    eprintln!("per-file: a file names a library only the program loads");
+                    eprintln!("per-file: a file names what only its loader gives");
                 }
                 start_over(&prepared)?;
                 return Ok(prepared);
@@ -594,7 +602,9 @@ fn build_level(
             Err(e) if job.lone => {
                 if trace() {
                     let msg = match &e {
-                        Stop::Refused(s) | Stop::Diagnosed(s) | Stop::Failed(s) => s.as_str(),
+                        Stop::Refused { why: s, .. } | Stop::Diagnosed(s, _) | Stop::Failed(s) => {
+                            s.as_str()
+                        }
                     };
                     let why = msg
                         .lines()
@@ -1003,11 +1013,15 @@ fn run_job(
     let ms = start.elapsed().as_millis() as u64;
     if !ran.status.success() {
         if let Ok(why) = fa::read_to_string(refusal_marker(&out)) {
-            return Err(Stop::Refused(why));
+            let files: Vec<&str> = members.iter().map(|m| m.path.as_str()).collect();
+            return Err(Stop::Refused {
+                file: files.join(", "),
+                why,
+            });
         }
         let why = String::from_utf8_lossy(&ran.stderr).trim_end().to_string();
         return Err(match ran.status.code() {
-            Some(_) => Stop::Diagnosed(why),
+            Some(code) => Stop::Diagnosed(why, code),
             None => Stop::Failed(why),
         });
     }
@@ -1284,7 +1298,7 @@ pub(crate) enum Layouts {
     /// A form of a function that another file asked for is not there after the files were built
     /// for it; what is missing.
     Missing(String),
-    /// The state could not be removed and would answer the same again: build whole.
+    /// The state could not be removed and would answer the same again.
     Stuck,
 }
 

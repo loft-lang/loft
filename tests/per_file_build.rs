@@ -8487,3 +8487,98 @@ fn a_field_handed_to_a_link_parameter_of_another_file_builds_after_an_edit() {
     assert_eq!(run(), says("8 5 129 5 2"), "the called file again");
     assert_eq!(run(), says("8 5 129 5 2"), "nothing moved");
 }
+
+/// @C102, @PLN253 — a build file by file that the C backend refuses builds nothing else in its
+/// place.  Asked for native code it stops with exit 2 and says the file, the function, the reason,
+/// and the two ways to run the program all the same; the whole build, where asked for, says the
+/// refusal alone.  A plain run is interpreted, from its source, and says why in a checkout.  The
+/// refused function stands in the program's own file first, and then in a library file whose
+/// caller is built after an edit, while the library is placed from its header.
+/// Answers by hand: `lb::twice(21)` is 42, and `lc::go(5)` is 105, or 106 once it calls `odd`.
+/// @falsified-at e0b85fcb53: each `--native` build says the refusal without the file or a way on.
+#[test]
+fn a_refused_build_says_where_and_why_and_builds_nothing_else() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("refused-native");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (file, text) in [
+        (
+            "lib/lb.loft",
+            "pub fn twice(n: integer) -> integer { n * 2 }\n\
+             pub fn odd(n: integer) -> integer { n + 1 }\n",
+        ),
+        (
+            "lib/lc.loft",
+            "use lb;\n\npub fn go(n: integer) -> integer { n + 100 }\n",
+        ),
+        (
+            "main.loft",
+            "use lb;\nuse lc;\n\nfn main() {\n  println(\"answer {lb::twice(21)} {lc::go(5)}\");\n}\n",
+        ),
+    ] {
+        fa::write(dir.join(file), text).expect("write a source");
+    }
+    let run = |per_file: &str, refuse: &str, native: bool| {
+        let mut args = vec!["--lib", "lib", "main.loft"];
+        if native {
+            args.insert(0, "--native");
+        }
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", per_file)
+            .env("LOFT_C_REFUSE", refuse)
+            .env("LOFT_TRACE_PER_FILE", "1")
+            .env("LOFT_NO_CACHE", "1")
+            .args(args)
+            .output()
+            .expect("run loft");
+        let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
+            said,
+        )
+    };
+    let refused = |got: (Option<i32>, String, String), file: &str, function: &str| {
+        let (code, out, said) = got;
+        assert_eq!((code, out.as_str()), (Some(2), ""), "{said}");
+        let at = said
+            .find("loft: ")
+            .map_or("", |i| &said[i..])
+            .trim_end()
+            .to_string();
+        let (first, second) = at.split_once('\n').unwrap_or((&at, ""));
+        assert!(
+            first.ends_with(&format!(
+                "{file}: the C backend does not carry this program yet: {function}: refused on \
+                 request (LOFT_C_REFUSE)"
+            )),
+            "{said}"
+        );
+        assert_eq!(
+            second,
+            "  LOFT_PER_FILE=0 builds all files of the program together; --interpret runs it \
+             without a build.",
+            "{said}"
+        );
+    };
+    let plain = |got: (Option<i32>, String, String), answer: &str| {
+        assert_eq!((got.0, got.1.as_str()), (Some(0), answer), "{}", got.2);
+        assert!(
+            got.2.contains("; running interpreted instead."),
+            "{}",
+            got.2
+        );
+    };
+    refused(run("1", "main", true), "main.loft", "main");
+    plain(run("1", "main", false), "answer 42 105");
+    let whole = run("0", "main", true);
+    assert_eq!((whole.0, whole.1.as_str()), (Some(2), ""), "{}", whole.2);
+    assert!(!whole.2.contains("LOFT_PER_FILE=0"), "{}", whole.2);
+    assert_eq!(run("1", "odd", true).1, "answer 42 105", "nothing calls it");
+    edit(&dir, "lib/lc.loft", "n + 100", "lb::odd(n) + 100");
+    refused(run("1", "odd", true), "lb.loft", "odd");
+    plain(run("1", "odd", false), "answer 42 106");
+    let _ = fa::remove_dir_all(&dir);
+}

@@ -189,13 +189,16 @@ pub const LONE_REFUSED: &str = "a member built alone needs its group:";
 /// What the refusal of a `use` that finds no file says after the library's name.
 pub const LIBRARY_NOT_FOUND: &str = "not found —";
 
-/// Whether a job's process stopped at a `use` that found no file.  A file may name a module of
-/// another package that is loaded by the time the program reads the file, and the job reads the
-/// file by itself: only a whole build can say whether the module is there.
+/// Whether a job's process stopped at a name that only the file loading it may give: a `use` that
+/// found no file, since a module of another package may be loaded by the time the program reads
+/// the file, or a type of the file that loads it.  The job reads the file by itself, so the
+/// program's own parse, from an empty state, says whether the name is there.
 #[must_use]
-pub fn misses_library(why: &str) -> bool {
-    why.lines()
-        .any(|l| l.starts_with("error: Library '") && l.contains(LIBRARY_NOT_FOUND))
+pub fn misses_loader(why: &str) -> bool {
+    why.lines().any(|l| {
+        (l.starts_with("error: Library '") && l.contains(LIBRARY_NOT_FOUND))
+            || l.starts_with("error: Undefined type ")
+    })
 }
 
 /// `LOFT_LONE_MEMBER=1`, set by the per-file build for the process that builds ONE member of a

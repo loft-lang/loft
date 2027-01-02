@@ -1,7 +1,8 @@
 // Copyright (c) 2027 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! @F21 — References `&T`: a `&` parameter of a plain value, handed over between files.
+//! @F21 — References `&T`: a `&` parameter of a plain value, handed over between files
+//! (`@FR-B-Ref-Uniform`).
 //!
 //! Such a parameter is a C pointer to the caller's variable, and a field or an element is no
 //! such address: its store may move while the callee runs.  A function handed one is written a
@@ -40,9 +41,7 @@ fn place_ops(tp: &Type, c: CType) -> Option<(&'static str, &'static str, Option<
             "OpGetByte" => ("loft_get_byte", "loft_set_byte_v", min),
             "OpGetByteNullable" => ("loft_get_byte_nullable", "loft_set_byte_nullable", min),
             "OpGetShort" => ("loft_get_short", "loft_set_short", min),
-            "OpGetShortRaw" | "OpGetShortFull" => {
-                ("loft_get_short_raw", "loft_set_short_raw", min)
-            }
+            "OpGetShortRaw" | "OpGetShortFull" => ("loft_get_short_raw", "loft_set_short_raw", min),
             "OpGetInt4" if c == CType::Int32 => ("loft_get_int4_32", "loft_set_int4_32", None),
             "OpGetInt4" => ("loft_get_int4", "loft_set_int4", None),
             "OpGetInt4Raw" => ("loft_get_int4_raw", "loft_set_int4_raw", None),
@@ -65,7 +64,8 @@ fn place_ops(tp: &Type, c: CType) -> Option<(&'static str, &'static str, Option<
 /// a plain value.  A `&text` place has an instance of its own (`parser/store_text.rs`).
 fn place_params(data: &Data, d: u32) -> u64 {
     let attrs = data.def(d).attributes();
-    if attrs.len() > 63 || !data.per_file || matches!(split_file(data, d), None | Some(SPLIT_COPY)) {
+    if attrs.len() > 63 || !data.per_file || matches!(split_file(data, d), None | Some(SPLIT_COPY))
+    {
         return 0;
     }
     attrs

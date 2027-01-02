@@ -4426,26 +4426,27 @@ fn emit_program_counted(
     let (main, call) = program_main(data, stores, main)?;
     dump_ir(data);
     let mut keep = std::collections::HashSet::new();
-    let mut out =
-        if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
-            let callable = per_file_roots(data, main, data.def(main).source);
-            // @PLN249 B9 — the function values the other units of the link name, and the
-            // sidecars: nothing this build writes names one a placed file's load reads.
-            let seeded = link::seeded_functions(data, stores);
-            let (out, unwritten) = emit_per_file(data, stores, &[main], &callable, &seeded, shape)?;
-            // One duplicate-name table for every name kept, not one per name.
-            let _fn_dups = FnDupsScope::enter(data);
-            keep.extend(
-                callable
-                    .iter()
-                    .filter(|d| !unwritten.contains(d))
-                    .flat_map(|&d| std::iter::once(c_name(data, d)).chain(place_form::name(data, d))),
-            );
-            keep.extend(link::seeded_kept());
-            out
-        } else {
-            emit_unit_shaped(data, stores, &[main], shape)?
-        };
+    let mut out = if data.per_file
+        && split_units_asked(shape.browser || shape.wasm || shape.fragment)
+    {
+        let callable = per_file_roots(data, main, data.def(main).source);
+        // @PLN249 B9 — the function values the other units of the link name, and the
+        // sidecars: nothing this build writes names one a placed file's load reads.
+        let seeded = link::seeded_functions(data, stores);
+        let (out, unwritten) = emit_per_file(data, stores, &[main], &callable, &seeded, shape)?;
+        // One duplicate-name table for every name kept, not one per name.
+        let _fn_dups = FnDupsScope::enter(data);
+        keep.extend(
+            callable
+                .iter()
+                .filter(|d| !unwritten.contains(d))
+                .flat_map(|&d| std::iter::once(c_name(data, d)).chain(place_form::name(data, d))),
+        );
+        keep.extend(link::seeded_kept());
+        out
+    } else {
+        emit_unit_shaped(data, stores, &[main], shape)?
+    };
     let ledger = ledger_table(data, &mut out);
     let limit = if runs_programs(data) {
         "    loft_heap_limit = 0;\n"

@@ -73,18 +73,23 @@ struct Job {
 }
 
 struct JobOutcome {
-  status: integer, // 0 = ok, 1 = refused (fallback to whole), 2 = failed (compile error)
+  status: integer, // 0 = ok, 1 = refused by the C writer, 2 = failed (compile error)
   msg: text,
   // The exit code of the process that refused the file, 0 where there is none.
   code: integer = 0,
+  // The files of a job the C writer refused.
+  file: text = "",
 }
 
 pub struct PerFileResult {
-  pub status: integer, // 0 = ok, 1 = refused (fallback to whole), 2 = failed (exit code in err_code)
+  // 0 = built, 1 = a program with a placed library, which is run another way, 2 = failed (exit code in err_code),
+  // 3 = refused by the C writer: `file` and `msg` say where and why.
+  pub status: integer,
   pub err_code: integer,
   pub cwd: boolean,
   pub msg: text,
-  // The program's warnings are said: a whole build that follows says none (`@FR-F-Package`).
+  pub file: text = "",
+  // The program's warnings are said: what follows says none (`@FR-F-Package`).
   pub warned: boolean = false,
 }
 
@@ -682,7 +687,7 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
     remove_tree(new_hdr);
     refused_txt = file("{out_c}.refused").content();
     if refused_txt != null {
-      return JobOutcome { status: 1, msg: (refused_txt ?? "").trim() };
+      return JobOutcome { status: 1, msg: (refused_txt ?? "").trim(), file: [for mi in job.members { libs[mi]!.path }].join(", ") };
     }
     err_txt = file("{work}/stderr.log").content() ?? "library build failed";
     return JobOutcome { status: 2, msg: err_txt.trim_end(), code: code };
@@ -865,12 +870,13 @@ fn start_over(state: text, times: lil_build_times::Report) -> JobOutcome {
   JobOutcome { status: 0, msg: "" }
 }
 
-// Whether a job stopped at a `use` that found no file (`per_file::misses_library`): a file may name a
-// module of another package that is loaded by the time the program reads it, and the job reads the file
-// by itself.  Only a whole build can say whether the module is there.
-fn misses_library(why: text) -> boolean {
+// Whether a job stopped at a name that only the file loading it may give (`per_file::misses_loader`): a
+// `use` that found no file, since a module of another package may be loaded by the time the program
+// reads the file, or a type of the file that loads it.  The job reads the file by itself, so the
+// program's own parse, from an empty state, says whether the name is there.
+fn misses_loader(why: text) -> boolean {
   for l in why.split('\n') {
-    if l.starts_with("error: Library '") && l.contains("not found —") { return true; }
+    if l.starts_with("error: Library '") && l.contains("not found —") || l.starts_with("error: Undefined type ") { return true; }
   }
   false
 }
@@ -1013,7 +1019,7 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
           whole += [Job { group: jb.group, members: groups[jb.group]!.items, lone: false }];
           continue;
         }
-        return if misses_library(res.msg) { start_over(state, times) } else { res };
+        return if misses_loader(res.msg) { start_over(state, times) } else { res };
       }
       if jb.lone {
         mi = jb.members[0]!;
@@ -1033,7 +1039,7 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
       }
       for res_w in run_job_batch(state, main_dir, std_dir, roots, lib_dirs, libs, whole, abs_file, times) {
         if res_w.status != 0 {
-          return if misses_library(res_w.msg) { start_over(state, times) } else { res_w };
+          return if misses_loader(res_w.msg) { start_over(state, times) } else { res_w };
         }
       }
     }
@@ -1304,7 +1310,7 @@ fn reaches(libs: vector<Lib>, from: text, of: vector<text>) -> boolean {
 }
 
 pub const LAYOUTS_AGREE = 0;
-const LAYOUTS_MOVED = 1;
+pub const LAYOUTS_MOVED = 1;
 const LAYOUTS_STUCK = 2;
 // A form of a function that another file asked for is not there after the files were built for it.
 const FORM_MISSING = 3;
@@ -1380,8 +1386,10 @@ fn layouts_moved(state: text, own: text, b: ir::Bundle, placed: per_file::Placed
 // A program or test file whose library files' headers and units are up to date: where they lie, and
 // what the environment held before this build named them there.
 pub struct Prepared {
-  // 0: ready; 1: a library file is refused, which the whole build says; 2: failed, as `msg` says.
+  // 0: ready; 1: the C writer refused a library file; 2: failed, as `msg` says, with exit code `code`.
   pub status: integer,
+  code: integer,
+  file: text,
   pub msg: text,
   state: text,
   abs_file: text,
@@ -1408,7 +1416,9 @@ pub fn prepare(std: ir::Bundle, file_name: text, lib_dirs: vector<text>, loft_ro
   times.main_dir = main_dir;
   times.std_dir = std_dir;
   p = Prepared {
-    status: if prep.status == 1 || (prep.status != 0 && prep.code != 0) { 1 } else if prep.status != 0 { 2 } else { 0 },
+    status: prep.status,
+    code: if prep.code != 0 { prep.code } else { 1 },
+    file: prep.file,
     msg: prep.msg,
     state: state,
     abs_file: abs_file,
@@ -1417,11 +1427,6 @@ pub fn prepare(std: ir::Bundle, file_name: text, lib_dirs: vector<text>, loft_ro
     lib_dirs: lib_dirs,
     saved: [],
   };
-  if p.status == 1 && prep.status != 1 && trace_on() {
-    // A library file its job refused: the whole build says it, in the program's own words and with
-    // its exit code (`@FR-F-Order`).
-    eprintln("per-file: a library file is refused, the whole build answers: {prep.msg}");
-  }
   if p.status != 0 {
     return p;
   }
@@ -1458,6 +1463,23 @@ pub fn splice(p: Prepared, c_text: text, b: ir::Bundle, placed: per_file::Placed
   splice_units(c_text, b, placed, p.state, p.main_dir, p.std_dir, p.abs_file, p.lib_dirs, err_out)
 }
 
+// What the C writer refused in a build file by file, for the person who asked for the build
+// (`per_file_build::refusal`): the file, the reason, and the two ways to run the program all the same.
+pub fn refusal(path: text, why: text) -> text {
+  "{path}: {why}\n  LOFT_PER_FILE=0 builds all files of the program together; --interpret runs it without a build."
+}
+
+// The file of the function a refusal `why` (`<function>: <reason>`) names, `abs_file` where it names none.
+fn file_of_refused(b: ir::Bundle, why: text, abs_file: text) -> text {
+  at = why.find(": ") ?? 0;
+  for d in b.data.definitions {
+    if at > 0 && (d.name == why[0..at] || cgen_names::original_name(d) == why[0..at]) {
+      return d.position.file;
+    }
+  }
+  abs_file
+}
+
 fn build_held(
   std: ir::Bundle,
   file_name: text,
@@ -1473,14 +1495,21 @@ fn build_held(
   source_lines: boolean = false
 ) -> PerFileResult {
   prep = prepare(std, file_name, lib_dirs, loft_root, times);
+  // A build file by file that one file stops is no build: it says which and why, and builds
+  // nothing else in its place.
   if prep.status == 1 {
-    return PerFileResult { status: 1, err_code: 0, cwd: false, msg: prep.msg };
+    return PerFileResult { status: 3, err_code: 2, cwd: false, msg: prep.msg, file: prep.file };
   }
   if prep.status != 0 {
+    // A run that asked for no native code interprets (`@C102`), which says an error of a library
+    // file in the program's own words.
+    if !native_requested && prep.code > 1 {
+      return PerFileResult { status: 3, err_code: prep.code, cwd: false, msg: "" };
+    }
     if prep.msg != "" {
       eprintln(prep.msg);
     }
-    return PerFileResult { status: 2, err_code: 1, cwd: false, msg: prep.msg };
+    return PerFileResult { status: 2, err_code: prep.code, cwd: false, msg: prep.msg };
   }
 
   placed = per_file::empty_placed_state();
@@ -1493,7 +1522,6 @@ fn build_held(
   layouts = if b_main != null { layouts_of(prep, b_main!, placed) } else { LAYOUTS_AGREE };
   not_carried = "";
   rc_em = if b_main != null && layouts == LAYOUTS_AGREE {
-    // (The whole build that follows a refusal says it.)
     lil_c_driver::write_program_c(b_main!, placed, rt_dir, raw_main_c, not_carried)
   } else {
     rc_cmp
@@ -1509,7 +1537,8 @@ fn build_held(
   }
   main_cwd = b_main!.cwd;
   if layouts == LAYOUTS_STUCK {
-    return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: "the state of a moved layout cannot be removed", warned: true };
+    eprintln("loft: {prep.state}: a type of this program has another layout now, and the stored files cannot be removed");
+    return PerFileResult { status: 2, err_code: 1, cwd: main_cwd, msg: "" };
   }
   if layouts == FORM_MISSING {
     return PerFileResult { status: 2, err_code: 1, cwd: main_cwd, msg: "" };
@@ -1521,17 +1550,18 @@ fn build_held(
   if rc_em != 0 {
     _ = delete("{raw_main_c}.refused");
     _ = delete(raw_main_c);
-    return PerFileResult { status: 1, err_code: rc_em, cwd: main_cwd, msg: "main unit refused", warned: true };
+    if not_carried == "" {
+      // (A contract refusal, or an output that could not be written, is said.)
+      return PerFileResult { status: 2, err_code: rc_em, cwd: main_cwd, msg: "" };
+    }
+    return PerFileResult { status: 3, err_code: 2, cwd: main_cwd, msg: not_carried, file: file_of_refused(b_main!, not_carried, prep.abs_file), warned: true };
   }
   c_text = file(raw_main_c).content() ?? "";
   _ = delete(raw_main_c);
   sp_err = "";
   spliced = splice(prep, c_text, b_main!, placed, sp_err);
   if sp_err != "" {
-    if trace_on() {
-      eprintln("per-file: splice fallback ({sp_err})");
-    }
-    return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: sp_err, warned: true };
+    return PerFileResult { status: 3, err_code: 2, cwd: main_cwd, msg: sp_err, file: prep.abs_file, warned: true };
   }
   out_dir = lil_test_run::parent_dir(out_c);
   if out_dir != "" {
