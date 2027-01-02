@@ -2015,6 +2015,9 @@ impl Parser {
                 };
             }
             in_type.clone()
+        } else if matches!(in_type.base(), Type::Never) {
+            // What is walked was refused where it stands, which is the one error.
+            Type::Never
         } else if !self.first_pass {
             diagnostic!(
                 self.lexer,

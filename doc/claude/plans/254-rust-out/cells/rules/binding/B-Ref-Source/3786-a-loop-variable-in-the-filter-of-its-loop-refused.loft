@@ -1,0 +1,31 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Ref-Source` — a loop variable is not handed whole to a `&` parameter in the `if` of its loop
+// either: the call would replace the element.
+//
+// Axes this file MOVES:  the loop (a statement, a comprehension, one in a text); the filter of an
+//                        outer loop's variable from an inner loop.
+// Axes it HOLDS FIXED:   the argument form; a walk over a plain list.
+//
+// @EXPECT_ERROR: `x` is a loop variable and is not handed to the `&` parameter `s` of `take`: hand on the element, `a[x#index]`, or give a copy a name of its own (`copy = x`)
+// @EXPECT_ERROR: `x` is a loop variable and is not handed to the `&` parameter `s` of `take`
+// @EXPECT_ERROR: `x` is a loop variable and is not handed to the `&` parameter `s` of `take`
+// @EXPECT_ERROR: `y` is a loop variable and is not handed to the `&` parameter `s` of `take`
+// @falsified-at: 3effb36ab — interpret exit 1 -> 0, native exit 1 -> 0, expectations missed -> met on both: the program was taken, and the
+//   call replaced the elements.
+// CHANNEL: the expected refusals.
+// WITNESS: the four refusals.
+// HOLDS: each refusal on both backends.
+
+enum Shape { Dot { n: integer }, Gone }
+
+fn take(s: &Shape) -> boolean { s = Gone; true }
+
+fn main() {
+  a = [Dot { n: 1 }, Dot { n: 2 }];
+  for x in a if take(x) { println("{x}"); }
+  b = [for x in a if take(x) { 1 }];
+  println("{b} {for x in a if take(x) { 1 }}");
+  for y in a { for i in 0..2 if take(y) { println("{i}"); } }
+}

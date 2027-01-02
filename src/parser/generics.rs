@@ -2190,8 +2190,29 @@ impl Parser {
                 float,
                 spec: &spec,
             };
-            let format = args[1].clone();
+            let mut format = args[1].clone();
             let mut list = Vec::new();
+            let mut state = state;
+            let mut concrete = concrete;
+            // `@FR-G-Sat-Print` — a scalar has one rendering, so a program that writes `{7:j}` is
+            // refused; the author of a generic does not know the type, and their hole writes what
+            // the value is inside a list: a text and a character with their quotes.
+            if state.radix < 0 {
+                let quoted = match concrete.base() {
+                    Type::Text(_) => "n___text_as_json",
+                    Type::Character => "n___character_as_json",
+                    Type::Integer(_) | Type::Float | Type::Single | Type::Boolean => {
+                        state.radix = 10;
+                        ""
+                    }
+                    _ => "",
+                };
+                if !quoted.is_empty() {
+                    format = self.text_fn_call(self.data.def_nr(quoted), vec![format]);
+                    concrete = Type::Text(Deps::none());
+                    state.radix = 10;
+                }
+            }
             let shown = if may_miss {
                 Type::optional(concrete)
             } else {

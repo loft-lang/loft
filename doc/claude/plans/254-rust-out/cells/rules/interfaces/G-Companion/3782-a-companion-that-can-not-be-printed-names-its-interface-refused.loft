@@ -1,0 +1,26 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-G-Companion` — a value of a companion type is printed only where the interface bounds it
+// (`type Item: Printable;`), and the refusal names that line.  Where the standard library declares
+// the interface the program can not write it, and the refusal names a function of the caller's.
+//
+// Axes this file MOVES:  who declares the interface (the program, the standard library).
+// Axes it HOLDS FIXED:   no bound on the companion; the value printed by `"{…}"`.
+//
+// @EXPECT_ERROR: companion type Bag.Item cannot be formatted — `"{…}"` needs a bound that renders it; write `type Item: Printable;` in `interface Bag`
+// @EXPECT_ERROR: companion type Steps.Item cannot be formatted — `Steps` gives it no bound that renders it; take a function that writes it as a parameter: `write: fn(T.Item) -> text`
+// @falsified-at: 3effb36ab — interpret exit 3 -> 0, native exit 3 -> 0, expectations missed -> met on both: the message named the bound
+//   `<Bag.Item: Printable>`, which the parser refuses.
+// CHANNEL: the expected refusals.
+// WITNESS: both refusals.
+// HOLDS: each refusal on both backends.
+
+interface Bag { type Item; fn top(self: Self) -> Self.Item }
+struct B { n: integer }
+fn top(self: B) -> integer { self.n }
+
+fn show<T: Bag>(s: T) -> text { "{s.top()}" }
+fn all<T: Steps>(s: T) -> text { r = ""; for x in s { r += "{x}"; } r }
+
+fn main() { println(show(B { n: 3 })); }

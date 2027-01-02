@@ -1,0 +1,28 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-Const` — a walk over a constant that is refused adds no error of its own, and neither does a
+// walk over a name that is not there.
+//
+// Axes this file MOVES:  the walk (a statement, a comprehension, a loop in a text); what is refused
+//                        (a constant, an unknown name).
+// Axes it HOLDS FIXED:   one list walked.
+//
+// @EXPECT_ERROR: constant 'NAMES' has an initialiser that needs a temporary
+// @EXPECT_ERROR: Unknown variable 'nothere'
+// @EXPECT_ERROR: Unknown variable 'nowhere'
+// @EXPECT_ERROR: Unknown variable 'absent'
+// @falsified-at: 3effb36ab — interpret exit 3 -> 0, native exit 3 -> 0: three errors more stood beside each of the
+//   unknown names.
+// CHANNEL: the expected refusals, the only errors.
+// WITNESS: the count of errors.
+// HOLDS: four errors on both backends.
+
+NAMES = ["a", "b"][0..0];
+
+fn main() {
+  for s in NAMES { println("{s}"); }
+  for s in nothere { println("{s}"); }
+  b = [for s in nowhere { s }];
+  println("{b} {for s in absent { s }}");
+}

@@ -115,6 +115,17 @@ fn own_iterator(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
+// The source of a loop as it is written, from its first token to the `if` of its filter, or to the
+// body's `{` at `body_at` where there is no filter.
+fn source_spelling(e: el::El, source: integer, filter: integer?, body_at: integer) -> text {
+  start = el_ex_null::node_start(e, source);
+  if filter == null {
+    return el_ex_null::source_between(e, start, body_at);
+  }
+  headed = el_ex_null::source_between(e, start, el_ex_null::node_start(e, filter!));
+  if headed.ends_with(" if") { headed[..-3].trim() } else { "a value" }
+}
+
 pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   outer = vars.links.walk_hold;
   vars.links.walk_hold = [];
@@ -156,7 +167,8 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   vars.pending_loop_place = "";
   // `@FR-I-LoopNoAssign`: the source as written, from its first token to the body's `{`
   // (`parse_for`'s `in_spelling`).
-  in_spelling = match e.p.nodes[body!] { SBlock { at: bat } => el_ex_null::source_between(e, el_ex_null::node_start(e, source), bat), _ => "" };
+  // (With a filter the source ends at its `if`.)
+  in_spelling = match e.p.nodes[body!] { SBlock { at: bat } => source_spelling(e, source, filter, bat), _ => "" };
   // A `par` loop over a keyed collection, an iterator or a text is materialised into a vector
   // first (`materialise_keyed_for_par`, `materialise_iter_for_par`): refused by name, as are a
   // destructure and a filter; a range is materialised below (`par_range`).
@@ -317,7 +329,7 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   lx = ex(x.code, el_ex_vector::linked_vector(x.tp));
   // loft#2477: through a local — `x` may name a lifted call's field.
   x = lx;
-  if par == null && filter == null && !rev && !unordered {
+  if par == null && !rev && !unordered {
     vars.pending_loop_place = el_ex_assign::loop_element_place(h.src_id, in_spelling, x.tp);
   }
   if rev && nullable_collection_refusal(e, x.tp, "reverse", "can be reversed", "zero iterations") {

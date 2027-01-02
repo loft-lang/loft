@@ -141,6 +141,8 @@ struct Iterator {
     /// `h[u.k]`), which the refusals of `u = …` and of a link to `u` name; `None` where the
     /// walk has no element of the program's own (a range, a text, an iterator).
     element_place: Option<String>,
+    /// The loop variable, from its filter on: `variable` names it in the body only.
+    filter_var: u16,
     /// `@FR-I-Item` — the compiler-only `{id}#cur` local that receives `iter_next` so a
     /// disturbed loop variable can copy out of it without turning an undisturbed loop variable
     /// into a copy; `u16::MAX` until minted.
@@ -1944,6 +1946,7 @@ impl Function {
             state_var: u16::MAX,
             step_var: u16::MAX,
             element_place: None,
+            filter_var: u16::MAX,
         });
         self.current_loop = self.loops.len() as u16 - 1;
         // loft#2676, `@F100` — the body may run zero times, so a write the loop's code makes
@@ -2382,6 +2385,26 @@ impl Function {
         out
     }
 
+    /// The filter of the current loop is about to be read, whose variable is `var_nr`.
+    pub(crate) fn set_filter_var(&mut self, var_nr: u16) {
+        if let Some(l) = self.loops.get_mut(self.current_loop as usize) {
+            l.filter_var = var_nr;
+        }
+    }
+
+    /// Is `var_nr` the variable of an open loop, in its body or in its filter?
+    pub(crate) fn names_loop_element(&self, var_nr: u16) -> bool {
+        let mut c = self.current_loop;
+        while c != u16::MAX {
+            let l = &self.loops[c as usize];
+            if var_nr != u16::MAX && (l.variable == var_nr || l.filter_var == var_nr) {
+                return true;
+            }
+            c = l.inside;
+        }
+        false
+    }
+
     /// Record the place of the element the current loop's variable stands for
     /// (`Iterator::element_place`).  No-op when there is no active loop, matching `set_loop`.
     pub(crate) fn set_loop_element_place(&mut self, place: Option<String>) {
@@ -2395,7 +2418,9 @@ impl Function {
     pub(crate) fn loop_element_place(&self, var_nr: u16) -> Option<&str> {
         let mut c = self.current_loop;
         while c != u16::MAX {
-            if self.loops[c as usize].variable == var_nr {
+            if self.loops[c as usize].variable == var_nr
+                || self.loops[c as usize].filter_var == var_nr
+            {
                 return self.loops[c as usize].element_place.as_deref();
             }
             c = self.loops[c as usize].inside;

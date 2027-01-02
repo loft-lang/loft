@@ -1,0 +1,81 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-G-Sat-Print` crossed with `@FR-G-Mono` and `@FR-F-Render` — every type `(F-Render)`
+// formats out of the box (scalars, `text`, structs without a plain `fn to_text`, enums, variants,
+// and `vector<T>`) and any type defining 1- or 2-parameter `operator to_text` satisfies
+// `Printable`, formatting via `"{x}"`, `"{x:j}"` and `x as text` in each
+// monomorph unless overridden by custom `operator to_text`.
+//
+// @falsified-at: 9b4bfd893 — `satisfaction_failures` rejected structs, enums, vectors, and 2-arg `operator to_text` against `Printable` (`missing operator to_text`), and direct `.to_text()` / `as text` had no structural lowering.
+// CHANNEL: assertions + store leak check on both backends (`--interpret` and `--native`).
+// ARMED: no instrument needed.
+// WITNESS: `render_both(p)` failed to compile with `'Pt' does not satisfy interface 'Printable'`.
+// HOLDS: every assertion passes and zero stores leak on both backends.
+
+struct Pt { x: integer, y: integer }
+struct Outer { name: text, pts: vector<Pt> }
+enum Shade { Red, Blue }
+enum Shape { Circle { r: integer }, Empty }
+
+struct Tag { label: text }
+operator to_text(self: Tag) -> text { "<{self.label}>" }
+
+struct Cel { k: integer }
+operator to_text(self: Cel, spec: text) -> text {
+  if spec == "j" { "\"cel:{self.k}\"" } else { "C({self.k})" }
+}
+
+fn render_both<T: Printable>(x: T) -> text {
+  "{x}|{x:j}|{x as text}"
+}
+
+fn render_vec<T: Printable>(xs: vector<T>) -> text {
+  "{xs}|{xs:j}"
+}
+
+fn main() {
+  p = Pt { x: 3, y: 4 };
+  assert_eq(
+    render_both(p),
+    `{{x:3,y:4}}|{{"x":3,"y":4}}|{{x:3,y:4}}`,
+    "struct Printable"
+  );
+
+  o = Outer { name: "box", pts: [Pt { x: 1, y: 2 }] };
+  assert_eq(
+    render_both(o),
+    `{{name:"box",pts:[{{x:1,y:2}}]}}|{{"name":"box","pts":[{{"x":1,"y":2}}]}}|{{name:"box",pts:[{{x:1,y:2}}]}}`,
+    "nested struct Printable"
+  );
+
+  assert_eq(render_both(Shade.Blue), `Blue|{{"Blue":{{}}}}|Blue`, "plain enum Printable");
+
+  sh: Shape = Circle { r: 5 };
+  assert_eq(
+    render_both(sh),
+    `Circle {{r:5}}|{{"Circle":{{"r":5}}}}|Circle {{r:5}}`,
+    "struct-enum Printable"
+  );
+
+  assert_eq(
+    render_both([10, 20]),
+    `[10,20]|[10,20]|[10,20]`,
+    "vector as T: Printable"
+  );
+  assert_eq(
+    render_vec([p]),
+    `[{{x:3,y:4}}]|[{{"x":3,"y":4}}]`,
+    "vector<Pt> Printable"
+  );
+
+  tg = Tag { label: "hi" };
+  // `@C177` — the middle hole is `:j`, the DATA form: the built-in JSON, never the override.
+  assert_eq(render_both(tg), `<hi>|{{"label":"hi"}}|<hi>`, "custom 1-arg operator to_text");
+
+  c = Cel { k: 9 };
+  // `@C177` — `:j` never reaches the override, not even one that answers a `j` spec itself.
+  assert_eq(render_both(c), `C(9)|{{"k":9}}|C(9)`, "custom 2-arg operator to_text");
+
+  assert_eq(p, Pt { x: 3, y: 4 }, "assert_eq on struct");
+}
