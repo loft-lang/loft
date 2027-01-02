@@ -464,6 +464,12 @@ error: Library 'nonexistent_module' not found — searched lib/, lib_dirs, and s
 error: aborting due to 1 previous error
 --- loft 0 --interpret --lib <loft>/tests/error_messages/cases/39_import_circular <loft>/tests/error_messages/cases/39_import_circular/main.loft
 from main
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `circ_b.loft` uses `main.loft` (line 1), `main.loft` uses `circ_b.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> tests/error_messages/cases/39_import_circular/circ_b.loft:1:5
+  |
+1 | use main::*;
+  |     ^
 --- loft 0 --interpret <loft>/tests/error_messages/cases/40_format_string_arg_mismatch.loft
 hello
 --- loft 3 --interpret --lib <loft>/tests/error_messages/cases/41_construct_private_library_type <loft>/tests/error_messages/cases/41_construct_private_library_type/main.loft
@@ -937,11 +943,11 @@ fn first(p: vector<S>) -> S { p[0] }
 fn main() { q = [S { a: 7 }]; first(q).a = 99; println("{q[0].a}"); }
 --- loft 0 --interpret <d>/m6_borrow.loft
 7
-warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. A function that returns a struct or a list hands back a COPY; write the element itself, or bind the result and read it back.
   --> m6_borrow.loft:3
   |
 3 | fn main() { q = [S { a: 7 }]; first(q).a = 99; println("{q[0].a}"); }
-%%^
+  | ^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 --- or
@@ -955,11 +961,11 @@ warning[lost-write]: this writes into the value RETURNED by a call — a tempora
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 --- loft 0 LOFT_CODEGEN_STORE=1 --interpret <d>/m6_borrow.loft
 7
-warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. A function that returns a struct or a list hands back a COPY; write the element itself, or bind the result and read it back.
   --> m6_borrow.loft:3
   |
 3 | fn main() { q = [S { a: 7 }]; first(q).a = 99; println("{q[0].a}"); }
-%%^
+  | ^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 --- or

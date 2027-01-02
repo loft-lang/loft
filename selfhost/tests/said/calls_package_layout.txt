@@ -25,6 +25,12 @@ use spawn::*;
 fn main() { e = Enemy { e_hp: 5, route: r1(10) }; println("{hurt(e)}"); }
 --- loft 0 LOFT_NO_CACHE=1 --interpret <d>/qualified_field_errand/tests/t.loft
 14
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> qualified_field_errand/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 --- file qualified_field_spawn/loft.toml
 [package]
 name = "pkg"
@@ -51,6 +57,12 @@ use spawn::*;
 fn main() { e = Enemy { e_hp: 5, route: r1(10) }; println("{hurt(e)}"); }
 --- loft 0 LOFT_NO_CACHE=1 --interpret <d>/qualified_field_spawn/tests/t.loft
 14
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> qualified_field_spawn/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 --- file qualified_return_vector_enum_errand/loft.toml
 [package]
 name = "pkg"
@@ -78,6 +90,12 @@ use spawn::*;
 fn main() { e = Enemy { e_hp: 5, route: mk(21), more: [r1(100), r1(200)], k: Run }; s = 0; for m in e.more { s += m.e_n; } println("{hurt(e)} {s} {e.k}"); }
 --- loft 0 LOFT_NO_CACHE=1 --interpret <d>/qualified_return_vector_enum_errand/tests/t.loft
 46 300 Run
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> qualified_return_vector_enum_errand/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 --- file qualified_return_vector_enum_spawn/loft.toml
 [package]
 name = "pkg"
@@ -105,6 +123,12 @@ use spawn::*;
 fn main() { e = Enemy { e_hp: 5, route: mk(21), more: [r1(100), r1(200)], k: Run }; s = 0; for m in e.more { s += m.e_n; } println("{hurt(e)} {s} {e.k}"); }
 --- loft 0 LOFT_NO_CACHE=1 --interpret <d>/qualified_return_vector_enum_spawn/tests/t.loft
 46 300 Run
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> qualified_return_vector_enum_spawn/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 --- file qualified_missing_errand/loft.toml
 [package]
 name = "pkg"
@@ -323,6 +347,12 @@ use spawn::*;
 fn main() { e = Enemy { e_hp: 5, route: r1(10), id: 3 }; println("{hurt(e)} {e.id}"); }
 --- loft 0 LOFT_NO_CACHE=1 --interpret <d>/mutual_glob_errand/tests/t.loft
 14 3
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> mutual_glob_errand/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 --- file mutual_glob_spawn/loft.toml
 [package]
 name = "pkg"
@@ -349,6 +379,12 @@ use spawn::*;
 fn main() { e = Enemy { e_hp: 5, route: r1(10), id: 3 }; println("{hurt(e)} {e.id}"); }
 --- loft 0 LOFT_NO_CACHE=1 --interpret <d>/mutual_glob_spawn/tests/t.loft
 14 3
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> mutual_glob_spawn/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 --- file by_name_errand/loft.toml
 [package]
 name = "pkg"
@@ -375,6 +411,12 @@ use spawn::*;
 fn main() { e = Enemy { e_hp: 5, route: r1(10) }; println("{hurt(e)}"); }
 --- loft 0 LOFT_NO_CACHE=1 --interpret <d>/by_name_errand/tests/t.loft
 14
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> by_name_errand/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 --- file by_name_spawn/loft.toml
 [package]
 name = "pkg"
@@ -401,6 +443,12 @@ use spawn::*;
 fn main() { e = Enemy { e_hp: 5, route: r1(10) }; println("{hurt(e)}"); }
 --- loft 0 LOFT_NO_CACHE=1 --interpret <d>/by_name_spawn/tests/t.loft
 14
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> by_name_spawn/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 --- file by_name_missing_errand/loft.toml
 [package]
 name = "pkg"
@@ -559,6 +607,12 @@ ok
 === p173_intra_cycle_resolves_cross_file_types
 --- root 0 --check --lib tests/lib tests/lib/p173_cycle_main.loft
 ok
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `p173_a.loft` uses `p173_b.loft` (line 6), `p173_b.loft` uses `p173_a.loft` (line 3).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> tests/lib/p173_a.loft:6:5
+  |
+6 | use p173_b::*;
+  |     ^
 === pln102_c97_library_may_define_a_stdlib_name
 --- root 0 --check --lib tests/lib tests/lib/c97_shadow_main.loft
 ok

@@ -52,3 +52,7 @@ fn test_what_a_release_promises_the_ones_after_it() { called::holds("calls_compa
 // What `loft install`, `loft api`, `loft doc` and `loft cache` answer about the packages of a project and of this
 // machine, and what each leaves on disk.
 fn test_what_is_on_the_shelf() { called::holds("calls_shelf", 17); }
+
+// (`@FR-F-Lookup`) The files that `use` each other are told once, with the shortest circle, and a library no lookup
+// answers for a file is refused alike wherever its `use` stands.
+fn test_files_that_use_each_other() { called::holds("calls_circles", 12); }

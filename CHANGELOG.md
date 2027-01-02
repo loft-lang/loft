@@ -29,6 +29,14 @@ file of the program too, also before the copy in a `LOFT_LIB` directory, and whi
 `use` lines.  A file that is no longer given such a library says so, and names the `loft.toml` to declare it in
 (loft#3751).
 
+**A module of a package you depend on is not a library of yours.**  `use part;` found the file `part.loft` inside
+another package, `base`, when the program happened to have read `base` first; with the `use` lines in another order
+the same program did not compile.  It is now refused in every order.  Let `base` hand the names on
+(`pub use part::*;`) and write `use base;`.
+
+**Files that `use` each other are told once**, in an advice that writes out the shortest circle with the line of each `use`, and
+a library that is not found is told once, where a good `use` behind it told it twice.
+
 **The text list of packages is gone.**  `~/.loft/registry.txt` and the setting `LOFT_REGISTRY`,
 which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` that names a `.txt`
 file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.

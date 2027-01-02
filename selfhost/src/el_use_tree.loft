@@ -1,0 +1,117 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — the files of the program and which of them uses which, read before its first pass
+// (`use_tree`): each `use` line looked up for the file it stands in (`@FR-F-Lookup`), so no answer
+// depends on what was read before it.  Nothing is declared and nothing is said: what is wrong with a
+// line is said where the elaborator comes to it.
+use el;
+use el_auto_use;
+use el_def_package;
+use diagnostics;
+use lex;
+use per_file;
+use use_tree;
+
+struct Used {
+  path: text,
+  line: integer,
+  col: integer
+}
+
+// Read the tree of the program `e` is about to elaborate.  A job of a per-file build compiles the
+// one file it was given, and reads none.
+pub fn read(e: el::El) {
+  e.use_tree = use_tree::UseTree {};
+  if e.default || len(per_file::unit_use_binds()) > 0 {
+    return;
+  }
+  keep_file = e.file;
+  e.use_tree.files += [use_tree::UsedFile { path: e.file, place: el::place(e.file), edges: [] }];
+  at = 0;
+  #ends "each file of the program is added once"
+  while at < len(e.use_tree.files) {
+    place = e.use_tree.files[at]!.place;
+    e.file = e.use_tree.files[at]!.path;
+    for u in used_by(e, place) {
+      there = el::place(u.path);
+      to = -1;
+      for f in e.use_tree.files {
+        if f.place == there {
+          to = f#index;
+          break;
+        }
+      }
+      if to < 0 {
+        to = len(e.use_tree.files);
+        e.use_tree.files += [use_tree::UsedFile { path: u.path, place: there, edges: [] }];
+      }
+      // A file that names itself (`graphics::rgb` inside `graphics.loft`) uses nothing.
+      if to != at && len([for g in e.use_tree.files[at]!.edges if g.to == to { 1 }]) == 0 {
+        e.use_tree.files[at]!.edges += [use_tree::UseEdge { to: to, line: u.line, col: u.col }];
+      }
+    }
+    at += 1;
+  }
+  e.file = keep_file;
+  if env_variable("LOFT_LIB_ORDER") != null {
+    print_tree(e);
+  }
+}
+
+// The files that the file `e.file` uses, each with the place of its `use` line.
+fn used_by(e: el::El, place: text) -> vector<Used> {
+  out: vector<Used> = [];
+  toks = lex::lex(el::source_text(e, e.file) ?? "");
+  lines = use_tree::use_lines(toks);
+  for l in lines {
+    f = el_def_package::file_of_use(e, l.id, l.own);
+    if f != "" {
+      out += [Used { path: f, line: toks.line[l.at] ?? 0, col: toks.col[l.at] ?? 0 }];
+    } else if !l.own {
+      e.use_tree.unfound += [use_tree::Unfound { place: place, id: l.id }];
+    }
+  }
+  if len(lines) == 0 {
+    for name in el_auto_use::names_of(e, toks.src) {
+      f = el_def_package::loads_by_itself(e, name);
+      if f != "" {
+        out += [Used { path: f, line: 0, col: 0 }];
+      }
+    }
+  }
+  out
+}
+
+// One advice for each group of files that use each other.  A library's circle is its author's, and
+// is not told to who uses the library (`diagnostics::add_at_coded`).
+pub fn advise(e: el::El) {
+  for group in use_tree::groups(e.use_tree) {
+    if len(group) < 2 {
+      continue;
+    }
+    circle = use_tree::shortest_circle(e.use_tree, group);
+    if len(circle) == 0 {
+      continue;
+    }
+    first = e.use_tree.files[circle[0]!.from]!;
+    edge = first.edges[circle[0]!.edge]!;
+    told = use_tree::circle_advice(e.use_tree, group, circle);
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "use-circle", told, first.path, max(edge.line, 1), edge.col);
+  }
+}
+
+// `LOFT_LIB_ORDER` — the tree, one line per edge, then the files in build order.
+fn print_tree(e: el::El) {
+  for f in e.use_tree.files {
+    for g in f.edges {
+      eprintln("[liborder] tree {f.path}:{g.line} -> {e.use_tree.files[g.to]!.path}");
+    }
+  }
+  for u in e.use_tree.unfound {
+    eprintln("[liborder] unfound {u.id} in {u.place}");
+  }
+  for group in use_tree::groups(e.use_tree) {
+    eprintln("[liborder] build {join([for f in group { e.use_tree.files[f]!.path }], " ")}");
+  }
+}

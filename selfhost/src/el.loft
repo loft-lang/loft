@@ -17,6 +17,7 @@ use lex::*;
 use syntax::*;
 use diagnostics;
 use el_triggers;
+use use_tree;
 use el_ask_registry;
 use lex_syntax_diag;
 use el_walk_rec;
@@ -1341,9 +1342,7 @@ pub struct El {
   pub pass1_ended: vector<integer>,
   pub unsettled_calls: integer,
   pub ret_site_unsettled: boolean,
-  // The parameters pass 1 saw a body hand on (`el_late_borrows::close_late_borrows`).
-  pub answer_flows: vector<AnswerFlow> = [],
-  pub circles: AnsweringCircles = AnsweringCircles { owners: [], noted: [], lent: [] },
+  pub circles: AnsweringCircles = AnsweringCircles { owners: [], noted: [], lent: [], flows: [] },
   pub reported_binding_clash: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,
@@ -1433,6 +1432,8 @@ pub struct El {
   pub source_lines: vector<text> = [],
   // the libraries this run loads without a `use` (`el_auto_use`)
   pub auto_use: el_triggers::AutoUse = el_triggers::AutoUse {},
+  // which file of the program uses which (`el_use_tree`)
+  pub use_tree: use_tree::UseTree = use_tree::UseTree {},
   // A `[sandbox]` policy governs the program (`Parser::sandbox_is_active`): every file is parsed,
   // none placed from its header, since admission judges bodies (`@FR-Cap-Deny`).
   pub sandboxed: boolean = false,
@@ -1539,7 +1540,9 @@ pub struct AnsweringCircles {
   pub noted: vector<integer>,
   // The functions whose answer a call of pass 2 took for a view of an argument: a caller typed by that
   // (`el_late_borrows::settle_late_borrows`).
-  pub lent: vector<integer>
+  pub lent: vector<integer>,
+  // The parameters pass 1 saw a body hand on (`el_late_borrows::close_late_borrows`).
+  pub flows: vector<AnswerFlow>
 }
 
 // An operator's `#loft` template: its definition and its loft body.
@@ -1977,7 +1980,7 @@ fn reset_el_part3(dst: El, src: El) {
   dst.pass1_ended = src.pass1_ended;
   dst.unsettled_calls = src.unsettled_calls;
   dst.ret_site_unsettled = src.ret_site_unsettled;
-  dst.answer_flows = src.answer_flows;
+  dst.circles.flows = src.circles.flows;
   dst.circles = src.circles;
   dst.reported_binding_clash = src.reported_binding_clash;
   dst.unsettled_sites = src.unsettled_sites;

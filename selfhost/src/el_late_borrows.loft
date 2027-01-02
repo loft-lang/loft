@@ -211,7 +211,7 @@ pub fn note_answer_flow(e: el::El, vars: el_vars::Vars, d: integer) {
   }
   trace_answer_flow(e, w.flow);
   if len(w.flow.params) > 0 {
-    e.answer_flows += [w.flow];
+    e.circles.flows += [w.flow];
   }
 }
 
@@ -313,7 +313,7 @@ pub fn settle_circle_returns(e: el::El) {
 // the record an owner for what the return names (`scope_witness::copies_what_it_names`), and without the name nobody
 // released it.
 pub fn settle_late_borrows(e: el::El, vars: el_vars::Vars, d: integer) {
-  if e.first_pass || len(e.answer_flows) == 0 {
+  if e.first_pass || len(e.circles.flows) == 0 {
     return;
   }
   df = el::def(e, d);
@@ -322,7 +322,7 @@ pub fn settle_late_borrows(e: el::El, vars: el_vars::Vars, d: integer) {
     return;
   }
   late: vector<integer> = [];
-  for f in e.answer_flows {
+  for f in e.circles.flows {
     if f.caller == d {
       late += [for p in f.params { p.param }];
     }
@@ -384,7 +384,7 @@ pub fn close_late_borrows(e: el::El) {
   grown = true;
   while grown {
     grown = false;
-    for f in e.answer_flows {
+    for f in e.circles.flows {
       ret = return_of(e, f.caller);
       had = el_types::deps(ret);
       reached = [0];
@@ -411,5 +411,5 @@ pub fn close_late_borrows(e: el::El) {
       }
     }
   }
-  e.answer_flows = late;
+  e.circles.flows = late;
 }

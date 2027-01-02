@@ -198,6 +198,7 @@ selfhost_files! {
     the_selfhost_per_file_state_tests_pass => "per_file_state_test.loft",
     the_selfhost_self_update_tests_pass => "self_update_test.loft",
     the_selfhost_type_names_tests_pass => "type_names_test.loft",
+    the_selfhost_use_tree_tests_pass => "use_tree_test.loft",
     the_selfhost_warm_run_tests_pass => "warm_run_test.loft",
     the_selfhost_windows_hazards_tests_pass => "windows_hazards_test.loft",
     the_selfhost_written_c_tests_pass => "written_c_test.loft",

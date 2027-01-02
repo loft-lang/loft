@@ -2738,7 +2738,6 @@ use mid::*;
 fn main() { println(mid_id()); }
 --- loft 3 @unmet/root HOME=<d>/unmet/home LOFT_HOME=<d>/unmet/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret src/main.loft
 [registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
-[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
 error: Library 'probepkg' not found — the registry could not be asked, and no cached copy satisfies `>=9.0.0` (cached: 0.1.0, 0.2.0)
   --> unmet/root/mid/src/mid.loft:1:17
   |

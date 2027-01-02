@@ -1,0 +1,467 @@
+=== two_files_that_use_each_other_are_told_once
+--- file main.loft
+use b::*;
+fn main() { println("{fa(2)}"); }
+--- file b.loft
+use c::*;
+pub fn fa(n: integer) -> integer { if n == 0 { 0 } else { fc(n - 1) + 1 } }
+--- file c.loft
+// two lines
+
+use d::*;
+use b::*;
+pub fn fc(n: integer) -> integer { fa(n) + fd() }
+--- file d.loft
+pub fn fd() -> integer { 10 }
+--- loft 0 LOFT_NO_CACHE=1 --interpret main.loft
+22
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `b.loft` uses `c.loft` (line 1), `c.loft` uses `b.loft` (line 4).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> b.loft:1:5
+  |
+1 | use c::*;
+  |     ^
+--- loft 0 LOFT_NO_CACHE=1 --native main.loft
+22
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `b.loft` uses `c.loft` (line 1), `c.loft` uses `b.loft` (line 4).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> b.loft:1:5
+  |
+1 | use c::*;
+  |     ^
+=== two_files_that_use_one_file_are_no_circle
+--- file main.loft
+use d::*;
+use e::*;
+fn main() { println("{fd() + fe()}"); }
+--- file d.loft
+pub fn fd() -> integer { 10 }
+--- file e.loft
+use d::*;
+pub fn fe() -> integer { fd() }
+--- loft 0 LOFT_NO_CACHE=1 --interpret main.loft
+20
+--- loft 0 LOFT_NO_CACHE=1 --native main.loft
+20
+=== a_third_file_of_a_circle_is_named_behind_it
+--- file main.loft
+use a1;
+fn main() { println("{a1::p(3)}"); }
+--- file a1.loft
+use a2;
+pub fn p(n: integer) -> integer { if n == 0 { 5 } else { a2::q(n - 1) } }
+--- file a2.loft
+use a1;
+use a3;
+pub fn q(n: integer) -> integer { if n == 1 { a3::r(n) } else { a1::p(n) } }
+--- file a3.loft
+use a1;
+pub fn r(n: integer) -> integer { a1::p(n - 1) }
+--- loft 0 LOFT_NO_CACHE=1 --interpret main.loft
+5
+advice[use-circle]: 3 files use each other, so none of them stands on its own: `a1.loft` uses `a2.loft` (line 1), `a2.loft` uses `a1.loft` (line 1); with them `a3.loft`.
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> a1.loft:1:5
+  |
+1 | use a2;
+  |     ^
+--- loft 0 LOFT_NO_CACHE=1 --native main.loft
+5
+advice[use-circle]: 3 files use each other, so none of them stands on its own: `a1.loft` uses `a2.loft` (line 1), `a2.loft` uses `a1.loft` (line 1); with them `a3.loft`.
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> a1.loft:1:5
+  |
+1 | use a2;
+  |     ^
+=== two_circles_apart_are_told_apart
+--- file main.loft
+use a1;
+use b1;
+fn main() { println("{a1::p(1)} {b1::q(1)}"); }
+--- file a1.loft
+use a2;
+pub fn p(n: integer) -> integer { if n == 0 { 5 } else { a2::p2(n) } }
+--- file a2.loft
+use a1;
+pub fn p2(n: integer) -> integer { a1::p(n - 1) }
+--- file b1.loft
+use b2;
+pub fn q(n: integer) -> integer { if n == 0 { 6 } else { b2::q2(n) } }
+--- file b2.loft
+use b1;
+pub fn q2(n: integer) -> integer { b1::q(n - 1) }
+--- loft 0 LOFT_NO_CACHE=1 --interpret main.loft
+5 6
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `a1.loft` uses `a2.loft` (line 1), `a2.loft` uses `a1.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> a1.loft:1:5
+  |
+1 | use a2;
+  |     ^
+
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `b1.loft` uses `b2.loft` (line 1), `b2.loft` uses `b1.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> b1.loft:1:5
+  |
+1 | use b2;
+  |     ^
+--- loft 0 LOFT_NO_CACHE=1 --native main.loft
+5 6
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `a1.loft` uses `a2.loft` (line 1), `a2.loft` uses `a1.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> a1.loft:1:5
+  |
+1 | use a2;
+  |     ^
+
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `b1.loft` uses `b2.loft` (line 1), `b2.loft` uses `b1.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> b1.loft:1:5
+  |
+1 | use b2;
+  |     ^
+=== the_shortest_circle_of_nine_files_is_written_out
+--- file main.loft
+use e1::*;
+fn main() { println("{f1(3)}"); }
+--- file e1.loft
+use e2::*;
+pub fn f1(n: integer) -> integer { if n == 0 { 1 } else { f2(n - 1) } }
+--- file e2.loft
+use e3::*;
+pub fn f2(n: integer) -> integer { if n == 0 { 2 } else { f3(n - 1) } }
+--- file e3.loft
+use e4::*;
+pub fn f3(n: integer) -> integer { if n == 0 { 3 } else { f4(n - 1) } }
+--- file e4.loft
+use e5::*;
+pub fn f4(n: integer) -> integer { if n == 0 { 4 } else { f5(n - 1) } }
+--- file e5.loft
+use e6::*;
+use e4::*;
+pub fn f5(n: integer) -> integer { if n == 0 { 5 } else { f6(n - 1) } }
+--- file e6.loft
+use e7::*;
+pub fn f6(n: integer) -> integer { if n == 0 { 6 } else { f7(n - 1) } }
+--- file e7.loft
+use e8::*;
+pub fn f7(n: integer) -> integer { if n == 0 { 7 } else { f8(n - 1) } }
+--- file e8.loft
+use e9::*;
+pub fn f8(n: integer) -> integer { if n == 0 { 8 } else { f9(n - 1) } }
+--- file e9.loft
+use e1::*;
+pub fn f9(n: integer) -> integer { if n == 0 { 9 } else { f1(n - 1) } }
+--- loft 0 LOFT_NO_CACHE=1 --interpret main.loft
+4
+advice[use-circle]: 9 files use each other, so none of them stands on its own: `e4.loft` uses `e5.loft` (line 1), `e5.loft` uses `e4.loft` (line 2); that is the shortest circle among them.
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> e4.loft:1:5
+  |
+1 | use e5::*;
+  |     ^
+--- loft 0 LOFT_NO_CACHE=1 --native main.loft
+4
+advice[use-circle]: 9 files use each other, so none of them stands on its own: `e4.loft` uses `e5.loft` (line 1), `e5.loft` uses `e4.loft` (line 2); that is the shortest circle among them.
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> e4.loft:1:5
+  |
+1 | use e5::*;
+  |     ^
+=== a_librarys_circle_is_told_where_it_is_built_only
+--- file lib/ring/loft.toml
+[package]
+name = "ring"
+version = "0.1.0"
+--- file lib/ring/src/ring.loft
+use two::*;
+pub fn r(n: integer) -> integer { if n == 0 { 7 } else { t(n - 1) } }
+--- file lib/ring/src/two.loft
+use ring::*;
+pub fn t(n: integer) -> integer { r(n) }
+--- file lib/ring/tests/ring.loft
+use ring;
+fn main() { println("{ring::r(3)}"); }
+--- file by_use.loft
+use ring;
+fn main() { println("{ring::r(3)}"); }
+--- file by_name.loft
+fn main() { println("{ring::r(3)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --lib <d>/lib --interpret by_use.loft
+7
+--- loft 0 LOFT_NO_CACHE=1 --lib <d>/lib --native by_use.loft
+7
+--- loft 0 LOFT_NO_CACHE=1 --lib <d>/lib --interpret by_name.loft
+7
+--- loft 0 LOFT_NO_CACHE=1 --lib <d>/lib --native by_name.loft
+7
+--- loft 0 LOFT_NO_CACHE=1 --lib <d>/lib --interpret lib/ring/tests/ring.loft
+7
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `ring.loft` uses `two.loft` (line 1), `two.loft` uses `ring.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> lib/ring/src/ring.loft:1:5
+  |
+1 | use two::*;
+  |     ^
+--- loft 0 LOFT_NO_CACHE=1 --lib <d>/lib --native lib/ring/tests/ring.loft
+7
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `ring.loft` uses `two.loft` (line 1), `two.loft` uses `ring.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> lib/ring/src/ring.loft:1:5
+  |
+1 | use two::*;
+  |     ^
+=== a_library_another_package_loads_is_not_found_when_it_stands_first
+--- file else/far/loft.toml
+[package]
+name = "far"
+version = "0.1.0"
+--- file else/far/src/far.loft
+pub fn f() -> integer { 1 }
+--- file lib/low/loft.toml
+[package]
+name = "low"
+version = "0.1.0"
+
+[dependencies]
+far = { path = "../../else/far" }
+--- file lib/low/src/low.loft
+use far;
+pub fn l() -> integer { far::f() }
+--- file lib/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[dependencies]
+low = { path = "../low" }
+--- file lib/mid/src/mid.loft
+use far;
+use low;
+pub fn m() -> integer { low::l() + far::f() }
+--- file main.loft
+use mid;
+fn main() { println("{mid::m()}"); }
+--- loft 3 LOFT_NO_CACHE=1 --lib <d>/lib --interpret main.loft
+error: Library 'far' not found — searched lib/, lib_dirs, and sibling packages; declare `far` under `[dependencies]` in the `loft.toml` of `mid`
+  --> lib/mid/src/mid.loft:1:9
+  |
+1 | use far;
+  |         ^
+
+error: aborting due to 1 previous error
+--- loft 3 LOFT_NO_CACHE=1 --lib <d>/lib --native main.loft
+error: Library 'far' not found — searched lib/, lib_dirs, and sibling packages; declare `far` under `[dependencies]` in the `loft.toml` of `mid`
+  --> lib/mid/src/mid.loft:1:9
+  |
+1 | use far;
+  |         ^
+
+error: aborting due to 1 previous error
+=== a_library_another_package_loads_is_not_found_when_it_stands_last
+--- file else/far/loft.toml
+[package]
+name = "far"
+version = "0.1.0"
+--- file else/far/src/far.loft
+pub fn f() -> integer { 1 }
+--- file lib/low/loft.toml
+[package]
+name = "low"
+version = "0.1.0"
+
+[dependencies]
+far = { path = "../../else/far" }
+--- file lib/low/src/low.loft
+use far;
+pub fn l() -> integer { far::f() }
+--- file lib/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[dependencies]
+low = { path = "../low" }
+--- file lib/mid/src/mid.loft
+use low;
+use far;
+pub fn m() -> integer { low::l() + far::f() }
+--- file main.loft
+use mid;
+fn main() { println("{mid::m()}"); }
+--- loft 3 LOFT_NO_CACHE=1 --lib <d>/lib --interpret main.loft
+error: Library 'far' not found — searched lib/, lib_dirs, and sibling packages; declare `far` under `[dependencies]` in the `loft.toml` of `mid`
+  --> lib/mid/src/mid.loft:2:9
+  |
+2 | use far;
+  |         ^
+
+error: aborting due to 1 previous error
+--- loft 3 LOFT_NO_CACHE=1 --lib <d>/lib --native main.loft
+error: Library 'far' not found — searched lib/, lib_dirs, and sibling packages; declare `far` under `[dependencies]` in the `loft.toml` of `mid`
+  --> lib/mid/src/mid.loft:2:9
+  |
+2 | use far;
+  |         ^
+
+error: aborting due to 1 previous error
+=== a_file_of_a_dependency_is_no_library_read_before_it
+--- file base/loft.toml
+[package]
+name = "base"
+version = "0.1.0"
+--- file base/src/base.loft
+use part;
+pub fn one() -> integer { part::two() - 1 }
+--- file base/src/part.loft
+pub fn two() -> integer { 2 }
+--- file top/loft.toml
+[package]
+name = "top"
+version = "0.1.0"
+
+[dependencies]
+base = { path = "../base" }
+--- file top/src/top.loft
+use base;
+pub use inner::*;
+pub fn sum() -> integer { base::one() + four() }
+--- file top/src/inner.loft
+use part;
+pub fn four() -> integer { part::two() + 2 }
+--- file main.loft
+use top;
+fn main() { println("{top::sum()}"); }
+--- loft 3 LOFT_NO_CACHE=1 --lib <d> --interpret main.loft
+error: Library 'part' not found — searched lib/, lib_dirs, and sibling packages; `part.loft` is a file of `base`: let `base` hand its names on (`pub use part::*;`), and write `use base;` here
+  --> top/src/inner.loft:1:10
+  |
+1 | use part;
+  |          ^
+
+error: aborting due to 1 previous error
+--- loft 3 LOFT_NO_CACHE=1 --lib <d> --native main.loft
+error: Library 'part' not found — searched lib/, lib_dirs, and sibling packages; `part.loft` is a file of `base`: let `base` hand its names on (`pub use part::*;`), and write `use base;` here
+  --> top/src/inner.loft:1:10
+  |
+1 | use part;
+  |          ^
+
+error: aborting due to 1 previous error
+=== a_file_of_a_dependency_is_no_library_read_after_it
+--- file base/loft.toml
+[package]
+name = "base"
+version = "0.1.0"
+--- file base/src/base.loft
+use part;
+pub fn one() -> integer { part::two() - 1 }
+--- file base/src/part.loft
+pub fn two() -> integer { 2 }
+--- file top/loft.toml
+[package]
+name = "top"
+version = "0.1.0"
+
+[dependencies]
+base = { path = "../base" }
+--- file top/src/top.loft
+pub use inner::*;
+use base;
+pub fn sum() -> integer { base::one() + four() }
+--- file top/src/inner.loft
+use part;
+pub fn four() -> integer { part::two() + 2 }
+--- file main.loft
+use top;
+fn main() { println("{top::sum()}"); }
+--- loft 3 LOFT_NO_CACHE=1 --lib <d> --interpret main.loft
+error: Library 'part' not found — searched lib/, lib_dirs, and sibling packages; `part.loft` is a file of `base`: let `base` hand its names on (`pub use part::*;`), and write `use base;` here
+  --> top/src/inner.loft:1:10
+  |
+1 | use part;
+  |          ^
+
+error: aborting due to 1 previous error
+--- loft 3 LOFT_NO_CACHE=1 --lib <d> --native main.loft
+error: Library 'part' not found — searched lib/, lib_dirs, and sibling packages; `part.loft` is a file of `base`: let `base` hand its names on (`pub use part::*;`), and write `use base;` here
+  --> top/src/inner.loft:1:10
+  |
+1 | use part;
+  |          ^
+
+error: aborting due to 1 previous error
+=== a_dependency_hands_the_names_of_its_file_on
+--- file base/loft.toml
+[package]
+name = "base"
+version = "0.1.0"
+--- file base/src/base.loft
+pub use part::*;
+pub fn one() -> integer { two() - 1 }
+--- file base/src/part.loft
+pub fn two() -> integer { 2 }
+--- file top/loft.toml
+[package]
+name = "top"
+version = "0.1.0"
+
+[dependencies]
+base = { path = "../base" }
+--- file top/src/top.loft
+use base;
+pub use inner::*;
+pub fn sum() -> integer { base::one() + four() }
+--- file top/src/inner.loft
+use base;
+pub fn four() -> integer { base::two() + 2 }
+--- file main.loft
+use top;
+fn main() { println("{top::sum()}"); }
+--- loft 0 LOFT_NO_CACHE=1 --lib <d> --interpret main.loft
+5
+--- loft 0 LOFT_NO_CACHE=1 --lib <d> --native main.loft
+5
+=== a_missing_library_is_told_once_wherever_it_stands
+--- file m.loft
+use nope;
+use low;
+fn main() { println("{low::l()}"); }
+--- file low.loft
+pub fn l() -> integer { 1 }
+--- file m2.loft
+use low;
+use nope;
+fn main() { println("{low::l()}"); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret m.loft
+error: Library 'nope' not found — searched lib/, lib_dirs, and sibling packages
+  --> m.loft:1:10
+  |
+1 | use nope;
+  |          ^
+
+error: aborting due to 1 previous error
+--- loft 3 LOFT_NO_CACHE=1 --native m.loft
+error: Library 'nope' not found — searched lib/, lib_dirs, and sibling packages
+  --> m.loft:1:10
+  |
+1 | use nope;
+  |          ^
+
+error: aborting due to 1 previous error
+--- loft 3 LOFT_NO_CACHE=1 --interpret m2.loft
+error: Library 'nope' not found — searched lib/, lib_dirs, and sibling packages
+  --> m2.loft:2:10
+  |
+2 | use nope;
+  |          ^
+
+error: aborting due to 1 previous error
+--- loft 3 LOFT_NO_CACHE=1 --native m2.loft
+error: Library 'nope' not found — searched lib/, lib_dirs, and sibling packages
+  --> m2.loft:2:10
+  |
+2 | use nope;
+  |          ^
+
+error: aborting due to 1 previous error

@@ -239,6 +239,8 @@ impl Parser {
         }
         self.lambda_counters.clear();
         self.fn_lambdas.clear();
+        crate::timeout::checkpoint_phase("parse/use-tree");
+        self.read_use_tree(filename, content);
         self.first_pass_walks(filename, content);
         self.resolve_deferred_unknowns();
         // H5 — two-pass name-stability contract: snapshot every def's attribute
@@ -324,6 +326,7 @@ impl Parser {
             self.check_upgrade_nulls();
             crate::timeout::checkpoint_phase("parse/running-world");
             self.check_running_world();
+            self.advise_use_circles();
         }
         // `@FR-E-Assert` (@C202) — a shipped build carries no assertion: after every check that reads
         // them, and before the scope pass lifts a call out of a condition.
@@ -2577,6 +2580,7 @@ impl Parser {
         self.lambda_counters.clear();
         self.fn_lambdas.clear();
         self.lexer.parse_string(content, filename);
+        self.read_use_tree(filename, Some(content));
         self.first_pass_walks(filename, Some(content));
         self.resolve_deferred_unknowns();
         self.between_passes();
@@ -2602,6 +2606,7 @@ impl Parser {
                 self.check_final_bodies();
                 self.check_closure_keeps();
                 self.check_reshape_under_reference();
+                self.advise_use_circles();
                 self.synth_drop_cascades();
             }
         }

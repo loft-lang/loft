@@ -281,6 +281,12 @@ pub struct Holder { route: Errand }
 pub fn spawn_n() -> integer { 1 }
 --- loft 0 --check pkg/src/pkg.loft
 ok
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> pkg/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 === a_field_whose_type_comes_from_another_module_keeps_its_place
 --- file okp/loft.toml
 [package]

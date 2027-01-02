@@ -1,0 +1,294 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — which file of a program uses which (`UseTree`): the `use` lines of one file's tokens, the
+// groups of files that use each other in the order they can be built, and the shortest circle of a
+// group.  Nothing here opens a file or knows the elaborator; `el_use_tree` reads the program.
+use lex::*;
+
+// One `use` line: `own` for `use self::…`, and the token of its name.
+pub struct UseLine {
+  pub own: boolean,
+  pub id: text,
+  pub at: integer
+}
+
+// `to` is used by the file the edge belongs to; `line` is 0 for a library loaded without a `use`.
+pub struct UseEdge {
+  pub to: integer,
+  pub line: integer,
+  pub col: integer
+}
+
+pub struct UsedFile {
+  // The name it is read under, and the one place it is.
+  pub path: text,
+  pub place: text,
+  pub edges: vector<UseEdge>
+}
+
+pub struct Unfound {
+  pub place: text,
+  pub id: text
+}
+
+// The program's own file is the first.  `unfound`: the names a file `use`s that no library answers
+// for it, whatever another file loaded.
+pub struct UseTree {
+  pub files: vector<UsedFile> = [],
+  pub unfound: vector<Unfound> = []
+}
+
+// A step of a circle: the file it starts at and which of that file's edges it takes.
+pub struct Step {
+  pub from: integer,
+  pub edge: integer
+}
+
+struct Group {
+  members: vector<integer>
+}
+
+struct Reached {
+  from: integer,
+  edge: integer
+}
+
+// The `use` lines, which stand above all definitions.
+pub fn use_lines(t: const Toks) -> vector<UseLine> {
+  out: vector<UseLine> = [];
+  n = len(t.src);
+  i = 0;
+  // `#width 32`, `#package` and the like may stand above them.
+  #decreases n - i
+  while i < n && t.src[i]! is Hash {
+    row = t.line[i]!;
+    #decreases n - i
+    while i < n && t.line[i]! == row {
+      i += 1;
+    }
+  }
+  #decreases n - i
+  while i + 1 < n {
+    if t.src[i]! is KwPub {
+      i += 1;
+    }
+    if !(t.src[i] is KwUse) {
+      break;
+    }
+    i += 1;
+    own = word_at(t, i) == "self" && i + 2 < n && t.src[i + 1]! is Scope;
+    if own {
+      i += 2;
+    }
+    id = word_at(t, i);
+    if id == "" {
+      break;
+    }
+    out += [UseLine { own: own, id: id, at: i }];
+    #decreases n - i
+    while i < n && !(t.src[i]! is Semi) {
+      i += 1;
+    }
+    i += 1;
+  }
+  out
+}
+
+fn word_at(t: const Toks, i: integer) -> text {
+  if i >= len(t.src) {
+    return "";
+  }
+  match t.src[i]! {
+    Ident { name } => name,
+    _ => ""
+  }
+}
+
+pub fn is_unfound(t: const UseTree, place: text, id: text) -> boolean {
+  for u in t.unfound {
+    if u.id == id && u.place == place {
+      return true;
+    }
+  }
+  false
+}
+
+// The number of the group each file is in: two files are in one when each reaches the other.
+// Tarjan's walk with its own stack, for a tree is as deep as its author made it.
+fn group_of(t: const UseTree) -> vector<integer> {
+  n = len(t.files);
+  seen: vector<integer> = [for _i in 0..n { -1 }];
+  low: vector<integer> = [for _i in 0..n { 0 }];
+  group: vector<integer> = [for _i in 0..n { -1 }];
+  open: vector<integer> = [];
+  next = 0;
+  groups = 0;
+  for root in 0..n {
+    if seen[root]! >= 0 {
+      continue;
+    }
+    walk: vector<Reached> = [Reached { from: root, edge: 0 }];
+    #ends "each file is entered once and each of its edges is taken once"
+    while len(walk) > 0 {
+      top = len(walk) - 1;
+      f = walk[top]!.from;
+      at = walk[top]!.edge;
+      if at == 0 {
+        seen[f] = next;
+        low[f] = next;
+        next += 1;
+        open += [f];
+      }
+      if at < len(t.files[f]!.edges) {
+        walk[top]!.edge = at + 1;
+        to = t.files[f]!.edges[at]!.to;
+        if seen[to]! < 0 {
+          walk += [Reached { from: to, edge: 0 }];
+        } else if group[to]! < 0 && seen[to]! < low[f]! {
+          low[f] = seen[to]!;
+        }
+        continue;
+      }
+      if low[f]! == seen[f]! {
+        #decreases len(open)
+        while len(open) > 0 {
+          member = open[len(open) - 1]!;
+          open.remove(len(open) - 1);
+          group[member] = groups;
+          if member == f {
+            break;
+          }
+        }
+        groups += 1;
+      }
+      walk.remove(top);
+      if top > 0 {
+        user = walk[top - 1]!.from;
+        if low[f]! < low[user]! {
+          low[user] = low[f]!;
+        }
+      }
+    }
+  }
+  group
+}
+
+// The files in the order they can be built, lowest first: each group of files that use each other,
+// which is one file where there is no circle, after the groups it uses.  Files that do not depend
+// on each other stand by their name, so the order is the same for every run.
+pub fn groups(t: const UseTree) -> vector<vector<integer>> {
+  of = group_of(t);
+  count = 0;
+  for g in of {
+    count = max(count, g + 1);
+  }
+  members: vector<Group> = [for _g in 0..count { Group { members: [] } }];
+  for f in 0..len(of) {
+    g = of[f]!;
+    at = 0;
+    #decreases len(members[g]!.members) - at
+    while at < len(members[g]!.members) && t.files[members[g]!.members[at]!]!.path < t.files[f]!.path {
+      at += 1;
+    }
+    members[g]!.members.insert(at, f);
+  }
+  out: vector<vector<integer>> = [];
+  done: vector<boolean> = [for _g in 0..count { false }];
+  #decreases count - len(out)
+  while len(out) < count {
+    best = -1;
+    for g in 0..count {
+      if done[g]! || !ready(t, of, done, members[g]!.members) {
+        continue;
+      }
+      if best < 0 || t.files[members[g]!.members[0]!]!.path < t.files[members[best]!.members[0]!]!.path {
+        best = g;
+      }
+    }
+    if best < 0 {
+      break;
+    }
+    done[best] = true;
+    out += [[for m in members[best]!.members { m }]];
+  }
+  out
+}
+
+// Is each file the group uses outside itself in a group already done?
+fn ready(t: const UseTree, of: const vector<integer>, done: const vector<boolean>, group: const vector<integer>) -> boolean {
+  for f in group {
+    for e in t.files[f]!.edges {
+      g = of[e.to]!;
+      if g != of[f]! && !done[g]! {
+        return false;
+      }
+    }
+  }
+  true
+}
+
+// The shortest circle of `use` lines in `group`; of two as short, the one that starts at the first
+// name.
+pub fn shortest_circle(t: const UseTree, group: const vector<integer>) -> vector<Step> {
+  inside: vector<boolean> = [for _f in 0..len(t.files) { false }];
+  for f in group {
+    inside[f] = true;
+  }
+  best: vector<Step> = [];
+  for start in group {
+    came: vector<Reached> = [for _f in 0..len(t.files) { Reached { from: -1, edge: 0 } }];
+    queue: vector<integer> = [start];
+    at = 0;
+    #decreases len(t.files) + 1 - at
+    while at < len(queue) && came[start]!.from < 0 {
+      f = queue[at]!;
+      at += 1;
+      for e in t.files[f]!.edges {
+        if inside[e.to]! && came[e.to]!.from < 0 {
+          came[e.to] = Reached { from: f, edge: e#index };
+          queue += [e.to];
+        }
+      }
+    }
+    circle: vector<Step> = [];
+    f = start;
+    #ends "each step goes one file back towards `start`"
+    while came[f]!.from >= 0 {
+      circle = [Step { from: came[f]!.from, edge: came[f]!.edge }] + circle;
+      f = came[f]!.from;
+      if f == start {
+        break;
+      }
+    }
+    if len(best) == 0 || len(circle) < len(best) {
+      best = circle;
+    }
+  }
+  best
+}
+
+// What a group of files that use each other is told.
+pub fn circle_advice(t: const UseTree, group: const vector<integer>, circle: const vector<Step>) -> text {
+  steps: vector<text> = [];
+  for s in circle {
+    e = t.files[s.from]!.edges[s.edge]!;
+    user = t.files[s.from]!.path.basename();
+    used = t.files[e.to]!.path.basename();
+    steps += [if e.line == 0 { "`{user}` loads `{used}`" } else { "`{user}` uses `{used}` (line {e.line})" }];
+  }
+  rest: vector<text> = [];
+  for f in group {
+    if len([for s in circle if s.from == f { 1 }]) == 0 {
+      rest += ["`{t.files[f]!.path.basename()}`"];
+    }
+  }
+  others = if len(rest) == 0 {
+    ""
+  } else if len(group) <= 8 {
+    "; with them {join(rest, ", ")}"
+  } else {
+    "; that is the shortest circle among them"
+  };
+  "{len(group)} files use each other, so none of them stands on its own: {join(steps, ", ")}{others}.\n  fix: move what they share to a file that uses none of them, and `use` that one"
+}

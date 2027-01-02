@@ -1470,6 +1470,9 @@ impl Parser {
         // registry a second time.  Both parse passes walk this path, and a second
         // decision could answer differently — a run whose two passes read two different
         // files is a worse failure than the one this probe exists to prevent.
+        if self.install_failed.contains(id) {
+            return;
+        }
         if let Some(known) = self.auto_installed.get(id).cloned() {
             if let Some(version) = known {
                 self.resolve_registry_installed(id, &version, f);
@@ -1563,6 +1566,7 @@ impl Parser {
                 // resolves anyway, or they may want the standard
                 // error.
                 eprintln!("[registry] auto-install failed for {id}: {}", e.message);
+                self.install_failed.insert(id.to_string());
                 if e.registry_answered {
                     self.registry_refused.insert(id.to_string());
                 }
@@ -1901,6 +1905,9 @@ impl Parser {
             return;
         }
         self.found_in = FoundIn::Package(pkg_dir.to_path_buf());
+        if self.scouting {
+            return;
+        }
         let pkg_dir = pkg_dir.to_string_lossy().to_string();
         // Register the dlopen-side native lib path (interpreter mode).  The
         // `[library] native = "..."` form registers the cdylib for dlopen;
@@ -2376,6 +2383,10 @@ impl Parser {
         pkg_dir: &str,
         m: &manifest::Manifest,
     ) {
+        if self.scouting {
+            self.queue_dependencies(dir, pkg_dir, m);
+            return;
+        }
         // register native shared library path for loading after byte_code().
         // Pre-built location first, then auto-build from source (one home:
         // `extensions::resolve_native_lib`, shared with the warm-cache load).
@@ -2446,7 +2457,12 @@ impl Parser {
             }
         }
         self.register_page_declarations(m);
-        // Register dependency search directories and queue unloaded dependencies.
+        self.queue_dependencies(dir, pkg_dir, m);
+    }
+
+    /// Register the directories the dependencies of a package are searched in, and queue the
+    /// ones not loaded yet.
+    fn queue_dependencies(&mut self, dir: &str, pkg_dir: &str, m: &manifest::Manifest) {
         // Plain version dependencies (`foo = "0.1"`) register this package's parent `dir`
         // for sibling lookup (`<dir>/<dep_name>`); path dependencies (`foo = { path = "…" }`)
         // resolve relative to `pkg_dir` and register the resolved path's parent directory.
@@ -2464,7 +2480,7 @@ impl Parser {
             if !self.package_dirs.contains(&serves) {
                 self.package_dirs.push(serves);
             }
-            if !self.data.use_exists(dep_name) {
+            if self.scouting || !self.data.use_exists(dep_name) {
                 let from = self.lexer.pos().file.to_string();
                 self.pending_pkg_deps
                     .push((dep_name.clone(), resolved_parent, from));

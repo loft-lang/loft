@@ -497,6 +497,12 @@ error: `Errand` is declared in errand.loft:2, which this file `use`s bare — a 
 error: aborting due to 1 previous error
 --- loft 0 --check cured/src/pkg.loft
 ok
+advice[use-circle]: 2 files use each other, so none of them stands on its own: `errand.loft` uses `spawn.loft` (line 1), `spawn.loft` uses `errand.loft` (line 1).
+  fix: move what they share to a file that uses none of them, and `use` that one
+  --> cured/src/errand.loft:1:5
+  |
+1 | use spawn::*;
+  |     ^
 === the_lifetime_report_is_clean_over_a_placed_program
 --- file libs/parity/src/parity.loft
 pub struct P { pub x: integer, pub label: text }

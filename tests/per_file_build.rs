@@ -8059,15 +8059,13 @@ fn a_librarys_module_keeps_its_name_in_every_build() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// `@FR-F-Order` (loft#3326) — a file of one package may name a module of another by its bare name
-/// where the program has loaded that module already.  A job reads the file by itself, so after an
-/// edit of the module the file's own job found no such library, and every later build stopped there
-/// until the kept state was removed.  The build starts over whole instead: `base::one` is 2 - 1 and
-/// `four` 2 + 2, then 3 - 1 and 3 + 2.  Where the program no longer loads the module, the answer is
-/// the whole build's error.
-/// @falsified-at e7f78b3ecb: after the edit both runs answer `Library 'part' not found`.
+/// `@FR-F-Lookup`, `@FR-F-Order` (loft#3326) — a module of a package the file's own package depends
+/// on is no library of that file, whichever file the program read before it.  The answer is one
+/// refusal: in either order of `top`'s two `use` lines, from nothing and after an edit of the
+/// module, built whole and per file.  It names the way out, and that one runs: 2 - 1 and 2 + 2.
+/// @falsified-at e7f78b3ecb: with `use base;` first the build runs, and after the edit it stops.
 #[test]
-fn a_file_that_names_a_module_only_the_program_loads_is_built_after_that_module_changed() {
+fn a_file_that_names_a_module_of_a_package_it_depends_on_is_refused_in_any_order() {
     let loft = env!("CARGO_BIN_EXE_loft");
     let dir = scratch("name_from_program");
     let _ = fa::remove_dir_all(&dir);
@@ -8116,40 +8114,47 @@ fn a_file_that_names_a_module_only_the_program_loads_is_built_after_that_module_
             String::from_utf8_lossy(&out.stderr).to_string(),
         )
     };
-    let answers = |want: &str, why: &str| {
-        for again in ["", ", again"] {
-            let got = run("1");
-            assert_eq!(
-                (got.0, got.1.as_str()),
-                (Some(0), want),
-                "{why}{again}: {}",
+    let refused = |why: &str| {
+        for per_file in ["1", "1", "0"] {
+            let got = run(per_file);
+            assert!(
+                got.0 != Some(0)
+                    && got.2.contains("Library 'part' not found")
+                    && got.2.contains("`part.loft` is a file of `base`")
+                    && got.2.contains("`pub use part::*;`"),
+                "{why}, per file {per_file}: {}",
                 got.2
             );
         }
     };
-    answers("1 4", "built from nothing");
+    refused("built from nothing");
     edit(
         &dir,
         "base/src/part.loft",
         "{ 2 }\n",
-        "{ three() }\npub fn three() -> integer { 3 }\n",
+        "{ 2 }\npub fn three() -> integer { 3 }\n",
     );
-    answers("2 5", "the module declares one more");
-    edit(&dir, "base/src/base.loft", "use part;\n", "");
-    edit(&dir, "base/src/base.loft", "part::two()", "3");
-    edit(&dir, "top/src/inner.loft", "+ 2", "+ 3");
-    let (whole, apart) = (run("0"), run("1"));
-    assert!(
-        whole.0 != Some(0) && whole.2.contains("Library 'part' not found"),
-        "{}",
-        whole.2
+    refused("the module declares one more");
+    let (first, second) = ("use base;\n", "pub use inner::*;\n");
+    edit(
+        &dir,
+        "top/src/top.loft",
+        &format!("{first}{second}"),
+        &format!("{second}{first}"),
     );
-    assert_eq!(
-        (apart.0, apart.2.contains("Library 'part' not found")),
-        (whole.0, true),
-        "{}",
-        apart.2
-    );
+    refused("the two `use` lines exchanged");
+    edit(&dir, "base/src/base.loft", "use part;", "pub use part::*;");
+    edit(&dir, "top/src/inner.loft", "use part;", "use base;");
+    edit(&dir, "top/src/inner.loft", "part::two", "base::two");
+    for per_file in ["1", "0"] {
+        let got = run(per_file);
+        assert_eq!(
+            (got.0, got.1.as_str()),
+            (Some(0), "1 4"),
+            "the way out, per file {per_file}: {}",
+            got.2
+        );
+    }
     let _ = fa::remove_dir_all(&dir);
 }
 

@@ -35,6 +35,7 @@ use el_closure_flow;
 use el_drop;
 use el_ship_assertions;
 use el_upgrade;
+use el_use_tree;
 use scope_by_index;
 use backslash_path;
 
@@ -70,6 +71,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
   e.first_pass = true;
   el_rows::start_unit(e);
   e.line = 0;
+  el_use_tree::read(e);
   el_definitions::first_pass_walks(e, tree!);
   el_definitions::between_passes(e);
   // A first pass that met an error reads no bodies: they would be read against definitions
@@ -110,6 +112,7 @@ fn settle(e: el::El) {
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, 0);
+  el_use_tree::advise(e);
   el_ship_assertions::strip(e);
 }
 

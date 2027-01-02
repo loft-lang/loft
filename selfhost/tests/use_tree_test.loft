@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 `@FR-F-Lookup` — the tree of a program's files (`use_tree`): which `use` lines are read, the
+// order the files can be built in, and what a group of files that use each other is told.
+// @ARGS: --lib lib/loft_syntax/src
+use lex;
+use use_tree::*;
+
+fn tree(names: const vector<text>, uses: const vector<text>) -> UseTree {
+  t = UseTree {};
+  for n in names {
+    t.files += [UsedFile { path: "dir/{n}.loft", place: n, edges: [] }];
+  }
+  // "a>b": a uses b, on the line after the edges it has.
+  for u in uses {
+    from = index_of(names, u[0..1]);
+    to = index_of(names, u[2..3]);
+    line = len(t.files[from]!.edges) + 1;
+    t.files[from]!.edges += [UseEdge { to: to, line: line, col: 5 }];
+  }
+  t
+}
+
+fn index_of(names: const vector<text>, name: text) -> integer {
+  for n in names {
+    if n == name {
+      return n#index;
+    }
+  }
+  panic("no file {name}")
+}
+
+// The groups as text, in their order.
+fn order(t: const UseTree) -> text {
+  out: vector<text> = [];
+  for g in groups(t) {
+    out += [join([for f in g { t.files[f]!.place }], "+")];
+  }
+  join(out, " ")
+}
+
+#test
+fn the_use_lines_stand_above_all_definitions() {
+  toks = lex::lex("#width 32\n// a note\nuse one;\npub use two::*;\nuse self::three::{{f, g as h}};\nuse four as f4;\nfn f() {{ }}\nuse five;\n");
+  ids = [for l in use_lines(toks) { "{l.id}{if l.own { "!" } else { "" }}@{toks.line[l.at]}:{toks.col[l.at]}" }];
+  said = join(ids, " ");
+  assert(said == "one@3:5 two@4:9 three!@5:11 four@6:5", said);
+  assert(len(use_lines(lex::lex("fn f() {{ }}\n"))) == 0, "a file without a use");
+  assert(len(use_lines(lex::lex(""))) == 0, "an empty file");
+}
+
+#test
+fn a_file_is_built_after_the_files_it_uses() {
+  t = tree(["p", "b", "a", "c"], ["p>b", "p>a", "b>c", "a>c"]);
+  assert(order(t) == "c a b p", order(t));
+  // The order of the names decides between files that do not depend on each other.
+  u = tree(["p", "c", "b", "a"], ["p>c", "p>b", "p>a"]);
+  assert(order(u) == "a b c p", order(u));
+}
+
+#test
+fn files_that_use_each_other_are_one_group() {
+  t = tree(["p", "a", "b", "c", "d"], ["p>a", "a>b", "b>c", "c>a", "c>b", "b>d"]);
+  assert(order(t) == "d a+b+c p", order(t));
+  group = groups(t)[1]!;
+  circle = shortest_circle(t, group);
+  said = circle_advice(t, group, circle);
+  assert(said.starts_with("3 files use each other, so none of them stands on its own: `b.loft` uses `c.loft` (line 1), `c.loft` uses `b.loft` (line 2); with them `a.loft`."), said);
+}
+
+#test
+fn two_circles_apart_are_two_groups() {
+  t = tree(["p", "a", "b", "c", "d"], ["p>a", "a>b", "b>a", "b>c", "c>d", "d>c"]);
+  assert(order(t) == "c+d a+b p", order(t));
+}
+
+#test
+fn a_name_is_unfound_for_its_own_file_only() {
+  t = UseTree {};
+  t.unfound += [Unfound { place: "x", id: "far" }];
+  assert(is_unfound(t, "x", "far"), "the file it is written in");
+  assert(!is_unfound(t, "y", "far"), "another file");
+  assert(!is_unfound(t, "x", "near"), "another name");
+}
