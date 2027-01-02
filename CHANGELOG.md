@@ -1471,6 +1471,25 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 integer)) -> integer { t.0 + t.2 }; f((1, 2, 3))` stopped with an error of the C compiler, as did such a function kept in a
 list or given to `sort_by`; the interpreter ran it (loft#3805).
 
+**An absent record written through a `&` link gives the place its default, and a warning.**  After `fn set(p: &P) {
+p = find(k); }` with nothing found, the caller's record kept its old value, and nothing said so; so did a link to a list
+element, a field or an enum with fields.  The place gets what `p = find(k)?` gives it, as a plain field does, and the
+compiler warns (loft#3361).
+
+**A record written whole through a link to another link arrives.**  `q = &p; q = made(5)`, with `p` a `&` parameter or a
+link itself, left the caller's record as it was, and then read or freed a record that was gone (loft#3806).
+
+**What a call finds in a list stays in that list when it is written through a link to a local.**  `l = &b; l = find(v, 0)`
+made `b` the element itself: a later write to `b` changed the list, and the end of the function freed the list under its
+caller.  `l = v[i]` past the end gave `{hp:0,t:null}`, where `b = v[i]` gives null (loft#3809).
+
+**A function that answers a closure has the type it declares, whatever other closures its body makes.**  A function that
+makes its answer and then another lambda was read as answering what the last lambda answers, and the program that called it
+was refused (loft#3372).
+
+**An app carries the files that a constant table names.**  With `FILES = ["levels/one.json", …];`, or the same names in
+the fields of a table's records, the page, the Android app and the ESP app were built without them (loft#3363).
+
 **A choice between something you hold and something just made is released once.**  `b = if c { find(k) ?? d } else { d }`
 followed by `b = made(4)` freed a record twice, and so did a field given `if c { find(k) ?? S { … } } else { … }` and a function
 that answers such a choice, whose caller could read another record (loft#3349, loft#3356, loft#3797, loft#3800).

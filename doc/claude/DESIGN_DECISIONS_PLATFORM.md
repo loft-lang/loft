@@ -408,7 +408,8 @@ C page (`--native-c --html` with no `[[embed]]`) and the Android app (`--native-
 instead.  "Named" is `app_files::named_assets`: a path the program writes as a constant, a path
 written in a file already packed, or a directory and an extension the program writes as
 constants of their own (`"{dir}/levels/{name}.json"`).  The constants are those the program and
-its libraries write (`app_files::program_texts`): a string of the runtime names no file, nor does
+its libraries write, in a statement or in a constant table (`app_files::program_texts`): a
+string of the runtime names no file, nor does
 the source name that a log line, an `assert` or a fault carries.  `loft.toml`, `loft.lock` and a
 loft source go in only where the program itself names them, never because a packed file does.  A
 file the `[android]` table signs with (its `keystore`, a `file:` password) is never packed, and

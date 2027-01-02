@@ -13,6 +13,12 @@
 // Axes it HOLDS FIXED:   the value is present; the record holds a number and a text.
 //
 // @falsified-at: 52563f59a — by hand, on both backends.
+//   CHANNEL: a store read after its release (with `LOFT_POISON=1`), an assertion, and a refusal.
+//   WITNESS, each test run alone: `Store access out of bounds` in the interpreter and a killed run
+//     with `--native` for the calls, literals, copies and shapes; `test_a_link_to_an_element` reads
+//     `[{hp:1,t:"n1"},{hp:2,t:"n2"}]`, the old record.  The functions that link twice are refused:
+//     "cannot give `p` a new value while `r` references a place inside it".
+//   HOLDS: `test_a_choice` passes there.
 
 struct P { hp: integer, t: text }
 enum E { A { x: integer }, B { t: text } }

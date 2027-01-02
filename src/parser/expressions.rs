@@ -15995,9 +15995,8 @@ use a separate collection or add after the loop"
             self.amp_rhs_is_place(code)
         };
         // A call that may answer an argument hands back a store the caller's binding names
-        // already.  Whether it does is known on the second pass, which mints the work-ref alone.
-        let call_rhs = inner.is_optional()
-            && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_LENT_CALL_COPY"))
+        // already, which the release of a linked local would take with it.  Whether it does is known on the second pass, which mints the work-ref alone.
+        let call_rhs = !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_LENT_CALL_COPY"))
             && matches!(code.unspan(), Value::Call(d, _)
                 if !self.data.def(*d).name().starts_with("Op"));
         if op != "="
@@ -16020,12 +16019,14 @@ use a separate collection or add after the loop"
         self.vars.set_skip_free(w);
         // (A link that turned out to link a link is written into, as above; the work ref is
         // minted all the same, for the first pass may have read the write before that bind.)
-        if self.first_pass || (var_nr != u16::MAX && self.written_into(var_nr)) {
+        if self.first_pass
+            || (var_nr != u16::MAX && !self.vars.is_argument(var_nr) && self.written_into(var_nr))
+        {
             return false;
         }
         let view = std::mem::replace(code, Value::Null);
         let tp = record_tp(td, Deps::frame1(w));
-        *code = self.materialized_view(view, w, (kt, tp), s_type, inner.is_optional(), call_rhs);
+        *code = self.materialized_view(view, w, (kt, tp), s_type, call_rhs);
         // @PLN130 — a NECESSARY copy that was nonetheless invisible: a program whose only
         // copies are these executes two record copies and `--report-copies` still answers
         // `none`. Being emitted into the IR is not the same as producing a user-facing row.
@@ -16040,8 +16041,8 @@ use a separate collection or add after the loop"
     }
 
     /// The copy `assign_refvar_reference` hands over: `view`, of type `s_type`, in a record of its
-    /// own, the work ref `w` of the record type `tp` (`kt` in the schema).  Where the place may be
-    /// null (`nullable`) and the value is absent, `w` stays null (`@FR-B-Ref-Write`).  A value that
+    /// own, the work ref `w` of the record type `tp` (`kt` in the schema).  Where the value is
+    /// absent, `w` stays null, as it does in a plain write (`@FR-B-Ref-Write`).  A value that
     /// runs code is held first, and what a call answers (`lent`) may be a fresh record, so its
     /// local owns it as any bind would.
     fn materialized_view(
@@ -16050,12 +16051,10 @@ use a separate collection or add after the loop"
         w: u16,
         (kt, tp): (u16, Type),
         s_type: &Type,
-        nullable: bool,
         lent: bool,
     ) -> Value {
         let copy_d = self.data.def_nr("OpCopyRecord");
-        let absent = nullable
-            && s_type.is_optional()
+        let absent = s_type.is_optional()
             && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_ABSENT_WRITE"));
         let mut ops = vec![v_set(w, Value::Null)];
         let source = if absent && !Self::reads_only_value(&self.data, &view) {

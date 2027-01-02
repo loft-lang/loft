@@ -248,6 +248,9 @@ fn test_an_app_carries_only_what_its_program_names() {
     ("fn main() {{ println(file(\"loft.toml\").content() ?? \"none\"); }}", "loft.toml"),
     ("fn main() {{ log_info(\"up\"); println(file(\"game.loft\").content() ?? \"none\"); }}", "game.loft"),
     ("fn main() {{ println(file(\"menu.json\").content() ?? \"none\"); }}", "data/a.txt menu.json"),
+    // (Named only in a constant table, loft#3363.)
+    ("FILES = [\"data/b.txt\", \"é\"];\nfn main() {{ for f in FILES {{ println(file(f).content() ?? \"none\"); }} }}", "data/b.txt"),
+    ("struct F {{ n: integer, name: text }}\nFILES = [F {{ n: 1, name: \"no\" }}, F {{ n: 2, name: \"data/b.txt\" }}];\nfn main() {{ for f in FILES {{ println(file(f.name).content() ?? \"none\"); }} }}", "data/b.txt"),
     ("fn main() {{ println(\"{{file(\"keys/release.jks\").size}} {{file(\"keys/key.pass\").size}}\"); }}", ""),
   ];
   for f in forms {

@@ -3285,7 +3285,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     rec_tp = if is_senum { ir::TyEnum { n: link_rd, is_ref: true, dep: [v] } } else { ir::TyReference { n: link_rd, dep: [v] } };
     into = el_ex_assign_link::written_into(vars, v, link_inner);
-    if into {
+    if into && !(link_inner is TyOptional) {
       x = el_ex_assign_link::dense_link_value(e, vars, v, link_inner, x);
     } else {
       el_ex_assign_link::ask_linked_local(e, vars, v, link_inner, x);
@@ -3304,8 +3304,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if placed != null {
       return ex(placed!, ir::TyVoid);
     }
-    // A call that may answer an argument hands back a store the caller's binding names already.
-    lent_call = !e.first_pass && (link_inner is TyOptional) && el_ex_assign_link::lent_call(e, x.code);
+    // A call that may answer an argument hands back a store the caller's binding names already, which the
+    // release of a linked local would take with it.
+    lent_call = !e.first_pass && el_ex_assign_link::lent_call(e, x.code);
     if !is_place && !lent_call {
       // (`parse_object_inner`, @PLN87 P2.2: a record literal written through the link is handed
       // to the link's referent — its owner frees it — so its own buffer is never freed here.)
@@ -3328,7 +3329,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    copy = el_ex_assign_link::materialized_view(e, vars, tmp, rec_tp, link_rd, x, link_inner is TyOptional, lent_call);
+    copy = el_ex_assign_link::materialized_view(e, vars, tmp, rec_tp, link_rd, x, lent_call);
     return link_param_set(e, vars, v, link_inner, el_ir::v_set(v, copy), x);
   }
   if e.first_pass && link && link_rd < 0 && !declaring && match el_vars::tp(vars, v) { TyRefVar { inner: uli } => el_types::is_unknown(el_types::base(uli)), _ => false } {

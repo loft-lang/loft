@@ -1,0 +1,84 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3809, `@FR-B-Ref-Write`, `@FR-O-Owner` — what a call answers out of its argument is copied when it
+// is written through a link to a local: the local kept the caller's own element and its release freed
+// the caller's list.  A value that is absent leaves the local null, as a plain write does.
+//
+// Axes this file MOVES:  the value (an element answered by a call, a field answered by one, an element
+//                        read in place, a local that holds null, a fresh record), present and absent,
+//                        written once and in a loop, by a link to the local and a link to that link.
+// Axes it HOLDS FIXED:   the linked local is of a plain struct type, the list is the caller's.
+//
+// @falsified-at: 52563f59a — by hand, on both backends.
+//   CHANNEL: a store read after its release (with `LOFT_POISON=1`), and an assertion.
+//   WITNESS, each test run alone: `Store access out of bounds` in the interpreter for an element and a
+//     field of a call; `test_an_element_read_in_place` reads `{hp:10,t:null}` for an absent element.
+//     `test_a_link_to_a_link` does not compile there (loft#3806).
+//   HOLDS: `test_a_fresh_record` passes there.
+
+struct P { hp: integer = 7, t: text = "none" }
+struct Q { p: P?, n: integer }
+
+fn mk(i: integer) -> P { P { hp: i, t: "n{i}" } }
+fn at(v: vector<P>, i: integer) -> P? { v[i] }
+fn part(q: Q) -> P? { q.p }
+fn fresh(v: vector<P>, i: integer) -> P? { if i < len(v) { mk(i + 20) } else { null } }
+
+fn by_call(v: vector<P>, i: integer) -> text { b = mk(3); l = &b; l = at(v, i); if b != null { b.hp += 10; } "{b}" }
+fn by_field(q: Q) -> text { b = mk(3); l = &b; l = part(q); if b != null { b.hp += 10; } "{b}" }
+fn by_element(v: vector<P>, i: integer) -> text { b = mk(3); l = &b; l = v[i]; if b != null { b.hp += 10; } "{b}" }
+fn by_local(v: vector<P>, i: integer) -> text { o = at(v, i); b = mk(3); l = &b; l = o; if b != null { b.hp += 10; } "{b} {o}" }
+fn by_fresh(v: vector<P>, i: integer) -> text { b = mk(3); l = &b; l = fresh(v, i); if b != null { b.hp += 10; } "{b}" }
+fn by_two(v: vector<P>, i: integer) -> text { b = mk(3); l = &b; k = &l; k = at(v, i); if b != null { b.hp += 10; } "{b}" }
+fn in_a_loop(v: vector<P>) -> text { b = mk(3); l = &b; for i in 0..3 { l = at(v, 0); b.hp += i; } "{b}" }
+
+fn two() -> vector<P> { [mk(1), mk(2)] }
+const KEPT = "[{{hp:1,t:\"n1\"}},{{hp:2,t:\"n2\"}}]";
+
+fn test_an_element_of_a_call() {
+  v = two();
+  assert(by_call(v, 1) == "{{hp:12,t:\"n2\"}}", by_call(v, 1));
+  assert(by_call(v, 5) == "null", by_call(v, 5));
+  assert("{v}" == KEPT, "{v}");
+}
+
+fn test_a_field_of_a_call() {
+  q = Q { p: mk(4), n: 1 };
+  none = Q { p: null, n: 2 };
+  assert(by_field(q) == "{{hp:14,t:\"n4\"}}", by_field(q));
+  assert(by_field(none) == "null", by_field(none));
+  assert("{q} {none}" == "{{p:{{hp:4,t:\"n4\"}},n:1}} {{p:null,n:2}}", "{q} {none}");
+}
+
+fn test_an_element_read_in_place() {
+  v = two();
+  assert(by_element(v, 1) == "{{hp:12,t:\"n2\"}}", by_element(v, 1));
+  assert(by_element(v, 5) == "null", by_element(v, 5));
+  assert("{v}" == KEPT, "{v}");
+}
+
+fn test_a_local() {
+  v = two();
+  assert(by_local(v, 1) == "{{hp:12,t:\"n2\"}} {{hp:2,t:\"n2\"}}", by_local(v, 1));
+  assert(by_local(v, 5) == "null null", by_local(v, 5));
+  assert("{v}" == KEPT, "{v}");
+}
+
+fn test_a_fresh_record() {
+  v = two();
+  assert(by_fresh(v, 1) == "{{hp:31,t:\"n21\"}}", by_fresh(v, 1));
+  assert(by_fresh(v, 5) == "null", by_fresh(v, 5));
+}
+
+fn test_a_link_to_a_link() {
+  v = two();
+  assert(by_two(v, 1) == "{{hp:12,t:\"n2\"}}", by_two(v, 1));
+  assert("{v}" == KEPT, "{v}");
+}
+
+fn test_in_a_loop() {
+  v = two();
+  assert(in_a_loop(v) == "{{hp:3,t:\"n1\"}}", in_a_loop(v));
+  assert("{v}" == KEPT, "{v}");
+}

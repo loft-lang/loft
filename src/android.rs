@@ -1191,6 +1191,20 @@ mod tests {
         // spelling of it: a text constant's spelling in the C is what the scan reads.
         let c = emitted_c("fn main() { p = \"data/b.txt\"; println(\"{p}\"); }");
         assert_eq!(names(&c, &[]), Ok(vec!["data/b.txt".to_string()]));
+        // Named only in a constant table, whose texts the C holds as the words of a store: in a
+        // list of texts, and in the records of one (loft#3363).
+        for table in [
+            "FILES = [\"data/b.txt\", \"x\", \"é\"];",
+            "struct F { n: integer, name: text }\nFILES = [F { n: 1, name: \"no\" }, F { n: 2, name: \"data/b.txt\" }];",
+            "FILES = [(1, \"data/b.txt\"), (2, \"no\")];",
+        ] {
+            let c = emitted_c(&format!("{table}\nfn main() {{ println(\"{{FILES}}\"); }}"));
+            assert_eq!(
+                names(&c, &[]),
+                Ok(vec!["data/b.txt".to_string()]),
+                "{table}"
+            );
+        }
         let report =
             crate::file_access::read_to_string(dir.join("game-report.txt")).expect("report");
         assert!(report.contains("data/b.txt"), "{report}");

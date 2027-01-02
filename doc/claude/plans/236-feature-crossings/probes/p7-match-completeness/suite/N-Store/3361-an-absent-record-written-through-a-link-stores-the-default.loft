@@ -14,6 +14,11 @@
 // Axes it HOLDS FIXED:   the type has a default.
 //
 // @falsified-at: 52563f59a — by hand, on both backends.
+//   CHANNEL: an assertion, and for the whole file an expected warning that does not come.
+//   WITNESS, each test run alone: `test_a_parameter_given_a_local` reads `{hp:3,t:"n3"}` and
+//     `test_a_parameter_given_a_place` `[{hp:1,t:"n1"},{hp:2,t:"n2"}]`, the old record;
+//     `test_a_link_to_a_shape` reads `{e:null,o:null}`, null in a place that holds none.
+//   HOLDS: `test_a_parameter_that_may_hold_null` and `test_a_link_to_a_local` pass there.
 
 struct P { hp: integer = 7, t: text = "none" }
 struct Q { p: P, o: P?, n: integer }
