@@ -34,6 +34,7 @@ use scope_closure_keep;
 use scope_fn;
 use scope_loop_names;
 use scope_move_elide;
+use scope_own_tail;
 use scope_ask;
 
 struct Cut {
@@ -59,7 +60,9 @@ pub fn bind_apart(b: ir::Bundle, from: integer) {
         continue;
       }
       c = Cut { get_field: scope_fn::def_nr(b, "OpGetField"), set_ref: scope_fn::def_nr(b, "OpSetDbRef"), minted: [] };
-      code = d_body.code[0]!;
+      // A rebind whose value ends in the local itself is no start of another life: what its block
+      // binds and hands up is the local behind the cut (`v = { v = mk(2); v }`).
+      code = scope_own_tail::as_statements(b, d_body.code[0]!, d_body.variables);
       for q in asked {
         code = at_home(b, code, q, d_body.variables, c);
       }
@@ -163,6 +166,14 @@ fn cut(b: ir::Bundle, ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut
       depend(f, q, w);
     }
   }
+  some = k + 1;
+  #decreases len(out) - some
+  while some < len(out) && !binds_in(out[some]!, q) {
+    some += 1;
+  }
+  if some < len(out) && !rebinds(out[some]!, q) && env_variable("LOFT_NO_PATH_REBIND_OWNER") == null {
+    return owned_from(b, out, some, q, f, c);
+  }
   j = k + 1;
   #decreases len(out) - j
   while j < len(out) && !rebinds(out[j]!, q) {
@@ -185,6 +196,107 @@ fn cut(b: ir::Bundle, ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut
     first += 1;
   }
   all[..first] + [ir::NdSet { var: tail.local, inner: ir::NdNull }] + all[first..]
+}
+
+// Statement `j` is the first behind the closure that gives `q` another value, and does so on some
+// paths only: in an arm, or in a loop.  Where it does not, the name still has the store the
+// closure's record owns, so the name owns nothing from there on.  What a rebind makes is a local
+// `o`'s, and the name views it: `if c { q = f(2) }` is `r = q; if c { o = f(2); r = o }`.
+fn owned_from(b: ir::Bundle, ops: vector<ir::Node>, j: integer, q: integer, f: ir::Function, c: Cut) -> vector<ir::Node> {
+  if viewed_across(ops, j, q, f) {
+    return ops;
+  }
+  later = len([for op in ops[j..] if captures(op, q, c.set_ref) { 1 }]) > 0;
+  if later && !stays(b, ops[j..], q, c, scope_closure_keep::make_cwalk(b, f)) {
+    return ops;
+  }
+  part = apart(ops[j..], q, f, c);
+  r = part.local;
+  rest = part.ops;
+  if later {
+    lent = scope_fn::add_temp_var(f, "{scope_closure_keep::LENT}{len(f.variables)}", scope_fn::tp(f, r));
+    f.variables[lent].captured = true;
+    rest = lend(rest, r, lent, f, c);
+  }
+  o = scope_fn::copy_variable(f, r);
+  f.variables[o].captured = false;
+  rest = owner_binds_list(rest, r, o, f, c);
+  // On some path the closure's record owns what the name views: to copy it on stays refused.
+  f.variables[r].captured = true;
+  f.variables[r].type_def = [scope_move_elide::with_deps(scope_fn::tp(f, r), [q, o])];
+  kept = ops[..j];
+  lp = last_producer(kept, q, f, c);
+  if lp >= 0 {
+    depend(f, q, lp);
+  }
+  all = kept + [ir::NdSet { var: r, inner: ir::NdVar { n: q } }] + rest;
+  first = 0;
+  #decreases len(all) - first
+  while first < len(all) && !names(all[first]!, q) {
+    first += 1;
+  }
+  all[..first] + [ir::NdSet { var: o, inner: ir::NdNull }] + all[first..]
+}
+
+// The bind `op` of `r`, written of its owner `o`.
+fn owner_set(op: ir::Node, r: integer, o: integer, f: ir::Function, c: Cut) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: owner_set(inner, r, o, f, c) },
+    NdSet { inner } => ir::NdSet { var: o, inner: owner_binds(inner, r, o, f, c) },
+    _ => op
+  }
+}
+
+// Each bind of the name `r` in `n` fills its owner `o`, and `r` views it from there on.  A literal is
+// filled by the statements behind its bind, which are the owner's too.
+fn owner_binds(n: ir::Node, r: integer, o: integer, f: ir::Function, c: Cut) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: owner_binds(inner, r, o, f, c) },
+    NdSet { var: v, inner } => {
+      if v == r {
+        return ir::NdBlock { block: [ir::Block {
+          name: "owned bind",
+          operators: [ir::NdSet { var: o, inner: owner_binds(inner, r, o, f, c) }, ir::NdSet { var: r, inner: ir::NdVar { n: o } }],
+          result: [ir::TyVoid],
+          scope: 0,
+          var_size: 0
+        }] };
+      }
+    },
+    NdBlock { block } => return ir::NdBlock { block: [with_ops(block[0], owner_binds_list(block[0].operators, r, o, f, c))] },
+    NdLoop { block } => return ir::NdLoop { block: [with_ops(block[0], owner_binds_list(block[0].operators, r, o, f, c))] },
+    NdInsert { items } => return ir::NdInsert { items: owner_binds_list(items, r, o, f, c) },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for k in kids { owner_binds(k, r, o, f, c) }])
+}
+
+fn owner_binds_list(ops: vector<ir::Node>, r: integer, o: integer, f: ir::Function, c: Cut) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  // The statements up to `end` fill the literal the last bind starts.
+  end = -1;
+  for op in ops {
+    if op#index == end {
+      out += [ir::NdSet { var: r, inner: ir::NdVar { n: o } }];
+      end = -1;
+    }
+    if op#index < end {
+      out += [scope_loop_names::rename_all(op, r, o)];
+    } else if match scope_fn::unspan(op) { NdSet { var: v } => v == r, _ => false } {
+      end = bind_end(ops, op#index, f, c);
+      out += [owner_set(op, r, o, f, c)];
+    } else {
+      out += [owner_binds(op, r, o, f, c)];
+    }
+  }
+  if end >= 0 {
+    out += [ir::NdSet { var: r, inner: ir::NdVar { n: o } }];
+  }
+  out
 }
 
 // Up to its last bind ahead of statement `leaves`, where a closure that outlives the list is built,
@@ -513,9 +625,11 @@ fn behind_last_bind(ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut) 
       last = op#index;
     }
   }
-  if last < 0 {
-    return -1;
-  }
+  if last < 0 { -1 } else { bind_end(ops, last, f, c) }
+}
+
+// Where the bind at statement `last` of `ops` ends, the operations that write its literal with it.
+fn bind_end(ops: vector<ir::Node>, last: integer, f: ir::Function, c: Cut) -> integer {
   literal = match scope_fn::unspan(ops[last]!) { NdSet { inner } => scope_backings::literal_backing_of(inner, f, c.get_field) >= 0, _ => false };
   if !literal {
     return last + 1;
@@ -643,7 +757,8 @@ struct Part { local: integer, ops: vector<ir::Node> }
 fn apart(ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut) -> Part {
   p = scope_fn::copy_variable(f, q);
   f.variables[p].captured = first_capture(ops, q, c) >= 0;
-  deps = own::depend_of(scope_fn::tp(f, q));
+  // (A list an arm leaves as it was names itself there: that is no store of its own.)
+  deps = [for d in own::depend_of(scope_fn::tp(f, q)) if d != q { d }];
   shared = scope_fn::tp(f, q);
   // (The body's head declares each backing, `__vdb_N = null`: that names no part's producer.)
   said = [for op in ops if !(match scope_fn::unspan(op) { NdSet { inner: di } => di is NdNull, _ => false }) { op }];
