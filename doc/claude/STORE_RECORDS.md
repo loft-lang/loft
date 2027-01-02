@@ -349,7 +349,8 @@ that may still point into a store ended on every path is a use after its end
 (`LOFT_RECORDS_NO_STALE_READS=1`); the value `OpSetDbRef` writes into a slot is handed over, not
 read (`LOFT_RECORDS_SET_DBREF_VALUE_USE=1`).  A call argument that is a value block answering a
 variable (a null check's `{#ncr …; x}`, how a nullable local is read) reads that variable as the
-bare spelling does (`LOFT_RECORDS_NO_TAIL_USE=1` counts the bare spelling only).
+bare spelling does (`LOFT_RECORDS_NO_TAIL_USE=1` counts the bare spelling only).  A tuple that is handed to a
+call reads the store of each of its members (`LOFT_RECORDS_NO_TUPLE_USE=1` reads the name alone).
 **The drop lease (`@PLN228` P9; `LOFT_RECORDS_NO_LEASE=1` turns it off).**  A type that owns a
 droppable has a LEASE per value: its hook runs once.  The records follow, per path, the stores a
 hook ran on (may and must), a hook guarded by `OpDistinctStore(v, w)` (settled except where `v` is

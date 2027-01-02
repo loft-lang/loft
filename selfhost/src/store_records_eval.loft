@@ -1879,6 +1879,13 @@ fn args_inner(r: Run, args: vector<ir::Node>, arg_nids: vector<integer>, st: Sta
     match ua {
       NdVar { n: xv } => {
         use_var(r, s2, xv, "a call");
+        // A tuple is handed over by its members: each is read where the tuple is (loft#3793).
+        // `LOFT_RECORDS_NO_TUPLE_USE=1` reads the name alone.
+        if !env_on("LOFT_RECORDS_NO_TUPLE_USE") {
+          for m in members_of(s2, xv) {
+            use_var(r, s2, m.v, "a call");
+          }
+        }
       }
       NdBlock { block: _ } => {
         tv = tail_var(a);
