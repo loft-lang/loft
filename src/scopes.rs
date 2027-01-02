@@ -361,6 +361,9 @@ struct Scopes<'s> {
     /// pairing reads it (`pair_call_buffers`); a value block's hoist carries a temp outward
     /// while its home lies further out.
     ncc_home: HashMap<u16, u16>,
+    /// The subject temp of the `??` each default's holder belongs to: a block that answers a view
+    /// of the one may answer a view of the other, so a hoist takes both (loft#3775).
+    ncc_holder_of: HashMap<u16, u16>,
     /// The scopes of the `read` blocks being scanned, innermost last: each is one full
     /// expression's (`@FR-H-Drop`'s read clause, `Parser::release_read_values`).
     read_blocks: Vec<u16>,

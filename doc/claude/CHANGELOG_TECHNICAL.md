@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### What a subscript reads from ends after the read (loft#3775)
+
+`(H-Drop)`, both halves.  `mk(1)[0]!.nm` holds the list in a local of the block that checks the element; the block answers a
+view of it, and its end ran the elements' hooks and emptied the list ahead of the read.  `unnamed_vectors::list_holder` names
+that local: a reader of a number declares it in its `read answer` block, also where the list is a choice, and
+`home_match_subjects` homes it around the block for every other reader.  A `??` record read through a field goes out of the
+block with the holder of its default, by the block's own result type.  Switch: `LOFT_NO_READ_HOLDER=1`.
+
 ### Loft in loft: a closure that ends in a list by name fills the list it was handed (loft#3692, loft#3319, loft#3688)
 
 `@FR-O-Buffer`, the loft half only.  The buffer of a closure takes the name of the local its body ends in, so the code

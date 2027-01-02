@@ -26,6 +26,7 @@ use scope_backings;
 use scope_arm_binds;
 use scope_loop_names;
 use scope_inline_returns;
+use scope_read_holder;
 
 // The operators that answer a place inside their first argument.
 const PROJECTIONS = ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef", "OpWalkVec"];
@@ -65,10 +66,7 @@ pub fn name_read_answers(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f:
 }
 
 fn droppable_vector(nm: Namer, b: ir::Bundle, t: ir::TypeT) -> boolean {
-  match scope_fn::base(t) {
-    TyVector { inner } => scope_drops::vector_cascade_of(b, nm.cascades, inner) != type_hooks::NONE,
-    _ => false
-  }
+  scope_read_holder::droppable_vector(b, nm.cascades, t)
 }
 
 // A value that keeps nothing of what it was computed from.
@@ -196,7 +194,7 @@ fn read_here(nm: &Namer, b: ir::Bundle, f: ir::Function, n: ir::Node) -> ir::Nod
   }
   before = nm.count;
   read = name_args(nm, b, f, n, false);
-  if nm.count == before {
+  if nm.count == before && len(nm.declared) == 0 {
     return null;
   }
   body: vector<ir::Node> = [for v in nm.declared { scope_fn::v_set(v, ir::NdNull) }];
@@ -346,6 +344,11 @@ fn name_arg(nm: &Namer, b: ir::Bundle, f: ir::Function, given: ir::Node, inside:
       nm.declared += [v];
     }
     return ir::NdInsert { items: bound_by(f, arg, v) + [ir::NdVar { n: v }] };
+  }
+  holder = scope_read_holder::held_choice(b, nm.cascades, f, arg);
+  if holder >= 0 {
+    nm.declared += [holder];
+    return scope_read_holder::declared_by_the_reader(arg, holder);
   }
   reads_on = match scope_fn::unspan(arg) {
     NdCall { def_nr } => {
