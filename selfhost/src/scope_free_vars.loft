@@ -406,7 +406,15 @@ pub fn free_vars(s: scope_state::Scopes, b: ir::Bundle, is_return: boolean, expr
       // The sweep's guards the arms now run ahead of their releases.
       ls = [for k in 0..len(ls) if !scope_fn::has(moved, k) { ls[k]! }];
     } else {
-      result = bind_return_temp(s, b, tmp, expr, f);
+      named = match scope_fn::unspan(expr) { NdVar { n } => n, _ => -1 };
+      // `@FR-F-Ret`, `@FR-H-FreeAll` — a local no free of this exit releases is handed up itself, as an
+      // arm hands one up (`hand_up_unreleased_locals`): bound as a plain name it is copied, and the store
+      // the sweep left to the return has no owner.
+      if named >= 0 && env_variable("LOFT_NO_LEFT_LOCAL_HANDED_UP") == null && !scope_fn::is_argument(f, named) && left_to_the_return(s, b, f, named, ls) {
+        result = [scope_fn::v_set(tmp, scope_fn::op(b, "OpRefAlias", [ir::NdVar { n: named }]))];
+      } else {
+        result = bind_return_temp(s, b, tmp, expr, f);
+      }
     }
     if scope_fn::is_record(tp) {
       // loft#2671 — a buffer kept where a source that owns nothing still names it is keyed on

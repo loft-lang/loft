@@ -258,6 +258,13 @@ those definitions' bodies, so a load that leaves them empty answers wrong (measu
 corpus files).  The body-less skeleton stays a timing measurement (`read_data_skeleton`),
 not codegen's input.
 
+`scripts/warm_diff.sh --emit --corpus ../loft-suite/rules` asks it of the compiler alone: the C that
+`--native-emit` writes for each cell with no cache, and with only the standard library cached,
+equal byte for byte.  No program runs.  A fact about a library function that the image does not
+hold, or a last step that one of the two paths into an instance lacks, shows in every program that
+depends on it, where a run shows it only if the answer changes.  The census job of
+`ready-checks.yml` runs it over the whole language suite.
+
 ## See also — the startup-cache design
 
 Full design, E1/E2/E3 arc, and the zero-copy follow-up: see

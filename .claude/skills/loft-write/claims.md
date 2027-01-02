@@ -370,6 +370,32 @@ enum Kind { Hot, Cold }
 fn main() { println("{Kind.Hot as integer} {Kind.Cold as integer}"); }
 ```
 
+### `is` tests a field after `:`
+
+- says: a literal, a range or a `|` list after the `:` tests the field in both
+- answers: true true false
+
+```loft-claim
+enum Shape { Circle { radius: integer }, Rect { w: integer, h: integer } }
+fn main() {
+  s: Shape = Circle { radius: 3 };
+  println("{s is Circle { radius: 3 }} {s is Circle { radius: 1..5 }} {s is Circle { radius: 1 | 2 }}");
+}
+```
+
+### `is` binds under the field's own name
+
+- says: `is` binds a field under its own name only
+- refused: an `is` capture binds a field under its own name
+
+```loft-claim
+enum Shape { Circle { radius: integer }, Rect { w: integer, h: integer } }
+fn main() {
+  s: Shape = Circle { radius: 3 };
+  if s is Circle { radius: r } { println("{r}"); }
+}
+```
+
 ### A tuple prints as it is written, and reads back
 
 - says: `"{t}"` writes the tuple as the source does, `(1,"a")`

@@ -874,15 +874,20 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
 // The store a collection's null gives it: a placeholder (`State.placeholders`) until something is put in.
 fn empty_store(r: Run, st: State, node: ir::Node, node_nid: integer) -> Val {
   val = copied_store(r, st, node, node_nid);
-  if !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
-    for k in stores_of(val.pts) {
-      site = r.sites[skey_site(k)]!;
-      site.of_null = true;
-      r.sites[skey_site(k)] = site;
-      st.placeholders = iset_add(st.placeholders, k);
-    }
+  for k in stores_of(val.pts) {
+    stands_empty(r, st, k);
   }
   val
+}
+
+// `k` is the store a null gave a collection: a placeholder until something is put in.
+fn stands_empty(r: Run, st: State, k: integer) {
+  if !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
+    site = r.sites[skey_site(k)]!;
+    site.of_null = true;
+    r.sites[skey_site(k)] = site;
+    st.placeholders = iset_add(st.placeholders, k);
+  }
 }
 
 pub fn copied_store(r: Run, st: State, node: ir::Node, node_nid: integer) -> Val {
@@ -1394,6 +1399,7 @@ fn reassign_special(r: Run, node: ir::Node, node_nid: integer, x: integer, val: 
     s = clone_state(st);
     site = add_site(r, unspan_nid(node, node_nid), OR_MINT, 0);
     nk = fresh_store(s, site);
+    stands_empty(r, s, nk);
     bind_var(r, s, x, Val { pts: [pt_store(nk)], corr: [nk] });
     return SpecialRes { handled: true, out: StepOut { st: s, val: val_null() }, st: s };
   }

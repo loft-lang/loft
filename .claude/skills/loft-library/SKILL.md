@@ -132,8 +132,8 @@ Each of these has broken a real library. Skim them before you start, not after y
   signs only what it published); an external author's submission signs nothing.
   → `references/publish.md`.
 - **Asyncify for suspending calls (bridge).** A bridge function that yields/awaits (a socket
-  read, a frame yield) needs asyncify wiring; `yield_frame()` only *sets a flag*, it does not
-  trigger a suspend — a dedicated suspend import (e.g. `loft_web.ws_yield`) does. → bridge ref.
+  read, a frame yield) needs asyncify wiring; `yield_frame()` does nothing in a compiled
+  program, so it is no suspend — a dedicated suspend import (e.g. `loft_web.ws_yield`) is. → bridge ref.
 - **Boundary-marshalling drift (bridge).** The value marshalling across the wasm boundary
   is where silent corruption hides; validate it with a round-trip *value* check, not "it
   didn't crash."

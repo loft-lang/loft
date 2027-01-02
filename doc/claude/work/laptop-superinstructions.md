@@ -4,12 +4,13 @@ How to work, offer and claim: [README.md](README.md).
 
 Merge `origin/tuxedo-merger` before you go on.
 
-**#3777 is a regression: `2026.12.0` answers its program right, and the January release waits for it.**  Your branch has both halves.
-Offer it first, by itself if the rest is not ready.
+**#3777 has gone to `tester`, who goes on from your two halves.**  If yours is finished, offer it at once and say so in the offer: the
+first finished one is joined.  If it is not, leave it.
 
-**Offer what you have now.**  The two reviews for the January release are written on your branch, with issues #3335 and #3769 to #3771:
-merge `origin/tuxedo-merger`, run the quick checks below, and offer.  If the issues are not ready, offer the reviews by themselves
-first, since the release waits for them.
+**The two reviews are joined** (reference and skills), but for two claims of the `loft-write` skill about a field bound by `is` beside
+`and` and `or`: they hold only with your change to those conditions, so offer them with it.  `tester` also takes issues #3335 and #3769
+to #3771 from your branch, because #3777 is built on them.  What is left there for you to offer: the names bound beside `and`, `or` and
+in a guard (with issue #3768), and the file moves.
 
 **After that offer, in this order:**
 

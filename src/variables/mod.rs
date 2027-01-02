@@ -4988,6 +4988,18 @@ impl Function {
             self.depend_all(var_nr, type_def);
             return self.is_new(var_nr);
         }
+        // `@FR-N-Decl` one link in: a local link that may name an absent place is bound to one a
+        // guard proved there (`if v[i] != null { t = &v[i].n; }`; pass 1 has no proof of an
+        // element).  It keeps its type, as the plain bind above does.
+        if let (Type::RefVar(cur), Type::RefVar(new)) = (var_tp.base(), type_def.base())
+            && let Type::Optional(inner) = &**cur
+            && inner.is_equal(new)
+            && !self.is_declared(var_nr)
+            && !self.is_argument(var_nr)
+        {
+            self.depend_all(var_nr, type_def);
+            return self.is_new(var_nr);
+        }
         // @PLN25 `@FR-N-Decl` composed with a TUPLE — element-wise (loft#1034).
         //
         // The rule above says storing a non-null `τ` into a `τ?` slot is not a type change.

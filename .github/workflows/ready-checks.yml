@@ -381,6 +381,9 @@ jobs:
       - name: What the comparison with the last release reports
         if: always()
         run: python3 scripts/release_compare_test.py
+      - name: What the examples of the open bugs say beside the last release
+        if: always()
+        run: python3 scripts/release_issues_test.py
       - name: What a push to main puts on the daily pre-release
         if: always()
         run: python3 scripts/daily_release_test.py
@@ -462,7 +465,10 @@ jobs:
             run: python3 bench/portal/alloc_steady.py --self-test && python3 bench/portal/alloc_steady.py --check
           - part: store records
             run: python3 scripts/catches_records.py --loft target/release/loft
-          # The pull request's required `store lifetime scan`, with the part above.
+          # A fact the image of the standard library does not hold: no program is run.
+          - part: the C from a warm cache
+            run: scripts/warm_diff.sh --emit --loft target/release/loft --corpus loft-suite/rules
+          # The pull request's required `store lifetime scan`, with the store records above.
           - part: store lifetimes, 1 of 2
             run: python3 scripts/lifetime_scan.py --loft target/release/loft --shard 0/2
           - part: store lifetimes, 2 of 2

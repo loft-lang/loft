@@ -17,7 +17,7 @@ held up by it.
 
 | # | State on 2027-01-01 | What ends it |
 |---|---|---|
-| 1. Nothing got worse | Six open regressions at the start: #3651, #3687, #3712, #3734, #3736 and #3777 (of #3736 all but one form is cured on the line); those of #3441, #3710, #3749, #3756, #3757, #3775, #3779 and #3787 are cured on the line.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | The six cured; the examples of the open issues were run on `2026.12.0`: 87 of 104 have the same fault there, 8 are refused there |
+| 1. Nothing got worse | Six open regressions at the start: #3651, #3687, #3712, #3734, #3736 and #3777 (cured on the line: #3651, #3687, #3712, #3734, and #3736 but for one form).  Found since: #3797, which 2026.12.0 answers right interpreted only.  Before the start: those of #3441, #3710, #3749, #3756, #3757, #3775, #3779 and #3787 are cured on the line.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | The six cured; the examples of the open issues were run on `2026.12.0`: 87 of 104 have the same fault there, 8 are refused there |
 | 2. Every check is green | The nightly on `main` has red jobs, and `integration-ready` too; each has a holder | The release gate on the candidate |
 | 3. An old bug in the three cases | The cures are on the line, both halves | They are in the release |
 | 4. The known bugs are told | Not begun | The release text, last |
@@ -46,9 +46,9 @@ cured in it, never reached a release.
 
 | Row of the checklist | By |
 |---|---|
-| The regressions: #3734, #3651, #3687 | `tester` |
-| #3736, #3712 | `fixer` |
-| #3777 | `laptop-superinstructions` |
+| #3777 (from the two halves on `laptop-superinstructions`) | `tester` |
+| #3797, in one set with #3349 | `cloud-no-rust` |
+| The last form of #3736 | `fixer` |
 | The reds of the nightly | `tester` |
-| `A-reference-review` (16 chapters), `A-skills-review` (12 skills) | `laptop-superinstructions` |
+| `A-reference-review`: all 40 chapters read; `A-skills-review`: 12 skills read, those whose sources move again are read once more at the candidate | the merger |
 | `A-thirdparty`, `A-docs-lint`, `A-deviations`, `M-file-split`, the reports, the release text, the gate, the tag | the merger |

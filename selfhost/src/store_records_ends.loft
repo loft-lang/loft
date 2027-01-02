@@ -1174,7 +1174,17 @@ pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
       }
     }
   }
-  holders = [for p in r.params { p }];
+  // A return buffer the answer is not in holds nothing the caller reads: it only releases it.
+  attrs = r.b.data.definitions[r.d_nr]!.attributes;
+  holders: vector<integer> = [];
+  for i in 0..len(r.params) {
+    p = r.params[i]!;
+    left_behind = i < len(attrs) && attrs[i]!.hidden && !pts_has(value.pts, pt_unknown())
+      && len(pts_inter(state_pts(s, p), value.pts)) == 0;
+    if !left_behind {
+      holders += [p];
+    }
+  }
   if answer != null {
     holders += [answer!];
   }
