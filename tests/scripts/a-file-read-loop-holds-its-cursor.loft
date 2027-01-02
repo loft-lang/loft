@@ -390,8 +390,16 @@ fn h25(dir: text) {
 }
 
 fn main() {
-  dir = "{temp_dir() ?? "/tmp"}/loft_file_hold_{now()}_{ticks()}";
-  assert(mkdir_all(dir).ok(), dir);
+  base = "{temp_dir() ?? "/tmp"}/loft_file_hold_{now()}_{ticks()}";
+  dir = "";
+  for k in 0..4096 {
+    cand = if k == 0 { base } else { "{base}_{k}" };
+    if mkdir(cand).ok() {
+      dir = cand;
+      break;
+    }
+  }
+  assert(dir != "", base);
   h1(dir); h2(dir); h3(dir); h4(dir); h5(dir); h6(dir); h7(dir); h8(dir); h9(dir); h10(dir); h11(dir); h12(dir); h13(dir);
   h15(dir); h16(dir); h17(dir); h18(dir); h20(dir); h23(dir); h24(dir); h25(dir);
   for name in list_dir(dir) ?? [] { _ = delete("{dir}/{name}"); }
