@@ -1059,6 +1059,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       if e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
+      // (`@FR-H-Removed`: a tagged value into a slot whose payload has a home of its own is written as
+      // its payload, in place over a present one, so a stored reference to it reads the new value.)
+      if el_schema::payload_has_home(e, pay_sd) {
+        rx_s = el_ex_slot::read_through_tag(e, vars, x);
+        if rx_s != null {
+          return ex(el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, place, rx_s!.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
+        }
+      }
       kt_syn = el::def(e, syn).known_type;
       src_syn = el_ex_place_record::staged_place_source(e, vars, place, x.code, syn, kt_syn);
       cp_syn = el::cl(e, "OpCopyRecord", [src_syn, place, ir::NdInt { n: kt_syn }]);

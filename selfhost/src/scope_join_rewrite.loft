@@ -230,6 +230,31 @@ fn arm_block(arm: ir::Node) -> ir::Node {
   }
 }
 
+// Which operand of the call is the record it copies (`record_copy`)?  A record is copied by two ops that
+// order their operands differently: `OpCopyRecord(source, dest, tp)` into a place that holds the record,
+// and `OpSetChildRec(field, source, tp)` into a field that holds the number of a record of its own — a
+// recursive field, and a `T?` slot of a type a `reference<T>` names.  Which of the two a field takes is
+// the layout's, so who releases the value (`@FR-H-Move`) and whether it may be copied at all
+// (`@FR-H-Copy-Refuse`) are asked here for both: 0 or 1, the other of the two is the destination, -1
+// where `d_nr` copies no whole record.  `LOFT_NO_CHILD_WRITE_MOVES=1` reads the first alone.
+pub fn copied_source_at(b: ir::Bundle, d_nr: integer, args: vector<ir::Node>) -> integer {
+  if len(args) != 3 || d_nr < 0 || d_nr >= len(b.data.definitions) {
+    return -1;
+  }
+  nm = b.data.definitions[d_nr]!.name;
+  if nm == "OpCopyRecord" {
+    0
+  } else if nm == "OpSetChildRec" && child_write_moves() {
+    1
+  } else {
+    -1
+  }
+}
+
+pub fn child_write_moves() -> boolean {
+  env_variable("LOFT_NO_CHILD_WRITE_MOVES") == null
+}
+
 pub fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   cur = dest;
   #ends "cur steps into the first argument of a field or element read each round; the IR is a finite tree"
@@ -254,7 +279,9 @@ pub fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean
     match scope_fn::unspan(cur) {
       NdCall { def_nr, args } => {
         nm = scope_args::def_name(b, def_nr);
-        if nm != "OpGetField" && nm != "OpGetVector" && nm != "OpVectorRef" || len(args) == 0 {
+        // (`OpGetVectorNullable`: the item of a `vector<T?>`, which the write reads through its tag.)
+        item = nm == "OpGetVectorNullable" && child_write_moves();
+        if nm != "OpGetField" && nm != "OpGetVector" && nm != "OpVectorRef" && !item || len(args) == 0 {
           return false;
         }
         match scope_fn::unspan(args[0]!) {

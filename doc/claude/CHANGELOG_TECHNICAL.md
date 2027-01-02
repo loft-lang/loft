@@ -10,6 +10,17 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### One reading for the two ops that copy a record (loft#3779, loft#3787)
+
+`(H-Move)`, `(H-Copy-Refuse)`, `(H-Spent)`, both halves.  A field that holds the number of its record is written with
+`OpSetChildRec(field, source, tp)`; who releases the source, whether it may be copied and whether its name is spent were
+asked of `OpCopyRecord(source, dest, tp)` alone.  `handoff::record_copy` answers the operands of both, and the hand-offs,
+the lifts of call arguments, `spent_reads`, the lease census and the double-move warning read it.  The store records move
+the lease for both.  A literal for a `T?` slot that is read back through its tag is built as the plain record
+(`Parser::plain_literal`): the payload read out of its wrapper stayed the wrapper's to release.  The name that
+`name_coalesced` gives a choice of temporaries owns the value.  The refusal of a write beside a reference no longer judges
+the value a `T?` write holds aside.  Switch: `LOFT_NO_CHILD_WRITE_MOVES=1`.
+
 ### A generic at a tuple: absent answers, copies and element writes (loft#3747, loft#3748, loft#3749, loft#3750, loft#3758, loft#3759, loft#3766)
 
 `(G-Mono)`, `(B-Copy)`, `(H-FreeTwice)`, `(H-FreeAll)`, both halves, one body for each function.  A template treats `T` as a record, so

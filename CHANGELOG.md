@@ -59,6 +59,12 @@ policy names that is bound with `#native` or `#c` needs `native_ffi`.  A mark on
 instance, and a pattern that names a field reads it.  What a `reference<T>` leads to is the host's, also where the script
 made the record that holds the reference; a record put into a built one is read as what was put in.
 
+**A member is not copied into a field that keeps a record of its own, and a name given to such a field is spent.**  This is about
+a type with an `operator drop` and no `operator copy`: in a recursive field (`t.left`), and in a `D?` field of a program that holds
+a `reference<D>` anywhere.  `h.own = o.own`, `h.own = t.0` and `h.own = v[0]` are refused there, as they are for every other
+field, and so is a read of `x` after `h.own = x`.  Those programs ran the `drop` of one value twice.  Build a new value, read the
+value through the field, or give the name a new value (#3779).
+
 **A `reference<T>` to a name that holds a copy names that copy.**  `q = h.c` is a copy, yet `r = R { r: &q }` stored a reference to
 `h.c`, so a write through `r.r` changed `h.c` too.  The reference names `q`'s own record now, and the copy goes along with the holder
 that a function answers.  Where it cannot go along the program is refused, as it is for a record the function makes: in a list the
@@ -1432,6 +1438,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A `reference<D>` somewhere in the program no longer makes a `D?` field drop its value twice.**  After `h.own = make()` the `drop`
+ran at once, while the field still held the value, and again at the end of `h`.  A recursive field did the same with a value that
+had a name.  And `h.own = o.own` between two parameters is accepted again for a type with an `operator copy` (#3779).
+
+**A choice between two literals can be given to a nullable field of a type with a `drop`.**  `h.own = if c { D { k: 1 } } else { D { k: 2 } }`
+was refused with "cannot copy a member of the container", and `h.own = find() ?? D { k: 1 }` released the default twice (#3787).
 
 **A generic function at a tuple type keeps and answers what it should.**  In `fn f<T>(v: &vector<T>, d: T)`, called for a
 list of tuples, `v[1] = d` wrote garbage and `--native` refused it (loft#3758).  A name given an element, `x = v[0]!`, or a

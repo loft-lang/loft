@@ -11,6 +11,9 @@ before you take a `MISS` of the sweep in hand, and take an item out when its cel
 - **The loft-in-loft checker** (`selfhost/src/store_records_*.loft`) does not follow a callee's
   fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`, `LOFT_RECORDS_NO_DISPLACED_FN`) nor the closure records a tuple answer carries
   (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
+- **A false `copied-lease` report for a nullable answer.**  `h.own = may(n)`, where `may` answers `D?` and ends in a
+  call, is copied by the code generator, which frees the source bare and empties its name.  The records do not see
+  that, and report two hooks for one value; the program runs one.
 - **Many independent choices in one function are slow to check.**  Each `if` or `match` whose
   arms leave the frame's temps in different states doubles the heap graphs that follow it, and
   past a few the set stays at its cap (`CAP`, 256) for the whole walk, which is the cost, not the

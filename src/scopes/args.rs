@@ -1290,14 +1290,15 @@ impl Scopes<'_> {
         let takes_elements = outer_call != u32::MAX
             && (outer_call == data.def_nr("OpAppendVector")
                 || outer_call == data.def_nr("OpReplaceVector"));
-        let copied_arg = if outer_call == copy_record_nr
-            && (super::handoff::copy_record_moves_source(args, function, data)
+        let copied = (outer_call != u32::MAX)
+            .then(|| super::handoff::record_copy(outer_call, args, data))
+            .flatten();
+        let copied_arg = if let Some(copy) = copied
+            && (super::handoff::copy_record_moves_source(copy, function, data)
                 || super::arm_binds::owned_lists()
-                    && args
-                        .get(1)
-                        .is_some_and(|d| super::handoff::is_list_element(d, function, data)))
+                    && super::handoff::is_list_element(copy[1], function, data))
         {
-            Some(0)
+            Some(usize::from(outer_call != copy_record_nr))
         } else {
             takes_elements.then_some(1)
         };

@@ -209,7 +209,7 @@ impl Run<'_> {
             Value::Call(d, args) => {
                 let moves = match self.data.def(*d).name() {
                     "OpCopyRecord" | "OpCoroutineAdopt" => Some(0),
-                    "OpAppendVector" | "OpAdoptVector" => Some(1),
+                    "OpAppendVector" | "OpAdoptVector" | "OpSetChildRec" => Some(1),
                     "OpSetDbRef" => Some(2),
                     _ => self.data.is_drop_function(*d).then_some(0),
                 };

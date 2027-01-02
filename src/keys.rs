@@ -5085,6 +5085,15 @@ pub fn literal_member_view() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_MEMBER_VIEW"))
 }
 
+/// `LOFT_NO_CHILD_WRITE_MOVES=1` — a value written into a field that holds the number of its record
+/// (`OpSetChildRec`), or into an item of a `vector<T?>`, is no move to the scope pass and no copy to
+/// the lease check: its hook runs for the source as well (`@FR-H-Move`, `scopes::handoff::record_copy`).
+#[must_use]
+pub fn child_write_moves() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CHILD_WRITE_MOVES"))
+}
+
 /// `LOFT_NO_CHECKED_MEMBER_COPY=1` — a droppable member read behind a `!` (`[b[0]!.r]`), or an
 /// element of a call's vector or a vector literal (`[two()[1]!]`), is copied without the refusal
 /// again, and its hook runs twice or never (loft#3008, `lease::block_member_root`).

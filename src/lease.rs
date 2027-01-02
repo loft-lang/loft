@@ -770,6 +770,7 @@ fn leaves(data: &Data, func: &Function, ops: &Ops, src: &Value) -> Vec<Leaf> {
     raw.into_iter()
         .map(|leaf| {
             if let Some(root) = projection_root(leaf, data)
+                .or_else(|| child_record_root(leaf, data))
                 .or_else(|| block_member_root(leaf, data))
                 .or_else(|| lent_root(leaf, func, data))
             {
@@ -787,6 +788,27 @@ fn leaves(data: &Data, func: &Function, ops: &Ops, src: &Value) -> Vec<Leaf> {
             }
         })
         .collect()
+}
+
+/// The variable a record of its own is reached from: a field that holds the number of its record
+/// (`o.left` of a recursive type, a `T?` slot a `reference<T>` may name) is a member of `o` as an
+/// inline one is, and is released with it.
+fn child_record_root(leaf: &Value, data: &Data) -> Option<u16> {
+    if !crate::keys::child_write_moves() {
+        return None;
+    }
+    let mut at = leaf;
+    let mut through_child = false;
+    loop {
+        match at.unspan() {
+            Value::Call(d, args) if crate::use_analysis::is_projection_op(data, *d) => {
+                through_child |= data.def(*d).name() == "OpRefFromChildRec";
+                at = args.first()?;
+            }
+            Value::Var(v) if through_child => return Some(*v),
+            _ => return None,
+        }
+    }
 }
 
 /// The variable a projection reads its member through when its base is no place but a BLOCK that
