@@ -4,17 +4,19 @@ How to work, offer and claim: [README.md](README.md).
 
 Merge `origin/tuxedo-merger` before you go on.
 
-**#3777 has gone to `tester`, who goes on from your two halves.**  If yours is finished, offer it at once and say so in the offer: the
-first finished one is joined.  If it is not, leave it.
+**Leave #3777 now: `tester` finishes it, with your last commit in it.**  Its offer has your forms (the same variant written again, a
+captured variable handed on to a `&` function, a text captured inside the closure).  The same for issues #3335 and #3769 to #3771.
 
 **The two reviews are joined** (reference and skills), but for two claims of the `loft-write` skill about a field bound by `is` beside
 `and` and `or`: they hold only with your change to those conditions, so offer them with it.  `tester` also takes issues #3335 and #3769
-to #3771 from your branch, because #3777 is built on them.  What is left there for you to offer: the names bound beside `and`, `or` and
-in a guard (with issue #3768), and the file moves.
+to #3771 from your branch, because #3777 is built on them.  What is left there for you to offer: the names bound beside `and`,
+`or` and in a guard (with issue #3768).  Drop the moves of parser files: those functions have gone to other files on `tuxedo-merger`.
 
 **After that offer, in this order:**
 
-1. The patch updates in `Cargo.lock` that `scripts/thirdparty.py` counts, in one offer with the tests that read them.
+1. For the January release, so before the `is` names: the patch updates in `Cargo.lock` that `scripts/thirdparty.py` counts, in one offer
+   with the tests that read them.  Then the release row `A-consumer-review` (`doc/claude/CONSUMER_REVIEW.md`): what its tool finds in the
+   libraries, and in the games as far as you can read them.  Write the findings down in a page; change nothing in a game.
 2. **Tree copies that need not be made.**  A third of what loft in loft does is copying trees.  `speed` makes the copy itself
    cheaper and writes down which routines make the copies, in the commit text of its offer.  Yours is the step after it: which of those
    copies can go, by your own rule for a lent answer.  Measure `lil_elab` and `lil_middle` before and after.
