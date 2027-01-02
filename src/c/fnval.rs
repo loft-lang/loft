@@ -489,6 +489,8 @@ impl Cx<'_> {
             .filter(|a| !a.hidden && a.name != "__closure")
             .count();
         let mut flags = 0;
+        // `@FR-R-ValueRecord`'s pointer clause: a tuple the callee takes by address.
+        let by_ptr = self.vr_ptr_params(d);
         for (i, a) in def.attributes().iter().enumerate() {
             if a.name == "__closure" {
                 args.push("f.clos".to_string());
@@ -500,7 +502,8 @@ impl Cx<'_> {
                 if places.get(visible) == Some(&true) {
                     mask |= 1 << i;
                 }
-                args.push(format!("a{visible}"));
+                let amp = if by_ptr.contains(&i) { "&" } else { "" };
+                args.push(format!("{amp}a{visible}"));
                 visible += 1;
             } else if matches!(a.typedef.base(), Type::RefVar(t) if matches!(t.base(), Type::Text(_)))
             {

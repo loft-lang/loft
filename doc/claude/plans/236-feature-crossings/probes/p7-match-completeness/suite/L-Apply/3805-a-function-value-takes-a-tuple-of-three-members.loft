@@ -1,0 +1,103 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3805, `@FR-L-Apply`, `@FR-R-ValueRecord` — a function value that takes a tuple is called as a
+// function is, however many members the tuple has.  A body that only reads a tuple of three or more
+// plain members takes its address, so the call through the value has to hand one too.
+//
+// Axes this file MOVES:  the number of members (two, three, four), their types (numbers, a boolean, a
+//                        character, an enum, a text), how the value is called (by a local's name, by a
+//                        function it is handed to, out of a list, by `sort_by`), what it is (a lambda, a
+//                        named function, a closure with captures), and whether the body writes the tuple.
+// Axes it HOLDS FIXED:   the tuple is a parameter; every function answers a plain value or a text.
+//
+// @falsified-at: 52563f59a — by hand, on both backends.
+//   CHANNEL: compile, with `--native`.
+//   WITNESS: `cc` refuses the whole file there: `incompatible type for argument 2 of 'n_first_…'`, and the
+//     same for each lambda that takes three members or more.  The interpreter passes all ten tests there.
+//   HOLDS: a program with two members only compiles there and answers the same.
+
+enum Hue { Red, Green }
+
+fn first(t: (integer, integer, integer)) -> integer { t.0 }
+
+fn apply(v: vector<(integer, integer, integer)>, f: fn((integer, integer, integer)) -> integer) -> integer {
+  total = 0;
+  for x in v { total = total * 100 + f(x); }
+  total
+}
+
+fn twice(f: fn((float, boolean, character)) -> text, t: (float, boolean, character)) -> text { f(t) + f(t) }
+
+#test
+fn test_a_lambda_over_a_list() {
+  v = [(3, 1, 0), (1, 2, 0), (2, 3, 5)];
+  assert(apply(v, |t| { t.0 * 10 + t.2 }) == 301025, "each member read through the value");
+  assert(apply(v, first) == 30102, "a named function as the value");
+}
+
+#test
+fn test_a_call_of_a_local() {
+  g = fn(t: (integer, integer, integer)) -> integer { t.1 * 10 + t.2 };
+  t = (7, 8, 9);
+  assert(g(t) == 89 and g((1, 2, 3)) == 23, "a local and a literal");
+  assert(t == (7, 8, 9), "the tuple handed is as it was");
+}
+
+#test
+fn test_a_captured_variable_beside_it() {
+  k = 100;
+  name = "n";
+  g = fn(t: (integer, integer, integer)) -> text { "{name}{t.0 + t.2 + k}" };
+  assert(g((1, 2, 3)) == "n104", "{g((1, 2, 3))}");
+}
+
+#test
+fn test_more_members_and_other_types() {
+  assert(twice(|t| { if t.1 { "{t.2}{t.0}" } else { "no" } }, (1.5, true, 'x')) == "x1.5x1.5", "mixed members");
+  h = fn(t: (integer, Hue, integer, single)) -> integer { if t.1 == Hue.Green { t.0 + t.2 } else { 0 } };
+  assert(h((4, Hue.Green, 5, 1.0f)) == 9 and h((4, Hue.Red, 5, 1.0f)) == 0, "an enum member");
+}
+
+#test
+fn test_two_tuples_and_a_number_between() {
+  g = fn(a: (integer, integer, integer), n: integer, b: (integer, integer, integer)) -> integer { (a.0 * 100 + n * 10 + b.2) };
+  assert(g((1, 0, 0), 2, (0, 0, 3)) == 123, "both by their own place");
+}
+
+#test
+fn test_a_body_that_writes_its_tuple() {
+  g = fn(t: (integer, integer, integer)) -> integer { t.0 += 5; t.0 + t.1 };
+  t = (1, 2, 3);
+  assert(g(t) == 8 and t.0 == 1, "the caller's tuple keeps its value");
+}
+
+#test
+fn test_a_text_member() {
+  g = fn(t: (integer, text, integer)) -> text { "{t.1}{t.0 + t.2}" };
+  t = (1, "a", 2);
+  assert(g(t) == "a3" and t.1 == "a" and g((5, "b", 6)) == "b11", "a member that owns its text");
+}
+
+#test
+fn test_an_answer_in_a_list_of_functions() {
+  fs = [first, fn(t: (integer, integer, integer)) -> integer { t.2 }];
+  total = 0;
+  for f in fs { total = total * 10 + f((4, 5, 6)); }
+  assert(total == 46, "{total}");
+}
+
+#test
+fn test_two_members_as_before() {
+  g = fn(t: (integer, integer)) -> integer { t.0 - t.1 };
+  assert(g((9, 4)) == 5, "two members go by value");
+}
+
+#test
+fn test_sorting_by_a_member() {
+  v = [(3, 1, 0), (1, 2, 0), (2, 3, 5)];
+  v.sort_by(|t| { t.0 });
+  assert(v == [(1, 2, 0), (2, 3, 5), (3, 1, 0)], "sorted by the first member");
+  v.sort_by(first);
+  assert(v[2]! == (3, 1, 0), "and by a named function");
+}

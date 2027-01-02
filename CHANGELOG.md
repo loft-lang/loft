@@ -1449,6 +1449,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A function value that takes a tuple of three members or more compiles with `--native`.**  `f = fn(t: (integer, integer,
+integer)) -> integer { t.0 + t.2 }; f((1, 2, 3))` stopped with an error of the C compiler, as did such a function kept in a
+list or given to `sort_by`; the interpreter ran it (loft#3805).
+
 **A choice between something you hold and something just made is released once.**  `b = if c { find(k) ?? d } else { d }`
 followed by `b = made(4)` freed a record twice, and so did a field given `if c { find(k) ?? S { … } } else { … }` and a function
 that answers such a choice, whose caller could read another record (loft#3349, loft#3356, loft#3797, loft#3800).
