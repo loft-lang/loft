@@ -1537,6 +1537,18 @@ anything else; one that the program also calls itself is refused as before (loft
 showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
 also in an arm and in a block (#3761).
 
+**In a closure a pattern keeps what it matched.**  `f = fn() { if a is Lst { l } { a = Nope; … l … } }` read the new value of
+`a` through `l`, also in a `match` and where a function with a `&` parameter writes `a` (#3770).
+
+**A pattern inside an `is` keeps what it matched.**  In `if a is Sub { e } { if e is In { l } { a = Nope; … l … } }` the name `l`
+showed the new value; inside a `match` it did not (#3769).
+
+**A pattern capture keeps its value when a closure writes the variable.**  With `a = mk(); clear = fn() {
+a = Nope; };`, `if a is Lst { l } { run(clear); … l … }` showed the emptied list: only a closure called by
+its own name was seen.  Now `l` holds what the pattern matched however `clear` runs: handed to a function,
+kept in a record's field, or called by another closure.  The same holds where the closure writes the same
+variant again, `a = Lst { l: [9] }`, which showed `[9]` also when called by its name (#3777).
+
 **A function may answer a tuple that is a member of another tuple.**  `t = ((1, p), 2); t.0` was refused with a
 message that named the same type twice, where the tuple holds a record, a list or a text (#3762).
 

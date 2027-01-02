@@ -968,6 +968,8 @@ pub struct Data {
     droppable_memo: ScopedCell,
     /// `@PLN226` — the parameter-write summary (`parser::param_writes_summary`).
     pub(crate) param_writes: ScopedCell,
+    /// The functions that build each closure (`closure_frame::builders_summary`).
+    pub(crate) closure_builders: ScopedCell,
     /// `@PLN226` — the written-parameter summary (`use_analysis::written_params_summary`).
     pub(crate) written_params: ScopedCell,
     /// The open instances [`Data::instance_def`] is catching up (`catch_up_open_instance`).
@@ -1339,6 +1341,7 @@ impl Data {
             span_memo: ScopedCell::default(),
             droppable_memo: ScopedCell::default(),
             param_writes: ScopedCell::default(),
+            closure_builders: ScopedCell::default(),
             written_params: ScopedCell::default(),
             catching_up: PassCell::default(),
             refill_traced: PassCell::default(),

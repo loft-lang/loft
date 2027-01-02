@@ -1,0 +1,299 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+//
+// `@FR-P-Cap-View`, `@FR-L-CapWrite` — the places of a function that a call writes through a
+// closure: one it calls, one it hands on, or one such a closure captured and calls itself.
+//
+// A captured variable is one variable in every function that reads it, so a place is found by where
+// its variable was made (`Origin`): two closures of one function that captured `a` write one place,
+// whichever of them calls the other.
+//
+// Which function a value is, `closure_frame` answers.  One it cannot name, an element of a list or
+// the answer of a call, may be any closure that writes the variable.
+use ir;
+use el_ir;
+use closure_frame;
+use opt_vr_disturb;
+use opt_vr_fnvalue;
+use scope_fn;
+use scope_call_writes;
+use walk_view;
+
+// The bytes of one field of a closure's record, as a capture's slot counts them.
+const SLOT = 4;
+// The number of bits that hold an offset or a variable in the key of a pair.
+const LOW = 24;
+
+// The function that made a captured variable, the variable, and whether the capture is that
+// variable itself and not a link to a part of it.
+struct Origin { maker: integer, v: integer, itself: boolean }
+
+struct OriginsOf { key: integer, list: vector<Origin> }
+
+struct RunsOf { d: integer, run: closure_frame::Functions }
+
+// A closure, and a captured variable it writes through by the offset in its record.
+struct Writer { d: integer, off: integer }
+
+// A place of the calling function that the closure `closure` writes through its capture `slot`:
+// the whole of what it captured, or some part of `v` where the capture is a link (`itself`).
+pub struct Reached {
+  pub closure: integer,
+  pub slot: integer,
+  pub v: integer,
+  pub f: integer,
+  pub itself: boolean
+}
+
+pub struct Reach {
+  // Does any closure write what it captured?
+  pub on: boolean,
+  writers: vector<Writer>,
+  // The function being walked.
+  fr: closure_frame::Frame,
+  by: closure_frame::Builders,
+  origins: hash<OriginsOf[key]>,
+  runs: hash<RunsOf[d]>,
+  variants: vector<integer>
+}
+
+pub fn no_reach() -> Reach {
+  Reach {
+    on: false,
+    writers: [],
+    fr: closure_frame::Frame { def_nr: -1, count: 0, closure: -1, captures: [], code: ir::NdNull },
+    by: closure_frame::no_builders(),
+    origins: [],
+    runs: [],
+    variants: []
+  }
+}
+
+// The writes through captures in `dmap`, and nothing to ask of a program without one.
+pub fn of(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>) -> Reach {
+  r = no_reach();
+  for e in dmap {
+    if e.slot < opt_vr_fnvalue::CAPTURE {
+      continue;
+    }
+    off = (e.slot - opt_vr_fnvalue::CAPTURE) * SLOT;
+    if len([for w in r.writers if w.d == e.d && w.off == off { 1 }]) == 0 {
+      r.writers += [Writer { d: e.d, off: off }];
+    }
+  }
+  if len(r.writers) > 0 {
+    r.on = true;
+    r.by = closure_frame::builders(b);
+  }
+  r
+}
+
+pub fn enter(r: Reach, b: ir::Bundle, d: integer) {
+  r.fr = closure_frame::frame_of(b, d);
+}
+
+// What the call `n` in the function being walked writes through closures.
+pub fn written_by(r: Reach, b: ir::Bundle, n: ir::Node) -> vector<Reached> {
+  run = run_by(r, b, r.fr, closure_frame::with_captures_named(b, r.fr, n), []);
+  out: vector<Reached> = [];
+  for w in r.writers {
+    if !run.unknown && !run.known.contains(w.d) {
+      continue;
+    }
+    for o in origin(r, b, w.d, w.off) {
+      names_in(r, b, o, w, out);
+    }
+  }
+  out
+}
+
+// The places the variable `o` is in the function being walked: itself, and each capture of it.
+fn names_in(r: Reach, b: ir::Bundle, o: Origin, w: Writer, out: vector<Reached>) {
+  slot = opt_vr_fnvalue::CAPTURE + w.off / SLOT;
+  if r.fr.def_nr == o.maker {
+    out += [Reached { closure: w.d, slot: slot, v: o.v, f: opt_vr_disturb::ANY, itself: o.itself }];
+    return;
+  }
+  if r.fr.closure < 0 {
+    return;
+  }
+  for off in r.fr.captures {
+    for own in origin(r, b, r.fr.def_nr, off) {
+      if own.maker == o.maker && own.v == o.v {
+        out += [Reached { closure: w.d, slot: slot, v: r.fr.closure, f: (off + 1) * 65536, itself: o.itself }];
+        break;
+      }
+    }
+  }
+}
+
+// The variables the capture at `off` in the record of closure `d` stands for.
+fn origin(r: Reach, b: ir::Bundle, d: integer, off: integer) -> vector<Origin> {
+  key = (d << LOW) + off;
+  known = r.origins[key];
+  if known != null {
+    return known.list;
+  }
+  // A closure that captures itself ends here.
+  r.origins += [OriginsOf { key: key, list: [] }];
+  out: vector<Origin> = [];
+  for bd in closure_frame::builds_of(b, r.by, d) {
+    fr = bd.around;
+    f = b.data.bodies[fr.def_nr]!.variables;
+    for x in bd.fills {
+      if x.off != off {
+        continue;
+      }
+      for v in closure_frame::with_places(b, fr, f, scope_call_writes::arg_roots(b, x.value)) {
+        itself = closure_frame::is_var(x.value, v);
+        if v < fr.count {
+          add_origin(out, Origin { maker: fr.def_nr, v: v, itself: itself });
+        } else {
+          for o in origin(r, b, fr.def_nr, fr.captures[v - fr.count]!) {
+            add_origin(out, Origin { maker: o.maker, v: o.v, itself: o.itself && itself });
+          }
+        }
+      }
+    }
+  }
+  r.origins[key] = null;
+  r.origins += [OriginsOf { key: key, list: out }];
+  out
+}
+
+fn add_origin(out: vector<Origin>, o: Origin) {
+  for x in out {
+    if x.maker == o.maker && x.v == o.v && x.itself == o.itself {
+      return;
+    }
+  }
+  out += [o];
+}
+
+// The functions the call `n` in `fr` runs through a function value, with those they run themselves.
+fn run_by(r: Reach, b: ir::Bundle, fr: closure_frame::Frame, n: ir::Node, asked: vector<integer>) -> closure_frame::Functions {
+  run = values_run(r, b, fr, n);
+  at = 0;
+  #ends "a program has finitely many functions, and each enters the list once"
+  while at < len(run.known) {
+    closure_frame::join(run, run_inside(r, b, run.known[at]!, asked));
+    at += 1;
+  }
+  run
+}
+
+// The functions the body of `d` runs through the function values it captured or made.
+fn run_inside(r: Reach, b: ir::Bundle, d: integer, asked: vector<integer>) -> closure_frame::Functions {
+  known = r.runs[d];
+  if known != null {
+    return known.run;
+  }
+  run = closure_frame::Functions { known: [], unknown: false };
+  if asked.contains(d) || (b.data.bodies[d]!.code[0] ?? ir::NdNull) is NdNull {
+    return run;
+  }
+  deeper = [for a in asked { a }] + [d];
+  fr = closure_frame::frame_of(b, d);
+  run_calls(r, b, fr, fr.code, deeper, run);
+  // Inside a circle of calls the answer is that of the call that opened it.
+  if len(asked) == 0 {
+    r.runs += [RunsOf { d: d, run: run }];
+  }
+  run
+}
+
+fn run_calls(r: Reach, b: ir::Bundle, fr: closure_frame::Frame, n: ir::Node, asked: vector<integer>, run: closure_frame::Functions) {
+  if n is NdCall || n is NdCallRef {
+    closure_frame::join(run, run_by(r, b, fr, n, asked));
+  }
+  for c in scope_fn::children(n) {
+    run_calls(r, b, fr, c, asked, run);
+  }
+}
+
+// The function values the call `n` itself runs: the one it calls, and each one it hands on, by
+// itself or in a record.
+fn values_run(r: Reach, b: ir::Bundle, fr: closure_frame::Frame, n: ir::Node) -> closure_frame::Functions {
+  run = closure_frame::Functions { known: [], unknown: false };
+  handed: vector<ir::Node> = [];
+  match el_ir::unspan(n) {
+    NdCallRef { var, args } => {
+      closure_frame::join(run, value(r, b, fr, ir::NdVar { n: var }));
+      handed = args;
+    },
+    NdCall { def_nr, args } => if !b.data.definitions[def_nr]!.name.starts_with("Op") {
+      handed = args;
+    },
+    _ => {}
+  }
+  for a in handed {
+    closure_frame::join(run, run_of_handed(r, b, fr, a));
+  }
+  run
+}
+
+// The functions a call may run that is handed `arg`.
+fn run_of_handed(r: Reach, b: ir::Bundle, fr: closure_frame::Frame, arg: ir::Node) -> closure_frame::Functions {
+  whole = last_of(arg);
+  types = root_types(r, b, fr, scope_call_writes::arg_roots(b, whole));
+  if answers_a_function(whole) || len([for t in types if t is TyFunction { 1 }]) > 0 {
+    return value(r, b, fr, arg);
+  }
+  for t in types {
+    if walk_view::carries_a_function(b, r.variants, t) {
+      return closure_frame::Functions { known: [], unknown: true };
+    }
+  }
+  closure_frame::Functions { known: [], unknown: false }
+}
+
+// Is `n` itself a function value, by its form?  A name's type says it for a name.
+fn answers_a_function(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdFnRef => true,
+    NdBlock { block } => scope_fn::base((block[0] ?? return false).result[0] ?? return false) is TyFunction,
+    NdIf { t, f } => answers_a_function(t) || answers_a_function(f),
+    _ => false
+  }
+}
+
+// What a list of statements answers, its last one.
+fn last_of(n: ir::Node) -> ir::Node {
+  match el_ir::unspan(n) {
+    NdInsert { items } => last_of(items[-1] ?? return n),
+    _ => el_ir::unspan(n)
+  }
+}
+
+// The types of the variables `roots`, a capture's as the function that made it has it.
+fn root_types(r: Reach, b: ir::Bundle, fr: closure_frame::Frame, roots: vector<integer>) -> vector<ir::TypeT> {
+  out: vector<ir::TypeT> = [];
+  for v in roots {
+    if v < fr.count {
+      out += [held_type(b, fr.def_nr, v)];
+    } else {
+      for o in origin(r, b, fr.def_nr, fr.captures[v - fr.count]!) {
+        out += [held_type(b, o.maker, o.v)];
+      }
+    }
+  }
+  out
+}
+
+fn held_type(b: ir::Bundle, d: integer, v: integer) -> ir::TypeT {
+  t = scope_fn::tp(b.data.bodies[d]!.variables, v);
+  match scope_fn::base(t) { TyRefVar { inner } => scope_fn::base(inner), _ => scope_fn::base(t) }
+}
+
+// The functions the value `n` may be.  A parameter is what the call that gave it says.
+fn value(r: Reach, b: ir::Bundle, fr: closure_frame::Frame, n: ir::Node) -> closure_frame::Functions {
+  f = b.data.bodies[fr.def_nr]!.variables;
+  match el_ir::unspan(n) {
+    NdVar { n: v } => if v < fr.count && scope_fn::is_argument(f, v) {
+      return closure_frame::Functions { known: [], unknown: false };
+    },
+    _ => {}
+  }
+  closure_frame::functions(b, r.by, fr, f, n, [], [])
+}

@@ -7,11 +7,11 @@
 //! The write stands in the closure's own body, so no walk of the loop's body shows it, and what a
 //! closure writes is known once every body is final: the question is kept until then.
 
+use crate::closure_frame::values_assigned;
 use crate::data::{Data, Type, Value};
 use crate::diagnostics::{Level, diagnostic_format};
 use crate::fxhash::FxHashSet;
 use crate::parser::Parser;
-use crate::parser::match_arms::values_assigned;
 use crate::variables::Function;
 
 /// The body of one `par` loop that runs a closure, recorded on pass 2.
