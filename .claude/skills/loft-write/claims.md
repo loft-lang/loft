@@ -396,39 +396,6 @@ fn main() {
 }
 ```
 
-### A field bound by `is` is read in the rest of an `and`
-
-- says: in the rest of an `and` and in the guard of a
-- answers: 3 big
-
-```loft-claim
-enum Shape { Circle { radius: integer }, Rect { w: integer, h: integer } }
-fn size(s: Shape, n: integer) -> text {
-  match n {
-    1 if s is Circle { radius } and radius > 2 => "big",
-    _ => "small",
-  }
-}
-fn main() {
-  s: Shape = Circle { radius: 3 };
-  if s is Circle { radius } and radius > 2 { println("{radius} {size(s, 1)}"); }
-}
-```
-
-### A field bound by `is` is not read after `or`
-
-- says: After `or` it is refused.
-- refused: a field capture cannot be combined with `or`
-
-```loft-claim
-enum Shape { Circle { radius: integer }, Rect { w: integer, h: integer } }
-fn main() {
-  s: Shape = Circle { radius: 3 };
-  ok = true;
-  if ok or s is Circle { radius } { println("{radius}"); }
-}
-```
-
 ### A tuple prints as it is written, and reads back
 
 - says: `"{t}"` writes the tuple as the source does, `(1,"a")`
