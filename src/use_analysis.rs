@@ -8321,6 +8321,15 @@ impl Census<'_> {
         }
     }
 
+    /// The place the record a copy wrote stands at: `dest`, or the record of its own that the field
+    /// `dest` names (`OpSetChildRec`).
+    fn copied_place(&self, op: u32, dest: &Value) -> Value {
+        if op == self.copy_d {
+            return dest.clone();
+        }
+        Value::Call(self.data.def_nr("OpRefFromChildRec"), vec![dest.clone()])
+    }
+
     /// The type of the elements that `OpAppendVector(dst, …, tp)` adds: of the variable `dst`, or
     /// where `dst` is a place of a variable, of the type the op names.
     fn append_element(&self, dst: &Value, tp: Option<&Value>) -> Option<Type> {
@@ -8461,12 +8470,12 @@ impl Census<'_> {
                     Some(Value::Block(b)) if b.name == "inline ref copy"));
         match node {
             Value::Call(d, args)
-                if *d == self.copy_d
-                    && args.len() >= 3
-                    && copied_record_releases(self.data, &args[2])
-                    && !self.member_of_whole_tuple(&args[0]) =>
+                if let Some([source, dest, tp_arg]) =
+                    crate::scopes::record_copy(*d, args, self.data)
+                    && copied_record_releases(self.data, tp_arg)
+                    && !self.member_of_whole_tuple(source) =>
             {
-                let (kind, into) = match args[1].unspan() {
+                let (kind, into) = match dest.unspan() {
                     Value::Var(v) => {
                         let name = self.func.name(*v);
                         let label = self.func.label(*v);
@@ -8490,15 +8499,15 @@ impl Census<'_> {
                             .map_or_else(|| "-".to_string(), |r| self.func.name(r).to_string()),
                     ),
                 };
-                let frees = matches!(args[2].unspan(), Value::Int(tp) if tp & 0x8000 != 0);
-                let tp = copied_record_name(self.data, &args[2]);
+                let frees = matches!(tp_arg.unspan(), Value::Int(tp) if tp & 0x8000 != 0);
+                let tp = copied_record_name(self.data, tp_arg);
                 let mut from = Vec::new();
-                copy_source_roots(&args[0], self.data, self.func, &mut from);
+                copy_source_roots(source, self.data, self.func, &mut from);
                 // Only a value copied straight into a variable leaves with the block or function it
                 // leaves; a copy into a place of a structure being built is a copy into that
                 // structure.
                 let placement = if self.placement == Placement::ReadThrough
-                    || matches!(args[1].unspan(), Value::Var(_))
+                    || matches!(dest.unspan(), Value::Var(_))
                 {
                     self.placement
                 } else {
@@ -8507,13 +8516,14 @@ impl Census<'_> {
                 let (lease, liveness) = if kind == "snapshot" {
                     (None, "-".to_string())
                 } else {
-                    self.pending_site = copied_record_def(self.data, &args[2])
-                        .map(|d| (node.clone(), args[1].clone(), d));
-                    self.pending_fresh = !matches!(args[0].unspan(), Value::Var(_));
-                    self.note_destination(&args[1]);
+                    let copy_op = *d;
+                    self.pending_site = copied_record_def(self.data, tp_arg)
+                        .map(|d| (node.clone(), self.copied_place(copy_op, dest), d));
+                    self.pending_fresh = !matches!(source.unspan(), Value::Var(_));
+                    self.note_destination(dest);
                     (
-                        Some(self.frame.written_verdict(&args[0], placement)),
-                        lease_column(self.func, self.frame.liveness_verdict(node, &args[0])),
+                        Some(self.frame.written_verdict(source, placement)),
+                        lease_column(self.func, self.frame.liveness_verdict(node, source)),
                     )
                 };
                 self.emit(kind, &tp, &from, &into, (lease.as_ref(), &liveness), frees);
@@ -10967,12 +10977,14 @@ impl DoubleMove<'_> {
                 }
                 st.remove(v);
             }
-            Value::Call(d, args) if *d == self.copy_d && args.len() >= 3 => {
+            Value::Call(d, args)
+                if let Some(copy) = crate::scopes::record_copy(*d, args, self.data) =>
+            {
                 for a in args {
                     self.scan(a, st);
                 }
-                self.projection_event(args);
-                self.record(args, st);
+                self.projection_event(copy);
+                self.record(copy, st);
             }
             // Everything else — a `Block`/`Insert` statement sequence, an ordinary call, an
             // operand — runs straight through, so its children share the caller's set and
@@ -11002,18 +11014,18 @@ impl DoubleMove<'_> {
     /// root's record, member and all, so its pending copies are reported.  The ordinary rebind is
     /// not that snapshot here: measured with a trace, this pass sees a rebuild as `Set(root, …)`,
     /// which the `Set` arm decides.
-    fn projection_event(&mut self, args: &[Value]) {
+    fn projection_event(&mut self, [source, dest, _]: [&Value; 3]) {
         if self.proj.is_empty() {
             return;
         }
-        if let (Value::Var(src), Value::Var(dst)) = (args[0].unspan(), args[1].unspan())
+        if let (Value::Var(src), Value::Var(dst)) = (source.unspan(), dest.unspan())
             && (*dst as usize) < self.func.count() as usize
             && self.func.label(*dst).starts_with("__disp_")
         {
             self.report_projection(*src);
             return;
         }
-        if let Some(root) = place_root(&args[1], self.data) {
+        if let Some(root) = place_root(dest, self.data) {
             self.proj.remove(&root);
         }
     }
@@ -11127,7 +11139,7 @@ impl DoubleMove<'_> {
 
     /// Record one `OpCopyRecord` that hands its source's ownership away, and report the
     /// SECOND such hand-off of the same variable.
-    fn record(&mut self, args: &[Value], st: &mut Handoffs) {
+    fn record(&mut self, [source, dest, tp]: [&Value; 3], st: &mut Handoffs) {
         // A MEMBER of a container the frame still holds, copied into
         // another container: the source container keeps owning that member and its cascade
         // releases it, while the destination releases its copy, so the FIRST copy is already the
@@ -11137,20 +11149,20 @@ impl DoubleMove<'_> {
         // it.  A capture's member is the closure's, so it is not this frame's to report.  Only a
         // copy that carries a release counts — a container that owns a droppable somewhere
         // takes its plain members through the same copy.
-        let whole_parameter = match args[0].unspan() {
+        let whole_parameter = match source.unspan() {
             Value::Var(p) if self.is_caller_owned(*p) => Some(*p),
             _ => None,
         };
-        if let Some(root) = projection_root(&args[0], self.data)
+        if let Some(root) = projection_root(source, self.data)
             .map(|r| self.viewed_tuple_parameter(r))
             .or(whole_parameter)
-            && (crate::scopes::copy_hands_off(&args[1], self.func, self.data)
-                || crate::scopes::appends_to_element(&args[1], self.func, self.data))
+            && (crate::scopes::copy_hands_off(dest, self.func, self.data)
+                || crate::scopes::appends_to_element(dest, self.func, self.data))
             && (root as usize) < self.func.count() as usize
             && !self.func.is_captured(root)
             && !self.func.label(root).starts_with('_')
             && !self.func.written_name(root).contains('#')
-            && copied_record_releases(self.data, &args[2])
+            && copied_record_releases(self.data, tp)
             && self.member_released_elsewhere(root, 0)
         {
             if let Some(at) = self.cur {
@@ -11163,7 +11175,7 @@ impl DoubleMove<'_> {
         // stop dropping, and this asks the same question of the same node.
         // A whole-value copy into a compiler buffer (a materialised branch arm, a return
         // buffer) moves the drop the way `t = s` does — the same arm the collector reads.
-        if let (Value::Var(src), Value::Var(dst)) = (args[0].unspan(), args[1].unspan())
+        if let (Value::Var(src), Value::Var(dst)) = (source.unspan(), dest.unspan())
             && self.func.label(*dst).starts_with("__ref")
             && crate::scopes::copy_moves_drop_from(self.func, self.data, *dst, *src, true)
                 == Some(*src)
@@ -11171,14 +11183,14 @@ impl DoubleMove<'_> {
             self.record_source(*src, st);
             return;
         }
-        let moved = matches!(args[2].unspan(), Value::Int(tp) if tp & 0x8000 != 0);
+        let moved = matches!(tp.unspan(), Value::Int(tp) if tp & 0x8000 != 0);
         if !moved
-            && !crate::scopes::copy_hands_off(&args[1], self.func, self.data)
-            && !crate::scopes::appends_to_element(&args[1], self.func, self.data)
+            && !crate::scopes::copy_hands_off(dest, self.func, self.data)
+            && !crate::scopes::appends_to_element(dest, self.func, self.data)
         {
             return;
         }
-        let Some(src) = crate::scopes::drop_bearing_source(&args[0], self.func) else {
+        let Some(src) = crate::scopes::drop_bearing_source(source, self.func) else {
             return;
         };
         self.record_source(src, st);
@@ -12785,16 +12797,97 @@ fn copied_place_callee(data: &Data, func: &Function, arg: &Value) -> Option<u32>
     // variant's return names none of the parameters it answers a copy of: its mask does.
     let copied = data.twins.copied_params(*fn_nr);
     let author_arg = |j: usize| {
-        inner_args.get(j).is_some_and(
-            |a| matches!(a.unspan(), Value::Var(v) if !func.label(*v).starts_with('_')),
-        )
+        inner_args.get(j).is_some_and(|a| {
+            let place = match a.unspan() {
+                Value::Call(op, args) if data.def(*op).name() == "OpCreateStack" => args.first(),
+                _ => Some(a),
+            };
+            place
+                .and_then(|p| projected_base(data, p))
+                .is_some_and(|v| !func.label(v).starts_with('_'))
+        })
     };
     (def.returned()
         .depend()
         .iter()
         .any(|&j| author_arg(j as usize))
-        || (0..64).any(|j| copied & (1u64 << j) != 0 && author_arg(j)))
+        || (0..64).any(|j| copied & (1u64 << j) != 0 && author_arg(j))
+        || copied_list_params(data, *fn_nr)
+            .iter()
+            .any(|&j| author_arg(j as usize)))
     .then_some(*fn_nr)
+}
+
+/// `@FR-F-Ret` — the parameters whose list, or a list in them, function `fn_nr` answers a copy of.
+///
+/// The return type of such a function names the buffer the copy is made in, not the parameter,
+/// so the body is asked: an exit empties the buffer, appends the one list to it and answers it.
+/// A list put together of several appends is a new value and names nothing here; so does a
+/// function without a body (one placed from its file's header), which only leaves a lost write
+/// unreported.
+fn copied_list_params(data: &Data, fn_nr: u32) -> Vec<u16> {
+    let body = data.body(fn_nr);
+    let func = &body.variables;
+    let mut found = Vec::new();
+    body.code.walk(&mut |n| {
+        let statements = match n {
+            Value::Block(bl) | Value::Loop(bl) => &bl.operators,
+            // An arm of a `match` is written so.
+            Value::Insert(ops) => ops,
+            _ => return,
+        };
+        let ops: Vec<&Value> = statements
+            .iter()
+            .map(Value::unspan)
+            .filter(|o| {
+                !matches!(o, Value::Line(_))
+                    && !matches!(o, Value::Call(d, _) if data.def(*d).name().starts_with("OpFree"))
+            })
+            .collect();
+        for w in ops.windows(3) {
+            if let Value::Call(clear, emptied) = w[0]
+                && data.def(*clear).name() == "OpClearVector"
+                && let [Value::Var(buffer)] = emptied.as_slice()
+                && func.is_argument(*buffer)
+                && let Value::Call(append, filled) = w[1]
+                && data.def(*append).name() == "OpAppendVector"
+                && matches!(filled.first(), Some(Value::Var(b)) if b == buffer)
+                && let answer = match w[2] {
+                    Value::Return(v) => v.unspan(),
+                    other => other,
+                }
+                && matches!(answer, Value::Var(b) if b == buffer)
+                && let Some(from) = filled.get(1).and_then(|f| projected_base(data, f))
+                && func.is_argument(from)
+                && !func.label(from).starts_with('_')
+            {
+                found.push(from);
+            }
+        }
+    });
+    found
+}
+
+/// The user call whose answer the place `n` lies in: the call itself, a part of it, or the block
+/// that holds its answer for the rest of the statement (`inline_container`).
+fn answering_call<'a>(data: &Data, n: &'a Value) -> Option<&'a Value> {
+    match n.unspan() {
+        Value::Call(op, args) if data.def(*op).name().starts_with("OpGet") => {
+            answering_call(data, args.first()?)
+        }
+        Value::Call(op, _) if data.def(*op).name().starts_with("Op") => None,
+        call @ Value::Call(..) => Some(call),
+        Value::Block(bl) => {
+            let Value::Var(held) = bl.operators.last()?.unspan() else {
+                return None;
+            };
+            bl.operators.iter().find_map(|o| match o.unspan() {
+                Value::Set(v, rhs) if v == held => answering_call(data, rhs),
+                _ => None,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The call each `__lift_N` temporary (and each `__place_N` a compound assignment binds) holds,
@@ -12820,13 +12913,9 @@ fn lifted_call_results(
             // `__place_N` is a compound assignment's place, bound once (`s.first().hp -= 10`):
             // bound to a call, it is that call's result as a `__lift_N` is.
             && (func.label(*v).starts_with("__lift_") || func.label(*v).starts_with("__place_"))
-            && let Value::Call(d, _) = rhs.unspan()
-            && !data.def(*d).name().starts_with("Op")
+            && let Some(call) = answering_call(data, rhs)
         {
-            bound
-                .entry(*v)
-                .or_default()
-                .push((rhs.unspan().clone(), line));
+            bound.entry(*v).or_default().push((call.clone(), line));
         }
     });
     bound
@@ -12941,8 +13030,8 @@ pub fn warn_lost_temp_writes(
                     crate::diagnostics::Level::Warning,
                     Some("lost-write"),
                     "this writes into the value RETURNED by a call — a temporary that is freed at \
-                     the end of this statement, so the write is LOST. Returning a struct hands \
-                     back a COPY; write the element itself, or bind the result and read it back.",
+                     the end of this statement, so the write is LOST. A function that returns a \
+                     struct or a list hands back a COPY; write the element itself, or bind the result and read it back.",
                     file,
                     line,
                     col,
@@ -12967,7 +13056,7 @@ pub fn warn_lost_temp_writes(
             let msg = format!(
                 "`{fn_name}` writes to `{param_name}`, but the argument here is a value RETURNED \
                  by a call — a temporary that is freed at the end of this statement, so the write \
-                 is LOST. Returning a struct hands back a COPY; pass the element itself, or \
+                 is LOST. A function that returns a struct or a list hands back a COPY; pass the element itself, or \
                  bind the result and read it back."
             );
             diags.add_at_coded(
@@ -13017,7 +13106,7 @@ fn projected_base(data: &Data, place: &Value) -> Option<u16> {
 
 /// Walk `node` for calls whose argument at a write-through parameter is a `__lift_N`
 /// temporary, and for writes into such a temporary itself. Collects `(callee, parameter
-/// var, position)`; a direct write is `(u32::MAX, the temporary, position)`.
+/// var, position)`; a write into the answer itself is `(u32::MAX, u16::MAX, position)`.
 fn scan_lost_temp_writes(
     data: &Data,
     func: &Function,
@@ -13031,15 +13120,17 @@ fn scan_lost_temp_writes(
     if let Value::Call(op, args) = node
         && crate::parser::writes_its_first_argument(data.def(*op).name())
         && let Some(target) = args.first()
-        && let Some(v) = projected_base(data, target)
-        && let Some((rhs, lift_at)) = lifted.get(&v)
+        && let Some((rhs, lift_at)) = match projected_base(data, target) {
+            Some(v) => lifted.get(&v).map(|(rhs, p)| (rhs, p.as_ref())),
+            None => answering_call(data, target).map(|call| (call, None)),
+        }
         && let Some(acc) = copied_place_callee(data, func, rhs)
     {
         out.push((
             u32::MAX,
-            v,
+            u16::MAX,
             acc,
-            node.span_pos().or(lift_at.as_ref()).or(at).copied(),
+            node.span_pos().or(lift_at).or(at).copied(),
         ));
     }
     if let Value::Call(callee, args) = node {
@@ -13059,6 +13150,10 @@ fn scan_lost_temp_writes(
                     };
                     if written.contains(&(i as u16))
                         && let Some(acc) = copied_place_callee(data, func, asked)
+                        // A list that is written and then answered from is not lost:
+                        // `longer(tail(v))` counts what it appended.
+                        && (matches!(def.returned().base(), Type::Void)
+                            || !matches!(data.def(acc).returned().base(), Type::Vector(..)))
                     {
                         out.push((
                             *callee,
@@ -13071,8 +13166,25 @@ fn scan_lost_temp_writes(
             }
         }
     }
+    // A statement without a span of its own is at the line marked before it.
+    let mut marked: Option<Position> = None;
     node.for_each_child(&mut |child| {
-        scan_lost_temp_writes(data, func, child, params, lifted, here, out);
+        if let Value::Line(line) = child {
+            marked = Some(Position {
+                file: crate::lexer::no_file(),
+                line: *line,
+                pos: 0,
+            });
+        }
+        scan_lost_temp_writes(
+            data,
+            func,
+            child,
+            params,
+            lifted,
+            marked.as_ref().or(here),
+            out,
+        );
     });
 }
 

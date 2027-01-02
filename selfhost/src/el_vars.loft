@@ -9,7 +9,6 @@ use type_key;
 use ir;
 use el;
 use el_types;
-use el_ex_base;
 use el_walk_rec;
 use el_ir;
 use own;
@@ -1347,6 +1346,11 @@ pub fn set_skip_free(v: Vars, nr: integer, why: text) {
   v.vars[nr].skip_free = true;
 }
 
+// `Function::clear_skip_free`: the variable holds a store of its own after all.
+pub fn clear_skip_free(v: Vars, nr: integer) {
+  v.vars[nr].skip_free = false;
+}
+
 // `Function::set_captured`: a closure built in this body captures the variable.
 pub fn set_captured(v: Vars, nr: integer, why: text) {
   trace_flag(v, "captured", nr, why);
@@ -1936,7 +1940,7 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       }
       // `@FR-L-Null-Tag`: pass 1 typed `r = &p.inner` as `I?` before `fill_all` synthesised
       // `__nullable<I>`; pass 2 resolves the slot link to `__nullable<I>`.
-      if !e.first_pass && v.amp_places.contains(nr) && el_ex_base::is_nullable_wrapper(e, el_types::base(t)) {
+      if !e.first_pass && v.amp_places.contains(nr) && el_types::is_nullable_wrapper(e, el_types::base(t)) {
         in_d = match inner { TyReference { n: cn } => cn, _ => -2 };
         syn_d = el_types::struct_enum_def(el_types::base(t));
         some_d = if syn_d >= 0 { el::variant_of(e, syn_d, "Some") } else { -1 };
@@ -2375,6 +2379,41 @@ pub fn is_active_loop_var(v: Vars, nr: integer) -> boolean {
   false
 }
 
+// A table read back after the passes numbers its compiler locals on (`Function::unique` is kept with the
+// table there): the count of each `_<name>_<n>` is the highest `n` it holds.
+pub fn number_on(v: Vars) {
+  for x in v.vars {
+    if !x.made || !starts_with(x.name, "_") || starts_with(x.name, "__") {
+      continue;
+    }
+    cut = rfind(x.name, "_") ?? 0;
+    n = (x.name[cut + 1..] as integer?) ?? 0;
+    if cut < 2 || n < 1 {
+      continue;
+    }
+    family = x.name[1..cut];
+    e = v.unique[family];
+    if e == null {
+      v.unique += [UniqueCount { name: family, n: n }];
+    } else if e!.n < n {
+      v.unique[family].n = n;
+    }
+  }
+}
+
+// `@FR-Cap-Read`, for the admission of a sandboxed function: `value`, of type `t`, is read whole.
+pub fn note_whole_read(e: el::El, v: Vars, value: ir::Node, t: ir::TypeT) {
+  if !e.sandboxed || e.first_pass || e.context < 0 { return; }
+  name = "";
+  made = false;
+  match el_ir::unspan(value) {
+    NdVar { n } => { name = name_of(v, n); },
+    NdBlock { block } => { made = block[0]!.name == "Object"; },
+    _ => {}
+  }
+  e.whole_reads += [el::WholeRead { d: e.context, name: name, made: made, tp: [t] }];
+}
+
 // `Function::create_unique`: a compiler local `_<name>_<n>`, the same one met again by name on
 // the second pass (the counter restarts with each pass).
 pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
@@ -2501,7 +2540,7 @@ fn place_key(t: ir::TypeT) -> text {
   match b {
     TyReference { n } => "R{n}",
     TyEnum { n } => "E{n}",
-    _ => el_ex_base::type_kind(b)
+    _ => el_types::type_kind(b)
   }
 }
 

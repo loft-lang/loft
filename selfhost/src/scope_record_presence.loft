@@ -11,9 +11,9 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
-use scope_capture_builds;
 use ir_pass_tree;
+use scope_state;
+use scope_capture_life;
 
 // What holds on every path to a point: the record locals that name a record and those that name
 // none; one in neither list is unknown.  `reached` is false where control does not get there.
@@ -78,7 +78,7 @@ fn learnt(p: Point, r: integer, what: integer) -> Point {
 }
 
 // `LOFT_NO_RECORD_TESTS_DECIDED=1` leaves every test as it was written.
-pub fn decide_record_tests(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
+pub fn decide_record_tests(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_state::Ops) {
   if env_variable("LOFT_NO_RECORD_TESTS_DECIDED") != null {
     return;
   }
@@ -91,7 +91,7 @@ pub fn decide_record_tests(b: ir::Bundle, from: integer, settled: vector<boolean
     f = d_body.variables;
     records = false;
     for w in 0..scope_fn::count(f) {
-      if scope_capture_builds::is_record_local(f, w) {
+      if scope_capture_life::is_record_local(f, w) {
         records = true;
       }
     }
@@ -107,7 +107,7 @@ pub fn decide_record_tests(b: ir::Bundle, from: integer, settled: vector<boolean
   }
 }
 
-fn follow_all(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence, items: vector<ir::Node>, at: Point) -> vector<ir::Node> {
+fn follow_all(b: ir::Bundle, f: ir::Function, ops: scope_state::Ops, s: Presence, items: vector<ir::Node>, at: Point) -> vector<ir::Node> {
   here = copy_point(at);
   out: vector<ir::Node> = [];
   for n in items {
@@ -119,7 +119,7 @@ fn follow_all(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence,
 }
 
 // `n` with its answered tests replaced, `s.after` saying what holds after it.
-fn follow(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence, n: ir::Node, at: Point) -> ir::Node {
+fn follow(b: ir::Bundle, f: ir::Function, ops: scope_state::Ops, s: Presence, n: ir::Node, at: Point) -> ir::Node {
   match n {
     NdSpan { pos, inner } => {
       return ir::NdSpan { pos: pos, inner: follow(b, f, ops, s, inner, at) };
@@ -161,7 +161,7 @@ fn follow(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence, n: 
     },
     NdSet { var: v, inner } => {
       rhs = follow(b, f, ops, s, inner, at);
-      if s.after.reached && scope_capture_builds::is_record_local(f, v) {
+      if s.after.reached && scope_capture_life::is_record_local(f, v) {
         s.after = learnt(s.after, v, names_a_record(b, ops, rhs));
       }
       return ir::NdSet { var: v, inner: rhs };
@@ -180,7 +180,7 @@ fn follow(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence, n: 
 }
 
 // Every pass starts with what holds before the loop and after each earlier pass.
-fn follow_loop(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence, body: vector<ir::Node>, before: Point) -> vector<ir::Node> {
+fn follow_loop(b: ir::Bundle, f: ir::Function, ops: scope_state::Ops, s: Presence, body: vector<ir::Node>, before: Point) -> vector<ir::Node> {
   outer = s.learning;
   s.learning = true;
   head = copy_point(before);
@@ -202,7 +202,7 @@ fn follow_loop(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence
 }
 
 // One pass over a loop's body; its `Ways` stay on `s.loops`, `continues` met with its end.
-fn a_pass(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence, body: vector<ir::Node>, head: Point) -> vector<ir::Node> {
+fn a_pass(b: ir::Bundle, f: ir::Function, ops: scope_state::Ops, s: Presence, body: vector<ir::Node>, head: Point) -> vector<ir::Node> {
   s.loops += [Ways { breaks: nowhere(), continues: nowhere() }];
   out = follow_all(b, f, ops, s, body, head);
   last = len(s.loops) - 1;
@@ -224,7 +224,7 @@ fn leave(s: Presence, level: integer, at: Point, breaks: boolean) {
 
 // Does a record local assigned `rhs` name a record?  1 it does, 2 it does not, 0 the text does
 // not say.
-fn names_a_record(b: ir::Bundle, ops: scope_scan::Ops, rhs: ir::Node) -> integer {
+fn names_a_record(b: ir::Bundle, ops: scope_state::Ops, rhs: ir::Node) -> integer {
   match scope_fn::unspan(rhs) {
     NdNull => 2,
     NdCall { def_nr } => if def_nr == ops.null_ref_sentinel { 2 } else if b.data.definitions[def_nr]!.name == "OpChildRec" { 1 } else { 0 },
@@ -234,12 +234,12 @@ fn names_a_record(b: ir::Bundle, ops: scope_scan::Ops, rhs: ir::Node) -> integer
 
 // An operator that takes a record local by name may leave it naming nothing, or something else,
 // unless it is listed as one that reads or fills the record.
-fn called(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence, d: integer, args: vector<ir::Node>) {
+fn called(b: ir::Bundle, f: ir::Function, ops: scope_state::Ops, s: Presence, d: integer, args: vector<ir::Node>) {
   def = b.data.definitions[d]!;
   nm = def.name;
   for a in args {
     v = ir_pass_tree::var_of(a) ?? -1;
-    if v < 0 || !scope_capture_builds::is_record_local(f, v) {
+    if v < 0 || !scope_capture_life::is_record_local(f, v) {
       continue;
     }
     if nm == "OpDatabase" {
@@ -250,7 +250,7 @@ fn called(b: ir::Bundle, f: ir::Function, ops: scope_scan::Ops, s: Presence, d: 
       || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpStoreLive" || nm == "OpDistinctStore"
       || nm == "OpCopyRecord" || nm.starts_with("OpSet") || nm.starts_with("OpGet");
     // A release of a record that is not there leaves it so.
-    if !reads && !(scope_scan::is_free_op(ops, d) && s.after.absent.contains(v)) {
+    if !reads && !(scope_state::is_free_op(ops, d) && s.after.absent.contains(v)) {
       s.after = learnt(s.after, v, 0);
     }
   }

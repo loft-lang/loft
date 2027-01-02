@@ -197,6 +197,17 @@ fn fresh(hdr_dir: text, lib: Lib) -> boolean {
   per_file::source_unchanged(h, lib.path, lib.keys.source_len, lib.keys.source_hash)
 }
 
+// Is the program's own file another than the last build read?  Asked for the libraries that `use` it.
+fn own_file_moved(hdr_dir: text, own: text) -> boolean {
+  main = header_file(hdr_dir, MAIN);
+  k = read_keys("{main}.keys");
+  !k.valid || !per_file::source_unchanged(main, own, k.source_len, k.source_hash)
+}
+
+fn uses_own(lib: Lib, own: text) -> boolean {
+  lib.keys.valid && len([for u in lib.keys.uses if u.path == own { 1 }]) > 0
+}
+
 // The state directory of program `abs_file` (`held_state`): the headers and the units lie below it.
 pub fn state_dir(abs_file: text) -> text {
   st = "per-file/{file_name::file_stem(abs_file)}";
@@ -223,7 +234,12 @@ fn remove_dir_contents(dir_path: text) {
   }
 }
 
-fn known_libs(state: text, hdr_dir: text) -> vector<Lib> {
+// What the headers call the program's own file.
+const MAIN = "main";
+
+// Every library file the state knows.  The program's own file `own` is none of them, also where one of them
+// `use`s it: it is compiled with the program, as `main`.
+fn known_libs(state: text, hdr_dir: text, own: text) -> vector<Lib> {
   paths: vector<text> = [];
   labels: vector<text> = [];
   raw = file("{state}/main.uses").content();
@@ -247,7 +263,7 @@ fn known_libs(state: text, hdr_dir: text) -> vector<Lib> {
     k = read_keys("{header_file(hdr_dir, lbl)}.keys");
     if k.valid {
       for u in k.uses {
-        if u.path != "" && !paths.contains(u.path) {
+        if u.path != "" && u.path != own && !paths.contains(u.path) {
           paths += [u.path];
           labels += [u.label];
         }
@@ -277,6 +293,7 @@ fn known_libs(state: text, hdr_dir: text) -> vector<Lib> {
 
 fn forget_unknown_headers(hdr_dir: text, libs: vector<Lib>) {
   known: vector<text> = [for l in libs { header_file(hdr_dir, l.label) }];
+  known += [header_file(hdr_dir, MAIN)];
   entries = list_dir(hdr_dir);
   if entries == null {
     return;
@@ -873,7 +890,7 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
       remove_tree("{state}/{nm}");
     }
   }
-  libs = known_libs(state, hdr_dir);
+  libs = known_libs(state, hdr_dir, abs_file);
   own_sig = build_sig();
   sig_mismatch = false;
   for l in libs {
@@ -887,13 +904,14 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
     return start_over(state, times);
   }
   libs = [for l in libs if exists(l.path) { l }];
+  own_moved = own_file_moved(hdr_dir, abs_file);
   forget_unknown_headers(hdr_dir, libs);
   if len(libs) == 0 {
     return JobOutcome { status: 0, msg: "" };
   }
 
   groups = ordered_groups(libs);
-  dirty: vector<boolean> = [for l in libs { !fresh(hdr_dir, l) || !has_unit(units_dir, l) }];
+  dirty: vector<boolean> = [for l in libs { !fresh(hdr_dir, l) || !has_unit(units_dir, l) || (own_moved && uses_own(l, abs_file)) }];
   level_of = levels_of(libs, groups);
   max_lvl = 0;
   for lv in level_of {
@@ -1125,7 +1143,7 @@ fn check_copies(units: vector<text>) -> text {
   ""
 }
 
-fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text, lib_dirs: vector<text>) {
+fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text, lib_dirs: vector<text>, own: text) {
   used_sources: vector<integer> = [];
   for bu in st.bare_uses {
     if bu.into_source == el::MAIN_SOURCE && bu.lib_source != 0 && bu.lib_source != el::MAIN_SOURCE && !used_sources.contains(bu.lib_source) {
@@ -1146,6 +1164,11 @@ fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text, li
     }
   }
   _ = file("{state}/main.uses").write(lines);
+  // The program's own file as this build read it (`own_file_moved`).
+  src = file(own).content();
+  if src != null {
+    _ = file("{header_file("{state}/hdr", MAIN)}.keys").write("@source {src!.size()} {per_file::content_hash(src!)}\n");
+  }
 }
 
 // The whole path of the file a unit's mark names: beside the program's file, or from where the
@@ -1243,8 +1266,8 @@ fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: te
     err_out = copy_err;
     return "";
   }
-  record_program_uses(b, st, state, lib_dirs);
-  for lb in known_libs(state, hdr_dir) {
+  record_program_uses(b, st, state, lib_dirs, abs_file);
+  for lb in known_libs(state, hdr_dir, abs_file) {
     if lb.keys.valid && !lb.keys.bodied && !exists(unit_file(units_dir, lb.path)) {
       _ = store_unit(units_dir, lb.path, NO_CODE);
     }
@@ -1288,13 +1311,13 @@ const FORM_MISSING = 3;
 
 // Was every file of the program built with the answers its asks have now (`program_asks`)?  Where one was not,
 // the next build makes what is asked for (`LAYOUTS_MOVED`).
-fn asks_open(state: text, hdr_dir: text, placed: per_file::PlacedState) -> integer {
+fn asks_open(state: text, hdr_dir: text, own: text, placed: per_file::PlacedState) -> integer {
   missing = "loft: a form that one file asks of another is not made\n";
   if !program_asks::store_main(hdr_dir, placed) {
     eprintln("{missing}{hdr_dir}: what the program asks is not written");
     return FORM_MISSING;
   }
-  labels: vector<text> = [for l in known_libs(state, hdr_dir) { l.label }];
+  labels: vector<text> = [for l in known_libs(state, hdr_dir, own) { l.label }];
   open: vector<text> = [for u in program_asks::unsettled(hdr_dir, labels) { "{if u.label == "" { "the program" } else { u.label }}: {u.why}" }];
   asked = "{state}/asks.open";
   if len(open) == 0 {
@@ -1321,12 +1344,12 @@ fn asks_open(state: text, hdr_dir: text, placed: per_file::PlacedState) -> integ
 // and the caller builds the program again (`LAYOUTS_MOVED`).  Where that settles nothing (a hook
 // the program's own file puts on a library's type is seen by no library job), the whole state
 // goes, and the next build parses every file; `LAYOUTS_STUCK` where it cannot be removed.
-fn layouts_moved(state: text, b: ir::Bundle, placed: per_file::PlacedState) -> integer {
+fn layouts_moved(state: text, own: text, b: ir::Bundle, placed: per_file::PlacedState) -> integer {
   hdr_dir = "{state}/hdr";
   units_dir = "{state}/units";
   again = "{state}/layouts.moved";
   moved = program_layouts::disagreements(hdr_dir, b, placed);
-  libs: vector<Lib> = if len(moved) > 0 { known_libs(state, hdr_dir) } else { [] };
+  libs: vector<Lib> = if len(moved) > 0 { known_libs(state, hdr_dir, own) } else { [] };
   everything = exists(again);
   stale: vector<text> = [];
   for m in moved {
@@ -1342,7 +1365,7 @@ fn layouts_moved(state: text, b: ir::Bundle, placed: per_file::PlacedState) -> i
   }
   if len(stale) == 0 {
     _ = delete(again);
-    return asks_open(state, hdr_dir, placed);
+    return asks_open(state, hdr_dir, own, placed);
   }
   if everything || !file(again).write("").ok() {
     remove_tree(state);
@@ -1426,7 +1449,7 @@ pub fn leave(p: Prepared) {
 
 // `layouts_moved` of a prepared build.
 pub fn layouts_of(p: Prepared, b: ir::Bundle, placed: per_file::PlacedState) -> integer {
-  layouts_moved(p.state, b, placed)
+  layouts_moved(p.state, p.abs_file, b, placed)
 }
 
 // `per_file_build::splice`: the unit `c_text` of the file itself with its library files' stored

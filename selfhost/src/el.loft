@@ -11,7 +11,6 @@
 use ir;
 use ir_base_names;
 pub use ir_base_names::(DefName, OP_PREFIXES);
-use crt;
 use file_paths;
 use per_file;
 use lex::*;
@@ -773,6 +772,19 @@ pub struct ListWrite {
   pub held: vector<text>,
 }
 
+// A value of type `tp` rendered or compared whole in the function `d`, which reads every field it
+// reaches (`Parser::sandbox_read_whole`): `name` is the variable it is, if any; `made`: a literal.
+pub struct WholeRead { pub d: integer, pub name: text, pub made: boolean, pub tp: vector<ir::TypeT> }
+
+// The member read written at token `at` of `file` is a stored reference, so what is written behind
+// it lies in another record (`Parser::passes_reference`).
+pub struct RefStep { pub file: text, pub at: integer }
+
+// The member read written at token `at` of `file` gives a function, or a list or a tuple of them:
+// the member `field` of `holder`, as its author names both (`Parser::rights_to_read`).  `open`: its
+// type names a type variable, so an instance of the function around it says what it gives.
+pub struct FunctionRead { pub file: text, pub at: integer, pub holder: text, pub field: text, pub open: boolean }
+
 pub struct SubruleCallSite {
   pub callee: integer,
   pub name: text,
@@ -1331,6 +1343,9 @@ pub struct El {
   pub ret_site_unsettled: boolean,
   // The parameters pass 1 saw a body hand on (`el_late_borrows::close_late_borrows`).
   pub answer_flows: vector<AnswerFlow> = [],
+  // The functions on a circle of calls that answer a record of their own
+  // (`el_late_borrows::settle_circle_returns`); empty on the first pass.
+  pub answering_circles: vector<integer> = [],
   pub reported_binding_clash: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,
@@ -1394,6 +1409,9 @@ pub struct El {
   pub union_slot_frames: vector<SlotFrame> = [],
   pub closure_args: vector<ClosureArgSite> = [],
   pub list_writes: vector<ListWrite> = [],
+  pub whole_reads: vector<WholeRead> = [],
+  pub ref_steps: vector<RefStep> = [],
+  pub function_reads: vector<FunctionRead> = [],
   pub subrule_calls: vector<SubruleCallSite> = [],
   pub referenced_members: vector<RefMember> = [],
   pub slot_link_field: vector<integer> = [],
@@ -1949,6 +1967,7 @@ fn reset_el_part3(dst: El, src: El) {
   dst.unsettled_calls = src.unsettled_calls;
   dst.ret_site_unsettled = src.ret_site_unsettled;
   dst.answer_flows = src.answer_flows;
+  dst.answering_circles = src.answering_circles;
   dst.reported_binding_clash = src.reported_binding_clash;
   dst.unsettled_sites = src.unsettled_sites;
   dst.unresolved_pass1 = src.unresolved_pass1;
@@ -1993,6 +2012,8 @@ fn reset_el_part3(dst: El, src: El) {
   dst.union_slot_frames = src.union_slot_frames;
   dst.closure_args = src.closure_args;
   dst.list_writes = src.list_writes;
+  dst.whole_reads = src.whole_reads;
+  dst.function_reads = src.function_reads;
   dst.subrule_calls = src.subrule_calls;
   dst.referenced_members = src.referenced_members;
   dst.slot_link_field = src.slot_link_field;

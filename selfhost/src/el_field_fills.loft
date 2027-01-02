@@ -12,11 +12,11 @@
 use ir;
 use el;
 use el_types;
-use el_ex_base;
 use el_ex_closure;
 use el_ex_object;
 use per_file;
 use program_fills;
+use binds;
 
 // The numbers that stand for the functions of files this process does not read: no definition has one.
 const UNREAD = 1073741824;
@@ -159,7 +159,7 @@ fn field_named_first(e: el::El, d: integer, field: text) -> vector<integer> {
   if !is_host(e, d) {
     return out;
   }
-  a = el_ex_base::attr_nr(el::def(e, d), field);
+  a = el_types::attr_nr(el::def(e, d), field);
   if a < 0 || !(el_types::base(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid) is TyFunction) {
     return out;
   }
@@ -186,7 +186,7 @@ fn same_field_of_variants(e: el::El, d: integer, a: integer) -> vector<integer> 
     if v < 0 {
       continue;
     }
-    at = el_ex_base::attr_nr(el::def(e, v), name);
+    at = el_types::attr_nr(el::def(e, v), name);
     if at >= 0 && el_types::without_deps(el::def(e, v).attributes[at]!.typedef[0] ?? ir::TyVoid) == tp {
       out += [v * 65536 + at];
     }

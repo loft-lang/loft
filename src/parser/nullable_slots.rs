@@ -229,9 +229,32 @@ impl Parser {
         {
             return value;
         }
-        let name = self.vars.work_refs(tp, &mut self.lexer);
+        // `@FR-H-Move` — where every holder is a temporary the choice made its value in (`may() ?? mk()`),
+        // and the value has a hook to run, the name takes the value over, as a local of the
+        // author's does (`y = may() ?? mk(); s.f = y`): a view of it would leave the hook with the
+        // holder too.
+        let takes = crate::keys::child_write_moves()
+            && self.data.type_owns_droppable_anywhere(tp)
+            && holders.iter().all(|&h| {
+                h < self.vars.count()
+                    && self.vars.is_compiler_generated(h)
+                    && self.vars.owns_store(h)
+            });
+        let name = if takes {
+            self.vars.unique("_chosen", tp, &mut self.lexer)
+        } else {
+            self.vars.work_refs(tp, &mut self.lexer)
+        };
         if name == u16::MAX {
             return value;
+        }
+        if takes {
+            list.push(v_set(name, value));
+            // Each holder names the record the name took over, or nothing: it lets go of it.
+            for h in holders {
+                list.push(self.cl("OpInitRefSentinel", &[Value::Var(h)]));
+            }
+            return Value::Var(name);
         }
         for h in holders {
             if h < self.vars.count() {
@@ -240,6 +263,78 @@ impl Parser {
         }
         list.push(v_set(name, value));
         Value::Var(name)
+    }
+
+    /// `@FR-H-Move` — a literal for a `T?` slot is built as the slot's own record, tag and payload
+    /// (`NullableSome`).  Where the payload is taken out of that record again — an arm of a choice, a
+    /// slot whose payload has a home of its own (`Data::payload_has_home`) — and it has a hook to run,
+    /// the literal is built as the plain record it is instead: the write then moves that record, where
+    /// a payload read out of the wrapper stayed the wrapper's to release as well.  `false`, and
+    /// `value` untouched, for anything else.
+    fn plain_literal(&mut self, value: &mut Value, syn: u32) -> bool {
+        let Some(struct_d) = self.nullable_payload_struct(syn) else {
+            return false;
+        };
+        let owner = Type::Reference(struct_d, crate::data::Deps::none());
+        let Value::Block(bl) = value.unspan_mut() else {
+            return false;
+        };
+        let Some((Value::Var(wrapper), body)) =
+            bl.operators.split_last().map(|(l, b)| (l.unspan(), b))
+        else {
+            return false;
+        };
+        if !crate::keys::child_write_moves()
+            || bl.name != "NullableSome"
+            || !self.data.type_owns_droppable_anywhere(&owner)
+            || body.len() < 3
+        {
+            return false;
+        }
+        let wrapper = *wrapper;
+        let kt = i32::from(self.data.def(struct_d).known_type());
+        // The body stands behind the claim of the wrapper and its tag; where the payload is a record of
+        // its own, behind the claim of that one too.
+        let mut rest = body[3..].to_vec();
+        let claimed = match rest.first().map(Value::unspan) {
+            Some(Value::Set(c, rhs))
+                if matches!(rhs.unspan(), Value::Call(d, _)
+                    if self.data.def(*d).name() == "OpChildRecInPlace") =>
+            {
+                Some(*c)
+            }
+            _ => None,
+        };
+        let held = claimed.unwrap_or(wrapper);
+        if claimed.is_some() {
+            rest.remove(0);
+        } else {
+            // No record holds itself in place, so a field of `w` of this type is the payload.
+            let get_field = self.data.def_nr("OpGetField");
+            for op in &mut rest {
+                op.map_nodes(&mut |n| {
+                    if let Value::Call(d, args) = n.unspan()
+                        && *d == get_field
+                        && matches!(args[0].unspan(), Value::Var(w) if *w == wrapper)
+                        && matches!(args[2].unspan(), Value::Int(t) if *t == kt)
+                    {
+                        *n = Value::Var(wrapper);
+                    }
+                });
+            }
+        }
+        rest.retain(|op| !matches!(op.unspan(), Value::Var(_)));
+        self.vars.set_type(held, owner);
+        self.vars.clear_skip_free(held);
+        bl.operators = vec![
+            v_set(held, Value::Null),
+            self.cl("OpDatabase", &[Value::Var(held), Value::Int(kt)]),
+        ];
+        bl.operators.append(&mut rest);
+        bl.operators.push(Value::Var(held));
+        bl.name = "Object";
+        bl.result = Type::Reference(struct_d, crate::data::Deps::frame1(held));
+        true
     }
 
     /// `@FR-B-View` — a stash `src` of `val` views what `val` views: the root of a projection
@@ -260,6 +355,15 @@ impl Parser {
             if let Some(Value::Var(holder)) = bl.operators.last().map(Value::unspan) {
                 self.vars.depend(src, *holder);
             }
+        } else if let Value::If(_, present, _) = val.unspan()
+            && crate::keys::child_write_moves()
+            && let Value::Call(d, _) = present.unspan()
+            && self.data.def(*d).name() == "OpRefFromChildRec"
+            && let Some(root) = crate::use_analysis::projection_container_var(&self.data, present)
+            && root < self.vars.count()
+        {
+            // A slot read through its tag, whose payload is a record of its own.
+            self.vars.depend(src, root);
         } else if let Value::Block(bl) = val.unspan()
             && bl.name == "nullable_slot_read"
         {
@@ -452,12 +556,15 @@ impl Parser {
     pub(crate) fn emit_nullable_slot_read(
         &mut self,
         syn: u32,
-        slot_ref: Value,
+        mut slot_ref: Value,
         src_tp: &Type,
     ) -> Value {
         let Some(struct_d) = self.nullable_payload_struct(syn) else {
             return slot_ref;
         };
+        if !self.first_pass && self.plain_literal(&mut slot_ref, syn) {
+            return slot_ref;
+        }
         let some_kt = {
             let some_d = self.data.variant_of(syn, "Some");
             self.data.def(some_d).known_type()

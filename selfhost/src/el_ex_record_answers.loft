@@ -18,7 +18,6 @@ use el_ex_generic;
 use el_ex_handed;
 use el_ex_instance;
 use el_ex_instance_rewrite;
-use el_ex_substitute;
 use el_ex_tail_view;
 use el_ex_tuple;
 
@@ -354,7 +353,7 @@ fn bind_handed_views(e: el::El, vars: el_vars::Vars, n: ir::Node, rebound: vecto
     NdSet { var: v, inner } => {
       tp = el_vars::tp(vars, v);
       bt = el_types::base(tp);
-      if !vars.vars[v]!.argument && len(el_types::deps(tp)) == 0 && (bt is TyVector || keyed_kind(bt)) && views_kept_store(e, vars, inner) {
+      if !vars.vars[v]!.argument && len(el_types::deps(tp)) == 0 && (bt is TyVector || el_types::keyed_kind(bt)) && views_kept_store(e, vars, inner) {
         if rebound.contains(v) {
           part = el_ex_generic::collection_copy(e, v, inner, bt);
           return if part == null { n } else { part! };
@@ -419,7 +418,7 @@ fn copy_returned_name(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, 
       ir::NdInsert { items: [for o in items { copy_returned_name(e, vars, o, td, tail && o#index + 1 == k, v, held) }] }
     },
     // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
-    _ => if el_ex_instance::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_name(e, vars, c, td, false, v, held) }]) } else { n }
+    _ => if el_ir::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_name(e, vars, c, td, false, v, held) }]) } else { n }
   }
 }
 
@@ -470,7 +469,7 @@ fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir:
       ir::NdInsert { items: [for o in items { copy_returned_params_in(e, vars, o, ret, tail && o#index + 1 == k, held) }] }
     },
     // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
-    _ => if el_ex_instance::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_params_in(e, vars, c, ret, false, held) }]) } else { n }
+    _ => if el_ir::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_params_in(e, vars, c, ret, false, held) }]) } else { n }
   }
 }
 
@@ -500,7 +499,7 @@ fn returned_params(vars: el_vars::Vars, n: ir::Node, tail: boolean, out: &vector
 pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
   ret = el::def(e, d).returned[0] ?? ir::TyVoid;
   rb = el_types::base(ret);
-  list = rb is TyVector || keyed_kind(rb);
+  list = rb is TyVector || el_types::keyed_kind(rb);
   if !(list || rb is TyReference || el_types::struct_enum_def(rb) >= 0) || len(el_types::deps(ret)) > 0 {
     return;
   }

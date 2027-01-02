@@ -10,12 +10,10 @@
 
 use c_args;
 use file_name;
-use process;
 use ir;
 use per_file;
 use lil_test_run;
 use lil_c_driver;
-use lil_shim;
 use lil_app_files;
 use lil_wasm;
 use lil_html;

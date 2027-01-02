@@ -18,11 +18,12 @@
 
 use ir;
 use scope_fn;
-use scope_capture_builds;
 use scope_closure_keep;
-use scope_displaced_closure;
-use scope_mixed_names;
 use ir_pass_tree;
+use scope_state;
+use scope_capture_life;
+use scope_capture_names;
+use scope_inline_returns;
 
 // What the text says `f` holds at a point: `Other` is not the closure, or one the record local let
 // go of, so that whatever `f` holds is `f`'s; `It` is the closure the frame built; after `Ended` the
@@ -43,14 +44,14 @@ struct Place {
 
 // `code` where each such record goes to its name on the paths that leave the name as it was.
 pub fn let_go_where_kept(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
-  records = len([for v in 0..scope_fn::count(f) if scope_capture_builds::is_record_local(f, v) { v }]);
+  records = len([for v in 0..scope_fn::count(f) if scope_capture_life::is_record_local(f, v) { v }]);
   if records == 0 || env_variable("LOFT_NO_REPLACED_BUILD_LET_GO") != null {
     return code;
   }
   names: vector<integer> = [];
   held: vector<integer> = [];
   for v in 0..scope_fn::count(f) {
-    if scope_mixed_names::names_a_closure(f, v) && scope_mixed_names::releases_its_closure(f, v) {
+    if scope_closure_keep::names_a_closure(f, v) && scope_capture_names::releases_its_closure(f, v) {
       r = replaced(b, v, code, f);
       if r >= 0 {
         names += [v];
@@ -68,7 +69,7 @@ pub fn let_go_where_kept(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::
   out = code;
   for v in names {
     r = held[v#index]!;
-    if scope_closure_keep::record_moved(keep, r) {
+    if scope_state::record_moved(keep, r) {
       continue;
     }
     p = Place { f: v, record: r, nothing: scope_fn::def_nr(b, "OpNullRefSentinel"), now: Other, inside: -1, known: true };
@@ -84,7 +85,7 @@ pub fn let_go_where_kept(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::
 pub fn lets_go(b: ir::Bundle, r: integer, value: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => len(args) == 0 && b.data.definitions[def_nr]!.name == "OpNullRefSentinel"
-      && scope_capture_builds::is_record_local(f, r),
+      && scope_capture_life::is_record_local(f, r),
     _ => false
   }
 }
@@ -126,7 +127,7 @@ fn read_uses(b: ir::Bundle, v: integer, n: ir::Node, code: ir::Node, f: ir::Func
     NdReturn { inner } => if is_name(inner, v) { u.known += 1; },
     // A closure's own record is handed to its body beside the arguments.
     NdCallRef { var, args } => if var == v {
-      u.known += len([for a in args if scope_mixed_names::is_record_of(b, a, v) { 1 }]);
+      u.known += len([for a in args if scope_closure_keep::is_record_of(b, a, v) { 1 }]);
     },
     NdCall { def_nr, args } => for a in args {
       if is_name(a, v) && scope_closure_keep::only_calls_argument(b, def_nr, a#index) {
@@ -150,7 +151,7 @@ fn note_value(b: ir::Bundle, stmt: ir::Node, rhs: ir::Node, f: ir::Function, u: 
     } else {
       u.fine = false;
     }
-  } else if scope_displaced_closure::answers_own_closure(b, rhs, f) {
+  } else if scope_inline_returns::answers_own_closure(b, rhs, f) {
     u.answered = true;
   } else if !(scope_fn::unspan(rhs) is NdNull) {
     u.fine = false;

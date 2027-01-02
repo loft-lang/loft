@@ -2436,6 +2436,7 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
 
 /// What the file's closures capture and where they are kept ([`Header::shared`],
 /// [`Header::fills`]), read back by [`read_closure_line`].
+#[cfg(feature = "mmap")]
 fn closure_lines(header: &Header) -> String {
     use std::fmt::Write as _;
     let mut keys = String::new();

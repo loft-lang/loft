@@ -127,6 +127,7 @@ pub fn ops_of(b: ir::Bundle) -> SrOps {
     database: scope_fn::def_nr(b, "OpDatabase"),
     database_np: scope_fn::def_nr(b, "OpDatabaseNP"),
     copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
+    set_child_rec: scope_fn::def_nr(b, "OpSetChildRec"),
     coro_retain: scope_fn::def_nr(b, "OpCoroutineRetain"),
     free_ref: scope_fn::def_nr(b, "OpFreeRef"),
     free_if_distinct: scope_fn::def_nr(b, "OpFreeRefIfDistinct"),

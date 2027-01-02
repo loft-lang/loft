@@ -14,6 +14,7 @@ use el_ir;
 use el_types;
 use ir_vr_shape;
 use upgrade_names;
+use el_type_text;
 
 // One function under a sandbox: its number and the profile it is judged by.
 pub struct Judged {
@@ -71,7 +72,7 @@ fn aborts(name: text) -> boolean {
 
 pub fn shown_name(b: ir::Bundle, nr: integer) -> text {
   n = b.data.definitions[nr]!.name;
-  if n.starts_with("n_") { n[2..] } else { n }
+  if n.starts_with("n_") { n[2..] } else if n.starts_with("i_") { el_type_text::original_name(n) } else { n }
 }
 
 fn judged_at(all: vector<Judged>, nr: integer) -> boolean {
@@ -150,7 +151,7 @@ pub fn named_in(b: ir::Bundle, nr: integer) -> vector<integer> {
   out
 }
 
-fn refs_of(b: ir::Bundle, nr: integer) -> vector<integer> {
+pub fn refs_of(b: ir::Bundle, nr: integer) -> vector<integer> {
   out = named_in(b, nr);
   for made in upgrade_names::judged_with(b, nr) {
     for r in named_in(b, made) {

@@ -13,7 +13,6 @@
 use ir;
 use binds;
 use scope_fn;
-use scope_args;
 use scope_scan_set;
 use scope_text_append;
 use ir_vr_shape;
@@ -249,29 +248,6 @@ fn borrows_text(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
   false
 }
 
-// The local at the end of `v`'s dep chain; -1 for a chain that branches or
-// cycles.  A text
-// variable is no borrow on this walk: a local `text` is an owned copy, and the native slices
-// that borrow a store's text (`@FR-R-TextBorrow`) are declined where a release can run.
-pub fn owner_of(f: ir::Function, v: integer) -> integer {
-  at = v;
-  n = scope_fn::count(f);
-  for i in 0..n + 1 {
-    if at < 0 || at >= n {
-      return -1;
-    }
-    ds = scope_fn::deps(f, at);
-    if len(ds) == 0 {
-      return at;
-    }
-    if len(ds) > 1 {
-      return -1;
-    }
-    at = ds[0]!;
-  }
-  -1
-}
-
 // Is the replace at `at` admitted?  Notes an answer the two fixpoints disagree on.
 fn admitted(b: ir::Bundle, args: vector<ir::Node>, at: Site, f: ir::Function) -> boolean {
   if len(args) == 0 {
@@ -281,7 +257,7 @@ fn admitted(b: ir::Bundle, args: vector<ir::Node>, at: Site, f: ir::Function) ->
   if root < 0 {
     return false;
   }
-  owner = owner_of(f, root);
+  owner = scope_text_append::owner_of(f, root);
   if owner < 0 {
     return false;
   }
@@ -376,7 +352,7 @@ fn holds(b: ir::Bundle, f: integer, v: integer, calls: vector<CallRec>, safe: ve
     }
     cf = b.data.bodies[c.caller]!.variables;
     r = scope_scan_set::place_root_var(b, c.args[idx]!);
-    o = if r < 0 { -1 } else { owner_of(cf, r) };
+    o = if r < 0 { -1 } else { scope_text_append::owner_of(cf, r) };
     if o < 0 {
       return false;
     }

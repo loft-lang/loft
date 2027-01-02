@@ -18,13 +18,13 @@
 // Where releasing the value runs a `drop` the program is refused: the author names the whole value and
 // the closure captures that (loft#3055, loft#3139).  Part of the scope and lifetime tracker (`@I60`).
 
+use scope_displaced_owner;
 use ir;
 use type_hooks;
 use walk_view;
 use lower;
 use scope_fn;
 use scope_call_writes;
-use scope_capture_adoption;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_kept_closure;
@@ -32,9 +32,9 @@ use scope_wrapper_chains;
 use scope_nameless_parts;
 use scope_place_result;
 use scope_reshape_refusals;
-use scope_scan;
 use scope_view_walk;
 use ir_pass_tree;
+use scope_state;
 
 const FIELD_BUILD = "fn_ref_field_replace";
 
@@ -177,7 +177,11 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   read(b, code, [], 0, w);
   parts = scope_nameless_parts::parts_of_nameless(b, code, f);
   parted = len([for k in parts if k != 0 { 1 }]) > 0;
-  if !parted && len([for m in w.builds if len(m.loops) > 0 { 1 }]) == 0 {
+  // loft#3736 — a write of the field may displace the closure with the local naming the value on one
+  // path and another value on another: who ends the value is a fact of the run.  The same holds where
+  // two closures in fields read one value that the local then leaves.
+  displaced = scope_displaced_owner::displaced_while_named(b, f, code);
+  if !parted && len(displaced.mixed) == 0 && len(displaced.outlived) == 0 && len([for m in w.builds if len(m.loops) > 0 { 1 }]) == 0 {
     return p;
   }
   body = scope_kept_closure::read_body(b, code);
@@ -185,10 +189,10 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   rebound: vector<integer> = [];
   scope_capture_builds::captures_rebound_in_a_loop(code, scope_fn::def_nr(b, "OpSetDbRef"), scope_fn::def_nr(b, "OpFnRefClosure"), rebound);
   lifted = copied_loop_vars(b, code, f, vw, d_nr, w);
-  wrapped = scope_wrapper_chains::kept_under_a_wrapper(b, body, code, f);
+  wrapped = scope_kept_closure::kept_under_a_wrapper(b, body, code, f);
   // A struct that stays borrows what the frame names for as long as it lives.
-  ops = scope_scan::ops_of(b);
-  borrowed = scope_capture_adoption::borrowed_beside_its_own(ops, b, f, code, scope_capture_adoption::handed_host_records(ops, b, f, code));
+  ops = scope_state::ops_of(b);
+  borrowed = scope_capture_builds::borrowed_beside_its_own(ops, b, f, code, scope_closure_keep::handed_host_records(ops, b, f, code));
   for m in w.builds {
     record = match scope_fn::base(scope_fn::tp(f, m.record)) { TyReference { n } => n, _ => -1 };
     if record < 0 {
@@ -222,6 +226,21 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
     }
     xs: vector<integer> = [];
     for x in m.captures {
+      held = outlived(displaced, m, x);
+      unsettled = (held || scope_fn::has(displaced.mixed, m.record * 65536 + x)) && !scope_fn::is_argument(f, x) && refused(b, code, m#index, x, w, f, cw_done, cw_mask) == "";
+      // (Of the closures that hold one value in fields, each takes a copy or none does.)
+      if unsettled && held {
+        for o in w.builds {
+          if scope_fn::has(o.captures, x) && outlived(displaced, o, x) && refused(b, code, o#index, x, w, f, cw_done, cw_mask) != "" {
+            unsettled = false;
+            break;
+          }
+        }
+      }
+      if unsettled {
+        xs += [x];
+        continue;
+      }
       part = kinds[x#index]! != 0;
       own = kept && own_of_pass(w, m, x, f, lifted);
       twinned = kept && shared(x, f) && twin(w, body, m, x, own, code, f);
@@ -262,10 +281,14 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   p
 }
 
+fn outlived(displaced: scope_displaced_owner::Displaced, m: Build, x: integer) -> boolean {
+  m.field && scope_fn::has(displaced.outlived, m.record * 65536 + x)
+}
+
 // Another closure of the pass of build `m` captured the value of `x` too: which of the two is read last is a
 // fact of the run, so the one that outlives the pass cannot own the one value.  A value from outside the
 // loop is the frame's to release where the function answers neither closure.
-fn twin(w: Walked, body: scope_kept_closure::Body, m: Build, x: integer, own: boolean, code: ir::Node, f: ir::Function) -> boolean {
+fn twin(w: Walked, body: scope_wrapper_chains::Body, m: Build, x: integer, own: boolean, code: ir::Node, f: ir::Function) -> boolean {
   others = sharers(w, m, x, f);
   if len(others) == 0 {
     return false;
@@ -370,6 +393,10 @@ fn has_a_plan(b: ir::Bundle, code: ir::Node, f: ir::Function) -> boolean {
   if len([for m in w.builds if len(m.loops) > 0 { 1 }]) > 0 {
     return true;
   }
+  displaced = scope_displaced_owner::displaced_while_named(b, f, code);
+  if len(displaced.mixed) > 0 || len(displaced.outlived) > 0 {
+    return true;
+  }
   parts = if len(w.builds) > 0 { scope_nameless_parts::parts_of_nameless(b, code, f) } else { [] };
   len([for k in parts if k > scope_nameless_parts::ANSWER { 1 }]) > 0
 }
@@ -448,7 +475,7 @@ fn own_of_pass(w: Walked, m: Build, x: integer, f: ir::Function, lifted: vector<
 
 // Does the pass that builds `m` give `x` its value?  A closure under another one that is kept has the
 // pass's values to itself.
-fn set_in_pass(body: scope_kept_closure::Body, m: Build, x: integer) -> boolean {
+fn set_in_pass(body: scope_wrapper_chains::Body, m: Build, x: integer) -> boolean {
   len([for s in body.sets if s.var == x && len(m.loops) > 0 && scope_fn::has(s.loops, m.loops[-1]!) { 1 }]) > 0
 }
 

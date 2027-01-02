@@ -266,6 +266,10 @@ after the frame's releases, where a bare closure is computed ahead of them (`ret
 is given (`scopes/tuple_fn_mirror.rs`, `lenders_of`).  A closure of a parameter (`t = (f, 4)`) is then released by the
 function and by its caller, and one in a tuple that a generator keeps by the consumer and by the generator.
 
+**`LOFT_NO_QUIET_NATIVES=1`** (`@FR-B-Copy`, both backends) takes a call that reaches a native of the standard library
+for one that may run a function value (`unseen_code`).  `n = args[0]!; if asks(s) { len(n.kids) }` then copies the
+part, where `s` holds a function value and `asks` reads the environment (issue #3790).
+
 **`LOFT_NO_MADE_OWNER=1`** (`@FR-L-CapOwn`, both backends) gives a closure that is made for a name which may hold the
 caller's no owner of its own (`scopes/made_closures.rs`).  `n = f; if c { n = made(2); }` then releases the caller's
 closure, or leaves the made one allocated.
@@ -379,3 +383,8 @@ loop into the branch's temporary without releasing what an earlier pass left the
 **`LOFT_NO_OUTLIVED_CLOSURE_REFUSAL=1`** (`@C220`, a refusal, BOTH backends) compiles a call that puts a closure in a
 struct or a `&` closure which outlives the one it calls (`src/scopes/outlived_closures.rs`).  The program then reads a
 released store.  Guard: `L-CapOwn/3402-a-struct-that-outlives-the-closure-it-calls-refused.loft`.
+
+**`LOFT_NO_DISPLACED_OWNER_RELEASE=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves behind what the owner slot
+of a closure holds when another closure is written over it, and lets the closures of one field share a captured struct that
+gets another value (`src/scopes/displaced_owner.rs`).  The program then leaks a store per replaced closure, or frees one
+twice.  Guard: `L-CapOwn/3736-a-closure-written-over-in-a-field-lets-go-of-what-it-captured.loft`.

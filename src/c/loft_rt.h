@@ -5301,9 +5301,23 @@ static void loft_copy_claims(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft
     if (cx->child_depth == 0) loft_child_drain(cx, T);
 }
 
+/* The record type of the variant a choice at `r` holds; 0xFFFF where it holds none, or one without
+ * fields. */
+static uint16_t loft_held_variant(loft_cx *cx, const loft_tdesc *d, loft_store_t *s, loft_ref r) {
+    int e = (int) *loft_at(cx, s, r.rec, r.pos) - 1;
+    return e >= 0 && e < d->n ? d->variants[e] : 0xFFFF;
+}
+
 static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref from, loft_ref to) {
     const loft_tdesc *d = &T[tp];
     loft_store_t *fs = loft_store_of(cx, from);
+    /* A choice's claims are its variant's: walked as that record, without a call for the choice. */
+    if (d->kind == LOFT_T_ENUM) {
+        uint16_t variant = loft_held_variant(cx, d, fs, from);
+        if (variant == 0xFFFF) return;
+        tp = variant;
+        d = &T[tp];
+    }
     switch (d->kind) {
     case LOFT_T_TEXT: {
         /* The text's block claimed, then its bytes copied straight from the source: the source
@@ -5381,16 +5395,18 @@ static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, 
         /* `@FR-R-FlatCopy`: an element that owns no heap is its bytes, which came with the
          * block copy — no element has a claim to copy. */
         if (!T[d->elem].owns_heap) return;
+        const loft_tdesc *held = &T[d->elem];
         for (uint32_t i = 0; i < len; i++) {
             loft_ref a = { from.store_nr, cur, 8 + i * size, 0 };
+            /* `@FR-R-FlatCopy` per element: a choice holding a variant that owns no heap is its
+             * bytes too.  One holding no variant the type knows is left to the walk. */
+            if (held->kind == LOFT_T_ENUM) {
+                uint16_t variant = loft_held_variant(cx, held, loft_store_of(cx, a), a);
+                if (variant != 0xFFFF && !T[variant].owns_heap) continue;
+            }
             loft_ref b = { to.store_nr, into, 8 + i * size, 0 };
             loft_copy_element(cx, T, d->elem, a, b);
         }
-        return;
-    }
-    case LOFT_T_ENUM: {
-        int e = (int) *loft_at(cx, fs, from.rec, from.pos) - 1;
-        if (e >= 0 && e < d->n && d->variants[e] != 0xFFFF) loft_copy_claims(cx, T, d->variants[e], from, to);
         return;
     }
     case LOFT_T_HASH:

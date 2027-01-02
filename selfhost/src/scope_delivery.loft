@@ -16,8 +16,8 @@ use binds;
 use ir_pass_tree;
 use ir_vr_shape;
 use scope_fn;
-use scope_scan;
 use scope_drops;
+use scope_state;
 
 struct Delivery {
   buffer: integer,
@@ -33,7 +33,7 @@ struct Delivery {
 }
 
 // `code` with what each delivery displaces from the promoted return buffer released ahead of it.
-pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn release_displaced(b: ir::Bundle, ops: scope_state::Ops, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_DELIVERY_RELEASE") != null {
     return code;
   }

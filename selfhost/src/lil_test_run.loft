@@ -26,7 +26,6 @@ use el_rows;
 use el_definitions;
 use el_ex_instance;
 use el_ex_closure;
-use el_ex_match;
 use el_ex_match_checks;
 use el_loop_walk;
 use el_buffers;
@@ -88,6 +87,7 @@ use lil_layout;
 use lil_layout_base;
 use name_view;
 use lil_placement_rt;
+use el_ir;
 
 pub struct TestOutcome {
   pub fn_name: text,

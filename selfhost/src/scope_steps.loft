@@ -5,14 +5,13 @@
 // step hands to a binding that borrows.
 
 use ir;
-use binds;
 use held;
 use scope_fn;
-use scope_scan;
-use scope_phase;
 use scope_inline_returns;
 use ir_fill_loop;
 use ir_pass_tree;
+use scope_ask;
+use scope_state;
 
 // Where a held vector goes: the return buffer it is copied into with its elements' type id, or
 // nowhere (`buffer` -1), read from its holder.
@@ -29,7 +28,7 @@ struct Into {
 //
 // `@FR-F-Ret` — a function that answers through its caller's buffer copies such a vector into
 // that buffer from its holder: the caller releases no other store.
-pub fn hold_borrowed_steps(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn hold_borrowed_steps(s: scope_state::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   next = scope_fn::def_nr(b, "OpCoroutineNext");
   if !calls(code, next) {
     return code;
@@ -39,7 +38,7 @@ pub fn hold_borrowed_steps(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node,
     TyVector { inner, dep } => if len(dep) > 0 {
       elem = ir_fill_loop::vector_element_type(b, inner);
       if elem >= 0 && elem != 65535 {
-        into = Into { buffer: scope_phase::hidden_return_buffer_var(b, s.d_nr, f), elem: elem };
+        into = Into { buffer: scope_ask::hidden_return_buffer_var(b, s.d_nr, f), elem: elem };
       }
     },
     _ => {}
@@ -73,7 +72,7 @@ fn calls(n: ir::Node, op: integer) -> boolean {
   false
 }
 
-fn in_binds(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, into: Into) -> ir::Node {
+fn in_binds(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, into: Into) -> ir::Node {
   given = match n {
     NdSet { var, inner } => if scope_fn::base(scope_fn::tp(f, var)) is TyVector && len(scope_fn::deps(f, var)) > 0 && !scope_fn::proxy_says_owned(f, var) { ir::NdSet { var: var, inner: hold_results(s, b, inner, f, Into { buffer: -1, elem: 0 }) } } else { n },
     NdReturn { inner } => if into.buffer >= 0 { ir::NdReturn { inner: hold_results(s, b, inner, f, into) } } else { n },
@@ -87,7 +86,7 @@ fn in_binds(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, 
 }
 
 // `n` with every step vector it can result in held.
-fn hold_results(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, into: Into) -> ir::Node {
+fn hold_results(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, into: Into) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: hold_results(s, b, inner, f, into) },
     NdIf { cond, t, f: e } => {
@@ -101,12 +100,12 @@ fn hold_results(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Functi
       if !(scope_fn::base(given) is TyVector) {
         return n;
       }
-      tp = scope_inline_returns::reopt(given is TyOptional, scope_inline_returns::with_deps(scope_fn::peeled(given), []));
-      holder = scope_scan::new_buffer_var(s, f, tp);
+      tp = scope_inline_returns::reopt(given is TyOptional, scope_state::with_deps(scope_fn::peeled(given), []));
+      holder = scope_state::new_buffer_var(s, f, tp);
       if !scope_fn::has(f.inline_refs, holder) {
         f.inline_refs += [holder];
       }
-      scope_scan::set_scope_of(s, holder, 1);
+      scope_state::set_scope_of(s, holder, 1);
       h = ir::NdVar { n: holder };
       // An ended generator's answer is absent, which the buffer cannot say.
       answer = if into.buffer < 0 { h } else {
@@ -122,7 +121,7 @@ fn hold_results(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Functi
   }
 }
 
-fn hold_last(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, into: Into) -> vector<ir::Node> {
+fn hold_last(s: scope_state::Scopes, b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, into: Into) -> vector<ir::Node> {
   k = len(ops);
   if k == 0 {
     return ops;

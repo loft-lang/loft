@@ -1880,7 +1880,7 @@ impl Parser {
     /// reference; a block that does is retyped to the result `ret`, as a hand-written
     /// function's is — left at the stack tuple, an `if` arm's block exit was sized for the
     /// tuple while it held a reference (the interpreter read past the frame).  An `if` yields
-    /// it when every arm does or is absent (`null`), and its absent arms are retyped with it.
+    /// it when every arm does; an absent result (`null`) is retyped to it.
     ///
     /// Only where EVERY result is such a read or absent ([`Self::every_result_is_a_tuple_read`]):
     /// a result that also mints on some path (a tuple parameter, a local, a literal) would
@@ -1888,6 +1888,12 @@ impl Parser {
     /// binding does not free (`@FR-O-Complete`'s join).
     /// There every read stays unboxed, every path mints, and the caller owns the result.
     pub(super) fn keep_returned_tuple_reads(v: &mut Value, tail: bool, ret: &Type) -> bool {
+        // A `null` that is a result of its own (`if c { return v[1]; } null`) is that reference
+        // absent, as an arm's is.
+        if tail && Self::is_absent_arm(v) {
+            Self::retype_absent_arm(v, ret);
+            return true;
+        }
         match v {
             Value::Block(bl)
                 if tail && bl.name == Self::TV_TUPLE_READ && bl.operators.len() == 1 =>
@@ -1916,15 +1922,7 @@ impl Parser {
                 Self::keep_returned_tuple_reads(c, false, ret);
                 let then = Self::keep_returned_tuple_reads(t, tail, ret);
                 let other = Self::keep_returned_tuple_reads(e, tail, ret);
-                let yields = tail
-                    && (then || other)
-                    && (then || Self::is_absent_arm(t))
-                    && (other || Self::is_absent_arm(e));
-                if yields {
-                    Self::retype_absent_arm(t, ret);
-                    Self::retype_absent_arm(e, ret);
-                }
-                yields
+                tail && then && other
             }
             _ => {
                 v.for_each_child_mut(&mut |child| {
@@ -1943,7 +1941,7 @@ impl Parser {
             Value::Block(bl) if tail && bl.name == Self::TV_TUPLE_READ => true,
             Value::Span(b) => Self::every_result_is_a_tuple_read(&b.1, tail),
             Value::Return(inner) => Self::every_result_is_a_tuple_read(inner, true),
-            Value::Block(bl) if bl.name != Self::TV_NULL_BLOCK => {
+            Value::Block(bl) if !Self::is_deferred_null(bl) => {
                 let last = bl.operators.len().saturating_sub(1);
                 bl.operators
                     .iter()
@@ -1972,10 +1970,16 @@ impl Parser {
     pub(super) fn is_absent_arm(arm: &Value) -> bool {
         match arm.unspan() {
             Value::Null => true,
-            Value::Block(bl) if bl.name == Self::TV_NULL_BLOCK => true,
+            Value::Block(bl) if Self::is_deferred_null(bl) => true,
             Value::Block(bl) => bl.operators.last().is_some_and(Self::is_absent_arm),
             _ => false,
         }
+    }
+
+    /// Is `bl` a template's null of a type variable, in either of its marks: the one a conversion
+    /// of `null` leaves, or the one a `match` gives its arms and its fallback?
+    fn is_deferred_null(bl: &crate::data::Block) -> bool {
+        bl.name == Self::TV_NULL_BLOCK || bl.name == Self::TV_NULL_VALUE
     }
 
     /// Retypes an absent arm's blocks to the result type, the deferred null's included, so
@@ -1988,7 +1992,7 @@ impl Parser {
             if matches!(bl.result.base(), Type::Tuple(_)) {
                 bl.result = ret.clone();
             }
-            if bl.name != Self::TV_NULL_BLOCK
+            if !Self::is_deferred_null(bl)
                 && let Some(tail) = bl.operators.last_mut()
             {
                 Self::retype_absent_arm(tail, ret);
@@ -2143,6 +2147,9 @@ impl Parser {
                 let fresh = bl.operators.len() == 3;
                 let value = self.rewrite_generic_type_defaults(bl.operators.remove(1));
                 let slot = self.rewrite_generic_type_defaults(bl.operators.remove(0));
+                if matches!(bl.result.base(), Type::Function(..)) {
+                    return self.fn_element_write(slot, Value::Int(0), &value, &bl.result);
+                }
                 let ops = self.nullable_element_write(&bl.result, slot, value, fresh);
                 v_block(ops, Type::Void, "nullable_elem_set")
             }
@@ -2218,8 +2225,15 @@ impl Parser {
             // null?".  A nested generic (`concrete` still a type variable) re-stamps
             // through that same call and stays deferred until an outer instantiation
             // names a real type.
-            // A type with no null VALUE of its own (a tuple, boxed as a record where it is
-            // returned) keeps the reference sentinel the template wrote.
+            // `@FR-L-Null` — a tuple's null is one of two: the absent tuple where it is bound or
+            // passed, the record's absence where it is answered.  Which is known once the answers
+            // are boxed (`settle_absent_tuples`), as for the other mark.
+            Value::Block(mut bl)
+                if bl.name == Self::TV_NULL_VALUE && matches!(bl.result.base(), Type::Tuple(_)) =>
+            {
+                bl.name = Self::TV_NULL_BLOCK;
+                Value::Block(bl)
+            }
             Value::Block(bl) if bl.name == Self::TV_NULL_VALUE => match self.null_value(&bl.result)
             {
                 Value::Null => bl.operators.first().cloned().unwrap_or(Value::Null),

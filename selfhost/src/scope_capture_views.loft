@@ -21,14 +21,13 @@ use ir;
 use type_hooks;
 use ir_fill_loop;
 use ir_pass_tree;
-use scope_args;
 use scope_arm_binds;
 use scope_capture_binds;
 use scope_fn;
 use scope_move_elide;
-use scope_scan;
 use scope_view_walk;
-use vp_census;
+use scope_ask;
+use scope_state;
 
 struct Copies {
   // Per variable the container of a view to copy, -1 for none.
@@ -40,7 +39,7 @@ struct Copies {
 }
 
 // Write the copy of each captured vector view the body disturbs in a backing of its own.
-pub fn own_backing_per_copy(b: ir::Bundle, vw: scope_view_walk::VWCache, d_nr: integer, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
+pub fn own_backing_per_copy(b: ir::Bundle, vw: scope_view_walk::VWCache, d_nr: integer, code: ir::Node, f: ir::Function, ops: scope_state::Ops) -> ir::Node {
   if env_variable("LOFT_NO_CAPTURED_COPY_BACKING") != null {
     return code;
   }
@@ -58,7 +57,7 @@ pub fn own_backing_per_copy(b: ir::Bundle, vw: scope_view_walk::VWCache, d_nr: i
   if len(c.told) > 0 {
     rows = scope_view_walk::vp_census_table(b, code, f, ops.disturbed, ir::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
     for v in c.told {
-      scope_scan::vp_census_row(rows[v] ?? "", f, v);
+      scope_state::vp_census_row(rows[v] ?? "", f, v);
       if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
         eprintln("[materialise] {b.data.definitions[d_nr]!.name[2..]} `{scope_fn::name(f, v)}` out of `{scope_fn::name(f, views[v]!)}`");
       }
@@ -107,7 +106,7 @@ fn copied(b: ir::Bundle, v: integer, rhs: ir::Node, f: ir::Function, c: Copies) 
   }
   t = scope_fn::tp(f, v);
   elem = match scope_fn::base(t) { TyVector { inner } => inner, _ => return null };
-  wv = scope_args::wrapper_of(b, elem);
+  wv = scope_ask::wrapper_of(b, elem);
   if wv == null {
     return null;
   }
@@ -140,11 +139,11 @@ fn copied(b: ir::Bundle, v: integer, rhs: ir::Node, f: ir::Function, c: Copies) 
   ir::NdInsert { items: items }
 }
 
-fn built(b: ir::Bundle, w: integer, wv: scope_args::Wrapper) -> ir::Node {
+fn built(b: ir::Bundle, w: integer, wv: scope_ask::Wrapper) -> ir::Node {
   scope_fn::op(b, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: wv.row }])
 }
 
-fn elements(b: ir::Bundle, w: integer, wv: scope_args::Wrapper) -> ir::Node {
+fn elements(b: ir::Bundle, w: integer, wv: scope_ask::Wrapper) -> ir::Node {
   scope_fn::op(b, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: 0 }, ir::NdInt { n: wv.vec_row }])
 }
 

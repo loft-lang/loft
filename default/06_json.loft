@@ -253,6 +253,22 @@ fn parse_errors_of(r: const reference) -> vector<text>;
 /// Example: @STD-009
 fn struct_to_json(self_ref: const JsonValue, struct_kt: integer) -> text;
 
+// `@FR-F-Mode` — what `"{x:j}"` writes for a text, a character and an enum value without fields that
+// stand by themselves: the same as inside a list.  The compiler calls them, a program does not.
+fn __text_as_json(v: text?) -> text {
+  listed = "{[v]:j}";
+  listed[1..-1]
+}
+
+fn __character_as_json(v: character?) -> text {
+  listed = "{[v]:j}";
+  listed[1..-1]
+}
+
+fn __variant_as_json(name: text?) -> text {
+  if name == null || name == "null" { "null" } else { "{{\"{name}\":{{}}}}" }
+}
+
 /// As `struct_to_json` but produces a pretty (2-space-indent, one
 /// element per line) form.  Same field-type matrix.
 fn struct_to_json_pretty(self_ref: const JsonValue, struct_kt: integer) -> text;

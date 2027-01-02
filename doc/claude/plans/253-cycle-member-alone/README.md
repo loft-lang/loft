@@ -37,7 +37,7 @@ same C as before or has each difference explained, and brings its own check into
 | Line | By | Steps |
 |---|---|---|
 | The circle of calls and the facts in a header | `tuxedo-loft2` | 1, 2, 3, then 7 to 10 |
-| The tree of files | the agent `tools` of the merger | 4; the driver and the front end ask it for the order, and nothing else of the build changes with it |
+| The tree of files | `cloud-no-rust` | 4; the driver and the front end ask it for the order, and nothing else of the build changes with it |
 | The compiler's own files | `cloud-no-rust` for the C writer and the scope pass, [untangling.md](untangling.md) | 5, without the parser's group |
 | A source parsed once, the C not read again, in loft in loft | `tuxedo-porter` | 8 (S3) and S7 |
 

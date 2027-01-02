@@ -44,7 +44,6 @@ registered	@FR-E-Asgn	The port's rebuild watch builds a literal apart when a col
 registered	@FR-R-InPlaceLiteral	The port's rebuild watch builds a literal apart when a collection field reads the local it re-initialises.	selfhost/src/el_ex_into.loft
 registered	loft#756	The port mints a variable for a name in a tuple destructuring's left side, beside the issue.	selfhost/src/el_ex_object.loft
 registered	@FR-T-Destr	The port's tuple destructuring is `destructure_assign`.	selfhost/src/el_ex_object.loft
-registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	loft#2188	A plain local's right-hand side bound as an owned copy on the first pass is the port's assignment, beside the issue.	selfhost/src/el_ex_assign.loft
 registered	@PLN115	The port keeps no resolution index: a parameter's declaration an editor looks up is recorded by the Rust host.
 registered	@C192	The port's list-unlink refusal and `slot#remove` are kept beside the iterator attributes.	selfhost/src/el_ex_iter_attr.loft
@@ -109,4 +108,8 @@ registered	loft#1281	A captured heap parameter a lambda rebinds whole is refused
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	loft#2008	The port counts the staged reads of a keyed destination, which takes no snapshot, in its variable table (`keyed_stage_len`), set by the keyed append and read where the `=` puts its clear.	selfhost/src/el_vars.loft
 registered	@C127	The port keeps the ranges a statement's comprehensions may leave with its variables.	selfhost/src/el_vars.loft
+registered	@FR-Cap-Read	The port walks the syntax of a sandboxed function when it is judged, and keeps no list of its open reads.	selfhost/src/sandbox.loft
+registered	@FR-L-Upgrade-Routine	The port asks the program's calls and values when the routine is judged, and keeps no list of its writes.	selfhost/src/sandbox.loft
 port	selfhost/src/el_rebind.loft
+port	selfhost/src/scope_capture_leave.loft
+port	selfhost/src/scope_capture_life.loft

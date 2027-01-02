@@ -126,7 +126,7 @@ fn held_argument(e: el::El, vars: el_vars::Vars, given: ir::Node, tp: ir::TypeT)
         first: vector<ir::Node> = [];
         again: vector<ir::Node> = [];
         for a in args {
-          h = held_argument(e, vars, a, if a#index == 0 { record } else { ir::TyInteger { spec: i32_spec() } });
+          h = held_argument(e, vars, a, if a#index == 0 { record } else { ir::TyInteger { spec: el_types::i32_spec() } });
           first += [h[0]!];
           again += [h[1]!];
         }

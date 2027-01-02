@@ -19,7 +19,6 @@ use el_walk_effects;
 use el_walk_places;
 use el_walk_rec;
 use ir_pass_tree;
-use own;
 use per_file;
 use scope_acting_links;
 use scope_by_index;
@@ -27,6 +26,7 @@ use scope_fn;
 use scope_held_places;
 use scope_tuple_slots;
 use scope_pure_reuse;
+use ir_keys;
 
 // The index of an element that is gone: below every position from either end.
 const GONE = -2147483648;
@@ -1378,7 +1378,7 @@ fn group_followed(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes
     if !found {
       found = true;
       record = slot.record;
-    } else if !el_walk_places::nodes_equal_unspanned(record, slot.record) {
+    } else if !el_ir::nodes_equal_unspanned(record, slot.record) {
       return no_group(list, SHAPE);
     }
   }

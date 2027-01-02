@@ -512,18 +512,14 @@ pub(super) fn arm_container_handoffs(
     data: &Data,
     refilled: &HashSet<u16>,
 ) -> Vec<u16> {
-    let copy_d = data.def_nr("OpCopyRecord");
     let mut out: Vec<u16> = Vec::new();
-    if copy_d == u32::MAX {
-        return out;
-    }
     let copies = |a: &Value, only: Option<&HashSet<u16>>, out: &mut Vec<u16>| {
         a.walk(&mut |m| {
             let Value::Call(d, args) = m.unspan() else {
                 return;
             };
-            let src = if *d == copy_d && args.len() >= 3 {
-                copy_record_handoff(args, function, data)
+            let src = if let Some(copy) = record_copy(*d, args, data) {
+                copy_record_handoff(copy, function, data)
                     .filter(|&src| data.type_owns_droppable_anywhere(function.tp(src)))
             } else {
                 handle_handoff(*d, args, function, data)
@@ -848,8 +844,9 @@ pub(super) fn value_moves_its_target(
 /// where the copy moves no release — the one answer [`drop_handoff_node`]'s collector and the
 /// scan's per-path flag write both read, so the two cannot disagree about which copies stop
 /// what.
-fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Option<u16> {
-    if let Some(record) = converted_tuple_record(&args[0], function, data) {
+fn copy_record_handoff(copy: [&Value; 3], function: &Function, data: &Data) -> Option<u16> {
+    let [source, dest, _] = copy;
+    if let Some(record) = converted_tuple_record(source, function, data) {
         return Some(record);
     }
     // A whole-value copy into a compiler BUFFER — the per-arm `__ref_p2_N` a
@@ -865,8 +862,8 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
     // which is the variable its release is emitted on.  Returning it is a move (`@FR-H-Move`), so
     // the release goes with the value into the buffer instead of running at the lambda's end
     // (@PLN163: a leased capture copy returned from a lambda was released twice).
-    if let Some(src) = drop_bearing_source(&args[0], function)
-        && let Value::Var(dst) = args[1].unspan()
+    if let Some(src) = drop_bearing_source(source, function)
+        && let Value::Var(dst) = dest.unspan()
         && (function.label(*dst).starts_with("__ref")
             || function.label(*dst) == "__retbuf"
             // A local PROMOTED onto the return buffer is that buffer under its own name, so
@@ -887,10 +884,10 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
             return Some(moved);
         }
     }
-    if !copy_record_moves_source(args, function, data) {
+    if !copy_record_moves_source(copy, function, data) {
         return None;
     }
-    drop_bearing_source(&args[0], function)
+    drop_bearing_source(source, function)
 }
 
 /// `@FR-H-Move` — the record of a stored tuple that is read into a temporary to become ANOTHER
@@ -929,11 +926,32 @@ fn converted_tuple_record(src: &Value, function: &Function, data: &Data) -> Opti
 /// collector ([`copy_record_handoff`]) and the lift site (`Scopes::scan_args`), which meets the
 /// same copy after its source call became a `__lift_N`: asked at two sites, the lift once missed
 /// the appended element and the temp dropped the resource the element now holds.
-pub(super) fn copy_record_moves_source(args: &[Value], function: &Function, data: &Data) -> bool {
-    matches!(args.get(2).map(Value::unspan), Some(Value::Int(tp)) if tp & 0x8000 != 0)
-        || args.get(1).is_some_and(|d| {
-            copy_hands_off(d, function, data) || appends_to_element(d, function, data)
-        })
+pub(super) fn copy_record_moves_source(
+    [_, dest, tp]: [&Value; 3],
+    function: &Function,
+    data: &Data,
+) -> bool {
+    matches!(tp.unspan(), Value::Int(tp) if tp & 0x8000 != 0)
+        || copy_hands_off(dest, function, data)
+        || appends_to_element(dest, function, data)
+}
+
+/// The copy of ONE record a write makes, as `[source, destination, type]`; `None` where `d_nr` writes
+/// no whole record.  A record is copied by two ops that order their operands differently:
+/// `OpCopyRecord(source, dest, tp)` into a place that holds the record, and `OpSetChildRec(field,
+/// source, tp)` into a field that holds the number of a record of its own — a recursive field, and a
+/// `T?` slot of a type a `reference<T>` names (`Data::payload_has_home`).  Which of the two a field
+/// takes is the layout's, so who releases the value (`@FR-H-Move`) and whether it may be copied at all
+/// (`@FR-H-Copy-Refuse`) are asked here for both.  `LOFT_NO_CHILD_WRITE_MOVES=1` reads the first alone.
+pub(crate) fn record_copy<'v>(d_nr: u32, args: &'v [Value], data: &Data) -> Option<[&'v Value; 3]> {
+    let [first, second, tp] = args else {
+        return None;
+    };
+    match data.def(d_nr).name() {
+        "OpCopyRecord" => Some([first, second, tp]),
+        "OpSetChildRec" if crate::keys::child_write_moves() => Some([second, first, tp]),
+        _ => None,
+    }
 }
 
 /// The hand-offs ONE node makes, added to `out` — the body of [`collect_drop_transferred`],
@@ -948,10 +966,6 @@ pub(super) fn drop_handoff_node(
     per_path: &HashSet<u16>,
     pairs: &HashSet<(u16, u16)>,
 ) {
-    let copy_d = data.def_nr("OpCopyRecord");
-    if copy_d == u32::MAX {
-        return;
-    }
     {
         match n {
             // A generator HANDLE placed into a field or an element (loft#1585) MOVES there
@@ -964,11 +978,11 @@ pub(super) fn drop_handoff_node(
             {
                 out.insert(g);
             }
-            Value::Call(d, args) if *d == copy_d && args.len() >= 3 => {
+            Value::Call(d, args) if let Some(copy) = record_copy(*d, args, data) => {
                 // A copy written in a branch ARM (`pairs` holds `(u16::MAX, source)`, D-heap-14)
                 // stops its source only on the path that ran it — the source's flag, set right
                 // after the copy by the scan — so it never enters this set.
-                if let Some(stopped) = copy_record_handoff(args, function, data)
+                if let Some(stopped) = copy_record_handoff(copy, function, data)
                     && !pairs.contains(&(u16::MAX, stopped))
                 {
                     out.insert(stopped);
@@ -1040,6 +1054,9 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
     let get_field_d = data.def_nr("OpGetField");
     let get_vector_d = data.def_nr("OpGetVector");
     let vector_ref_d = data.def_nr("OpVectorRef");
+    // The item of a `vector<T?>` (`h.all[0] = mk()`), which the write reads through its tag.
+    let nullable_item =
+        |d: u32| crate::keys::child_write_moves() && data.def(d).name() == "OpGetVectorNullable";
     if get_field_d == u32::MAX {
         return false;
     }
@@ -1072,7 +1089,7 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
                 if function.label(*cv) == "__closure"
                     && data.type_owns_droppable_anywhere(function.tp(*cv).base()));
         }
-        if *d != get_field_d && *d != get_vector_d && *d != vector_ref_d {
+        if *d != get_field_d && *d != get_vector_d && *d != vector_ref_d && !nullable_item(*d) {
             return false;
         }
         match args.first().map(Value::unspan) {
@@ -1298,8 +1315,8 @@ impl Scopes<'_> {
         data: &Data,
     ) -> Vec<u16> {
         let backings = [&self.vector_backings, &self.producer_owned];
-        let stopped = if d_nr == data.def_nr("OpCopyRecord") && args.len() >= 3 {
-            match copy_record_handoff(args, function, data) {
+        let stopped = if let Some(copy) = record_copy(d_nr, args, data) {
+            match copy_record_handoff(copy, function, data) {
                 Some(s) => vec![s],
                 // A collection copied into a vector-of-vectors element (loft#1597).
                 None => collection_copy_backings(d_nr, args, function, data, backings),

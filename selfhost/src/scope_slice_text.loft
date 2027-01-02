@@ -16,10 +16,10 @@ use ir_pass_tree;
 
 // The operators a slice value's block is made of.
 pub struct BlockOps {
-  slice: vector<integer>,
-  keep: vector<integer>,
-  frees: vector<integer>,
-  get_field: integer
+  pub slice: vector<integer>,
+  pub keep: vector<integer>,
+  pub frees: vector<integer>,
+  pub get_field: integer
 }
 
 pub fn block_ops(b: ir::Bundle) -> BlockOps {

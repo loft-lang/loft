@@ -10,11 +10,8 @@
 
 use ir;
 use scope_fn;
-use opt_names;
-use own;
 use scope_join_rewrite;
 use scope_tuple_members;
-use scope_scan;
 use scope_branches;
 use scope_free_vars;
 use scope_drops;
@@ -22,13 +19,14 @@ use scope_handoff;
 use scope_backings;
 use scope_closure_keep;
 use binds;
-use scope_by_value;
+use scope_ask;
+use scope_state;
 
 // The releases and re-mints around each statement of block `bl`, then the block's own exit.
 // `is_return` is true for the body block of a non-void function: its frees happen before the tail
 // expression returns.
 #long "inherited"
-pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_return: boolean, is_place: boolean) -> vector<ir::Node> {
+pub fn convert(s: scope_state::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_return: boolean, is_place: boolean) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
   at_end: vector<ir::Node> = [];
   s.fnref_depth += 1;
@@ -38,12 +36,12 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
   if s.fnref_depth == 1 && s.closure_keep.gated {
     holders = [for h in s.closure_keep.holders { h }];
     for h in holders {
-      if scope_scan::in_scope(s, h) {
+      if scope_state::in_scope(s, h) {
         continue;
       }
-      scope_scan::register_binding(s, h, f);
+      scope_state::register_binding(s, h, f);
       ls += [scope_fn::v_set(h, ir::NdNull)];
-      scope_scan::set_add(s.fnref_bound, s.fnref_depth * 65536 + h);
+      scope_state::set_add(s.fnref_bound, s.fnref_depth * 65536 + h);
     }
   }
   ops = bl.operators;
@@ -59,11 +57,11 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     hoist: vector<integer> = [];
     locals_read_after(s, v, ops, i + 1, f, hoist);
     for h in hoist {
-      scope_scan::register_binding(s, h, f);
+      scope_state::register_binding(s, h, f);
       // The pre-init holds nothing, and every later pass reaches the binding holding what the
       // pass before bound: that binding displaces a record this frame owns (@FR-O-Latest).
       if scope_fn::is_record(scope_fn::tp(f, h)) {
-        scope_scan::put(s.owned_refs, h, len(s.loops));
+        scope_state::put(s.owned_refs, h, len(s.loops));
       }
       if scope_fn::tp(f, h) is TyText {
         ls += [scope_fn::v_set(h, ir::NdText { s: "" })];
@@ -127,7 +125,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     adopted_detach = scope_closure_keep::adopted_backing_detach(s, b, v, f);
     match scope_fn::unspan(v) {
       NdSet { var: ov } => if scope_fn::base(scope_fn::tp(f, ov)) is TyFunction {
-        scope_scan::set_add(s.fnref_bound, s.fnref_depth * 65536 + scope_scan::mapped(s, ov));
+        scope_state::set_add(s.fnref_bound, s.fnref_depth * 65536 + scope_state::mapped(s, ov));
       },
       _ => {}
     }
@@ -135,7 +133,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     match scope_fn::unspan(v) {
       NdSet { var: tv, inner } => match scope_fn::unspan(inner) {
         NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
-          s.keep_build_target = scope_scan::mapped(s, tv);
+          s.keep_build_target = scope_state::mapped(s, tv);
         },
         _ => {}
       },
@@ -154,7 +152,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     s.place_operand = is_place && i + 1 == len(ops);
     around = [for m in s.tuple_returned { m }];
     s.tuple_returned += returned_members(b, v);
-    sv = scope_scan::scan(s, b, v, f);
+    sv = s.up(s, b, v, f);
     s.tuple_returned = around;
     s.pending_fkeep = outer_fkeep;
     s.keep_build_target = outer_target;
@@ -168,7 +166,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     handed: vector<integer> = [];
     scope_handoff::drop_handoff_walk(s, b, v, f, handed, s.arm_lift_temps);
     for w in handed {
-      scope_scan::set_add(s.drop_transferred, w);
+      scope_state::set_add(s.drop_transferred, w);
     }
     arm_moved = tuple_member_moves(s, b, v, f);
     match sv {
@@ -246,7 +244,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
         if len(cond_frees) > 0 {
           s.ret_temp_counter += 1;
           tmp = scope_fn::add_temp_var(f, "__cond_{s.ret_temp_counter}", ir::TyBoolean);
-          scope_scan::set_scope_of(s, tmp, s.scope);
+          scope_state::set_scope_of(s, tmp, s.scope);
           s.var_order += [tmp];
           with_frees += ncc_text_preinits(cond, f);
           with_frees += [scope_fn::v_set(tmp, cond)];
@@ -292,7 +290,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       }
       s.ret_temp_counter += 1;
       tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", result);
-      scope_scan::set_scope_of(s, tmp, s.scope);
+      scope_state::set_scope_of(s, tmp, s.scope);
       s.var_order += [tmp];
       ls += ncc_text_preinits(inner, f);
       ls += [scope_fn::v_set(tmp, inner)];
@@ -300,7 +298,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       expr = if was_return { ir::NdReturn { inner: ir::NdVar { n: tmp } } } else { ir::NdVar { n: tmp } };
     }
   }
-  for v in scope_scan::variables(s, s.scope) {
+  for v in scope_state::variables(s, s.scope) {
     if v >= 0 && v < len(s.var_mapping) {
       s.var_mapping[v] = -1;
     }
@@ -320,29 +318,29 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
 }
 
 // Is fn-ref local `v` bound in an open `convert` (`fnref_bound.iter().any(|b| b.contains(&v))`)?
-pub fn fnref_bound(s: scope_scan::Scopes, v: integer) -> boolean {
-  scope_scan::is_fnref_bound(s, v)
+pub fn fnref_bound(s: scope_state::Scopes, v: integer) -> boolean {
+  scope_state::is_fnref_bound(s, v)
 }
 
 // `@FR-L-CapOwn` at a REBIND of a fn-ref local that
 // may hold a call's closure (loft#1609, loft#2155): the displaced value is copied aside before the
 // statement and released after it, unless it shares its closure with the new value.  Fills
 // `pre` and `post`; leaves both empty where it is not such a rebind.
-fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function, pre: vector<ir::Node>, post: vector<ir::Node>) {
+fn fnref_call_rebind(s: scope_state::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function, pre: vector<ir::Node>, post: vector<ir::Node>) {
   ov = match scope_fn::unspan(stmt) { NdSet { var } => var, _ => -1 };
   if ov < 0 {
     return;
   }
-  v = scope_scan::mapped(s, ov);
+  v = scope_state::mapped(s, ov);
   // `rhs_moves`: a call to a MOVED variant handed the local owns the closure it held.
   match scope_fn::unspan(stmt) {
-    NdSet { inner: rhs } => if binds::moves_in(b, rhs, ov) || binds::moves_in(b, rhs, v) || scope_by_value::hands(rhs, ov) || scope_by_value::hands(rhs, v) { return; },
+    NdSet { inner: rhs } => if binds::moves_in(b, rhs, ov) || binds::moves_in(b, rhs, v) || scope_ask::hands(rhs, ov) || scope_ask::hands(rhs, v) { return; },
     _ => {}
   }
   if scope_fn::has(s.closure_keep.given_on, ov) || scope_fn::has(s.closure_keep.given_on, v) {
     return;
   }
-  if !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) || !fnref_bound(s, v) || !scope_scan::in_scope(s, v)
+  if !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) || !fnref_bound(s, v) || !scope_state::in_scope(s, v)
     || scope_fn::is_argument(f, v) || binds::is_captured(f, v) || (scope_fn::is_compiler_generated(f, v) && !binds::is_closure_owner(f, v))
     || scope_fn::is_skip_free(f, v) {
     return;
@@ -357,7 +355,7 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
   }
   frame_records: vector<integer> = [];
   for r in 0..count {
-    if is_record_local(f, r) && !scope_closure_keep::record_moved(s.closure_keep, r) {
+    if is_record_local(f, r) && !scope_state::record_moved(s.closure_keep, r) {
       frame_records += [r];
     }
   }
@@ -369,7 +367,7 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
   }
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__fdisp_{s.lift_counter}", scope_fn::tp(f, v));
-  scope_scan::set_scope_of(s, tmp, s.scope);
+  scope_state::set_scope_of(s, tmp, s.scope);
   pre += [scope_fn::v_set(tmp, ir::NdVar { n: v })];
   // The temp gives up a closure it shares with the new value, unless that value is another one.
   another = match scope_fn::unspan(stmt) {
@@ -409,10 +407,10 @@ fn respan(stmt: ir::Node, n: ir::Node) -> ir::Node {
 // binding the block starts with its bind of `ov` (statement `from`) owns what it holds where each
 // bind of it there takes a value a call made: the deps are another block's.
 // `LOFT_NO_BLOCK_OWN_BIND=1` leaves them on it.
-fn note_owned_in_block(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, ops: vector<ir::Node>, from: integer, f: ir::Function) {
-  v = scope_scan::mapped(s, ov);
+fn note_owned_in_block(s: scope_state::Scopes, b: ir::Bundle, ov: integer, ops: vector<ir::Node>, from: integer, f: ir::Function) {
+  v = scope_state::mapped(s, ov);
   // @FR-O-Proxy asks free — is there a dep list for `scan_set` to shed?
-  if scope_scan::in_scope(s, v) || scope_fn::is_skip_free(f, v) || len(scope_fn::deps(f, v)) == 0 || env_variable("LOFT_NO_BLOCK_OWN_BIND") != null {
+  if scope_state::in_scope(s, v) || scope_fn::is_skip_free(f, v) || len(scope_fn::deps(f, v)) == 0 || env_variable("LOFT_NO_BLOCK_OWN_BIND") != null {
     return;
   }
   values: vector<ir::Node> = [];
@@ -437,7 +435,7 @@ fn note_owned_in_block(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, ops: v
 // in.  Where an earlier binding of the name has ended it gets its variable here: left to the
 // blocks, each took one of its own and the read found the last of them.
 // `LOFT_NO_SPLIT_READ_AFTER=1` leaves it to them.
-fn split_names_read_after(s: scope_scan::Scopes, op: ir::Node, ops: vector<ir::Node>, from: integer, f: ir::Function) {
+fn split_names_read_after(s: scope_state::Scopes, op: ir::Node, ops: vector<ir::Node>, from: integer, f: ir::Function) {
   n = scope_fn::unspan(op);
   if from >= len(ops) || !((n is NdIf) || (n is NdBlock) || (n is NdLoop)) || env_variable("LOFT_NO_SPLIT_READ_AFTER") != null {
     return;
@@ -448,7 +446,7 @@ fn split_names_read_after(s: scope_scan::Scopes, op: ir::Node, ops: vector<ir::N
     if scope_branches::name_has_ended(s, ov) && !scope_fn::was_loop_var(f, ov) && first_use_from(ops, from, ov) == 1 {
       values: vector<ir::Node> = [];
       scope_branches::binds_of(n, ov, values);
-      scope_scan::put(s.var_mapping, ov, scope_branches::split_variable(s, f, ov, values));
+      scope_state::put(s.var_mapping, ov, scope_branches::split_variable(s, f, ov, values));
     }
   }
 }
@@ -465,7 +463,7 @@ fn names_bound_in(n: ir::Node, out: vector<integer>) {
 // variable is read after the loop routinely (LOFT.md) and is never taken (loft#1135); a later
 // region that assigns `v` before reading it is a binding of its own, and hoisting the two
 // together would join their ownership facts (loft#1332).
-fn locals_read_after(s: scope_scan::Scopes, op: ir::Node, ops: vector<ir::Node>, from: integer, f: ir::Function, out: vector<integer>) {
+fn locals_read_after(s: scope_state::Scopes, op: ir::Node, ops: vector<ir::Node>, from: integer, f: ir::Function, out: vector<integer>) {
   if from >= len(ops) {
     return;
   }
@@ -482,12 +480,12 @@ fn locals_read_after(s: scope_scan::Scopes, op: ir::Node, ops: vector<ir::Node>,
     _ => {}
   }
   for v in assigned {
-    if scope_scan::in_scope(s, v) || scope_fn::has(out, v) || scope_fn::was_loop_var(f, v) || !scope_branches::needs_pre_init(scope_fn::tp(f, v)) {
+    if scope_state::in_scope(s, v) || scope_fn::has(out, v) || scope_fn::was_loop_var(f, v) || !scope_branches::needs_pre_init(scope_fn::tp(f, v)) {
       continue;
     }
     all_ready = true;
     for d in scope_fn::deps(f, v) {
-      if !scope_scan::in_scope(s, d) {
+      if !scope_state::in_scope(s, d) {
         all_ready = false;
       }
     }
@@ -525,7 +523,7 @@ fn contains_loop(n: ir::Node) -> boolean {
   false
 }
 
-fn collect_loop_body_sets(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
+fn collect_loop_body_sets(s: scope_state::Scopes, n: ir::Node, out: vector<integer>) {
   match n { NdSpan { inner } => { collect_loop_body_sets(s, inner, out); return; }, _ => {} }
   match n {
     NdLoop { block } => {
@@ -555,11 +553,11 @@ fn collect_loop_body_sets(s: scope_scan::Scopes, n: ir::Node, out: vector<intege
   }
 }
 
-pub fn collect_sets_in(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
+pub fn collect_sets_in(s: scope_state::Scopes, n: ir::Node, out: vector<integer>) {
   match n { NdSpan { inner } => { collect_sets_in(s, inner, out); return; }, _ => {} }
   match n {
     NdSet { var } => {
-      r = scope_scan::mapped(s, var);
+      r = scope_state::mapped(s, var);
       if !scope_fn::has(out, r) {
         out += [r];
       }
@@ -712,22 +710,11 @@ fn repointed_literal_accumulator(n: ir::Node, f: ir::Function) -> integer {
   -1
 }
 
-// Is `v` a text temp that stages a value across the statement or return that reads it: a `??`
-// subject (`__ncc_N`) or a return stage (`__ret_N`, `__ret_text_N`)?  The pass that staged it
-// releases it, never the scope-exit sweep (@FR-O-Override).
-fn is_staged_text_temp(f: ir::Function, v: integer) -> boolean {
-  if !scope_fn::is_skip_free(f, v) || !scope_fn::is_text(scope_fn::tp(f, v)) {
-    return false;
-  }
-  n = scope_fn::fn_label(f, v);
-  n.starts_with("__ncc_") || n.starts_with("__ret_")
-}
-
 // The `OpFreeText` releases a node's consumed `__ncc_` text temps need, ready to splice in.
-fn ncc_text_frees(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> vector<ir::Node> {
+fn ncc_text_frees(s: scope_state::Scopes, n: ir::Node, f: ir::Function) -> vector<ir::Node> {
   vs: vector<integer> = [];
   arms: vector<boolean> = [];
-  collect_consumed_ncc_text(n, f, false, vs, arms);
+  scope_ask::collect_consumed_ncc_text(n, f, false, vs, arms);
   [for v in vs { ir::NdCall { def_nr: s.ops.free_text, args: [ir::NdVar { n: v }] } }]
 }
 
@@ -735,7 +722,7 @@ fn ncc_text_frees(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> vector
 // becomes a block that answers its boolean once the text is released: an arm may leave, and an
 // `if` that answers a text or a list is no statement whose end releases it.  Stops at a block,
 // which did its own.
-fn stage_conditions(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> ir::Node {
+fn stage_conditions(s: scope_state::Scopes, n: ir::Node, f: ir::Function) -> ir::Node {
   match n {
     NdSpan { inner } => respan(n, stage_conditions(s, inner, f)),
     NdSet { var, inner } => ir::NdSet { var: var, inner: stage_conditions(s, inner, f) },
@@ -747,7 +734,7 @@ fn stage_conditions(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> ir::
       if len(frees) > 0 {
         s.ret_temp_counter += 1;
         tmp = scope_fn::add_temp_var(f, "__cond_{s.ret_temp_counter}", ir::TyBoolean);
-        scope_scan::set_scope_of(s, tmp, s.scope);
+        scope_state::set_scope_of(s, tmp, s.scope);
         s.var_order += [tmp];
         ops = ncc_text_preinits(cond, f) + [scope_fn::v_set(tmp, cond)] + frees + [ir::NdVar { n: tmp }];
         c = ir::NdBlock { block: [ir::Block { name: "condition", operators: ops, result: [ir::TyBoolean], scope: s.scope, var_size: 0 }] };
@@ -763,7 +750,7 @@ fn stage_conditions(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> ir::
 fn ncc_text_preinits(n: ir::Node, f: ir::Function) -> vector<ir::Node> {
   vs: vector<integer> = [];
   arms: vector<boolean> = [];
-  collect_consumed_ncc_text(n, f, false, vs, arms);
+  scope_ask::collect_consumed_ncc_text(n, f, false, vs, arms);
   out: vector<ir::Node> = [];
   for v in vs {
     if arms[v#index] ?? false {
@@ -773,109 +760,18 @@ fn ncc_text_preinits(n: ir::Node, f: ir::Function) -> vector<ir::Node> {
   out
 }
 
-// Collects the text `__ncc_N` temps whose `??` block sits inside `n` as a sub-expression, the temps
-// the statement consumes in place, each with whether it sits under an `if` arm.
-fn collect_consumed_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, vs: vector<integer>, arms: vector<boolean>) {
-  match n {
-    NdSpan { inner } => collect_consumed_ncc_text(inner, f, under_arm, vs, arms),
-    NdIf { cond, t, f: e } => {
-      collect_consumed_ncc_text(cond, f, under_arm, vs, arms);
-      collect_consumed_ncc_text(t, f, true, vs, arms);
-      collect_consumed_ncc_text(e, f, true, vs, arms);
-    },
-    NdBlock { block } => {
-      if block[0].name == "ncc" {
-        for op in block[0].operators {
-          match scope_fn::unspan(op) {
-            NdSet { var, inner } => {
-              iv = scope_fn::unspan(inner);
-              if is_staged_text_temp(f, var) && scope_fn::fn_label(f, var).starts_with("__ncc_") && !(iv is NdText) && !(iv is NdNull) {
-                vs += [var];
-                arms += [under_arm];
-              }
-            },
-            _ => {}
-          }
-        }
-        // The default of `a ?? (b ?? c)` is a `??` block at this one's tail: its temp is left to
-        // the reader too.
-        n_ncc = len(block[0].operators);
-        if n_ncc > 0 {
-          collect_answered_ncc_text(block[0].operators[n_ncc - 1]!, f, under_arm, vs, arms);
-        }
-      } else if scope_fn::base(block[0].result[0] ?? ir::TyVoid) is TyText {
-        // A block that answers a text leaves the temp its answer lives in to whoever reads the
-        // answer (`x = { …; s[k..] ?? "" }`): that is this statement (loft#3144).
-        n_ops = len(block[0].operators);
-        if n_ops > 0 {
-          collect_answered_ncc_text(block[0].operators[n_ops - 1]!, f, under_arm, vs, arms);
-        }
-      }
-    },
-    NdLoop => {},
-    _ => {
-      match n {
-        NdSpan { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
-        NdCall { args: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
-        NdCallRef { args: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
-        NdBlock { block: blk } => for kid in blk[0]!.operators { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
-        NdLoop { block: blk } => for kid in blk[0]!.operators { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
-        NdInsert { items: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
-        NdTuple { items: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
-        NdParallel { arms: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
-        NdSet { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
-        NdReturn { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
-        NdDrop { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
-        NdYield { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
-        NdTuplePut { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
-        NdIf { cond: when, t: yes, f: no } => { collect_consumed_ncc_text(when, f, under_arm, vs, arms); collect_consumed_ncc_text(yes, f, under_arm, vs, arms); collect_consumed_ncc_text(no, f, under_arm, vs, arms); },
-        NdIter { create: made, next: walked, init: start } => { collect_consumed_ncc_text(made, f, under_arm, vs, arms); collect_consumed_ncc_text(walked, f, under_arm, vs, arms); collect_consumed_ncc_text(start, f, under_arm, vs, arms); },
-        _ => {}
-      }
-    }
-  }
-}
-
-// The temps the text a block answers lives in: a `??` at the end of the block, of a nested block
-// or of an arm.  What the tail only reads on the way (a condition, an argument) the block itself
-// releases, so nothing else is descended into.
-fn collect_answered_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, vs: vector<integer>, arms: vector<boolean>) {
-  match scope_fn::unspan(n) {
-    NdIf { t, f: e } => {
-      collect_answered_ncc_text(t, f, true, vs, arms);
-      collect_answered_ncc_text(e, f, true, vs, arms);
-    },
-    NdInsert { items } => {
-      n_ops = len(items);
-      if n_ops > 0 {
-        collect_answered_ncc_text(items[n_ops - 1]!, f, under_arm, vs, arms);
-      }
-    },
-    NdBlock => collect_consumed_ncc_text(scope_fn::unspan(n), f, under_arm, vs, arms),
-    _ => {}
-  }
-}
-
-// Does the text `n` answers live in a `??` temp of this frame, on some path?
-pub fn answers_ncc_text(n: ir::Node, f: ir::Function) -> boolean {
-  vs: vector<integer> = [];
-  arms: vector<boolean> = [];
-  collect_answered_ncc_text(n, f, false, vs, arms);
-  len(vs) > 0
-}
-
 // The per-path flag of tuple member `key`
 // (`t * 65536 + i`), minted on first use.
-fn tuple_moved_flag(s: scope_scan::Scopes, f: ir::Function, member: integer) -> integer {
-  fl = scope_scan::tmap_get(s.tuple_moved, 0, member);
+fn tuple_moved_flag(s: scope_state::Scopes, f: ir::Function, member: integer) -> integer {
+  fl = scope_state::tmap_get(s.tuple_moved, 0, member);
   if fl >= 0 {
     return fl;
   }
   t = member / 65536;
   flag = scope_fn::add_temp_var(f, "__tmov_{scope_fn::name(f, t)}#{t}_{member % 65536}", ir::TyBoolean);
-  scope_scan::set_scope_of(s, flag, 0);
+  scope_state::set_scope_of(s, flag, 0);
   s.var_order += [flag];
-  scope_scan::tmap_put(s.tuple_moved, 0, member, flag);
+  scope_state::tmap_put(s.tuple_moved, 0, member, flag);
   flag
 }
 
@@ -1003,12 +899,12 @@ fn step_list_member(b: ir::Bundle, d: integer, args: vector<ir::Node>, stash: ve
 // a sole owner's moved member loses its pairing.  `@FR-H-Move` moves a tuple the function owns
 // member by member, at a whole-tuple bind and a return; a copy of one member of a container is
 // refused (`@FR-H-Copy-Refuse`) and keeps both releases.
-fn tuple_member_moves(s: scope_scan::Scopes, b: ir::Bundle, v: ir::Node, f: ir::Function) -> vector<integer> {
+fn tuple_member_moves(s: scope_state::Scopes, b: ir::Bundle, v: ir::Node, f: ir::Function) -> vector<integer> {
   arm_moved: vector<integer> = [];
   if len(s.tuple_call_mint) == 0 {
     return arm_moved;
   }
-  certain: vector<scope_scan::TMap> = [for m in s.tuple_call_mint if scope_scan::get(s.var_scope, m.t) == s.scope { m }];
+  certain: vector<scope_state::TMap> = [for m in s.tuple_call_mint if scope_state::get(s.var_scope, m.t) == s.scope { m }];
   copy_d = scope_fn::def_nr(b, "OpCopyRecord");
   append_d = scope_fn::def_nr(b, "OpAppendVector");
   loop_depth = len(s.loops);
@@ -1044,25 +940,25 @@ fn tuple_member_moves(s: scope_scan::Scopes, b: ir::Bundle, v: ir::Node, f: ir::
         }
       }
       list = step_list_member(b, d, args, stash);
-      if list >= 0 && scope_scan::tmap_get(s.tuple_call_mint, list / 65536, list % 65536) != -1 {
+      if list >= 0 && scope_state::tmap_get(s.tuple_call_mint, list / 65536, list % 65536) != -1 {
         list = -1;
       }
       moving = if list >= 0 { list } else if d == copy_d && len(args) >= 3 { member } else { -1 };
       if whole_move && moving >= 0
-        && scope_scan::tmap_at(certain, moving / 65536) < 0
-        && scope_scan::get(s.tuple_depth, moving / 65536) == loop_depth
-        && scope_scan::tmap_get(s.tuple_call_mint, moving / 65536, moving % 65536) != -2
+        && scope_state::tmap_at(certain, moving / 65536) < 0
+        && scope_state::get(s.tuple_depth, moving / 65536) == loop_depth
+        && scope_state::tmap_get(s.tuple_call_mint, moving / 65536, moving % 65536) != -2
         && !arm_moved.contains(moving) {
         arm_moved += [moving];
       }
-      if list >= 0 && scope_scan::tmap_at(certain, list / 65536) >= 0 {
+      if list >= 0 && scope_state::tmap_at(certain, list / 65536) >= 0 {
         sole_moved += [list];
       }
       if d == copy_d && len(args) >= 3 && member >= 0 {
-        claim = scope_scan::tmap_get(certain, member / 65536, member % 65536);
+        claim = scope_state::tmap_get(certain, member / 65536, member % 65536);
         moved = call_minted_member_handoff(s, b, claim, args[1]!, f);
         if moved >= 0 {
-          scope_scan::set_add(s.drop_transferred, moved);
+          scope_state::set_add(s.drop_transferred, moved);
         }
         to_ref = match scope_fn::unspan(args[1]!) { NdVar { n: dst } => scope_fn::fn_label(f, dst).starts_with("__ref"), _ => false };
         if claim == -1 && (to_ref || scope_join_rewrite::copy_hands_off(b, args[1]!, f)) {
@@ -1071,10 +967,10 @@ fn tuple_member_moves(s: scope_scan::Scopes, b: ir::Bundle, v: ir::Node, f: ir::
       }
       if d == append_d && len(args) > 1 {
         match scope_fn::unspan(args[1]!) {
-          NdTupleGet { var: base, idx } => if scope_scan::get(s.var_scope, base) == s.scope {
-            bk = scope_scan::tmap_get(s.tuple_member_now, base, idx);
+          NdTupleGet { var: base, idx } => if scope_state::get(s.var_scope, base) == s.scope {
+            bk = scope_state::tmap_get(s.tuple_member_now, base, idx);
             if bk >= 0 && scope_drops::drop_hook(s, b, f, bk) != null {
-              scope_scan::set_add(s.drop_transferred, bk);
+              scope_state::set_add(s.drop_transferred, bk);
             }
           },
           _ => {}
@@ -1083,7 +979,7 @@ fn tuple_member_moves(s: scope_scan::Scopes, b: ir::Bundle, v: ir::Node, f: ir::
     }
   }
   for m in sole_moved {
-    scope_scan::tmap_unput(s.tuple_call_mint, m / 65536, m % 65536);
+    scope_state::tmap_unput(s.tuple_call_mint, m / 65536, m % 65536);
   }
   arm_moved
 }
@@ -1091,7 +987,7 @@ fn tuple_member_moves(s: scope_scan::Scopes, b: ir::Bundle, v: ir::Node, f: ir::
 // The call buffer `buf` (the member's claim in
 // `tuple_call_mint`, -1 or -2 for none) whose release a whole-value copy of a call-minted tuple
 // member into `dest` hands over (`@FR-H-Move`); -1 for none.
-fn call_minted_member_handoff(s: scope_scan::Scopes, b: ir::Bundle, buf: integer, dest: ir::Node, f: ir::Function) -> integer {
+fn call_minted_member_handoff(s: scope_state::Scopes, b: ir::Bundle, buf: integer, dest: ir::Node, f: ir::Function) -> integer {
   if buf < 0 {
     return -1;
   }
@@ -1107,7 +1003,7 @@ fn call_minted_member_handoff(s: scope_scan::Scopes, b: ir::Bundle, buf: integer
 
 // `OpDatabase(__vdb_N, …)`, the re-mint of a vector
 // literal's backing that the literal's following statements refill.
-fn remints_literal_backing(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Function) -> boolean {
+fn remints_literal_backing(s: scope_state::Scopes, stmt: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(stmt) {
     NdCall { def_nr, args } => def_nr == s.ops.database && len(args) > 0 && match scope_fn::unspan(args[0]!) {
       NdVar { n } => n < scope_fn::count(f) && scope_fn::fn_label(f, n).starts_with("__vdb_"),

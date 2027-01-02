@@ -1,0 +1,151 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I82 — where a library's copy came from, for the admission of a sandboxed program.
+//
+// Is the copy of a library that this program loaded the one our registry published, unchanged?  The
+// capability marks of such a library are believed (`@FR-Cap-Trusted`); those of any other copy are
+// judged by what the functions do.  A folder cannot say this of itself, as what it holds goes along when
+// it is copied.  The proof is the chain an install checks: the signed index names the sha256 of a
+// version's archive, and the archive, kept beside the folder since the install, holds each file.
+
+use lil_registry_cache;
+use lil_integrity;
+use lil_release;
+use scratch;
+use process;
+use file_paths;
+
+pub struct Origin {
+  // Published, signed, and every file as it was published.
+  pub registry: boolean,
+  // Why an installed release could not be held against the registry; "" for a folder that is none.
+  pub why: text,
+}
+
+struct Folder {
+  path: text,
+  origin: Origin,
+}
+
+// The answers of one admission: the index is read once, and each folder judged once.
+pub struct Origins {
+  read: boolean,
+  index: JsonValue,
+  problem: text,
+  folders: vector<Folder>,
+}
+
+pub fn none_yet() -> Origins {
+  Origins { read: false, index: json_null(), problem: "", folders: [] }
+}
+
+// The origin of the library whose source is `file`.
+pub fn origin_of(known: Origins, source: text) -> Origin {
+  cache = file_paths::absolute(lil_registry_cache::cache_in(lil_registry_cache::home()));
+  whole = file_paths::absolute(source);
+  if !whole.starts_with("{cache}/") { return Origin { registry: false, why: "" }; }
+  inner = whole[size(cache) + 1..];
+  called = inner[..inner.find("/") ?? size(inner)];
+  at = version_at(called);
+  if at < 0 { return Origin { registry: false, why: "" }; }
+  folder = "{cache}/{called}";
+  for f in known.folders {
+    if f.path == folder { return Origin { registry: f.origin.registry, why: f.origin.why }; }
+  }
+  if !known.read {
+    known.read = true;
+    read_index(known, cache);
+  }
+  why = if known.problem != "" { known.problem } else { difference(known.index, cache, called[..at - 1], called[at..]) };
+  known.folders += [Folder { path: folder, origin: Origin { registry: why == "", why: why } }];
+  Origin { registry: why == "", why: why }
+}
+
+// Where the version begins in `<name>-<version>`: at its first digit behind a `-`; -1 without one.
+fn version_at(called: text) -> integer {
+  for i in 1..size(called) {
+    c = called.byte_at(i);
+    if called.byte_at(i - 1) == 45 && c >= 48 && c <= 57 { return i; }
+  }
+  -1
+}
+
+// The index that is here, its signature checked; the network is not asked for it.
+fn read_index(known: Origins, cache: text) {
+  trust = lil_registry_cache::Trust { keys: lil_integrity::trusted_keys(), allow_unsigned: false };
+  got = lil_registry_cache::read_copy(cache, lil_registry_cache::index_document(lil_registry_cache::registry_url()), trust);
+  if !got.there {
+    known.problem = "no registry index on this machine yet — `loft search <word>` or `loft install <library>` fetches it";
+  } else if got.problem != "" {
+    known.problem = got.problem;
+  } else {
+    known.index = json_parse(text_from_bytes(got.content));
+    known.problem = lil_release::index_problem(known.index);
+  }
+}
+
+// How the folder of `name` at `version` in `cache` differs from the release the index names; "" when it
+// does not.
+pub fn difference(index: const JsonValue, cache: text, name: text, version: text) -> text {
+  pkg = lil_release::package_of(index, name);
+  rows = [for r in pkg?.releases ?? [] if r.version == version { r }];
+  if len(rows) == 0 { return "the registry has no {name} {version}"; }
+  folder = "{cache}/{name}-{version}";
+  archive = "{folder}.tar.gz";
+  if !exists(archive) && (env_variable("LOFT_OFFLINE") ?? "-") == "-" {
+    eprintln("[registry] downloading {name} {version}");
+    a = lil_registry_cache::ask(rows[0]!.url, cache, 60);
+    if a.problem == "" && lil_integrity::sha256_problem(a.bytes, rows[0]!.sha256) == "" {
+      _ = lil_registry_cache::replace_file(archive, a.bytes);
+    }
+  }
+  if !exists(archive) {
+    return "the download of {name} {version} is not on this machine, so its files cannot be held against it; `loft install {name}@{version}` fetches it";
+  }
+  if lil_integrity::sha256_problem(lil_registry_cache::read_or_empty(archive), rows[0]!.sha256) != "" {
+    return "{archive} is not the archive the registry published";
+  }
+  staging = scratch::place("origin");
+  _ = mkdir_all(staging);
+  c: process::Command = "tar -xzf {process::path(archive)} -C {process::path(staging)}";
+  top = "{staging}/{name}-{version}";
+  out = if !c.run(timeout: 60000).ok || !is_dir(top) { "the archive of {name}-{version} does not read" } else {
+    changed = changed_file(top, folder, "");
+    if changed == "" { changed = added_source(top, folder, ""); }
+    if changed == "" { "" } else { "{folder}/{changed} is not as it was published" }
+  };
+  scratch::remove_tree(staging);
+  out
+}
+
+// The first file below `at` of the published `top` that `folder` has not, or has with other bytes.
+fn changed_file(top: text, folder: text, at: text) -> text {
+  for n in list_dir("{top}/{at}") ?? [] {
+    if n == "." || n == ".." { continue; }
+    inner = if at == "" { n } else { "{at}/{n}" };
+    if is_dir("{top}/{inner}") {
+      below = changed_file(top, folder, inner);
+      if below != "" { return below; }
+    } else if !exists("{folder}/{inner}") || lil_registry_cache::read_or_empty("{top}/{inner}") != lil_registry_cache::read_or_empty("{folder}/{inner}") {
+      return inner;
+    }
+  }
+  ""
+}
+
+// The first loft source below `at` of `folder` that was not published; what a build left in a directory
+// of its own (`.loft`, `native-auto`) is none.
+fn added_source(top: text, folder: text, at: text) -> text {
+  for n in list_dir("{folder}/{at}") ?? [] {
+    if n.starts_with(".") || n == "native-auto" { continue; }
+    inner = if at == "" { n } else { "{at}/{n}" };
+    if is_dir("{folder}/{inner}") {
+      below = added_source(top, folder, inner);
+      if below != "" { return below; }
+    } else if n.ends_with(".loft") && !exists("{top}/{inner}") {
+      return inner;
+    }
+  }
+  ""
+}

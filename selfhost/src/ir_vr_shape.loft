@@ -13,8 +13,6 @@ use ir;
 use scope_fn;
 use lower;
 use cgen_types;
-use opt_names;
-use ir_pass_tree;
 
 // The scalar a field is carried as (`Kind`).
 pub const K_INT = 0;

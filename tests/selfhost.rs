@@ -82,6 +82,7 @@ selfhost_files! {
     the_selfhost_layout_change_tests_pass => "layout_change_test.loft",
     the_selfhost_layout_tests_pass => "layout_test.loft",
     the_selfhost_lazy_source_tests_pass => "lazy_source_test.loft",
+    the_selfhost_library_origin_tests_pass => "library_origin_test.loft",
     the_selfhost_library_programs_tests_pass => "library_programs_test.loft",
     the_selfhost_library_programs_built_tests_pass => "library_programs_built_test.loft",
     the_selfhost_library_programs_built_2_tests_pass => "library_programs_built_2_test.loft",

@@ -23,6 +23,7 @@ use el_ex_base;
 use el_dispatch;
 use el_length;
 use vp_census;
+use el_type_text;
 
 // `vp_census::on`: is the census asked for?
 pub fn on() -> boolean {
@@ -42,7 +43,7 @@ pub fn fn_name(e: el::El) -> text {
   }
   d = el::def(e, e.context);
   if d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC {
-    el_dispatch::original_name(d.name)
+    el_type_text::original_name(d.name)
   } else {
     d.name
   }

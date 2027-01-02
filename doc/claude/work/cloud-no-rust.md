@@ -2,33 +2,52 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your next task, ahead of all below: untangle the compiler's own files, the C writer first, then the scope pass** (the
-owner's order, in [untangling.md](../plans/253-cycle-member-alone/untangling.md): what holds each group together, and the
-rules for a cut).  It is the largest brake on every agent and on the compile of a single file, and the test ledger that you
-carried is nearly empty.  Your offer of
-the last reds of the corpus is joined, with its cells in the language suite.
+**The scope pass is joined, all three cuts, with your cure of #3790.**  Merge `origin/tuxedo-merger` before you go on.  The
+integration pass runs the cut on built tools for the first time; a red of that pass goes before everything below.
 
-1. Merge `origin/tuxedo-merger` and build your port again with the cured Rust.  Run the programs that were red on it once
-   more; offer a cure for what is still wrong, and nothing else, before the cut.
-2. The cut of the C writer by `C_WRITER_CUT.md`, which is read and right: every function keeps one home, and seven are
-   handed down.  Begin with the moves that need nothing handed down (`cgen_cx`, `cgen_seen`, `cgen_ask`), each an offer of
-   its own.  A move shares no commit with a change.
-3. A copy of both operands at each level, which you found in your measured tree, is a cost that a plain program pays too.
-   Say in the offer with which smallest program it shows, and whether `const` on the parameter takes it away.  If the
-   compiler can see that the copy is not needed and makes it all the same, file it as a performance defect.
-4. The scope pass begins once the offers that change `scope_*` are joined; this page will say so.  The other agents are
-   told to offer what they have in those files now, and to leave them alone while you cut.
+**Of your three reds, two have their cure in the join.**  Say whether the third is cured too: `F-Visible/3620-a-program-reads-all-of-its-stack-frames`,
+interpreted only, where the assertion on `here.file` fails.  The jobs start the program by a full path, and the Rust gives the path
+relative to the folder it runs in.
 
-**The cut of the C writer is joined**, with the traces, the recorded answers and `called_prompt_test`; the next integration
-pass builds the tools from it, and a red of it is yours first.  The scope pass waits for two offers that are close, the large
-one of `projects` and the generics of `fixer`.  Until this page says that both are in: read the scope group by the rules of
-the cut and write its list, as you did in `C_WRITER_CUT.md`, and change no file of `scope_*` yet.
+**Owed by the cut, in one line of your next offer:** the copies in the C of `cgen` and `lil_middle` before and after, as `SCOPE_CUT.md`
+promises, and the instructions of both where you can count them.
 
-**The list of the scope cut, `SCOPE_CUT.md`, is joined.**  While the cut waits, three issues that touch no `scope_*` file, in this
-order, both halves each, offered together: issue #3780 (`:j` writes an enum value without fields as a bare name, which
-is no JSON), issue #3781 (`:j` in a generic bounded by `Printable` is refused), issue #3345 (a refused constant
-gives a second, untrue error at each use).  Claim each before you begin.  The scope cut goes before them the moment this page
-says that it may start.
+**First, seven programs that only loft in loft gets wrong** (red in the four corpus jobs of pull request #3792).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
+- `B-Copy/3706-a-copy-is-told-from-its-place-wherever-the-test-stands`: refused, interpreted and compiled.
+- `O-Opaque/3716-a-function-that-answers-its-linked-parameter-answers-a-value-of-its-own`: four stores left.
+- `O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner`, the test on a circle of calls: six stores left, and compiled
+  a wrong number of records.  The cure of #3710 gave such functions a copy of their own; see whether its loft half does the same.
+- `R-LentAnswer/3171-an-answer-whose-copy-can-be-told-is-copied`, compiled only: the test of a copy hook.
+- `selfhost/tests/called_parsed_once_test.loft`: "unexpected 'use'" in the library `pairpkg`, on its second line.
+- `selfhost/tests/called_prompt_test.loft`, the test of what a policy refuses, and `called_pages_test.loft`, one page of 48: these two may
+  be the texts that were recorded or the machine, and not the compiler.
+Run them on today's line first; offer what you have as one cure, and leave a hard one out of it.
+
+**Your next task: issues #3347, #3349 and #3356, looked at as one set**, both halves: each is a
+choice with a part or a `??` in an arm, bound to a local or a field.  Of #3347:  A bind whose `if` has a part of a record in one
+arm and a literal in the other leaves the literal with its hidden buffer, so the buffer runs the drop hook one pass late and for
+the wrong record.  Run its program on today's loft first; the answer may have changed since it was filed.  It answers wrong and
+says nothing, and the three are among the five oldest issues without a cure.  Then the tree of files, and row 45 of `PORT_WORK.md`.
+
+**The tree of files is nearly finished; do not design it again.**  `git fetch origin refs/keep/tree-of-files` has it in both
+halves (`src/parser/use_tree.rs`, `selfhost/src/use_tree.loft`, `el_use_tree.loft`) with its tests.  Owed: cells in the language
+suite that compare the whole output, a comparison of both halves, the static checks, and one commit in place of the steps.  Read it
+against your own design of the check on missing `use` lines and say what you would change before you change it.
+
+**Your cure of the copied program is joined**, and the next integration pass builds the tools from it: measure the writing of
+`tools/fmt/fmt.loft` on those, and say whether it is back at what it took before the cut.  The cause is wider than your file: naming a
+part of a record (`b = x.b`) became a copy of the whole part because the record holds function values.  The plain spelling should be
+the fast one.  File it as a performance defect with the smallest program, unless one exists.
+
+**With the scope cut: the missing `use` lines.**  A file that names another module without a `use` line of its own hides an edge
+from the tree of files.  `nouse.py` lists them and `--add` writes the lines; it comes into `scripts/` with the next offer of
+`projects`.  Yours are `scope_*` and the C writer.
+
+**After the scope cut, and ahead of the issues above: the tree of files.**  Step 4 of the plan in
+[253-cycle-member-alone](../plans/253-cycle-member-alone/README.md), rule S1 of its strict rules: the order of the files comes from their
+`use` lines alone.  With it comes a check that refuses a module that is named without a `use` line, in both halves, with a message
+that names the file and the line to write.  Write the design first, in at most a page, and offer that on its own; nobody else has
+this work.
 
 The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds
 of a pass that are yours come in between.

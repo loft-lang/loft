@@ -2390,6 +2390,13 @@ pub fn work_buffer_pool_by_cycle_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL_CYCLE"))
 }
 
+/// `LOFT_NO_CIRCLE_COPY=1` — a function on a circle of calls that answers a parameter's record lends
+/// it, and its caller decides whose it is (loft#3710).
+pub fn circle_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CIRCLE_COPY"))
+}
+
 /// `LOFT_NO_WORK_BUFFER=1` — a vector local that never leaves its frame keeps its store
 /// (`@FR-R-WorkBuffer` off): minted at the declaration and freed at the callee's exit, as
 /// before.  The first bisect step for a wrong, stale or leaked vector inside a function that
@@ -4058,6 +4065,14 @@ pub fn snapshot_keeps_refill() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_SNAPSHOT_KEEPS_REFILL"))
 }
 
+/// `LOFT_NO_DISPLACED_OWNER_RELEASE=1` — a closure that the frame displaces from a struct's field
+/// leaves behind the store its owner slot holds (`scopes::displaced_owner`).
+#[must_use]
+pub fn displaced_owner_release_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_DISPLACED_OWNER_RELEASE"))
+}
+
 /// `LOFT_NO_RECORD_SNAPSHOT_RELEASES=1` — a closure build releases a displaced capture slot
 /// itself unless that CAPTURE's type owns a droppable (`vectors.rs`), though the displaced
 /// record's snapshot releases every slot once the record owns one: a second free.
@@ -5083,6 +5098,15 @@ pub fn literal_member_copy() -> bool {
 pub fn literal_member_view() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_MEMBER_VIEW"))
+}
+
+/// `LOFT_NO_CHILD_WRITE_MOVES=1` — a value written into a field that holds the number of its record
+/// (`OpSetChildRec`), or into an item of a `vector<T?>`, is no move to the scope pass and no copy to
+/// the lease check: its hook runs for the source as well (`@FR-H-Move`, `scopes::handoff::record_copy`).
+#[must_use]
+pub fn child_write_moves() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CHILD_WRITE_MOVES"))
 }
 
 /// `LOFT_NO_CHECKED_MEMBER_COPY=1` — a droppable member read behind a `!` (`[b[0]!.r]`), or an

@@ -1606,12 +1606,31 @@ impl Parser {
             // A tuple a callback returns is delivered boxed (loft#1349); the variable is
             // the TUPLE the author wrote, whichever form the argument arrives in —
             // bound to the box on one pass and the tuple on the other, it minted two
-            // `Grid<(integer, text)>` (@PLN165 D11).
-            Type::Reference(cd, _) if data.boxed_tuple(*cd).is_some() => data
-                .boxed_tuple(*cd)
-                .map_or(Type::Unknown(0), |t| t.without_deps()),
+            // `Grid<(integer, text)>` (@PLN165 D11).  A member `S?` is stored behind its tag and
+            // is `S?` in that tuple (`@FR-L-Null-Tag`, loft#3712).
+            Type::Reference(cd, _) if data.boxed_tuple(*cd).is_some() => {
+                data.boxed_tuple(*cd).map_or(Type::Unknown(0), |t| {
+                    data.untagged_members(&t).without_deps()
+                })
+            }
             other => other.without_deps(),
         }
+    }
+
+    /// `@FR-G-Mono` — what `template_tp` is paired with: a tuple a callback returns arrives boxed
+    /// (loft#1349), while the parameter's `fn(T) -> (A, B)` keeps the tuple as written.
+    fn written_answer<'a>(
+        data: &Data,
+        template_tp: &Type,
+        concrete_tp: &'a Type,
+    ) -> std::borrow::Cow<'a, Type> {
+        if matches!(template_tp.base(), Type::Tuple(_))
+            && let Type::Reference(c, _) = concrete_tp.base()
+            && let Some(boxed) = data.boxed_tuple(*c)
+        {
+            return std::borrow::Cow::Owned(data.untagged_members(&boxed));
+        }
+        std::borrow::Cow::Borrowed(concrete_tp)
     }
 
     /// The members of a tuple, on the stack or stored; `None` for every other type.
@@ -1777,7 +1796,11 @@ impl Parser {
             // variable under a `(T, U)`, a `fn(T) -> T`, an `iterator<T>`, a `T?` or
             // a `vector<T>` is found the same way.  `None` is "these two types do not
             // relate", which is what an unbindable argument is.
-            _ => match template_tp.zip_children(concrete_tp) {
+            _ => match template_tp.zip_children(&Self::written_answer(
+                data,
+                template_tp,
+                concrete_tp,
+            )) {
                 Some(pairs) => pairs
                     .into_iter()
                     .map(|(t, c)| Self::resolve_type_var_in(data, t, tv_nr, c, false))

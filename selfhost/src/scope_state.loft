@@ -1,0 +1,1511 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The state of the scope pass: the record `Scopes` that every step of it reads and writes, the records it holds,
+// its lists and maps, and what reads and sets them.  It uses no other file of the pass.
+// A part of the scope and lifetime tracker, `@I60`.
+
+use binds;
+use ir;
+use opt_vr_disturb;
+use own;
+use scope_fn;
+use type_hooks;
+use unseen_code;
+use vp_census;
+
+pub struct SeenCallee {
+  pub d: integer,
+  pub ok: boolean
+}
+
+// What the questions about a type and a callee answered, for the whole program: per definition
+// whether a value of it can hold a function value or a generator (`code_in`) and whether a
+// caller can hand it one (`takes`), each 0 not asked yet, 1 no, 2 yes; and what may run one, or a
+// generator (`unseen`).
+pub struct Facts {
+  pub kids: scope_fn::Kids,
+  pub code_in: vector<integer>,
+  pub takes: vector<integer>,
+  pub unseen: unseen_code::Answers
+}
+
+pub fn no_facts() -> Facts {
+  Facts { kids: scope_fn::no_kids(), code_in: [], takes: [], unseen: unseen_code::no_answers() }
+}
+
+// The type with its dep list replaced (shallow; through
+// `Optional`, `RefVar` and each `Tuple` element).
+pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
+  if t is TyOptional {
+    w = with_deps(scope_fn::peeled(t), deps);
+    return scope_fn::optional(w);
+  }
+  d: vector<integer> = [for x in deps { x }];
+  match t {
+    TyText => ir::TyText { dep: d },
+    TyReference { n } => ir::TyReference { n: n, dep: d },
+    TyEnum { n, is_ref } => ir::TyEnum { n: n, is_ref: is_ref, dep: d },
+    TyIndex { n, keys } => ir::TyIndex { n: n, keys: keys, dep: d },
+    TyRadix { n, names } => ir::TyRadix { n: n, names: names, dep: d },
+    TyTrie { n, key } => ir::TyTrie { n: n, key: key, dep: d },
+    TyHash { n, names } => ir::TyHash { n: n, names: names, dep: d },
+    TySorted { n, keys } => ir::TySorted { n: n, keys: keys, dep: d },
+    TyVector { inner } => ir::TyVector { inner: inner, dep: d },
+    TyFunction { args, result, consts } => ir::TyFunction { args: args, result: result, dep: d, consts: consts },
+    TyRefVar { inner } => ir::TyRefVar { inner: with_deps(inner, deps) },
+    TyTuple { elems } => ir::TyTuple { elems: [for e in elems { with_deps(e, deps) }] },
+    _ => t
+  }
+}
+
+// Every build of a closure is its own value
+// (`@FR-L-CapScalar`), so where more than one name can reach a record the frame asks, when it
+// would let it go, whether another name still holds that store.  `captures` as three parallel
+// lists (the record, the slot offset node, the captured local); `targets` per record, the
+// holders it is bound to.
+pub struct ClosureKeep {
+  pub gated: boolean,
+  // @PLN239 P5 S5 — every bind of one holder to another moves the closure, so each closure has one
+  // name at every point and every release is a plain one (`binds_all_move`).
+  pub one_name: boolean,
+  // In such a frame, per record the literal backings its build captures: their stores move to the
+  // record with the build (`builds_all_move`).
+  pub moved_backings: vector<VarList>,
+  // `@FR-G-Call` — the records whose closure a generator's frame takes, each with the literal
+  // backings its build captures (`scope_closure_keep::given_builds`): they leave their locals
+  // at the build, whatever the rest of the frame does.
+  pub given: vector<VarList>,
+  pub records: vector<integer>,
+  pub plain_rebound: boolean,
+  pub confined_records: vector<integer>,
+  pub holders: vector<integer>,
+  pub owning: vector<integer>,
+  // The holders outside `owning` whose closure one in it takes over (`find_givers`), and those of them
+  // that nothing names after the assignment they give in.
+  pub given_on: vector<integer>,
+  pub spent: vector<integer>,
+  pub capture_records: vector<integer>,
+  pub capture_offsets: vector<ir::Node>,
+  pub capture_locals: vector<integer>,
+  // `captured_fn_slots` as two parallel lists: the record, and the offset node of its slot that
+  // captures a fn-ref (`OpSetDbRef(r, off, OpFnRefClosure(…))`).
+  pub fn_slot_records: vector<integer>,
+  pub fn_slot_offsets: vector<ir::Node>,
+  // The same slots with the fn local each captures: the record, the slot, the local.
+  pub fn_capture_records: vector<integer>,
+  pub fn_capture_offsets: vector<ir::Node>,
+  pub fn_capture_locals: vector<integer>,
+  pub targets: vector<VarList>,
+  pub links: vector<integer>,
+  // Keyed `v * 65536 + r` -> `h` (`kept_k`, `kept_h`).
+  pub kept_k: vector<integer>,
+  pub kept_h: vector<integer>,
+  // The records whose build lies inside a loop: only such a site builds twice in one frame, so only
+  // its records can coexist and need a hand-over (`closure_keep_handover`).
+  pub loop_built: vector<integer>,
+  // The records each holder can name, read off its binds (`records_held`); a holder left out may
+  // name any.
+  pub held: vector<VarList>,
+  // The records released on one route only (`one_holder_records`), read off the body before the
+  // scope pass changes it.
+  pub one_holders: vector<integer>
+}
+
+// Does record local `r` hold nothing after each of its builds, the closure having moved to the name
+// it was built for (`closure_keep_moved_build`)?
+pub fn record_moved(k: ClosureKeep, r: integer) -> boolean {
+  list_has_key(k.given, r) || (k.one_name && scope_fn::has(k.records, r))
+}
+
+// The closure-build facts of one body, read only
+// inside the pass.  A pair is `a * 65536 + b`, as the hand-offs encode theirs; a map from a
+// variable is a `get`/`put` vector (-1 none) or a `VarList`.
+pub struct CaptureBuilds {
+  // The backing local a capture named at its (last) build.
+  pub backing: vector<integer>,
+  // Every backing a capture named at any of its builds (`@FR-O-Latest`).
+  pub backings_at_builds: vector<VarList>,
+  // The backing each record's own build took, flattened `[record * 65536 + capture, backing, …]`:
+  // a second closure over a local bound again in between holds another buffer (loft#3120).
+  pub built_backing: vector<integer>,
+  // `record * 65536 + capture` for each build at which the capture was join-bound.
+  pub join_bound_builds: vector<integer>,
+  pub reassigned_after_build: vector<integer>,
+  pub rebuilt_in_loop: vector<integer>,
+  // The closure record LOCALS a build inside a loop fills (loft#3079).
+  pub records_built_in_loop: vector<integer>,
+  // The captures among `rebuilt_in_loop` assigned inside a loop that holds their build, so each
+  // pass's record may adopt a different store (loft#2352).
+  pub rebound_in_loop: vector<integer>,
+  // The closure record TYPES confined to one pass of a loop (loft#1610).
+  pub pass_confined: vector<integer>,
+  // The closure record TYPES built in a fn field of a local struct the frame hands to a call
+  // (loft#2885): they borrow every capture.
+  pub handed_host: vector<integer>,
+  // The closure record LOCALS the body never builds a record in (loft#3642): what the first reading of
+  // a literal the parser reads twice left behind.  They took no store over.
+  pub never_built: vector<integer>,
+  // `record type * 65536 + capture`: a record that stays in the frame over a local that another
+  // record, which may leave, captured too (`scope_staying_closures`).
+  pub stays_beside_a_leaver: vector<integer>,
+  // loft#3736 — `record local * 65536 + capture`: the pairs whose store the frame keeps, because a
+  // write of the closure's field finds the local still naming it (`scope_displaced_owner`).
+  pub named_when_displaced: vector<integer>,
+  // Those among them that take the store over where the local is given another value.
+  pub handed_at_rebind: vector<integer>,
+  // `record type * 65536 + capture` for each fn-ref capture that borrows because a branch may
+  // have given it a closure another record captures as well (loft#2929, `@FR-L-CapOne`).
+  pub branch_shared: vector<integer>,
+  // Every local this body assigns: a capture's name not among them is no binding of this frame
+  // but a relay out of an enclosing closure's record (loft#2504, `@FR-L-CapOwn`).
+  pub assigned: vector<integer>,
+  pub built_conditionally: vector<integer>,
+  // Per closure-record local: `capture * 65536 + generation` at its build, repeats kept.
+  pub adopted: vector<VarList>,
+  // `record local * 65536 + byte position` of each slot a build in a lambda fills from the
+  // lambda's own closure record: a capture relayed from further out (`@FR-L-CapOwn`).
+  pub relayed: vector<integer>,
+  // Per `record * 65536 + capture`: `root * 4294967296 + generation`, the root local whose store
+  // the capture named at the build through a view or a fn alias (`@FR-L-CapOne`).
+  pub adopted_root: vector<VarList>,
+  // Per literal buffer: `record * 65536 + capture`, repeats kept — keyed by the buffer, which names
+  // one store for its life, not by a capture's name, which a reassignment makes cover two
+  // (loft#1446).
+  pub buffer_adopted: vector<VarList>,
+  pub join_arms_at_build: vector<VarList>,
+  // Captures bound from a value branch: an arm that names a place takes a copy of its own where
+  // the bind needs one (`@FR-B-Copy`), made by the scope pass, so no arm at the build says it yet;
+  // the owner slot of such a capture stays the record's, empty where no arm took a copy.
+  pub branch_bound: vector<integer>,
+  // loft#2889 — the builds whose captures the frame hands, at their release, to the record the
+  // field holds then (`pick_exit_hands`).
+  pub exit_hands: vector<ExitHand>,
+  // loft#2961 — the closure records of each struct built on each pass that leaves by a `return`
+  // inside the loop, with the slots of what they captured, which outlives the pass.
+  pub pass_hosts: vector<PassHost>
+}
+
+// One captured slot of `pass_hosts`: the struct, its closure record, and the slot in the record.
+pub struct PassHost {
+  pub host: integer,
+  pub record: integer,
+  pub slot: ir::Node
+}
+
+// One build of `exit_hands`: its record local, and the field and record type it was built in.
+pub struct ExitHand {
+  pub w: integer,
+  pub field: ir::Node,
+  pub tp: integer
+}
+
+// The definitions the pass keys on, looked up once per image.
+pub struct Ops {
+  pub free_ref: integer,
+  pub free_text: integer,
+  pub free_ref_tag: integer,
+  pub free_if_distinct: integer,
+  pub create_stack: integer,
+  pub database: integer,
+  pub set_dbref: integer,
+  pub get_dbref: integer,
+  pub copy_record: integer,
+  pub null_ref_sentinel: integer,
+  pub replace_keyed: integer,
+  pub append_vector: integer,
+  pub new_record: integer,
+  pub get_field: integer,
+  pub init_ref_sentinel: integer,
+  pub distinct_store: integer,
+  pub conv_bool_from_ref: integer,
+  pub ref_alias: integer,
+  pub drop_fn_ref: integer,
+  pub fn_ref_closure: integer,
+  pub fn_ref_detach_shared: integer,
+  pub clear_vector: integer,
+  pub ref_is_null: integer,
+  pub child_rec: integer,
+  pub put_ref: integer,
+  // `Data::any_closure_drop`: some lambda's closure record has a drop cascade.
+  pub any_closure_drop: boolean,
+  // The `vector<T>` definitions (`DefType::Vector`) with a drop cascade, the ones
+  // `Data::collection_def_nr` can name for a release.
+  pub vec_cascades: vector<integer>,
+  // By definition: is it a drop hook or a drop cascade?
+  pub drop_hooks: vector<boolean>,
+  // `disturbed_params_map`: the places each loft function disturbs through its
+  // parameters, built by `check` before its loop.
+  pub disturbed: vector<opt_vr_disturb::DPlace>,
+  // By definition: does it disturb a place one of its parameters reaches (`disturbed`)?
+  pub disturbs: vector<boolean> = [],
+  pub dstart: vector<integer> = [],
+  pub dend: vector<integer> = [],
+  pub dmap: vector<opt_vr_disturb::DPlace> = [],
+  // Of each frame scanned so far, for the verdicts read after the pass.
+  pub frames: vector<FrameRecords> = [],
+  pub cw_done: vector<boolean> = [],
+  pub cw_mask: vector<integer> = [],
+  pub ev: Facts
+}
+
+// What the scan of function `d_nr` settled about its closure records.  A struct's fn field has one
+// record type for every function that fills it, so neither list holds for another function.
+pub struct FrameRecords {
+  pub d_nr: integer,
+  // `record * 65536 + capture`: a closure record that stays beside one which may leave
+  // (`scope_staying_closures`).
+  pub stays_beside: vector<integer>,
+  // The record types that borrow because a name of the frame holds them beside a call's closure
+  // (`scope_mixed_names`): the verdicts read after the pass see its releases in the body.
+  pub borrowing: vector<integer>,
+  // `CaptureBuilds.handed_at_rebind`.
+  pub handed_late: vector<integer>
+}
+
+pub fn ops_of(b: ir::Bundle) -> Ops {
+  Ops {
+    free_ref: scope_fn::def_nr(b, "OpFreeRef"),
+    free_text: scope_fn::def_nr(b, "OpFreeText"),
+    free_ref_tag: scope_fn::def_nr(b, "OpFreeRefTag"),
+    free_if_distinct: scope_fn::def_nr(b, "OpFreeRefIfDistinct"),
+    create_stack: scope_fn::def_nr(b, "OpCreateStack"),
+    database: scope_fn::def_nr(b, "OpDatabase"),
+    set_dbref: scope_fn::def_nr(b, "OpSetDbRef"),
+    get_dbref: scope_fn::def_nr(b, "OpGetDbRef"),
+    copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
+    null_ref_sentinel: scope_fn::def_nr(b, "OpNullRefSentinel"),
+    replace_keyed: scope_fn::def_nr(b, "OpReplaceKeyed"),
+    append_vector: scope_fn::def_nr(b, "OpAppendVector"),
+    new_record: scope_fn::def_nr(b, "OpNewRecord"),
+    get_field: scope_fn::def_nr(b, "OpGetField"),
+    init_ref_sentinel: scope_fn::def_nr(b, "OpInitRefSentinel"),
+    distinct_store: scope_fn::def_nr(b, "OpDistinctStore"),
+    conv_bool_from_ref: scope_fn::def_nr(b, "OpConvBoolFromRef"),
+    ref_alias: scope_fn::def_nr(b, "OpRefAlias"),
+    drop_fn_ref: scope_fn::def_nr(b, "OpDropFnRef"),
+    fn_ref_closure: scope_fn::def_nr(b, "OpFnRefClosure"),
+    fn_ref_detach_shared: scope_fn::def_nr(b, "OpFnRefDetachShared"),
+    clear_vector: scope_fn::def_nr(b, "OpClearVector"),
+    ref_is_null: scope_fn::def_nr(b, "OpRefIsNull"),
+    child_rec: scope_fn::def_nr(b, "OpChildRec"),
+    put_ref: scope_fn::def_nr(b, "OpPutRef"),
+    any_closure_drop: any_closure_drop(b),
+    vec_cascades: vec_cascades(b),
+    drop_hooks: drop_hooks(b),
+    disturbed: [],
+    cw_done: [],
+    cw_mask: [],
+    ev: no_facts()
+  }
+}
+
+// The vector definitions (`el::DT_VECTOR`) whose `vector<T>` has a drop cascade.
+fn vec_cascades(b: ir::Bundle) -> vector<integer> {
+  out: vector<integer> = [];
+  for d in b.data.definitions {
+    if d.def_type == 6 && type_hooks::drop_cascade_nr(b, d#index) != type_hooks::NONE {
+      out += [d#index];
+    }
+  }
+  out
+}
+
+fn drop_hooks(b: ir::Bundle) -> vector<boolean> {
+  own_hooks = env_variable("LOFT_NO_OWN_HOOK_GUARD") == null;
+  [for d in b.data.definitions {
+    d.name.ends_with("_OpDropAll") || (own_hooks && d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAllExcept")))
+  }]
+}
+
+// Does any lambda's closure record have a drop cascade?
+fn any_closure_drop(b: ir::Bundle) -> boolean {
+  for d in b.data.definitions {
+    r = d.closure_record;
+    if r >= 0 && r < len(b.data.definitions) && type_hooks::drop_cascade_nr(b, r) != type_hooks::NONE {
+      return true;
+    }
+  }
+  false
+}
+
+// The hook of the row a `par` loop's index names (`Scopes.par_unreached`): `cascade` on that row,
+// read as `reads` says (`scope_drops::row_reads`).  In numbers, for a node in the state would be
+// one more list of nodes that a scan grows, and every walk over nodes would lose its proof.
+pub struct ParUnreached {
+  pub len: integer,
+  pub index: integer,
+  pub cascade: integer,
+  pub reads: vector<integer>
+}
+
+// The scope pass's state: the fields of Rust's `Scopes` this port carries.
+pub struct Scopes {
+  // The scan of an expression, which every file below it calls: `scope_phase::new_scopes` hands it down.
+  pub up: fn(Scopes, ir::Bundle, ir::Node, ir::Function) -> ir::Node,
+  pub ops: Ops,
+  // The definition number of the current analyzed function.
+  pub d_nr: integer,
+  // The next scope number that will be created.
+  pub max_scope: integer,
+  // The current scope during traversal of the code. 0 is the scope of the function arguments.
+  pub scope: integer,
+  // The currently open scopes.
+  pub stack: vector<integer>,
+  // Whether the node being scanned runs on only some paths through the current scope (an `if`
+  // arm, the right side of `&&` / `||`): a null-init placed there does not reach the scope's end
+  // on the other paths, so its release would read an unwritten slot (`@FR-H-Free`, loft#2761).
+  pub cond_in_scope: boolean,
+  pub cond_stack: vector<boolean>,
+  pub entry_inits: vector<integer>,
+  // Per encountered variable the scope where it was created (-1: not yet).
+  pub var_scope: vector<integer>,
+  // Insertion order of variables into `var_scope` (excluding scope-0 arguments).
+  pub var_order: vector<integer>,
+  // Variables whose FIRST binding's right-hand side is being scanned.
+  pub binding_now: vector<integer>,
+  // Variables that are redefined after running out-of-scope get copied with this mapping.
+  pub var_mapping: vector<integer>,
+  // The scopes of the currently traversed loops.
+  pub loops: vector<integer>,
+  pub scan_depth: integer,
+  pub lift_counter: integer,
+  pub lift_vars: vector<integer>,
+  // The arm lifts a loop's pre-pass made, in the order the scan takes them: the joined binding
+  // and its temp, one entry each (`scope_args::pre_make_loop_arm_lifts`).
+  pub pre_lift_bound: vector<integer>,
+  pub pre_lift_tmp: vector<integer>,
+  pub ncc_lifts: vector<integer>,
+  pub ncc_home: vector<integer>,
+  // The subject temp of the `??` each default's holder belongs to: a hoist takes both (loft#3775).
+  pub ncc_holder_of: vector<integer>,
+  // The scopes of the `read` blocks being scanned, innermost last: each is one full
+  // expression's (`@FR-H-Drop`'s read clause).
+  pub read_blocks: vector<integer>,
+  pub ncc_bound: vector<integer>,
+  pub lift_texts: vector<integer>,
+  pub ret_temp_counter: integer,
+  pub late_owners: vector<integer>,
+  pub skipped_viewers: vector<integer>,
+  pub value_hoists: vector<integer>,
+  pub multi_assigned: vector<integer>,
+  // The variables a dependent's bind registered before their own first bind ran (`scan_set`'s
+  // `@FR-O-Borrow` dep reservation).  Registered is not bound: that bind is still a FIRST bind.
+  pub dep_reserved: vector<integer>,
+  // `whole_value_hoists_in`: the `??` hoists that hold a whole local on some path.
+  pub whole_value_hoists: vector<integer>,
+  // The binding whose first assignment the `Set` being scanned is: a multi-assigned binding is
+  // first bound with no store of its own, so its value branch's arms take the per-arm copy
+  // `@FR-B-Copy` asks.
+  pub first_set: integer,
+  // The variables every bind of which but one writes `null` — `x: T? = null; if c { x = mk() }`,
+  // which `@FR-B-Scope` makes the spelling of a local an arm assigns and a later statement reads.
+  pub null_led: vector<integer>,
+  // `local_source` — the slots whose owned store a later borrow or join displaces
+  // (`use_analysis::displaced_owned_slots`, on the pre-scope body).
+  pub displaced_owned: vector<integer>,
+  // The bindings whose every bind takes a value a call made for them, whatever another block gives
+  // the same name (`scope_convert::note_owned_in_block`).
+  pub owned_in_block: vector<integer>,
+  pub null_led_first: vector<integer>,
+  // The scope pass's split copies, each with the variable it was split from and its binds: the
+  // whole-body counts are keyed by the original variable, so a question about a copy's own binds
+  // reads it here (loft#1954).
+  pub split_from: vector<integer>,
+  pub split_count: vector<integer>,
+  // The local that holds a `par` loop's row count owns the buffer of its results: the
+  // definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
+  pub par_rows: vector<integer>,
+  // The variables that hold a row of a `par` loop whose end runs a hook (`hooked_par_rows`,
+  // `@FR-H-Drop`, loft#3053), and the hooks of the rows no round reached, by the local that holds
+  // the row count: the loop's index and the hook on the row it names.
+  pub par_hooked: vector<integer>,
+  pub par_unreached: vector<ParUnreached>,
+  pub mentions: vector<integer>,
+  pub sunk: vector<integer>,
+  // `written_out`: the reassignments the scan wrote out per arm, as (binding, the value it was
+  // bound to as text) — Rust keys the value by its address in the scanned body.
+  pub written_out_v: vector<integer>,
+  pub written_out_t: vector<text>,
+  // How deep the scan is inside a value `scan_set` built itself (a written-out branch, a
+  // copied bind): Rust keys `written_out` by the address of a node of the code it was handed,
+  // which a built value's nodes never are.
+  pub built_depth: integer,
+  pub assigned: vector<integer>,
+  // The ownership oracle's operators (`own::ops_of`) and the function's definitions, asked
+  // once (`Scopes::fn_defs`: empty until the first question) — one whole-function walk per
+  // scan instead of one per assignment asked about (loft#854).
+  pub own_ops: own::Ops,
+  pub fn_defs: vector<own::Defs>,
+  // @FR-O-Latest — per record local, the loop depth of the assignment that gave it an OWNED
+  // store (-1: none): a memo of `@FR-O-Oracle`'s answer with the temporal and loop-depth facts
+  // the deps `@FR-O-Override` reads cannot carry.
+  pub owned_refs: vector<integer>,
+  // loft#1510, loft#2726 — the work-refs backing the record a construction delivered to a view binding.
+  pub construction_backing: vector<VarList>,
+  // Of those, the choices whose every arm built its record in a work-ref, by the work-refs: a local's
+  // entry holds where it names the same ones.
+  pub arm_backings: vector<VarList>,
+  // D-heap-3 — the base a view-bound local names a member of, with its path, as one number
+  // (`base << 32 | offset << 16 | depth`; -1: none): `@FR-B-View` makes `e = d.h` a view, and
+  // the owned copy a `return e` publishes takes the member's release from `d`'s cascade.
+  pub view_backing: vector<integer>,
+  // A call's `__ref_N` buffer and the variable its result is bound to (`paired_witness`), the
+  // literal buffers likewise (`literal_buffer`, loft#1317: freed only where the adopting local is
+  // not returned), and the inner-scoped witnesses of outer buffers (`witness_buffer`, per
+  // witness).
+  pub paired_witness: vector<integer>,
+  pub literal_buffer: vector<integer>,
+  pub witness_buffer: vector<VarList>,
+  pub minted_pairs: vector<integer>,
+  // The locals whose store an arm hands to the return (`scope_arm_takes`): no release of the body
+  // asks one of these which buffer it was built in, so that buffer stays out of the pool.
+  pub handed_out: vector<integer>,
+  // loft#1257 — the witness a lifted join's free compares against, and the loop depth a lift
+  // temp was declared at.
+  pub lift_join_witness: vector<integer>,
+  pub lift_decl_depth: vector<integer>,
+  // loft#2648 — the further witnesses a lift's free compares against; the witnesses the next
+  // `new_lift_var` takes (`inline_struct_return` sets them, `u16::MAX` for none).
+  pub lift_extra_witnesses: vector<VarList>,
+  // @PLN239 P3 S5 — per lift, the variables whose store each leaf of its value is, known where
+  // `lift_leaves_known` holds 1 (`lift_store_leaves`).
+  pub lift_store_leaves: vector<VarList>,
+  pub lift_leaves_known: vector<integer>,
+  pub pending_join_witness: integer,
+  pub pending_extra_witnesses: vector<integer>,
+  // loft#2319 — the lifts a call consumes, read back as null after it.
+  pub consumed_lifts: vector<integer>,
+  // `@FR-H-FreeTwice` — the lift temps whose store a local may name.
+  pub lift_viewers: vector<VarList>,
+  // loft#2756 — the `(temp, captured local)` pairs, flattened, whose temp is let go with a null
+  // right after the build that adopts the local (`capture_builds::insert_lift_let_go`).
+  pub lift_let_go: vector<integer>,
+  // `@FR-H-FreeTwice` — per local, the frame temporaries its assignments view
+  // (`phase::view_temps_in`).
+  pub view_temps: vector<VarList>,
+  // loft#2680 — per local adopting two or more record CONSTRUCTIONS, their work-refs
+  // (`phase::construction_temps_in`): a rebind that releases the displaced store disarms
+  // whichever names it.
+  pub construction_temps: vector<VarList>,
+  // loft#3346 — per local bound more than once in its first binding, the buffers of the literals
+  // those binds take (`phase::literal_moves_in`): a rebind ahead of such a literal releases what
+  // it displaces only where none of them holds the store (`@FR-H-FreeTwice`, `@FR-O-Complete`).
+  pub bound_buffers: vector<VarList> = [],
+  // loft#2594 — the record locals a literal's store moves into (`phase::literal_moves_in`), and
+  // the move the last bind made (`moved_local` -1: none).
+  pub literal_moves: vector<integer>,
+  pub linked_moves: vector<integer> = [],
+  pub moved_local: integer,
+  pub moved_av: integer,
+  // @PLN239 P3 S5 — (local, temp) pairs, flat: a temp whose store the local's bind takes, reset
+  // to the null sentinel behind that bind (`Scopes::moved_temps`).
+  pub moved_temps: vector<integer>,
+  // `@FR-H-Move` — the temps of an owned-join `??` a bind took (`Scopes::moved_join_vars`): they
+  // hold no store at any exit, so the exit sweep releases nothing for them.
+  pub moved_join_vars: vector<integer>,
+  // The closure records a statement's prefix releases, which the rebuild's own snapshot skips:
+  // one release per displaced record (`@FR-L-CapRebind`).  And the `_place` operand flag: the
+  // call `scan_args` enters next addresses the live vector of a write, so its operand is not
+  // copied (loft#2578).  Set over a branch, a block or a `return` it goes to the value that node
+  // answers (`scan_inner`), and to nothing else in it.
+  pub prefix_released: vector<integer>,
+  pub place_operand: boolean,
+  // The fn-ref locals bound in each open `convert` (`fnref_bound`, a stack of sets): entries
+  // `depth * 65536 + v`, `fnref_depth` the number of open `convert`s.
+  pub fnref_bound: vector<integer>,
+  pub fnref_depth: integer,
+  pub keep_build_target: integer,
+  pub pending_fkeep: integer,
+  // loft#1128 — the return buffer's runtime ownership witness (`rbuf_buf`, `rbuf_flag`): the
+  // static answer is intersect-merged at every join (`@FR-O-Complete`), the flag holds it per
+  // run.  And the entry witness of a promoted buffer (`entry_buf`, `entry_w`), which guards
+  // every free of the buffer (`@FR-O-Buffer`); -1 for none.
+  pub rbuf_buf: integer,
+  pub rbuf_flag: integer,
+  pub entry_buf: integer,
+  pub entry_w: integer,
+  // A heap-record local whose assignments mix ownership, to its owner witness `__own_<name>`,
+  // through which every release of its stores goes (`@FR-O-Witness`).
+  pub owner_witness: vector<integer>,
+  // loft#1515 — the per-path hand-off flag of each stopped variable (`__hoff_<name>`), which
+  // `@FR-O-Complete` makes a per-path fact; the
+  // `(destination, source)` pairs it was minted for (`scope_handoff::pair`), and the locals
+  // that hold the CALLER's record on every path (`Function::holds_caller_record`).
+  pub handed_off: vector<integer>,
+  pub per_path_pairs: vector<integer>,
+  pub caller_records: vector<integer>,
+  // loft#1628 — the plain locals a witnessed local may alias (`witness_aliases`), and the arm
+  // temps a joined binding borrows (`join_holders`, loft#1623).
+  pub witness_aliases: vector<VarList>,
+  pub join_holders: vector<VarList>,
+  // The variables each enclosing loop's body refills on every pass (`loop_body_refills`), the
+  // innermost last; `v` is the loop's scope.
+  pub loop_refills: vector<VarList>,
+  // loft#1585 — the generator locals that view a member's handle at one assignment and hold a
+  // frame of their own at another: their hand-off flag says per path which they hold now.
+  pub handle_views: vector<integer>,
+  // @PLN130 F2/F8 — view bindings live across a disturbance of their container.
+  pub views_to_materialise: vector<integer>,
+  pub views_written: vector<integer> = [],
+  pub standing_places: vector<integer> = [],
+  pub appending: vector<SeenCallee> = [],
+  // loft#1664 — `Function::group_write_views`: per group-member payload binding, the collection
+  // type its own spelling passes (`respelled_group_write`), -1 for none.
+  pub group_write_views: vector<integer> = [],
+  // @PLN236 value-or-place census: per variable, the census line a copy of it out of its
+  // container owes (`scope_view_walk::vp_census_table`), "" where it owes none.  Census only.
+  pub vp_views: vector<text> = [],
+  pub materialise_buffers: vector<integer>,
+  pub arm_projection_temps: vector<integer>,
+  // @PLN157 V-g — the record locals this function only ever reads, off the raw body: one
+  // input of the view elision at a bind.
+  pub read_only_locals: vector<boolean>,
+  // The locals something in this function writes through (`scope_call_writes::frame_written_through`):
+  // the view elision's test that the frame writes no record it was handed.
+  pub written_through: vector<integer> = [],
+  // Which locals can hold the same store (`scope_store_flow::sources`), read at a record return.
+  pub store_flow: vector<integer>,
+  // The binds that flow and their positions, and each return's (`scope_store_flow::at_return`).
+  pub flow_edges: vector<integer>,
+  pub flow_ats: vector<integer>,
+  pub flow_rets: vector<integer>,
+  pub flow_ret_values: vector<ir::Node>,
+  pub flow_count: integer,
+  // The flow at the `return` being scanned, empty where it is not known.
+  pub flow_here: vector<integer>,
+  // The `return`s the scan has met, in its walk order.
+  pub returns_seen: integer,
+  pub callref_join_bases: vector<VarList>,
+  pub snapshot_witness: vector<integer>,
+  // loft#849, @PLN139 — the variables that no longer own what they hold, so their scope end
+  // does not drop it.
+  pub drop_transferred: vector<integer>,
+  pub arm_lift_temps: vector<integer>,
+  // loft#890 — the lifted temps whose store a consuming op already freed.
+  pub free_transferred: vector<integer>,
+  // loft#1200 — per nullable heap-record local reassigned from a minting call, the boolean that
+  // records whether the store it holds now is this frame's sole property.
+  pub local_owns: vector<integer>,
+  // The literal backings (`__vdb_N`) and call buffers (`__ref_N`) each vector local is bound to
+  // anywhere in the body, by pre-scan id (`vector_literal_backings`, `vector_call_buffers`); the
+  // backing the latest bind of a vector local filled (`bind_backing`, -1: none); the vector
+  // locals promoted onto the return buffer a statement already filled (`promoted_filled`).
+  pub vector_backings: vector<VarList>,
+  // Per literal backing, the backing of the snapshot it was built from (`snapshot_backings`).
+  pub snapshot_backings: vector<VarList>,
+  // Confined `__vdb`/local → block scope on the rescan (-1: none).
+  pub confined: vector<integer>,
+  pub vector_call_buffers: vector<VarList>,
+  pub producer_owned: vector<VarList>,
+  pub self_dropping_buffers: vector<integer>,
+  // Per path, so an arm that bound an earlier backing releases its own (loft#1607).
+  pub bind_backing: vector<integer>,
+  pub promoted_filled: vector<integer>,
+  // the `&` variable whose displaced record was set aside at the install before its whole write
+  // (-1 for none), with the snapshot that write releases (`scope_drops::link_install_snapshot`)
+  pub link_snapshot: integer,
+  pub link_taken: integer,
+  // The tuple facts: per tuple local, the members its latest assignment
+  // minted and their claimant (`tuple_call_mint`, a claim -1 for a sole owner, loft#1511: the
+  // fact `@FR-H-Drop`'s cascade before the member's free needs) and the backing each vector
+  // member lives in (`tuple_member_now`); the per-path flag of a member a move in an arm took
+  // (`tuple_moved`, keyed `t * 65536 + i`, loft#1645); the loop depth a tuple was first bound
+  // at (`tuple_depth`: a move under a deeper loop moves it once per pass, which `@FR-H-Spent`
+  // refuses); the members a member assignment writes (`written_tuple_members`, loft#1532), the
+  // work-refs each member's assignments make its claimant (`tuple_claimants`, keyed as
+  // `tuple_moved`) and the handle members a tuple owns (`owned_handle_members`, loft#1585).
+  pub tuple_call_mint: vector<TMap>,
+  pub tuple_member_now: vector<TMap>,
+  pub tuple_moved: vector<TMap>,
+  // The members the `return` being scanned copies into its record (`@FR-H-Move`), keyed as
+  // `tuple_moved`: the exit frees them without their hook.
+  pub tuple_returned: vector<integer>,
+  pub tuple_depth: vector<integer>,
+  pub written_tuple_members: vector<integer>,
+  pub tuple_claimants: vector<VarList>,
+  pub owned_handle_members: vector<integer>,
+  pub tuphold_parent: vector<integer>,
+  pub tuphold_member: vector<integer>,
+  pub tuple_backings: vector<VarList>,
+  // Callees named in this body whose ownership summary would read an earlier function body
+  // that this pass refused (`check::stale_callees`), and the body itself (the oracle follows
+  // a variable to its binds there).
+  pub stale_defs: vector<integer>,
+  pub orig_code: ir::Node,
+  // The definition's code as Rust's `data.def(d_nr).code()` reads it during this scan: the
+  // parsed body at the first scan, the previous scan's result at every rescan (`check`
+  // installs each scan's body before the next).
+  pub def_code: ir::Node,
+  // The captures of fn-refs `def_code` writes, three numbers each (`scope_get_free_vars`): read
+  // once, at the first exit that asks.
+  pub fn_captures: vector<integer>,
+  pub fn_captures_read: boolean,
+  // `arm_released_records` — the closure records the return being swept releases inside its
+  // omitting arms (`free_record_in_omitting_arms`), cleared after the sweep.
+  pub arm_released_records: vector<integer>,
+  // `capture_build_backing` — the closure-build facts of this body (`capture_build_backings`).
+  pub capture_build_backing: CaptureBuilds,
+  // `closure_keep` — the frame's per-run closure keep set (`closure_keep_set`).
+  pub closure_keep: ClosureKeep,
+  // The first refusal met, "" while the scan is in its domain.
+  pub why: text,
+  // Every refusal met, in order (`LOFT_SCOPE_ALL_REASONS=1` reports them all: what ranks the
+  // modules to transcribe next).
+  pub whys: vector<text>
+}
+
+// A map from a variable to a map of member index to a number (`HashMap<u16, HashMap<u16, _>>`);
+// `tuple_moved` uses one entry, `t` 0, keyed `t * 65536 + i`.
+pub struct TMap {
+  pub t: integer,
+  pub keys: vector<integer>,
+  pub vals: vector<integer>
+}
+
+// `map.get(&t)`'s position, -1 for none.
+pub fn tmap_at(m: vector<TMap>, t: integer) -> integer {
+  for e in m {
+    if e.t == t {
+      return e#index;
+    }
+  }
+  -1
+}
+
+// `map.get(&t).and_then(|m| m.get(&k))`: -2 for none.
+pub fn tmap_get(m: vector<TMap>, t: integer, k: integer) -> integer {
+  at = tmap_at(m, t);
+  if at < 0 {
+    return -2;
+  }
+  e = m[at]!;
+  for x in e.keys {
+    if x == k {
+      return e.vals[x#index]!;
+    }
+  }
+  -2
+}
+
+// `map.entry(t).or_default().insert(k, x)`.
+pub fn tmap_put(m: vector<TMap>, t: integer, k: integer, x: integer) {
+  at = tmap_at(m, t);
+  if at < 0 {
+    m += [TMap { t: t, keys: [k], vals: [x] }];
+    return;
+  }
+  for y in m[at]!.keys {
+    if y == k {
+      m[at].vals[y#index] = x;
+      return;
+    }
+  }
+  m[at].keys += [k];
+  m[at].vals += [x];
+}
+
+// `map.insert(t, entry)`.
+pub fn tmap_set(m: vector<TMap>, e: TMap) {
+  at = tmap_at(m, e.t);
+  if at >= 0 {
+    m[at] = e;
+  } else {
+    m += [e];
+  }
+}
+
+// `map.remove(&t)`.
+pub fn tmap_drop(m: vector<TMap>, t: integer) {
+  out: vector<TMap> = [for e in m if e.t != t { e }];
+  m.clear();
+  m += out;
+}
+
+// `map.get_mut(&t).remove(&k)`.
+pub fn tmap_unput(m: vector<TMap>, t: integer, k: integer) {
+  at = tmap_at(m, t);
+  if at < 0 {
+    return;
+  }
+  e = m[at]!;
+  keys: vector<integer> = [];
+  vals: vector<integer> = [];
+  for x in e.keys {
+    if x != k {
+      keys += [x];
+      vals += [e.vals[x#index]!];
+    }
+  }
+  m[at] = TMap { t: t, keys: keys, vals: vals };
+}
+
+pub fn tmap_copy(m: vector<TMap>) -> vector<TMap> {
+  [for e in m { TMap { t: e.t, keys: [for x in e.keys { x }], vals: [for x in e.vals { x }] } }]
+}
+
+// Two inner maps equal as maps.
+pub fn tmap_eq(a: TMap, c: TMap) -> boolean {
+  if len(a.keys) != len(c.keys) {
+    return false;
+  }
+  for k in a.keys {
+    found = false;
+    for x in c.keys {
+      if x == k {
+        found = true;
+        if c.vals[x#index]! != a.vals[k#index]! {
+          return false;
+        }
+      }
+    }
+    if !found {
+      return false;
+    }
+  }
+  true
+}
+
+// `map.retain(|t, m| before.get(t) == Some(m))`.
+pub fn tmap_retain_same(m: vector<TMap>, before: vector<TMap>) {
+  out: vector<TMap> = [];
+  for e in m {
+    at = tmap_at(before, e.t);
+    if at >= 0 && tmap_eq(e, before[at]!) {
+      out += [e];
+    }
+  }
+  m.clear();
+  m += out;
+}
+
+// A map from a variable to a list of variables (`HashMap<u16, Vec<u16>>`).
+pub struct VarList {
+  pub v: integer,
+  pub items: vector<integer>
+}
+
+// `map.get(&v)` as a list, empty for none.
+pub fn list_of(m: vector<VarList>, v: integer) -> vector<integer> {
+  for e in m {
+    if e.v == v {
+      return e.items;
+    }
+  }
+  []
+}
+
+// `map.entry(v).or_default()` followed by a push of `x` unless present.
+pub fn list_add(m: vector<VarList>, v: integer, x: integer) {
+  for e in m {
+    if e.v == v {
+      if !scope_fn::has(e.items, x) {
+        e.items += [x];
+      }
+      return;
+    }
+  }
+  m += [VarList { v: v, items: [x] }];
+}
+
+// `map.contains_key(&v)` for a list map.
+pub fn list_has_key(m: vector<VarList>, v: integer) -> boolean {
+  for e in m {
+    if e.v == v {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn vlist_set(m: vector<VarList>, v: integer, items: vector<integer>) {
+  for e in m {
+    if e.v == v {
+      e.items = [for x in items { x }];
+      return;
+    }
+  }
+  m += [VarList { v: v, items: [for x in items { x }] }];
+}
+
+pub fn vlist_drop(m: vector<VarList>, v: integer) {
+  out: vector<VarList> = [for e in m if e.v != v { e }];
+  m.clear();
+  m += out;
+}
+
+pub fn vlist_copy(m: vector<VarList>) -> vector<VarList> {
+  [for e in m { VarList { v: e.v, items: [for x in e.items { x }] } }]
+}
+
+pub fn vlist_restore(m: vector<VarList>, before: vector<VarList>) {
+  m.clear();
+  for e in before {
+    m += [VarList { v: e.v, items: [for x in e.items { x }] }];
+  }
+}
+
+pub fn vlist_retain_same(m: vector<VarList>, before: vector<VarList>) {
+  out: vector<VarList> = [];
+  for e in m {
+    b = list_of(before, e.v);
+    if list_has_key(before, e.v) && len(b) == len(e.items) {
+      same = true;
+      for x in e.items {
+        if b[x#index]! != x {
+          same = false;
+        }
+      }
+      if same {
+        out += [e];
+      }
+    }
+  }
+  m.clear();
+  m += out;
+}
+
+// Is fn-ref local `v` bound in an open `convert` (`fnref_bound.iter().any(|b| b.contains(&v))`)?
+pub fn is_fnref_bound(s: Scopes, v: integer) -> boolean {
+  for e in s.fnref_bound {
+    if e % 65536 == v {
+      return true;
+    }
+  }
+  false
+}
+
+// `set.insert(v)` over a vector of variable numbers.
+pub fn set_add(m: vector<integer>, v: integer) {
+  if !scope_fn::has(m, v) {
+    m += [v];
+  }
+}
+
+// `set.remove(&v)`.
+pub fn set_remove(m: vector<integer>, v: integer) {
+  at = position(m, v);
+  if at >= 0 {
+    remove_at(m, at);
+  }
+}
+
+// `map.remove(&v)` for a variable-indexed map.
+pub fn unput(m: vector<integer>, v: integer) {
+  if v >= 0 && v < len(m) {
+    m[v] = -1;
+  }
+}
+
+// `map.entry(k).or_insert(x)` for a variable-indexed map.
+pub fn put_if_absent(m: vector<integer>, k: integer, x: integer) {
+  if get(m, k) < 0 {
+    put(m, k, x);
+  }
+}
+
+// The function's definitions for the oracle, built on the first question (`fn_defs`).
+pub fn defs(s: Scopes, b: ir::Bundle) -> own::Defs {
+  if len(s.fn_defs) == 0 {
+    s.fn_defs += [own::function_defs(b, s.d_nr, s.own_ops)];
+  }
+  s.fn_defs[0]
+}
+
+// Refuse where the ownership oracle asked about `value` would read a stale callee's summary
+// (`stale_defs`): a call or function value in `value`, or in a bind of a variable it reads.
+pub fn oracle_guard(s: Scopes, value: ir::Node) {
+  if len(s.stale_defs) == 0 {
+    return;
+  }
+  seen: vector<integer> = [];
+  if reaches_stale(s, value, seen) {
+    refuse(s, "use_analysis::return_ownership: a callee laid out earlier was refused (its summary reads its settled body)");
+  }
+}
+
+fn reaches_stale(s: Scopes, n: ir::Node, seen: vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr } => if scope_fn::has(s.stale_defs, def_nr) { return true; },
+    NdFnRef { def_nr } => if scope_fn::has(s.stale_defs, def_nr) { return true; },
+    NdVar { n: x } => if !scope_fn::has(seen, x) {
+      seen += [x];
+      binds: vector<ir::Node> = [];
+      binds_of(s.orig_code, x, binds);
+      for r in binds {
+        if reaches_stale(s, r, seen) {
+          return true;
+        }
+      }
+    },
+    NdCallRef { var: x } => if !scope_fn::has(seen, x) {
+      seen += [x];
+      binds: vector<ir::Node> = [];
+      binds_of(s.orig_code, x, binds);
+      for r in binds {
+        if reaches_stale(s, r, seen) {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if reaches_stale(s, c, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+// The right-hand sides of `x`'s binds in `n`.
+fn binds_of(n: ir::Node, x: integer, out: vector<ir::Node>) {
+  match n {
+    NdSet { var, inner } => if var == x { out += [inner]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    binds_of(c, x, out);
+  }
+}
+
+// The ownership of `value`, memoised per function as `scan_set` asks it: one
+// whole-function walk, not one per assignment (loft#854).
+pub fn ownership(s: Scopes, b: ir::Bundle, value: ir::Node) -> own::Own {
+  oracle_guard(s, value);
+  own::ownership_of_with(b, s.own_ops, s.d_nr, value, defs(s, b))
+}
+
+// Refuse the function: `module::function` and the shape it was asked about.
+pub fn refuse(s: Scopes, why: text) {
+  if s.why == "" {
+    s.why = why;
+  }
+  if !s.whys.contains(why) {
+    s.whys += [why];
+  }
+}
+
+pub fn get(m: vector<integer>, v: integer) -> integer {
+  if v < 0 {
+    return -1;
+  }
+  m[v] ?? -1
+}
+
+pub fn put(m: vector<integer>, v: integer, x: integer) {
+  #decreases v - len(m)
+  while len(m) <= v {
+    m += [-1];
+  }
+  m[v] = x;
+}
+
+// `var_scope.contains_key(&v)`
+pub fn in_scope(s: Scopes, v: integer) -> boolean {
+  get(s.var_scope, v) >= 0
+}
+
+// `*self.var_mapping.get(&v).unwrap_or(&v)`
+pub fn mapped(s: Scopes, v: integer) -> integer {
+  m = get(s.var_mapping, v);
+  if m >= 0 { m } else { v }
+}
+
+pub fn set_scope_of(s: Scopes, v: integer, sc: integer) {
+  put(s.var_scope, v, sc);
+}
+
+// `ops.remove(at)`
+pub fn remove_node(ops: vector<ir::Node>, at: integer) {
+  out: vector<ir::Node> = [for o in ops if o#index != at { o }];
+  ops.clear();
+  ops += out;
+}
+
+// `ops.insert(at, n)`
+pub fn insert_node(ops: vector<ir::Node>, at: integer, n: ir::Node) {
+  out: vector<ir::Node> = [];
+  for o in ops {
+    if o#index == at {
+      out += [n];
+    }
+    out += [o];
+  }
+  if at >= len(ops) {
+    out += [n];
+  }
+  ops.clear();
+  ops += out;
+}
+
+// A copy of a variable-indexed map.
+pub fn copy_ints(m: vector<integer>) -> vector<integer> {
+  [for x in m { x }]
+}
+
+// `map.retain(|k, x| before.get(k) == Some(x))` for a variable-indexed map.
+pub fn retain_same(m: vector<integer>, before: vector<integer>) {
+  for i in 0..len(m) {
+    x = m[i]!;
+    if x >= 0 && get(before, i) != x {
+      m[i] = -1;
+    }
+  }
+}
+
+// On the rescan a confined `__vdb`/local registers at its block scope.
+pub fn put_scope(s: Scopes, v: integer) {
+  c = get(s.confined, v);
+  set_scope_of(s, v, if c >= 0 { c } else { s.scope });
+}
+
+// Is `v` a temporary, and `store` the backing of a local the program declared before it?  The
+// store releases in that local's turn (`@FR-H-Drop`): the temporary a literal is built in, in an
+// arm of the local's rebind, does not take it.
+fn held_by_a_name(s: Scopes, v: integer, store: integer, f: ir::Function) -> boolean {
+  if !scope_fn::is_compiler_generated(f, v) || env_variable("LOFT_NO_NAMED_TURN") != null {
+    return false;
+  }
+  for x in s.var_order {
+    if !scope_fn::is_compiler_generated(f, x) && scope_fn::has(scope_fn::deps(f, x), store) {
+      return true;
+    }
+  }
+  false
+}
+
+// Register `v` at the current scope, in its declaration turn.
+pub fn register_binding(s: Scopes, v: integer, f: ir::Function) {
+  put_scope(s, v);
+  t = scope_fn::tp(f, v);
+  collection = scope_fn::base(t) is TyVector || scope_fn::base(t) is TyTuple;
+  // A fn-ref's closure record releases in the fn-ref's turn, just BEFORE it (loft#1606).
+  fn_ref = scope_fn::base(t) is TyFunction;
+  records: vector<integer> = [];
+  backings = scope_fn::deps(f, v);
+  // A TUPLE local releases through its members' backings (loft#1588): a vector member's
+  // `__vdb_N`, a record member a whole-tuple bind copied into a `__ref_N` (loft#1361).
+  match scope_fn::base(t) {
+    TyTuple { elems } => for e in elems {
+      mb = member_backing(f, e);
+      if mb >= 0 {
+        backings += [mb];
+      }
+    },
+    _ => {}
+  }
+  for d in backings {
+    nm = scope_fn::fn_label(f, d);
+    at = position(s.var_order, d);
+    if fn_ref && nm.starts_with("___clos_") && at >= 0 {
+      remove_at(s.var_order, at);
+      records += [d];
+    } else if (nm.starts_with("__vdb_") || (collection && nm.starts_with("__ref_"))) && at >= 0 && !held_by_a_name(s, v, d, f) {
+      remove_at(s.var_order, at);
+      s.var_order += [d];
+    }
+  }
+  s.var_order += [v];
+  s.var_order += records;
+}
+
+pub fn position(v: vector<integer>, x: integer) -> integer {
+  for y in v {
+    if y == x {
+      return y#index;
+    }
+  }
+  -1
+}
+
+pub fn remove_at(v: vector<integer>, at: integer) {
+  out: vector<integer> = [];
+  for y in v {
+    if y#index != at {
+      out += [y];
+    }
+  }
+  v.clear();
+  v += out;
+}
+
+// The variables of the scopes from the current one out to
+// `to_scope`, most recently registered first.
+pub fn variables(s: Scopes, to_scope: integer) -> vector<integer> {
+  scopes: vector<integer> = [];
+  sc = s.scope;
+  scope_pos = len(s.stack);
+  #ends "scope_pos steps down by one each round; the loop breaks at 0, at scope 0 or at to_scope"
+  while true {
+    if sc == 0 {
+      break;
+    }
+    scopes += [sc];
+    if sc == to_scope {
+      break;
+    }
+    if scope_pos == 0 {
+      break;
+    }
+    scope_pos -= 1;
+    sc = s.stack[scope_pos]!;
+  }
+  res: vector<integer> = [];
+  k = len(s.var_order);
+  i = k - 1;
+  while i >= 0 {
+    v = s.var_order[i]!;
+    vs = get(s.var_scope, v);
+    if vs >= 0 && scope_fn::has(scopes, vs) && !scope_fn::has(s.binding_now, v) {
+      res += [v];
+    }
+    i -= 1;
+  }
+  res
+}
+
+// The buffer made before the scan, or a new one.
+pub fn materialise_buffer(s: Scopes, f: ir::Function, t: ir::TypeT, v: integer) -> integer {
+  ex = get(s.materialise_buffers, v);
+  if ex >= 0 {
+    return ex;
+  }
+  new_buffer_var(s, f, t)
+}
+
+// A `__lift_N` buffer homed at the function's root scope.
+pub fn new_buffer_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
+  s.lift_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", t);
+  root = if len(s.stack) > 1 { s.stack[1]! } else { s.scope };
+  put(s.lift_decl_depth, tmp, 0);
+  set_scope_of(s, tmp, root);
+  s.var_order += [tmp];
+  s.lift_vars += [tmp];
+  tmp
+}
+
+// The witness slot for a collection local bound from
+// a closure's `Join` return where the base variable cannot stand witness itself.
+pub fn snapshot_witness_for(s: Scopes, v: integer, base: integer, f: ir::Function) -> integer {
+  ex = get(s.snapshot_witness, v);
+  if ex >= 0 {
+    return ex;
+  }
+  s.lift_counter += 1;
+  tp = with_deps(scope_fn::base(scope_fn::tp(f, base)), [base]);
+  wit = scope_fn::add_temp_var(f, "__wit_{s.lift_counter}", tp);
+  f.variables[wit].skip_free = true;
+  home = get(s.var_scope, v);
+  if home < 0 {
+    home = s.scope;
+  }
+  set_scope_of(s, wit, home);
+  s.var_order += [wit];
+  s.lift_vars += [wit];
+  put(s.snapshot_witness, v, wit);
+  wit
+}
+
+// A `__lift_N` temporary that owns an inline value, taking the
+// join witnesses `inline_struct_return` left for it.
+pub fn new_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
+  tmp = alloc_lift_var(s, f, t);
+  attach_pending_join_witness(s, tmp);
+  put(s.lift_decl_depth, tmp, len(s.loops));
+  set_scope_of(s, tmp, s.scope);
+  tmp
+}
+
+// A `__lift_N` temp in the prologue's inits and the sweep's
+// order; the caller homes it.
+pub fn alloc_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
+  s.lift_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", t);
+  if !scope_fn::has(f.inline_refs, tmp) {
+    f.inline_refs += [tmp];
+  }
+  s.var_order += [tmp];
+  s.lift_vars += [tmp];
+  tmp
+}
+
+// The join witness a pending join hands the lift.
+pub fn attach_pending_join_witness(s: Scopes, tmp: integer) {
+  witness = s.pending_join_witness;
+  s.pending_join_witness = 65535;
+  extra = copy_ints(s.pending_extra_witnesses);
+  s.pending_extra_witnesses.clear();
+  if witness != 65535 {
+    put(s.lift_join_witness, tmp, witness);
+    if len(extra) > 0 {
+      for w in extra {
+        list_add(s.lift_extra_witnesses, tmp, w);
+      }
+    }
+  }
+}
+
+// The variable whose release a copy of `src` hands
+// over, -1 for none.  A tuple member names the work-ref its tuple's type gives it, as a tuple
+// is a synthetic struct (`@FR-L-Tuple`).
+pub fn drop_bearing_source(s: Scopes, src: ir::Node, f: ir::Function) -> integer {
+  match scope_fn::unspan(src) {
+    NdVar { n: v } => v,
+    NdTupleGet { var, idx } => tuple_member_backing(s, var, idx, f),
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      if k == 0 { -1 } else { drop_bearing_source(s, block[0]!.operators[k - 1]!, f) }
+    },
+    NdInsert { items } => if len(items) == 0 { -1 } else { drop_bearing_source(s, items[len(items) - 1]!, f) },
+    _ => -1
+  }
+}
+
+struct LeafAt {
+  leaf: ir::TypeT,
+  ordinal: integer
+}
+
+// The member `path` names inside tuple type `tp`, with its
+// ordinal among the tuple's heap leaves in pre-order.
+fn tuple_leaf_at(tp: ir::TypeT, path: vector<integer>, pos: integer) -> LeafAt? {
+  elems: vector<ir::TypeT> = match scope_fn::base(tp) {
+    TyTuple { elems: te } => te,
+    _ => return null
+  };
+  if pos >= len(path) {
+    return null;
+  }
+  idx = path[pos]!;
+  if idx < 0 || idx >= len(elems) {
+    return null;
+  }
+  before = 0;
+  for j in 0..idx {
+    before += binds::heap_leaves(elems[j]!);
+  }
+  elem = elems[idx]!;
+  if pos + 1 == len(path) {
+    return LeafAt { leaf: elem, ordinal: before };
+  }
+  inner = tuple_leaf_at(elem, path, pos + 1);
+  if inner == null {
+    return null;
+  }
+  LeafAt { leaf: inner!.leaf, ordinal: before + inner!.ordinal }
+}
+
+// The work-ref backing member `i` of `base` (walking
+// `tuphold_origin` back to the root tuple and pairing leaves via `tuple_backings` or positional
+// heap-leaf deps), -1 for none.
+fn tuple_member_backing(s: Scopes, base: integer, i: integer, f: ir::Function) -> integer {
+  rev_path: vector<integer> = [i];
+  cur = base;
+  #decreases cur
+  while cur >= 0 && cur < len(s.tuphold_parent) && s.tuphold_parent[cur]! >= 0 {
+    parent = s.tuphold_parent[cur]!;
+    if parent >= cur {
+      break;
+    }
+    m = s.tuphold_member[cur]!;
+    if m >= 0 {
+      rev_path += [m];
+    }
+    cur = parent;
+  }
+  if scope_fn::is_argument(f, cur) {
+    return -1;
+  }
+  path: vector<integer> = [];
+  pk = len(rev_path) - 1;
+  while pk >= 0 {
+    path += [rev_path[pk]!];
+    pk -= 1;
+  }
+  root_tp = scope_fn::tp(f, cur);
+  hit = tuple_leaf_at(root_tp, path, 0);
+  if hit == null || !scope_fn::is_dbref(scope_fn::base(hit!.leaf)) {
+    return -1;
+  }
+  ord = hit!.ordinal;
+  recorded = list_of(s.tuple_backings, cur);
+  if ord >= 0 && ord < len(recorded) {
+    dep0 = recorded[ord]!;
+    if dep0 >= 0 && dep0 != scope_fn::NONE {
+      return dep0;
+    }
+  }
+  deps: vector<integer> = match scope_fn::base(hit!.leaf) {
+    TyReference { dep } => dep,
+    TyEnum { is_ref, dep } => if is_ref { dep } else { return -1 },
+    _ => return -1
+  };
+  if len(deps) != binds::heap_leaves(root_tp) || ord < 0 || ord >= len(deps) {
+    return -1;
+  }
+  dep = deps[ord]!;
+  if dep != scope_fn::NONE { dep } else { -1 }
+}
+
+// The variable a free releases, in either spelling: the free itself, or the free behind
+// `OpDistinctStore(v, b)` guards on that same local (a call that may answer in one of several
+// buffers, `@FR-H-FreeTwice`).  `LOFT_NO_GUARDED_RELEASE_VAR=1` reads only the plain call.
+pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
+  freed_var(s.ops, n)
+}
+
+// The same, asked with the operators alone.
+pub fn freed_var(o: Ops, n: ir::Node) -> integer {
+  match n { NdSpan { inner } => { return freed_var(o, inner); }, _ => {} }
+  match n {
+    NdIf { cond, t, f } => {
+      if scope_fn::is_null(f) && env_variable("LOFT_NO_GUARDED_RELEASE_VAR") == null {
+        gv = match scope_fn::unspan(cond) {
+          NdCall { def_nr: gd, args: ga } => if gd == o.distinct_store { match scope_fn::unspan(ga[0] ?? ir::NdNull) { NdVar { n: gw } => gw, _ => -1 } } else { -1 },
+          _ => -1
+        };
+        if gv >= 0 && freed_var(o, t) == gv {
+          return gv;
+        }
+      } else if scope_fn::is_null(t) {
+        // The frame's release of a store a closure record may hold, the drop hook ahead of it
+        // included.  Read as a value block's value, the block lost the value, and a temp the value
+        // reads was released in the block and where the value ends (loft#3055).
+        release = match scope_fn::unspan(f) {
+          NdInsert { items } => if len(items) == 2 && hooks_a_local(o, items[0]!) { scope_fn::unspan(items[1]!) } else { ir::NdNull },
+          other: _ => other
+        };
+        if release is NdCall {
+          return freed_var(o, release);
+        }
+      }
+    },
+    NdCall { def_nr, args } => {
+      if is_free_op(o, def_nr) {
+        match scope_fn::unspan(args[0] ?? ir::NdNull) {
+          NdVar { n: v } => { return v; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// Is `n` a drop hook on a local, `if OpConvBoolFromRef(v) hook(v) else null`?
+fn hooks_a_local(o: Ops, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { cond, t, f } => {
+      asked = match scope_fn::unspan(cond) { NdCall { def_nr, args } => if def_nr == o.conv_bool_from_ref { match scope_fn::unspan(args[0] ?? ir::NdNull) { NdVar { n: w } => w, _ => -1 } } else { -1 }, _ => -1 };
+      hooked = match scope_fn::unspan(t) { NdCall { def_nr, args } => if is_free_op(o, def_nr) { -1 } else { match scope_fn::unspan(args[0] ?? ir::NdNull) { NdVar { n: w } => w, _ => -1 } }, _ => -1 };
+      asked >= 0 && asked == hooked && scope_fn::is_null(f)
+    },
+    _ => false
+  }
+}
+
+// `scope_drops::hook_var` for a pass that holds the operators only: is `n` the hook of a local?
+pub fn is_drop_hook(o: Ops, n: ir::Node) -> boolean {
+  if !hooks_a_local(o, n) {
+    return false;
+  }
+  match scope_fn::unspan(n) {
+    NdIf { t } => match scope_fn::unspan(t) { NdCall { def_nr } => o.drop_hooks[def_nr] ?? false, _ => false },
+    _ => false
+  }
+}
+
+// `@FR-H-Drop` — the release of a vector local whose backing lives further out: its hook and the
+// clear that leaves the backing empty, the pair under the test whether a closure record holds the
+// store included (`scope_get_free_vars::unbuilt_capture_release`).  Each yields nothing, so none is
+// the value of the block it ends.
+#recursive "the arm of the guard"
+pub fn is_emptying(o: Ops, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr } => def_nr == o.clear_vector,
+    NdIf { cond: _, t, f } => {
+      if !(scope_fn::is_null(f)) {
+        return false;
+      }
+      match scope_fn::unspan(t) {
+        NdInsert { items } => {
+          for i in items {
+            if !is_emptying(o, i) && !hooks_a_local(o, i) {
+              return false;
+            }
+          }
+          len(items) > 0
+        },
+        _ => is_emptying(o, t)
+      }
+    },
+    _ => false
+  }
+}
+
+pub fn is_free_op(o: Ops, d: integer) -> boolean {
+  d >= 0 && (d == o.free_ref || d == o.free_ref_tag || d == o.free_text || d == o.free_if_distinct)
+}
+
+// @PLN236 value-or-place census, `report_materialised_view`'s line: view `v`, copied out of its
+// container here, said as `disturbed-write:loopvar` for a loop's variable and
+// `disturbed-write:local` else, at the disturbing statement (`vp_views`' entry: function, file,
+// line, detail).
+pub fn vp_census_view(s: Scopes, f: ir::Function, v: integer) {
+  vp_census_row(s.vp_views[v] ?? "", f, v);
+}
+
+pub fn vp_census_row(row: text, f: ir::Function, v: integer) {
+  if row == "" {
+    return;
+  }
+  parts = row.split('\t');
+  kind = if scope_fn::was_loop_var(f, v) { "disturbed-write:loopvar" } else { "disturbed-write:local" };
+  vp_census::report(kind, parts[0] ?? "", vp_census::author_spelling(scope_fn::name(f, v)), ir::Position { file: parts[1] ?? "", line: (parts[2] ?? "0") as integer ?? 0, pos: 0 }, parts[3] ?? "");
+}
+
+// A split variable inherits its original's census line with its materialise order.
+pub fn vp_census_copy(s: Scopes, ov: integer, nv: integer) {
+  row = s.vp_views[ov] ?? "";
+  if row == "" || nv < 0 {
+    return;
+  }
+  #decreases nv - len(s.vp_views)
+  while len(s.vp_views) <= nv {
+    s.vp_views += [""];
+  }
+  s.vp_views[nv] = row;
+}
+
+// The backing a tuple member's value lives in, where that
+// is one `__vdb_N` or `__ref_N`: named in the member's type, or through the compiler temp a
+// whole-tuple bind copied a vector member into (`_tupcopy_N`, loft#1361); -1 for none.
+pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
+  deps = scope_fn::depend(member);
+  if len(deps) != 1 {
+    return -1;
+  }
+  bk = deps[0]!;
+  // A dependency the member carries from a call (`??`, the callee's own buffer: `(mkf(), 1)`)
+  // names no variable of this function, so nothing here backs it.
+  if bk >= scope_fn::count(f) {
+    return -1;
+  }
+  n = scope_fn::fn_label(f, bk);
+  if n.starts_with("__vdb_") || n.starts_with("__ref_") {
+    return bk;
+  }
+  if scope_fn::is_compiler_generated(f, bk) && scope_fn::base(scope_fn::tp(f, bk)) is TyVector {
+    inner = scope_fn::deps(f, bk);
+    if len(inner) != 1 {
+      return -1;
+    }
+    n2 = scope_fn::fn_label(f, inner[0]!);
+    return if n2.starts_with("__vdb_") || n2.starts_with("__ref_") { inner[0]! } else { -1 };
+  }
+  -1
+}

@@ -595,10 +595,11 @@ fn derives(x: Cx, v: ir::Node, tf: TrFn) -> boolean {
 // `producer_buffer`: the buffer variable a call to a loft function returning a record hands it,
 // -1 for none.  A callee whose body the caller's unit does not see is no producer.
 fn producer_buffer(x: Cx, caller: integer, f: integer, args: vector<ir::Node>) -> integer {
-  b = x.b;
-  if f < 0 || f >= len(b.data.definitions) || !cgen_seen::body_seen(x, caller, f) {
+  // `b` gets its name after `body_seen`: read across a call that takes `x` it would be a copy of the whole program.
+  if f < 0 || f >= len(x.b.data.definitions) || !cgen_seen::body_seen(x, caller, f) {
     return -1;
   }
+  b = x.b;
   def = b.data.definitions[f]!;
   def_body = b.data.bodies[f]!;
   if !def.name.starts_with("n_") || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {

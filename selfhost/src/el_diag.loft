@@ -9,7 +9,7 @@
 // active `for` loop, format-spec mismatches, and `@FR-I-Narrow` / `@FR-N-Reserve` / `@FR-N-Store`
 // store-type checks.
 
-use scope_capture_adoption;
+use scope_fn;
 use lex::*;
 use ir;
 use binds;
@@ -28,8 +28,7 @@ use el_def_fields;
 use el_default;
 use el_ex_base;
 use el_registry_hint;
-use el_dispatch;
-use el_schema;
+use el_type_text;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
 // write `const` forbids (`@FR-Const-ConstructExempt`).
@@ -3472,7 +3471,7 @@ pub fn check_iter_safety(e: el::El, vars: el_vars::Vars, at: integer, to: ir::No
     if hit {
       el::diag_error(e, at, "Cannot add elements to '{el_vars::written_name_of(vars, lhs_nr)}' while it is being iterated — use a separate collection or add after the loop");
     }
-  } else if len([for lc in vars.loop_colls if vars.active_loops.contains(lc.lv) && !(lc.place is NdNull) && el_ex_base::same_expression(lc.place, uto) { 1 }]) > 0 {
+  } else if len([for lc in vars.loop_colls if vars.active_loops.contains(lc.lv) && !(lc.place is NdNull) && el_ir::same_expression(lc.place, uto) { 1 }]) > 0 {
     el::diag_error(e, at, "Cannot add elements to a collection while it is being iterated — use a separate collection or add after the loop");
   }
 }
@@ -3577,7 +3576,7 @@ pub fn note_list_call(e: el::El, vars: el_vars::Vars, d: integer, list: ir::Node
     return;
   }
   if changes_its_list(e, d) {
-    list_written(e, vars, el_dispatch::original_name(el::def(e, d).name), list, tp);
+    list_written(e, vars, el_type_text::original_name(el::def(e, d).name), list, tp);
   }
 }
 
@@ -3596,7 +3595,7 @@ pub fn refuse_constant_list(e: el::El, vars: el_vars::Vars, d: integer, list: ir
 
 // `Parser::list_writer`: is `d` a function of the standard library that changes the list it is called on?
 pub fn changes_its_list(e: el::El, d: integer) -> boolean {
-  (el::def(e, d).source == 0 || el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) && writes_its_list(el_dispatch::original_name(el::def(e, d).name))
+  (el::def(e, d).source == 0 || el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) && writes_its_list(el_type_text::original_name(el::def(e, d).name))
 }
 
 fn list_written(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp: ir::TypeT) {
@@ -3607,24 +3606,32 @@ fn list_written(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp
   field = "";
   root = -1;
   whole = true;
+  // The list lies behind a stored reference (`@FR-Cap-Own`): in a record no variable here names.
+  behind = false;
   cur = el_ir::unspan(list);
   #ends "each step goes to the first operand of a node, and the tree is finite"
   while true {
     match cur {
       NdVar { n: v } => { root = v; break; },
       NdCall { def_nr, args } => {
-        // What a function answers is no part of a variable, whatever it was given.
+        // What a function answers is no part of a variable, whatever it was given; it may lie
+        // behind a reference in that.
         if len(args) == 0 || !el::is_operator(el::def(e, def_nr)) {
+          answer = el::def(e, def_nr).returned[0] ?? ir::TyVoid;
+          for a in el::def(e, def_nr).attributes {
+            behind = behind || scope_fn::stored_ref_leads_to(e.b, a.typedef[0] ?? ir::TyVoid, answer);
+          }
           break;
         }
         from = el_ir::unspan(args[0]!);
+        behind = behind || (el::def(e, def_nr).name == "OpGetDbRef" && from != ir::NdVar { n: e.closure_var });
         if whole && el::def(e, def_nr).name == "OpGetField" && len(args) > 1 {
           sd = match from { NdVar { n: hv } => match el_types::base(el_vars::tp(vars, hv)) { TyReference { n: hsd } => hsd, _ => -1 }, _ => -1 };
           off = match el_ir::unspan(args[1]!) { NdInt { n: ov } => ov, _ => -1 };
           if sd >= 0 {
             holder = el::def(e, sd).name;
             for a in el::def(e, sd).attributes {
-              if field == "" && el_schema::field_position(e, el::def(e, sd).known_type, a.name) == off {
+              if field == "" && el_types::field_position(e, el::def(e, sd).known_type, a.name) == off {
                 field = a.name;
               }
             }
@@ -3639,11 +3646,11 @@ fn list_written(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp
   e.list_writes += [el::ListWrite {
     d: e.context,
     callee: callee,
-    root: if root < 0 { "" } else { el_vars::name_of(vars, root) },
+    root: if root < 0 || behind { "" } else { el_vars::name_of(vars, root) },
     whole: whole,
     holder: holder,
     field: field,
-    held: [for v in el_types::deps(tp) if v >= 0 && v < len(vars.vars) { el_vars::name_of(vars, v) }]
+    held: if behind { [""] } else { [for v in el_types::deps(tp) if v >= 0 && v < len(vars.vars) { el_vars::name_of(vars, v) }] }
   }];
 }
 
@@ -3957,7 +3964,7 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
       if of != "" {
         of += ", ";
       }
-      of += el_ex_base::display_type_name(e, a);
+      of += el_type_text::display_type_name(e, a);
     }
     shown = "{def.name}<{of}>";
   }
@@ -4036,40 +4043,6 @@ pub fn reject_duplicate_index(e: el::El, d_nr: integer, a_name: text, a_type: ir
   }
 }
 
-// `Data::reached_from`: the libraries file `source` reaches — those it names in a `use`, and
-// those a library it reaches names in one.
-pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
-  seen: vector<integer> = [];
-  todo: vector<integer> = [source];
-  #ends "each source is pushed once, when it is first seen"
-  while len(todo) > 0 {
-    s = todo[len(todo) - 1]!;
-    todo = [for t in todo[0..len(todo) - 1] { t }];
-    for pi in e.applied_imports {
-      lib = pi.lib_source;
-      if pi.for_source == s && lib >= 0 && lib != el::STD_SOURCE && lib != pi.for_source && !seen.contains(lib) {
-        seen += [lib];
-        todo += [lib];
-      }
-    }
-    // A library placed from its header has no import of its own here: the header says its `use`s.
-    for b in e.placed_binds {
-      if b.source == s {
-        for path in b.uses {
-          canon = el::place(path);
-          for sf in e.source_files {
-            if sf.source != s && !seen.contains(sf.source) && el::place(sf.name) == canon {
-              seen += [sf.source];
-              todo += [sf.source];
-            }
-          }
-        }
-      }
-    }
-  }
-  seen
-}
-
 // `Parser::check_qualifier_reach` (`@FR-F-Reach`, @C209): each noted qualifier whose library its
 // file does not reach.  Asked after the second pass, when every file's `use`s are applied.
 pub fn unreached(e: el::El) -> vector<el::QualNote> {
@@ -4077,7 +4050,7 @@ pub fn unreached(e: el::El) -> vector<el::QualNote> {
   out: vector<el::QualNote> = [];
   for q in e.qualifier_reach {
     key = "{q.file}:{q.line}:{q.pos}";
-    if said.contains(key) || reached_from(e, q.from).contains(q.lib) {
+    if said.contains(key) || el_own_files::reached_from(e, q.from).contains(q.lib) {
       continue;
     }
     said += [key];

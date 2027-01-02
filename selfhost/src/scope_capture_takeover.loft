@@ -21,6 +21,7 @@ use scope_handles;
 use binds;
 use ir_pass_tree;
 use scope_closure_copy;
+use own;
 
 pub const ESCAPE_MOVE = "capture escape move";
 

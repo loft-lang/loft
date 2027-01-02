@@ -26,13 +26,12 @@ use el_schema;
 use el_ex_base;
 use el_ex_name;
 use el_ex_vector;
-use el_ex_object;
 use el_ex_generic;
-use el_dispatch;
 use el_walk_places;
 use el_walk_rec::*;
 use scope_fn;
 use own;
+use el_type_text;
 
 pub fn no_rewrite() -> WalkRewrite {
   WalkRewrite { kind: RW_NONE, var: -1, sub_expr: ir::NdNull, coll_tp: ir::TyVoid, for_var: -1, step_var: -1 }
@@ -1328,7 +1327,7 @@ fn walk_arg_cursor_places(
     NdCall { def_nr: d, args: cargs } => {
       if len(cargs) > 0 {
         for c in cursors {
-          if c.cursor_dnr == d && el_walk_places::nodes_equal_unspanned(cargs[0]!, c.sub_expr) {
+          if c.cursor_dnr == d && el_ir::nodes_equal_unspanned(cargs[0]!, c.sub_expr) {
             for p in c.src_places {
               push_links(out, p, links);
             }
@@ -1452,7 +1451,7 @@ fn walk_lined_cursor_cross_calls(
                 refused += [RefusedCallSite { d: d_nr, line: ln0 }];
               }
               cname = el_walk_places::fn_written_name(f, write_place.root);
-              fname = el_dispatch::original_name(cdef.name);
+              fname = el_type_text::original_name(cdef.name);
               cparam = if k < len(cdef.attributes) { cdef.attributes[k]!.name } else { cname };
               vparam = attr.name;
               el::diag_error_pos(e, file, ln0, 1, "cannot pass both `{cname}` and a cursor over it to `{fname}` — `{fname}` gives `{cparam}` a new value while `{vparam}` steps it; step the cursor before replacing `{cname}`, or pass a copy");
@@ -1661,7 +1660,7 @@ fn hoist_nth_cursor_copy(
         if cur_occ == occurrence && len(na) > 0 {
           // (A cursor over another value by now, a copy its build took of the list it replaces,
           // is apart already.)
-          if !el_walk_places::nodes_equal_unspanned(na[0]!, source) {
+          if !el_ir::nodes_equal_unspanned(na[0]!, source) {
             state = CH_DONE;
             return el_ir::respan(node, ir::NdCall { def_nr: cd, args: na });
           }
@@ -3456,7 +3455,7 @@ fn overlap_in(e: el::El, f: ir::Function, n: ir::Node, line: integer, hazards: v
 fn walk_replace_message(e: el::El, callee: integer, hz: WalkHazard) -> text {
   cdef = el::def(e, callee);
   cdef_body = el::body(e, callee);
-  fname = el_dispatch::original_name(cdef.name);
+  fname = el_type_text::original_name(cdef.name);
   walked = el_walk_places::fn_written_name(cdef_body.variables, hz.walked);
   replaced = el_walk_places::fn_written_name(cdef_body.variables, hz.repl);
   what = if len(hz.rsteps) == 0 { "`{replaced}`" } else { "a part of `{replaced}`" };

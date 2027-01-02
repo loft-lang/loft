@@ -9,44 +9,30 @@ use diagnostics;
 use el_ex_base::*;
 use ir;
 use syntax::*;
-use lex;
 use el;
 use el_ir;
-use fold;
 use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use frame;
 use el_length;
-use el_par;
-use el_definitions;
-use el_dispatch;
-use el_trace;
 use own;
 use binds;
 use el_ex_place;
 use el_ex_place_type;
 use el_ex_place_write;
-use el_ex_object;
 use el_ex_call;
 use el_ex_null;
 use el_ex_binary;
 use el_ex_if;
-use el_ex_match;
 use el_ex_literal;
 use el_ex_for;
-use el_ex_vector;
 use el_cell;
 use el_ex_assign;
 use el_ex_closure;
-use el_ex_tuple;
-use el_ex_name;
-use el_ex_into;
-use el_ex_iter_attr;
-use el_ex_link;
 use el_ex_member;
 use post_scope_lints;
+use el_expr::*;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
 // field read off a record local that owns its store.
@@ -349,7 +335,7 @@ fn tail_reads_the_closure(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
 fn scalar_seeded(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>) -> ir::Node? {
   place = vars.compound_place;
   base = el_types::base(el_types::peel_link(vars.compound_type));
-  if (place is NdNull) || !el_convert::plain_scalar(base) || len(items) == 0 {
+  if (place is NdNull) || !el_types::plain_scalar(base) || len(items) == 0 {
     return null;
   }
   store = el_ex_place_type::place_write(e, place, el_ex_null::scalar_default(e, base));
@@ -443,9 +429,9 @@ pub fn keyed_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> 
       }
       rv = match e.p.nodes[be!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       rd = if rv < 0 { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
-      fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
+      fa = if rd < 0 { -1 } else { el_types::attr_nr(el::def(e, rd), fname) };
       ft = if fa < 0 { ir::TyVoid } else { el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid };
-      if fa >= 0 && keyed_kind(el_types::base(ft)) && !(ft is TyOptional) { fa } else { -1 }
+      if fa >= 0 && el_types::keyed_kind(el_types::base(ft)) && !(ft is TyOptional) { fa } else { -1 }
     },
     _ => -1
   }
@@ -460,7 +446,7 @@ pub fn file_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> b
       }
       rv = match e.p.nodes[be!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       rd = if rv < 0 { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
-      fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
+      fa = if rd < 0 { -1 } else { el_types::attr_nr(el::def(e, rd), fname) };
       fa >= 0 && el_ex_literal::is_file(e, el_types::base(el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid))
     },
     _ => false
@@ -737,7 +723,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     }
   };
   if nm == "" || el_schema::wrapper_def_of(e, elm, nm) < 0 || rec < 0 {
-    el::refuse(e, "a whole-vector copy bind of this element type: {type_kind(elm)}");
+    el::refuse(e, "a whole-vector copy bind of this element type: {el_types::type_kind(elm)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   if len(kept) > 0 {
@@ -828,7 +814,7 @@ pub fn jo_arm_copy(e: el::El, vars: el_vars::Vars, b: Ex) -> Ex? {
       _ => el_schema::elem_row(e, elm, nm)
     };
     if nm == "" || rows == null || rec < 0 {
-      el::refuse(e, "an owned copy of a yielded vector capture of this element type: {type_kind(elm)}");
+      el::refuse(e, "an owned copy of a yielded vector capture of this element type: {el_types::type_kind(elm)}");
       return null;
     }
   }
@@ -1466,7 +1452,7 @@ fn is_declared_parameter(e: el::El, vars: el_vars::Vars, v: integer) -> boolean 
   if !vars.vars[v].argument {
     return false;
   }
-  an = attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
+  an = el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
   an < 0 || !el::def(e, e.context).attributes[an]!.hidden
 }
 

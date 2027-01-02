@@ -32,9 +32,11 @@ use el_vp_census;
 use el_ex_text_return;
 use el_ex_substitute;
 use el_link_records;
-use scope_capture_keep;
 use el_ex_place_record;
 use el_ex_place_type;
+use el_type_text;
+use el_expr::*;
+use el_syntax_text;
 
 pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
   pl = match el_types::base(place_tp) { TyRefVar { inner } => inner, _ => place_tp };
@@ -52,9 +54,9 @@ pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: 
     || match cb { TyEnum { n: a } => match pb { TyEnum { n: b } => a == b, _ => false }, _ => false }
     || (el_dispatch::identity(e, cb) != "" && el_dispatch::identity(e, cb) == el_dispatch::identity(e, pb));
   if !fits {
-    p_name = el_convert::source_type_name(e, pl);
-    r_name = el_convert::source_type_name(e, rhs_tp);
-    c_name = el_convert::source_type_name(e, composed);
+    p_name = el_type_text::source_type_name(e, pl);
+    r_name = el_type_text::source_type_name(e, rhs_tp);
+    c_name = el_type_text::source_type_name(e, composed);
     cure = if el_ex_call::scalar(pb) {
       "write it out and convert the result (`x = (x {bin} e) as {p_name}`)"
     } else {
@@ -91,7 +93,7 @@ pub fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Nod
     return ex(ir::NdNull, ir::TyVoid);
   }
   if struct_ref(e, el_types::base(c.tp)) < 0 && el_types::struct_enum_def(el_types::base(c.tp)) < 0 {
-    el::refuse(e, "a compound assignment to a record place whose operator answers no record: {type_kind(c.tp)}");
+    el::refuse(e, "a compound assignment to a record place whose operator answers no record: {el_types::type_kind(c.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   pb_def = if struct_ref(e, pb) >= 0 { struct_ref(e, pb) } else { el_types::struct_enum_def(pb) };
@@ -154,7 +156,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   if v < 0 && op == "+=" && (e.p.nodes[rhs] is SVecLit || e.p.nodes[rhs] is SStructLit) && e.closure_var >= 0 && match e.p.nodes[target] { SName { member: tm } => tm == "", _ => false } {
     cap = el_ex_assign::expression(e, vars, target);
     is_dbref_cap = match el_ir::unspan(cap.code) { NdCall { def_nr: cd } => el::def(e, cd).name == "OpGetDbRef", _ => false };
-    if keyed_kind(el_types::base(cap.tp)) && (e.first_pass || is_dbref_cap) {
+    if el_types::keyed_kind(el_types::base(cap.tp)) && (e.first_pass || is_dbref_cap) {
       kops = el_ex_vector::keyed_items(e, vars, e.closure_var, rhs, ktype: el_types::base(cap.tp), dest: cap.code);
       if kops == null {
         return ex(ir::NdNull, ir::TyVoid);
@@ -215,7 +217,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   if v < 0 && op == "+=" && e.p.nodes[rhs] is SComprehension && e.closure_var >= 0 && match e.p.nodes[target] { SName { member: tm } => tm == "", _ => false } {
     kcap = el_ex_assign::expression(e, vars, target);
     kcap_ref = match el_ir::unspan(kcap.code) { NdCall { def_nr: kcd } => el::def(e, kcd).name == "OpGetDbRef", _ => false };
-    if keyed_kind(el_types::base(kcap.tp)) && !(el_types::base(kcap.tp) is TyVector) && (e.first_pass || kcap_ref) {
+    if el_types::keyed_kind(el_types::base(kcap.tp)) && !(el_types::base(kcap.tp) is TyVector) && (e.first_pass || kcap_ref) {
       return el_ex_loop::comprehension_filed(e, vars, rhs, el_types::base(kcap.tp), [], kcap.code, in_place: true);
     }
   }
@@ -223,7 +225,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     if e.p.nodes[target] is SCall {
       px = el_ex_assign::expression(e, vars, target);
       pli = match px.tp { TyRefVar { inner: pi0 } => pi0, _ => ir::TyVoid };
-      if !(pli is TyVoid) && el_convert::plain_scalar(pli) {
+      if !(pli is TyVoid) && el_types::plain_scalar(pli) {
         if e.first_pass {
           _ = el_ex_assign::expression(e, vars, rhs);
           return ex(ir::NdNull, ir::TyVoid);
@@ -261,7 +263,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
           return appended!;
         }
       }
-      if op == "+=" && keyed_kind(crt) && !(crt is TyVector) && !(crx.tp is TyOptional) {
+      if op == "+=" && el_types::keyed_kind(crt) && !(crt is TyVector) && !(crx.tp is TyOptional) {
         cx = el_ex_assign::expression(e, vars, rhs);
         if match el_types::base(el_types::peel_link(cx.tp)) { TyVector { inner: kvi } => struct_ref(e, kvi) >= 0 && struct_ref(e, kvi) == el_types::keyed_elem(crt), _ => false } && !(el_ir::unspan(cx.code) is NdInsert) {
           if e.first_pass {
@@ -359,15 +361,15 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // (A comprehension appended to a keyed local or through a `&` link to one:
   // `comprehension_filed`.)
   kcvt = el_types::base(el_types::peel_link(el_types::base(vt)));
-  if bin == "+" && e.p.nodes[rhs] is SComprehension && keyed_kind(kcvt) && !(kcvt is TyVector) && !(vt is TyOptional) {
+  if bin == "+" && e.p.nodes[rhs] is SComprehension && el_types::keyed_kind(kcvt) && !(kcvt is TyVector) && !(vt is TyOptional) {
     el_vars::drop_use(vars, v);
     return el_ex_loop::comprehension_filed(e, vars, rhs, kcvt, [], ir::NdVar { n: v }, in_place: true);
   }
   // (A link to a keyed collection appends through the link as the collection would.)
-  linked_keyed = match vt { TyRefVar { inner: lki } => keyed_kind(el_types::base(lki)), _ => false };
+  linked_keyed = match vt { TyRefVar { inner: lki } => el_types::keyed_kind(el_types::base(lki)), _ => false };
   // (A NULLABLE keyed local takes the guarded mint first, `OpVectorIsNull`, as its bind does.)
-  opt_keyed_local = match vt { TyOptional { inner: oki } => keyed_kind(oki), _ => false } && !vars.vars[v].argument;
-  if (linked_keyed || keyed_kind(vt) && !(vt is TyOptional) || opt_keyed_local) && bin == "+" && (e.p.nodes[rhs] is SVecLit || e.p.nodes[rhs] is SStructLit) {
+  opt_keyed_local = match vt { TyOptional { inner: oki } => el_types::keyed_kind(oki), _ => false } && !vars.vars[v].argument;
+  if (linked_keyed || el_types::keyed_kind(vt) && !(vt is TyOptional) || opt_keyed_local) && bin == "+" && (e.p.nodes[rhs] is SVecLit || e.p.nodes[rhs] is SStructLit) {
     ops = el_ex_vector::keyed_items(e, vars, v, rhs);
     if ops == null {
       return ex(ir::NdNull, ir::TyVoid);
@@ -421,7 +423,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       srec = el_schema::content_type(e, selem);
     }
     if slo < 0 || shi < 0 || srec < 0 || !is_scalar(selem) {
-      el::refuse(e, "a slice appended to a vector of this element type: {type_kind(selem)}");
+      el::refuse(e, "a slice appended to a vector of this element type: {el_types::type_kind(selem)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     el_vars::drop_use(vars, v);
@@ -478,14 +480,14 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el_vars::drop_use(vars, v);
     return ex(ir::NdInsert { items: [tinit, el_ir::v_loop(tbody, "Slice materialise")] }, ir::TyVoid);
   }
-  urhs_cat = el_ex_base::unparen(e, rhs);
+  urhs_cat = el_syntax_text::unparen(e, rhs);
   app_concat = bin == "+" && (vt is TyVector || linked_vec) && (match e.p.nodes[urhs_cat] { SBin { op: cbo } => cbo == "+", _ => false });
   if app_concat {
     vars.concat_dest = v;
     vars.append_dest = v;
   }
   outer_into = vars.read_into;
-  vars.read_into = leftmost(e, rhs);
+  vars.read_into = el_syntax_text::leftmost(e, rhs);
   outer_part = vars.reads_part;
   vars.reads_part = steps_out_of_paren(e, rhs);
   x = el_ex_assign::expression(e, vars, rhs);
@@ -576,8 +578,8 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // local steps as its `τ` does (`x += 1` is `OpAddInt`, the local keeping its `?`).
   sv = match vt {
     // (…and a link to a `τ?` local, `p = &a` with `a: integer?`, steps as `τ` too.)
-    TyRefVar { inner } => if el_convert::plain_scalar(inner) { inner } else { match inner { TyOptional { inner: rvo } => if el_convert::plain_scalar(rvo) { rvo } else { vt }, _ => vt } },
-    TyOptional { inner } => if el_convert::plain_scalar(inner) { inner } else { vt },
+    TyRefVar { inner } => if el_types::plain_scalar(inner) { inner } else { match inner { TyOptional { inner: rvo } => if el_types::plain_scalar(rvo) { rvo } else { vt }, _ => vt } },
+    TyOptional { inner } => if el_types::plain_scalar(inner) { inner } else { vt },
     _ => vt
   };
   // A record local is composed through its `operator` member and bound the result
@@ -618,7 +620,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
   }
   if !el_ex_call::scalar(sv) || sv is TyVoid {
-    el::refuse(e, "a compound assignment to a local of this type: {type_kind(sv)}");
+    el::refuse(e, "a compound assignment to a local of this type: {el_types::type_kind(sv)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   // `@FR-E-Asgn-Compound` step 4: `v op= x` computes `v op x` by `@FR-E-Op`, the operator
@@ -647,7 +649,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
   }
   if !(vt is TyRefVar) && !declared && r.tp is TyOptional && !el_vars::change_var_type(e, vars, v, r.tp) {
-    el::refuse(e, "a compound assignment whose value does not fit the local: {type_kind(r.tp)}");
+    el::refuse(e, "a compound assignment whose value does not fit the local: {el_types::type_kind(r.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   // The composed value takes the slot's range (`guard_compound_range`): a link steps the slot
@@ -724,7 +726,7 @@ pub fn key_fields(e: el::El, d: integer) -> vector<integer> {
   }
   for a in 0..len(el::def(e, d).attributes) {
     at = el::def(e, d).attributes[a]!;
-    if !at.mutable && !at.hidden && el_ex_base::field_position(e, d, at.name) != el_schema::NO_TYPE {
+    if !at.mutable && !at.hidden && el_ex_base::field_position(e, d, at.name) != el::NO_TYPE {
       keys += [a];
     }
   }

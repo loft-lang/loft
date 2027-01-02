@@ -21,7 +21,7 @@ use el_captured_slot;
 // Does the struct hold a keyed collection (whose views a clear of a sibling resets)?
 pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
   for a in el::def(e, d).attributes {
-    if keyed_kind(a.typedef[0] ?? ir::TyVoid) {
+    if el_types::keyed_kind(a.typedef[0] ?? ir::TyVoid) {
       return true;
     }
   }
@@ -87,7 +87,7 @@ pub fn variant_field_reads(e: el::El, vars: el_vars::Vars, d: integer, fields: v
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name, e: fe } => {
-        a = attr_nr(el::def(e, d), name);
+        a = el_types::attr_nr(el::def(e, d), name);
         if a >= 0 && fe != null && el_types::struct_enum_def(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid) >= 0 && names_one_of(e, vars, fe!, watch) {
           return true;
         }
@@ -225,7 +225,7 @@ pub fn shape_eq(a: ir::TypeT, b: ir::TypeT) -> boolean {
   if xr >= 0 || yr >= 0 {
     return xr == yr;
   }
-  type_kind(a) == type_kind(b)
+  el_types::type_kind(a) == el_types::type_kind(b)
 }
 
 // The definition a record or a struct enum value is of, or -1.
@@ -355,7 +355,7 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
         }
         // (The slot of a captured collection names its element's record: the type is the capture's.)
         held = el_captured_slot::slot_capture(e, n);
-        if held != null && (el_types::base(held!.tp) is TyVector || keyed_kind(el_types::base(held!.tp))) {
+        if held != null && (el_types::base(held!.tp) is TyVector || el_types::keyed_kind(el_types::base(held!.tp))) {
           return held!.tp;
         }
       }

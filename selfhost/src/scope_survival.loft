@@ -19,50 +19,50 @@ const COPY_MOVED = 32768;
 pub struct Passed { file: text, line: integer, col: integer }
 
 pub struct CopyCand {
-  // The number of the innermost statement the copy stands in (`cgen_deferred::numbered`).
-  stmt: integer,
+  // The number of the innermost statement the copy stands in (`opt_lease::numbered`).
+  pub stmt: integer,
   // The base of the place the copy goes to and of what is copied, -1 for none.
-  dest: integer,
-  src: integer,
+  pub dest: integer,
+  pub src: integer,
   // A record copy; else what a construction or an append copies into a field.
-  record: boolean,
+  pub record: boolean,
   // The copy gives its source away (the `0x8000` bit): a move already.
-  moved: boolean,
-  projection: boolean,
-  into_structure: boolean,
+  pub moved: boolean,
+  pub projection: boolean,
+  pub into_structure: boolean,
   // The copy is made in a loop and its source outside it: one copy for every pass.
-  outside_loop: boolean,
-  end_pos: integer,
-  file: text,
-  line: integer,
-  col: integer,
-  passed: Passed
+  pub outside_loop: boolean,
+  pub end_pos: integer,
+  pub file: text,
+  pub line: integer,
+  pub col: integer,
+  pub passed: Passed
 }
 
 pub struct SurvivalWalk {
-  pos: integer,
-  stmt: integer,
-  in_yield: boolean,
+  pub pos: integer,
+  pub stmt: integer,
+  pub in_yield: boolean,
   // Where each loop around the current node starts, and the first place each variable is set.
-  loops: vector<integer>,
-  first_def: vector<integer>,
-  cur_file: text,
-  cur_line: integer,
-  cur_col: integer,
-  passed: Passed,
-  op_append: integer,
-  op_copy_record: integer,
-  op_database: integer,
-  op_get_field: integer,
-  null_ops: vector<integer>,
-  frees: vector<integer>,
-  drops: vector<integer>,
-  projections: vector<integer>,
-  def_count: vector<integer>,
-  database_vars: vector<boolean>,
-  last_use_pos: vector<integer>,
-  mut_max_pos: vector<integer>,
-  cands: vector<CopyCand>
+  pub loops: vector<integer>,
+  pub first_def: vector<integer>,
+  pub cur_file: text,
+  pub cur_line: integer,
+  pub cur_col: integer,
+  pub passed: Passed,
+  pub op_append: integer,
+  pub op_copy_record: integer,
+  pub op_database: integer,
+  pub op_get_field: integer,
+  pub null_ops: vector<integer>,
+  pub frees: vector<integer>,
+  pub drops: vector<integer>,
+  pub projections: vector<integer>,
+  pub def_count: vector<integer>,
+  pub database_vars: vector<boolean>,
+  pub last_use_pos: vector<integer>,
+  pub mut_max_pos: vector<integer>,
+  pub cands: vector<CopyCand>
 }
 
 fn nrs(b: ir::Bundle, names: vector<text>) -> vector<integer> {

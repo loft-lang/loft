@@ -139,6 +139,7 @@ fn main() {{
 // `put <fd> <first byte> <text>` a frame, `next <fd>` the next one, its first byte before it; `http <request>` one
 // request and its whole answer, `told <text>` what of it stands in a line.
 const WORDS = `put() {{ printf "\\\\x$2\\\\x$(printf %02x $((128 + ${{#3}})))\\\\x00\\\\x00\\\\x00\\\\x00$3" >&$1; }}
+bytes() {{ od -An -tx1 | tr -s ' ' | sed 's/ *$//;/^$/d'; }}
 next() {{ set -- $1 $(up dd bs=1 count=2 <&$1 2>/dev/null | od -An -tx1); echo "$2 $(up dd bs=1 count=$((16#$3)) <&$1 2>/dev/null | od -An -tx1 | tr -d ' \\n')"; }}
 http() {{ dial 7; printf "$1" >&7; up cat <&7 >answer; exec 7>&-; head -1 answer | tr -d '\\r'; }}
 upgrade='GET /ws HTTP/1.1\\r\\nHost: localhost\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n'
@@ -153,8 +154,8 @@ export SN_PORT=$P SN_QUIET=$((P + 1)) SN_TPORT=$((P + 2)) SN_RPORT=$((P + 3)) SN
 "$2" $4 --no-warnings --lib "$3/tests/fixtures" p.loft >out 2>&1 & G=$!; trap 'kill $G 2>/dev/null; cat out' EXIT
 for k in $(seq 900); do grep -q QUIET out && break; kill -0 $G 2>/dev/null || exit; sleep 0.1; done
 http 'POST /echo?x=1 HTTP/1.1\\r\\nX-Mine: v1\\r\\nContent-Length: 5\\r\\n\\r\\nhello'; grep -i '^content-type\\|^x-typed\\|^connection' answer | tr -d '\\r'; tail -c 10 answer; echo
-http 'GET /bin HTTP/1.1\\r\\n\\r\\n'; grep -ai '^content-' answer | tr -d '\\r'; tail -c 4 answer | od -An -tx1
-http 'HEAD /data HTTP/1.1\\r\\n\\r\\n'; grep -ai '^content-length\\|^x-\\|injected\\|^connection' answer | tr -d '\\r'; tail -c 4 answer | od -An -tx1
+http 'GET /bin HTTP/1.1\\r\\n\\r\\n'; grep -ai '^content-' answer | tr -d '\\r'; tail -c 4 answer | bytes
+http 'HEAD /data HTTP/1.1\\r\\n\\r\\n'; grep -ai '^content-length\\|^x-\\|injected\\|^connection' answer | tr -d '\\r'; tail -c 4 answer | bytes
 http 'GET /x HTTP/1.1\\r\\n\\r\\n'; grep -i '^content-type' answer | tr -d '\\r'; tail -c 4 answer; echo
 echo "- one socket"; dial 3; printf "$upgrade"'\\r\\n\\x81\\x82\\x00\\x00\\x00\\x00hi' >&3; taken 3; next 3; put 3 89 p1; put 3 82 abc; next 3; next 3; next 3; exec 3>&-
 echo "- the pump"; http "$upgrade"'Origin: http://attacker.example\\r\\n\\r\\n'

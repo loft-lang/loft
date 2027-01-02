@@ -1460,7 +1460,16 @@ impl Parser {
                 self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));
             }
         }
-        self.instantiate_nested_generics(d_nr, &bindings);
+        self.finish_instance(d_nr, g_nr, &bindings, &declared);
+        d_nr
+    }
+
+    /// The last steps of every instance, once its body is filled: a fresh one, and one built again
+    /// because its template's body came later ([`Self::rebuild_stale_monomorphs`]; each template of
+    /// a standard library that was loaded from its image is such a one).  `declared` is the return
+    /// type as the template's signature gives it.
+    fn finish_instance(&mut self, d_nr: u32, g_nr: u32, bindings: &[(u32, Type)], declared: &Type) {
+        self.instantiate_nested_generics(d_nr, bindings);
         self.lower_monomorph_place_calls(d_nr);
         self.data.definitions[d_nr as usize].returned = declared.clone();
         self.derive_monomorph_return_deps(d_nr, g_nr);
@@ -1468,18 +1477,19 @@ impl Parser {
         // loft#1934 — and again once the nested calls name their INSTANCES: a tail that
         // forwards a nested generic's borrow (`g5<T>(x) -> T { g1(x) }`) read the TEMPLATE's
         // dep-free `-> T` above, and a name bound to one is a copy of its own.
-        self.data.definitions[d_nr as usize].returned = declared;
+        self.data.definitions[d_nr as usize].returned = declared.clone();
         self.derive_monomorph_return_deps(d_nr, g_nr);
         // loft#2179 — what the deps could not name, the body now copies: an instance declared
         // fresh returns no parameter's store.
         if !self.data.def(d_nr).returned_ref {
             self.copy_param_returns_of_fresh_instance(d_nr);
+            // Where the first filling promoted nothing only: a second hidden buffer would move the
+            // ABI (loft#1357).
             if self.data.def(d_nr).text_work_buffers() == 0 {
                 self.promote_monomorph_text_return(d_nr);
             }
         }
-        self.warn_instance_tail(d_nr, g_nr, &bindings);
-        d_nr
+        self.warn_instance_tail(d_nr, g_nr, bindings);
     }
 
     /// A template's `code` with every pair of `bindings` applied, in order.
@@ -1686,6 +1696,8 @@ impl Parser {
         let rec_inst = self.data.def(inst).closure_record();
         let tmpl_code = self.data.bodies[d as usize].code.clone();
         let tmpl_vars = self.data.bodies[d as usize].variables.clone();
+        self.sandbox_lambda_forms
+            .insert(inst, (d, bindings.clone()));
         let mut code = tmpl_code;
         code = self.substitute_bindings_in_value(code, &bindings, &tmpl_vars);
         self.fill_monomorph_body(inst, d, code, &tmpl_vars, &bindings);
@@ -2190,8 +2202,29 @@ impl Parser {
                 float,
                 spec: &spec,
             };
-            let format = args[1].clone();
+            let mut format = args[1].clone();
             let mut list = Vec::new();
+            let mut state = state;
+            let mut concrete = concrete;
+            // `@FR-G-Sat-Print` — a scalar has one rendering, so a program that writes `{7:j}` is
+            // refused; the author of a generic does not know the type, and their hole writes what
+            // the value is inside a list: a text and a character with their quotes.
+            if state.radix < 0 {
+                let quoted = match concrete.base() {
+                    Type::Text(_) => "n___text_as_json",
+                    Type::Character => "n___character_as_json",
+                    Type::Integer(_) | Type::Float | Type::Single | Type::Boolean => {
+                        state.radix = 10;
+                        ""
+                    }
+                    _ => "",
+                };
+                if !quoted.is_empty() {
+                    format = self.text_fn_call(self.data.def_nr(quoted), vec![format]);
+                    concrete = Type::Text(Deps::none());
+                    state.radix = 10;
+                }
+            }
             let shown = if may_miss {
                 Type::optional(concrete)
             } else {
@@ -2639,14 +2672,23 @@ impl Parser {
         // on it is the view's too, set while the template held the element as a record.
         for v in 0..vars.count() {
             let label = vars.label(v);
-            if (label.starts_with("_mv_")
-                || (label.is_empty() && !matches!(tmpl_vars.tp(v).base(), Type::Text(_))))
+            let (payload, programs) = (label.starts_with("_mv_"), label.is_empty());
+            if (payload || (programs && !matches!(tmpl_vars.tp(v).base(), Type::Text(_))))
                 && matches!(vars.tp(v).base(), Type::Text(_))
                 && vars.is_skip_free(v)
             {
                 vars.clear_skip_free(v);
                 let owned = vars.tp(v).without_deps();
                 vars.set_type(v, owned);
+            }
+            // @FR-T-Record — bound to a tuple, the slot holds a text of its own for each text
+            // member, which ends with the name.  The other members stay views, by their deps.
+            if programs
+                && vars.is_skip_free(v)
+                && vars.tuple_owns_text(v)
+                && Self::tuple_carries_text(vars.tp(v))
+            {
+                vars.clear_skip_free(v);
             }
         }
         // P241 fix (2026-05-11): post-substitution rewrite of the
@@ -2704,6 +2746,7 @@ impl Parser {
         let before_refs: std::collections::HashSet<u16> =
             self.vars.work_references().into_iter().collect();
         let mut code = self.rewrite_generic_type_defaults(code);
+        self.own_unboxed_binds(&mut code, tmpl_vars);
         // `@FR-I-Snapshot` — the template's walk records name its deferred fields: each
         // becomes the field this instance reads, and each source a rewrite splices back is
         // lowered as the code was, so the copy is made of what the instance walks.
@@ -2811,6 +2854,121 @@ impl Parser {
         // loft#1040 — and lower any `par` clause the template could not: it needs the
         // types this body now carries, so it runs after every substitution above.
         self.expand_deferred_par(d_nr, bindings);
+    }
+
+    /// `@FR-B-Copy`, `@FR-G-Mono` — a name bound to an element (`x = v[1]`, `x = v[1]!`) holds
+    /// copies of the members where the instance reads the element as a tuple, as a named function's
+    /// bind does (`copy_unboxed_members`).  A loop's item and a pattern's capture are views of the
+    /// element.
+    fn own_unboxed_binds(&mut self, code: &mut Value, tmpl_vars: &Function) {
+        code.map_nodes(&mut |v| {
+            let Value::Set(x, rhs) = v else {
+                return;
+            };
+            if *x >= tmpl_vars.count()
+                || matches!(tmpl_vars.name_kind(*x), crate::variables::NameKind::Made)
+                || tmpl_vars.was_loop_var(*x)
+                || tmpl_vars.pattern_captures.contains(x)
+                || !matches!(tmpl_vars.tp(*x).base(), Type::Reference(t, _)
+                    if self.data.is_type_var_placeholder(*t))
+                // `y = x` is copied once the nested calls are known (`own_handed_values`).
+                || matches!(rhs.unspan(), Value::Var(_))
+            {
+                return;
+            }
+            let mut tp = self.vars.tp(*x).clone();
+            if self.own_tuple_tails(rhs, &mut tp) {
+                self.vars.set_type(*x, tp);
+            }
+        });
+    }
+
+    /// Copies the members of each tuple `v` can end in that is a place's own — an element read, or a
+    /// name that holds one (`v[1]!`, `v[1] ?? d`, an arm) — with `tp` the type of the last one.
+    /// Whether any was copied.  What a call answers is a value of its own already.
+    pub(super) fn own_tuple_tails(&mut self, v: &mut Value, tp: &mut Type) -> bool {
+        match v {
+            Value::Span(b) => self.own_tuple_tails(&mut b.1, tp),
+            Value::If(_, t, e) => {
+                let then = self.own_tuple_tails(t, tp);
+                self.own_tuple_tails(e, tp) || then
+            }
+            Value::Insert(ops) => ops
+                .last_mut()
+                .is_some_and(|last| self.own_tuple_tails(last, tp)),
+            Value::Block(b) if b.name == "tuple_unbox" => {
+                let place = matches!(b.operators.first().map(Value::unspan), Some(Value::Set(_, read))
+                    if matches!(read.unspan(), Value::Call(d, _)
+                        if self.data.def(*d).name().starts_with("OpGet")));
+                if place {
+                    self.copy_members_kept(v, tp);
+                }
+                place
+            }
+            Value::Block(b) => {
+                let owned = b
+                    .operators
+                    .last_mut()
+                    .is_some_and(|last| self.own_tuple_tails(last, tp));
+                if owned {
+                    b.result = tp.clone();
+                }
+                owned
+            }
+            Value::Var(w) => {
+                let Type::Tuple(elems) = self.vars.tp(*w).base().clone() else {
+                    return false;
+                };
+                if elems.iter().all(|e| crate::data::is_scalar(e.base())) {
+                    return false;
+                }
+                *v = Value::Tuple(
+                    (0..elems.len())
+                        .map(|i| Value::TupleGet(*w, i as u16))
+                        .collect(),
+                );
+                *tp = Type::Tuple(elems);
+                self.copy_members_kept(v, tp);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `@FR-L-Null` — [`Self::copy_unboxed_members`] of a tuple that may be absent, as `v[i]` is past
+    /// the end: its members are read as ones that may be, so none of them comes back as a record or
+    /// a list where there was no tuple.
+    pub(super) fn copy_members_kept(&mut self, v: &mut Value, tp: &mut Type) {
+        /// Each record and list in `tp` as one that may be absent.
+        fn leaves(tp: &Type) -> Type {
+            match tp.base() {
+                Type::Tuple(elems) => Type::Tuple(elems.iter().map(leaves).collect()),
+                heap if heap.heap_dep().is_some() => Type::optional(heap.clone()),
+                _ => tp.clone(),
+            }
+        }
+        /// The deps of the copies `of`, on the types the members `had`.
+        fn kept(had: &Type, of: &Type) -> Type {
+            let (Type::Tuple(h), Type::Tuple(o)) = (had.base(), of.base()) else {
+                return had.with_deps(&crate::data::Deps::frame(of.depend()));
+            };
+            let whole = Type::Tuple(h.iter().zip(o).map(|(h, o)| kept(h, o)).collect());
+            if had.is_optional() {
+                Type::optional(whole)
+            } else {
+                whole
+            }
+        }
+        let had = tp.base().clone();
+        let optional = tp.is_optional();
+        let mut wide = leaves(&had);
+        self.copy_unboxed_members(v, &mut wide);
+        let owned = kept(&had, &wide);
+        *tp = if optional {
+            Type::optional(owned)
+        } else {
+            owned
+        };
     }
 
     /// `@FR-L-Null`, `@FR-G-Mono` — a template's `null` for a `T?` (`TV_NULL_BLOCK`) that is bound or
@@ -3292,30 +3450,9 @@ impl Parser {
                 self.fill_monomorph_body(d_nr, g_nr, code, &tmpl_vars, &bindings);
                 self.pass2_bodies.insert(d_nr);
                 self.data.rows.walked.insert((self.first_pass, d_nr));
+                let declared = self.data.def(d_nr).returned().clone();
                 self.derive_monomorph_return_deps(d_nr, g_nr);
-                // The body is fresh, so every call it makes to ANOTHER generic has to be
-                // retargeted at that one's monomorph again.
-                self.instantiate_nested_generics(d_nr, &bindings);
-                self.lower_monomorph_place_calls(d_nr);
-                self.derive_monomorph_return_deps(d_nr, g_nr);
-                // loft#2179 — and the refilled body copies its parameter returns again: the
-                // deps kept from the first instantiation still say fresh.
-                self.copy_param_returns_of_fresh_instance(d_nr);
-                // And the text-return promotion has to be asked again: the first
-                // instantiation asked it of the pass-1 body, whose tail call still named
-                // the nested TEMPLATE (`-> S?` — not text, so nothing to promote), and the
-                // re-derived body is what the program runs.  Only where the first pass
-                // promoted nothing — a second hidden buffer would move the ABI (loft#1357).
-                if self.data.def(d_nr).text_work_buffers() == 0 {
-                    if crate::env_once!(std::env::var_os("LOFT_DBG_ACC").is_some()) {
-                        eprintln!(
-                            "[acc-mono] re-derived stale monomorph {}",
-                            self.data.def(d_nr).name()
-                        );
-                    }
-                    self.promote_monomorph_text_return(d_nr);
-                }
-                self.warn_instance_tail(d_nr, g_nr, &bindings);
+                self.finish_instance(d_nr, g_nr, &bindings, &declared);
                 self.data.source = here;
             }
         }
@@ -3451,11 +3588,18 @@ impl Parser {
                     **rhs = view;
                 }
                 self.unbox_tuple_amp_reads(rhs, tuple_amp_vars, copy_d, dropped);
-                if let Type::Tuple(dst_elems) = self.vars.tp(*lhs).base().clone()
+                let had = self.vars.tp(*lhs).clone();
+                if let Type::Tuple(dst_elems) = had.base()
                     && matches!(rhs.unspan(), Value::Block(b) if b.name == "tuple_unbox")
                 {
-                    let member_tps = Self::unboxed_member_types(rhs, &dst_elems);
-                    self.vars.set_type(*lhs, Type::Tuple(member_tps));
+                    let whole = Type::Tuple(Self::unboxed_member_types(rhs, dst_elems));
+                    // (`@FR-L-Null` — a name that may hold no tuple keeps its `?`.)
+                    let whole = if had.is_optional() {
+                        Type::optional(whole)
+                    } else {
+                        whole
+                    };
+                    self.vars.set_type(*lhs, whole);
                 }
             }
             Value::Call(callee, args) => {

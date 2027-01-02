@@ -553,17 +553,10 @@ impl Parser {
         // read-linked and written — F5 reworks the write path.)
         if fnr != usize::MAX && self.in_sandbox && !self.first_pass {
             let built = self.sandbox_built_local(code);
-            let reads: Vec<String> = self
-                .member_access
-                .get(&(dnr, field.clone()))
-                .map(|links| {
-                    links
-                        .iter()
-                        .filter(|t| t.rsplit_once('#').is_some_and(|(_, r)| r == "read"))
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
+            let reads = self.rights_to_read(dnr, &field);
+            if !built {
+                self.note_open_field(dnr, &field);
+            }
             let read_count = if built { 0 } else { reads.len() };
             // `@FR-Cap-Own` — a field of a value this function built reveals nothing of the
             // host's.
@@ -2935,7 +2928,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                         "OpGetVectorNullable",
                         &[code.clone(), Value::Int(elm_size), *next.clone()],
                     );
-                    if self.database.is_base(known) {
+                    if self.database.is_base(known) || matches!(etp.base(), Type::Function(..)) {
                         // Pass the ELEMENT's declared nullability (its slot
                         // reserves a sentinel iff `τ?`), NOT the OOB-nullable
                         // read result — a nullable narrow element decodes via
@@ -3555,27 +3548,42 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// the work-ref (`@FR-H-FreeTwice`).  Any other `code` answers `elems` unchanged.
     /// `LOFT_NO_UNBOX_MEMBER_DEPS=1` leaves the members owning.
     pub(crate) fn unboxed_member_types(code: &Value, elems: &[Type]) -> Vec<Type> {
-        /// The work-refs the unboxes `code` answers bind, one per arm of a branch.
-        fn sources(code: &Value, out: &mut Vec<u16>) {
+        /// The work-refs the unboxes `code` answers bind, one per arm of a branch.  `binds` are the
+        /// names the blocks around it bind: `{ x = <unbox>; …; x }` (`v[1]!`) answers that unbox.
+        fn sources<'a>(code: &'a Value, binds: &mut Vec<(u16, &'a Value)>, out: &mut Vec<u16>) {
             match code.unspan() {
                 Value::Block(b) if b.name == "tuple_unbox" => {
                     if let Some(Value::Set(w, _)) = b.operators.first().map(Value::unspan) {
                         out.push(*w);
                     }
                 }
-                Value::Block(b) => {
-                    if let Some(last) = b.operators.last() {
-                        sources(last, out);
+                value @ (Value::Block(_) | Value::Insert(_)) => {
+                    let operators = match value {
+                        Value::Block(b) => &b.operators,
+                        Value::Insert(ops) => ops,
+                        _ => return,
+                    };
+                    let outer = binds.len();
+                    for o in operators {
+                        if let Value::Set(t, rhs) = o.unspan() {
+                            binds.push((*t, rhs));
+                        }
                     }
-                }
-                Value::Insert(ops) => {
-                    if let Some(last) = ops.last() {
-                        sources(last, out);
+                    if let Some(last) = operators.last() {
+                        sources(last, binds, out);
                     }
+                    binds.truncate(outer);
                 }
                 Value::If(_, then, other) => {
-                    sources(then, out);
-                    sources(other, out);
+                    sources(then, binds, out);
+                    sources(other, binds, out);
+                }
+                Value::Var(x) => {
+                    if let Some(at) = binds.iter().rposition(|(t, _)| t == x) {
+                        // Only the names bound before it can stand in what it was bound to.
+                        let mut before = binds[..at].to_vec();
+                        sources(binds[at].1, &mut before, out);
+                    }
                 }
                 _ => {}
             }
@@ -3594,7 +3602,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             return elems.to_vec();
         }
         let mut held = Vec::new();
-        sources(code, &mut held);
+        sources(code, &mut Vec::new(), &mut held);
         elems
             .iter()
             .enumerate()
@@ -5234,12 +5242,8 @@ impl Parser {
         if !self.in_sandbox || self.first_pass || self.sandbox_built_local(subject) {
             return;
         }
-        let reads: Vec<String> = self
-            .member_links(sd, field)
-            .iter()
-            .filter(|t| t.ends_with("#read"))
-            .cloned()
-            .collect();
+        self.note_open_field(sd, field);
+        let reads = self.rights_to_read(sd, field);
         if reads.is_empty() {
             return;
         }
@@ -5250,20 +5254,74 @@ impl Parser {
         }
     }
 
+    /// `@FR-Cap-Read`, `@FR-Cap-Deny` — what a read of member `field` of `sd` asks for: its `#read`
+    /// links.  A member that holds a function and carries none is asked for by its own name
+    /// (`Host.act`, a word no policy grants): which function it is, is known only as the program
+    /// runs, so nothing judges what it does.
+    pub(crate) fn rights_to_read(&self, sd: u32, field: &str) -> Vec<String> {
+        let links: Vec<String> = self
+            .member_links(sd, field)
+            .iter()
+            .filter(|t| t.ends_with("#read"))
+            .cloned()
+            .collect();
+        let a = self.data.attr(sd, field);
+        if links.is_empty() && a != usize::MAX && hands_a_function(&self.data.attr_type(sd, a)) {
+            return vec![self.member_name(sd, field)];
+        }
+        links
+    }
+
+    /// The member `field` of `sd` as its author names it.
+    fn member_name(&self, sd: u32, field: &str) -> String {
+        let named = self.declares_fields_of(sd);
+        format!("{}.{field}", self.data.def(named).name())
+    }
+
+    /// A template reads a member whose type is one of its type variables: an instance that puts a
+    /// function there reads a function (`@FR-G-Mono`).
+    fn note_open_field(&mut self, sd: u32, field: &str) {
+        let a = self.data.attr(sd, field);
+        if a == usize::MAX
+            || !self.member_links(sd, field).is_empty()
+            || !self.data.mentions_type_var(&self.data.attr_type(sd, a))
+        {
+            return;
+        }
+        let read = (self.member_name(sd, field), *self.lexer.peek_pos());
+        self.sandbox_open_fields
+            .entry(self.context)
+            .or_default()
+            .push(read);
+    }
+
     /// A sandboxed WHOLE-value read — the value rendered as text or JSON reads every field it
     /// reaches, so each `#read`-linked member anywhere in `tp` is a read (`@FR-Cap-Read`:
     /// `"{p}"` printed a field `p.hidden` was refused for).
     pub(crate) fn sandbox_read_whole(&mut self, tp: &Type, subject: &Value) {
-        if !self.in_sandbox || self.first_pass || self.sandbox_built_local(subject) {
+        if !self.in_sandbox || self.first_pass {
             return;
         }
-        let mut seen = std::collections::HashSet::new();
         let mut reads = Vec::new();
-        self.collect_read_links(tp, &mut seen, &mut reads);
+        // A literal is built here, and its own field expressions are recorded at their `.field` sites.
+        if matches!(subject.unspan(), Value::Block(b) if b.name == "Object")
+            || self.sandbox_built_local(subject)
+        {
+            self.collect_held_read_links(tp, &mut reads);
+        } else {
+            let mut seen = std::collections::HashSet::new();
+            self.collect_read_links(tp, &mut seen, &mut reads);
+        }
+        let pos = *self.lexer.peek_pos();
+        if self.data.mentions_type_var(tp) {
+            self.sandbox_open_reads
+                .entry(self.context)
+                .or_default()
+                .push(pos);
+        }
         if reads.is_empty() {
             return;
         }
-        let pos = *self.lexer.peek_pos();
         let entry = self.sandbox_field_reads.entry(self.context).or_default();
         for t in reads {
             entry.push((t, pos));
@@ -5273,16 +5331,27 @@ impl Parser {
     /// A sandboxed CONTENT comparison — `==` / `!=` read every field of both operands, so a
     /// `#read`-linked member reached through one that is not the script's own is a read: a
     /// loop of `p == P { …, hidden: c }` recovered a field `p.hidden` was refused for
-    /// (`@FR-Cap-Read`).  A struct literal operand is built here, and its own field expressions are
-    /// recorded at their `.field` sites; any other operand is judged as a whole-value read.
+    /// (`@FR-Cap-Read`).
     pub(crate) fn sandbox_read_compared(&mut self, tp: &Type, subject: &Value) {
-        if matches!(subject.unspan(), Value::Block(b) if b.name == "Object") {
-            return;
-        }
         self.sandbox_read_whole(tp, subject);
     }
 
-    fn collect_read_links(
+    /// The `#read` links a read of a whole record this function built meets.  Its plain members are
+    /// what the function gave them; a record or a list in one may hold the host's data
+    /// (`N { o: b.o }`), or lie behind a stored reference, and is read as `w.o` is.
+    fn collect_held_read_links(&self, tp: &Type, out: &mut Vec<String>) {
+        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = tp.base() else {
+            return self.collect_read_links(tp, &mut std::collections::HashSet::new(), out);
+        };
+        let mut seen = std::collections::HashSet::new();
+        for holder in std::iter::once(*d).chain(self.data.children_of(*d)) {
+            for a in self.data.def(holder).attributes() {
+                self.collect_read_links(&a.typedef, &mut seen, out);
+            }
+        }
+    }
+
+    pub(crate) fn collect_read_links(
         &self,
         tp: &Type,
         seen: &mut std::collections::HashSet<u32>,
@@ -5335,4 +5404,15 @@ impl Parser {
 /// unbox keeps its heap members owning — the re-free the store records must then report.
 fn unbox_member_deps_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_UNBOX_MEMBER_DEPS").is_some())
+}
+
+/// Is a value of type `tp` a function, or a list or a tuple of them?  A record in it is no part of
+/// the answer: its own members are asked for where they are read.
+pub(crate) fn hands_a_function(tp: &Type) -> bool {
+    match tp.base() {
+        Type::Function(..) => true,
+        Type::Vector(e, _) => hands_a_function(e),
+        Type::Tuple(members) => members.iter().any(hands_a_function),
+        _ => false,
+    }
 }

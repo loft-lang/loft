@@ -51,7 +51,7 @@ fn test_a_program_in_a_folder_its_user_cannot_write_in_runs() {
   if shell::left_out_on_windows("there a mode of `chmod` closes no folder") { return; }
   got = told(`mk one 41; mk two 52
 go one "$W/cache"; go two "$W/cache"; go one "$W/cache"
-echo "states $(ls "$W/cache/loft/programs" | wc -l)"
+echo "states $(($(ls "$W/cache/loft/programs" | wc -l)))"
 mk one 63; go one "$W/cache"
 echo "beside $(echo $(ls -A "$W/two"))"`);
   want = "41\n52\n41\nstates 2\n63\nbeside lib p.loft\n";
@@ -63,7 +63,7 @@ fn test_a_program_runs_where_its_caches_cannot_be_written_either() {
   if shell::left_out_on_windows("there a mode of `chmod` closes no folder") { return; }
   got = told(`mk one 74
 go one "$W/one/no-cache"
-echo "own $(ls -d "$W"/temp/*/ | wc -l)"
+echo "own $(($(ls -d "$W"/temp/*/ | wc -l)))"
 go one "$W/one/no-cache" LOFT_NATIVE_CACHE_DIR="$W/temp/shared"
 go one c`);
   assert(got == "not held here\n" || got == "74\nown 1\n74\n74\n", got);

@@ -13,7 +13,6 @@
 use ir;
 use el;
 use el_ir;
-use el_ex_base;
 
 // The silent twin of an operator that reports a fault: it answers the same null and writes no
 // line.  -1 for an operator that has none.
@@ -136,7 +135,7 @@ pub fn silence_tag_test(e: el::El, test: ir::Node) -> ir::Node {
 
 // Do `a` and `b` name one place, where one of them may be read silently?
 pub fn same_place(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
-  el_ex_base::same_expression(silence_all(e, a), silence_all(e, b))
+  el_ir::same_expression(silence_all(e, a), silence_all(e, b))
 }
 
 // Does a read on the way to `place` report?

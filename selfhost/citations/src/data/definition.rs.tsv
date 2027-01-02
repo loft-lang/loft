@@ -46,6 +46,7 @@ port	selfhost/src/scope_pure_reuse.loft
 port	selfhost/src/scope_scan.loft
 port	selfhost/src/scope_staying_closures.loft
 port	selfhost/src/scope_tuple_members.loft
+port	selfhost/src/scope_state.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@FR-F-Bound	the port keeps a #bound loop's round check in el_vars (LoopRound) and builds it in el_loop_rounds::bound_check	selfhost/src/el_vars.loft

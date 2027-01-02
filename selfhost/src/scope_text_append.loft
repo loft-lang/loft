@@ -19,7 +19,6 @@ use scope_fn;
 use scope_pure;
 use scope_pure_reuse;
 use scope_scan_set;
-use scope_text_replace;
 use ir_vr_shape;
 
 // What one function's body is walked for: `holder` is the owner of the field's record at a site,
@@ -58,7 +57,7 @@ fn own_target(w: Walk, v: integer) -> boolean {
   if scope_fn::tp(w.f, v) is TyRefVar {
     return false;
   }
-  o = scope_text_replace::owner_of(w.f, v);
+  o = owner_of(w.f, v);
   o >= 0 && o != w.holder && (!scope_fn::is_argument(w.f, o) || scope_fn::fn_label(w.f, o).starts_with("__"))
 }
 
@@ -293,7 +292,7 @@ fn holds(b: ir::Bundle, ops: vector<ir::Node>, i: integer, j: integer, w: intege
     return false;
   }
   root = scope_scan_set::place_root_var(b, from[0]!);
-  holder = if root < 0 { -1 } else { scope_text_replace::owner_of(at.f, root) };
+  holder = if root < 0 { -1 } else { owner_of(at.f, root) };
   if holder < 0 {
     return false;
   }
@@ -332,4 +331,27 @@ fn calls_a_function(b: ir::Bundle, n: ir::Node) -> boolean {
     }
   }
   false
+}
+
+// The local at the end of `v`'s dep chain; -1 for a chain that branches or
+// cycles.  A text
+// variable is no borrow on this walk: a local `text` is an owned copy, and the native slices
+// that borrow a store's text (`@FR-R-TextBorrow`) are declined where a release can run.
+pub fn owner_of(f: ir::Function, v: integer) -> integer {
+  at = v;
+  n = scope_fn::count(f);
+  for i in 0..n + 1 {
+    if at < 0 || at >= n {
+      return -1;
+    }
+    ds = scope_fn::deps(f, at);
+    if len(ds) == 0 {
+      return at;
+    }
+    if len(ds) > 1 {
+      return -1;
+    }
+    at = ds[0]!;
+  }
+  -1
 }

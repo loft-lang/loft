@@ -11,7 +11,6 @@
 
 use ir;
 use lower;
-use binds;
 use state;
 use crt;
 use lil_manifest;

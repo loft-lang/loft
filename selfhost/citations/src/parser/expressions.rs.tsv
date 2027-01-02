@@ -40,7 +40,6 @@ registered	@C145	The port records the linked record a pointer field names where 
 registered	@C192	The port's list-unlink refusal and `slot#remove` are kept beside the iterator attributes.	selfhost/src/el_ex_iter_attr.loft
 registered	@FR-C-Int	The port's integer-to-integer conversion, width included, is `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-C-Ref	The port's `&τ` to `τ` read on an update is `judge_update_base`.	selfhost/src/el_ex_into.loft
-registered	@FR-Cap-Own	The port's sandbox admission walks the syntax tree and judges a write's provenance there, not at the assignment.	selfhost/src/sandbox.loft
 registered	@FR-E-NullArg	A null operand of a text append makes it null in the port's `concat_operand`.	selfhost/src/el_ex_vector.loft
 registered	@FR-F-ParamHeap	Whether a parameter is handed on to a `&` is the port's `argument_view`.	selfhost/src/el_ex_member.loft
 registered	@FR-F-Render	The port renders a value through `string_expression`; the assignment does not.	selfhost/src/el_ex_format.loft
@@ -94,3 +93,4 @@ registered	loft#959	The port refuses a destructure whose arity does not match be
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#3370	The port reads the type of the rebuilt tuple in `converted_tuple_type`.	selfhost/src/el_ex_closure.loft
 registered	loft#3328	The port marks the null where it writes a captured list (`plain_capture_write`).	selfhost/src/el_ex_closure.loft
+port	selfhost/src/el_expr.loft

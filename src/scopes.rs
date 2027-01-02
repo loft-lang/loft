@@ -114,6 +114,7 @@ mod construct_elide;
 mod convert;
 mod delivery;
 mod displaced_closure;
+mod displaced_owner;
 pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use drops::closure_runs_hooks;
 
@@ -223,7 +224,7 @@ pub(crate) use disturbance::{body_grows, body_hands_place, calls_grow, walk_plac
 pub(crate) use handles::handle_rhs_kinds;
 use handles::retain_shared_handles;
 pub(crate) use handoff::{
-    appends_to_element, copy_hands_off, copy_moves_drop_from, drop_bearing_source,
+    appends_to_element, copy_hands_off, copy_moves_drop_from, drop_bearing_source, record_copy,
 };
 use join_rewrite::{reassociate_coalesce_chains, rewrite_written_out, write_out_joined_copies};
 use last_use::{
@@ -361,6 +362,9 @@ struct Scopes<'s> {
     /// pairing reads it (`pair_call_buffers`); a value block's hoist carries a temp outward
     /// while its home lies further out.
     ncc_home: HashMap<u16, u16>,
+    /// The subject temp of the `??` each default's holder belongs to: a block that answers a view
+    /// of the one may answer a view of the other, so a hoist takes both (loft#3775).
+    ncc_holder_of: HashMap<u16, u16>,
     /// The scopes of the `read` blocks being scanned, innermost last: each is one full
     /// expression's (`@FR-H-Drop`'s read clause, `Parser::release_read_values`).
     read_blocks: Vec<u16>,

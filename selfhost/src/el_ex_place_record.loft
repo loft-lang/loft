@@ -22,6 +22,7 @@ use el_ex_link;
 use el_place_node;
 use el_displaced_closures;
 use el_ex_place_type;
+use el_expr::*;
 
 // `@FR-G-Mono`, `@FR-L-Null-Tag` — `v[i] = x` over a template's `vector<T?>`: `x` is stored as the
 // `T?` it is, at the row of the element's holder, and each instance says how the slot holds it
@@ -60,7 +61,7 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
       return ex(ir::NdNull, ir::TyVoid);
     }
     if !el_convert::refuse_field_apart(e, x.tp, pt, "", el::past_statement(e)) {
-      el::refuse(e, "a record place given a value of another type: {type_kind(x.tp)}");
+      el::refuse(e, "a record place given a value of another type: {el_types::type_kind(x.tp)}");
     }
     return ex(ir::NdNull, ir::TyVoid);
   }

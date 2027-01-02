@@ -138,6 +138,14 @@ impl Scopes<'_> {
             .collect();
         buffers.sort_unstable();
         temps.extend(buffers);
+        // loft#3736 — the field is written again while the local still names the store: the frame's.
+        if self
+            .capture_build_backing
+            .named_when_displaced
+            .contains(&(rec, c))
+        {
+            return None;
+        }
         let witness = self.owner_witness.get(&c).copied();
         if witness.is_none() && temps.is_empty() {
             return None;
@@ -265,7 +273,7 @@ impl Scopes<'_> {
 
     /// The byte position of the slot of record local `rec` that holds capture `c`, or of the one
     /// beside it that `suffix` names.
-    fn record_slot_pos(
+    pub(super) fn record_slot_pos(
         &self,
         function: &Function,
         data: &Data,
@@ -526,6 +534,16 @@ impl Scopes<'_> {
                 let set = self.scan_set(*ov, value, function, data);
                 for t in fresh {
                     self.ncc_bound.remove(&t);
+                }
+                let mut ahead = if matches!(value.unspan(), Value::Null) {
+                    Vec::new()
+                } else {
+                    let c = *self.var_mapping.get(ov).unwrap_or(ov);
+                    self.hand_over_at_rebind(function, data, c)
+                };
+                if !ahead.is_empty() {
+                    ahead.push(set);
+                    return Value::Insert(ahead);
                 }
                 // A FIRST bind of a call whose arguments were hoisted (`{ INSERT <literals>; f(…) }`, `scan_args`)
                 // is bound as the call itself, its preamble run first: the bind arm reads the
@@ -1000,12 +1018,26 @@ impl Scopes<'_> {
                             data,
                         )
                     };
+                    // What the block's own result says it views: a read through a field of the `??`
+                    // (`(f() ?? g()).list[0]!`) names no variable, and the block's end leaves the
+                    // temp to its reader (loft#3775).
+                    let answered: Vec<u16> = if bl.name == "ncr" && reader_keeps_holder() {
+                        bl.result.depend()
+                    } else {
+                        Vec::new()
+                    };
                     // A `??` temp whose home lies further out (a `read` block's) is carried
                     // out whether or not this block's result borrows it.
                     let hoisted: Vec<u16> = fresh
                         .into_iter()
                         .filter(|v| {
-                            borrowed.contains(v) || self.ncc_home.get(v).is_some_and(|h| *h < scope)
+                            borrowed.contains(v)
+                                || answered.contains(v)
+                                || self.ncc_home.get(v).is_some_and(|h| *h < scope)
+                                || self
+                                    .ncc_holder_of
+                                    .get(v)
+                                    .is_some_and(|t| borrowed.contains(t) || answered.contains(t))
                         })
                         .collect();
                     for v in &hoisted {
@@ -1133,6 +1165,25 @@ impl Scopes<'_> {
                     }
                     return Value::Insert(ops);
                 }
+                // loft#3736 — the store stays with the frame, so the record owns nothing yet.
+                if *d_nr == data.def_nr("OpSetDbRef")
+                    && let (Some(Value::Var(rec)), Some(Value::Var(c))) = (
+                        args.first().map(Value::unspan),
+                        args.get(2).map(Value::unspan),
+                    )
+                    && self
+                        .capture_build_backing
+                        .named_when_displaced
+                        .contains(&(*rec, *c))
+                    && let Some(own) = self.record_slot_pos(function, data, *rec, *c, "__own")
+                {
+                    let (mut ops, ls, postamble) = self.scan_args(args, function, data, *d_nr);
+                    ops.push(Value::Call(*d_nr, ls));
+                    ops.extend(postamble);
+                    let none = Value::Call(data.def_nr("OpNullRefSentinel"), vec![]);
+                    ops.push(super::displaced_owner::own_slot_gets(*rec, own, none, data));
+                    return Value::Insert(ops);
+                }
                 // `@FR-L-CapOwn`, `@FR-O-Witness` — a capture written into a closure record hands
                 // the local's store to the record: the witness stops naming it, so a later
                 // reassignment of the local does not free what the record holds.  Here, at the
@@ -1151,6 +1202,7 @@ impl Scopes<'_> {
                     && !matches!(function.tp(*rec).base(), Type::Reference(r, _)
                         if self.capture_build_backing.stays_beside_a_leaver.contains(&(*r, *c)))
                     && !self.witness_keeps_the_store(function, data, *c)
+                    && !self.capture_build_backing.named_when_displaced.contains(&(*rec, *c))
                 {
                     let (mut ops, ls, postamble) = self.scan_args(args, function, data, *d_nr);
                     ops.push(Value::Call(*d_nr, ls));
@@ -1614,7 +1666,11 @@ impl Scopes<'_> {
         // end, after the call that reads it — not at the end of a format string's block or of
         // another value block between.  `LOFT_NO_READ_SCOPE=1` makes no such block.
         let home = self.read_blocks.last().copied().unwrap_or(self.scope);
-        for t in std::iter::once(t).chain(holders) {
+        let subject = t;
+        for t in std::iter::once(subject).chain(holders) {
+            if t != subject && reader_keeps_holder() {
+                self.ncc_holder_of.insert(t, subject);
+            }
             self.var_scope.remove(&t);
             self.var_order.retain(|x| *x != t);
             self.ncc_lifts.push(t);
@@ -2206,6 +2262,12 @@ impl Scopes<'_> {
             _ => None,
         }
     }
+}
+
+/// `LOFT_NO_READ_HOLDER=1` ends what a subscript reads from with the block that checks the element,
+/// ahead of the read behind it (loft#3775).
+pub(super) fn reader_keeps_holder() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_READ_HOLDER").is_some())
 }
 
 /// Drop the block-exit frees of `hoisted` from a value block's operators — at its own level and

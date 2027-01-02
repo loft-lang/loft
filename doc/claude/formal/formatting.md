@@ -111,7 +111,8 @@ against.
                          by it at EVERY depth: the value, a vector's element, a struct's field,
                          a variant's field, a tuple member; a type without one by (F-Render).
                 DATA     the `:j` spec (`:#j` pretty)  — (F-Render) at every depth; an override
-                         is never called, the value itself included.
+                         is never called, the value itself included.  An enum value without
+                         fields is the object `{"V":{}}`, by itself as inside a list.
               Only DATA text reads back (`text as T`).  A type that has no `operator to_text`
               and holds none writes the same text in both modes.
   (F-Render)  ⟦v⟧ (no spec) renders by the value's type:

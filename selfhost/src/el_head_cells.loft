@@ -17,10 +17,9 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use el_dispatch;
-use el_ex_base;
 use el_ex_object;
-use binds;
+use el_type_text;
+use el_expr;
 
 pub fn record_deferred_lambda_fields(e: el::El) {
   // (Built file by file, the fields are settled once every file is read, `el_field_fills`.)
@@ -39,7 +38,7 @@ pub fn record_deferred_lambda_fields(e: el::El) {
     if el::def(e, df.stub).def_type != el::DT_STRUCT && el::def(e, df.stub).def_type != el::DT_ENUM_VALUE {
       continue;
     }
-    fa = el_ex_base::attr_nr(el::def(e, df.stub), df.field);
+    fa = el_types::attr_nr(el::def(e, df.stub), df.field);
     if fa < 0 || !(el_types::base(el::def(e, df.stub).attributes[fa]!.typedef[0] ?? ir::TyVoid) is TyFunction) {
       continue;
     }
@@ -908,7 +907,7 @@ pub fn refuse_null_into_dense_link(e: el::El, vars: el_vars::Vars, link: integer
       pay = if hv >= 0 { var_head_payload(vars, hv) } else { -1 };
       if pay >= 0 {
         node_tp = if var_head_is_enum(vars, hv) { ir::TyEnum { n: pay, is_ref: true, dep: [] } } else { ir::TyReference { n: pay, dep: [] } };
-        from_nm = el_convert::source_type_name(e, ir::TyRefVar { inner: node_tp });
+        from_nm = el_type_text::source_type_name(e, ir::TyRefVar { inner: node_tp });
         lnm = el_vars::written_name_of(vars, link);
         el::diag_error(e, at, "Variable '{lnm}' cannot change type from {from_nm} to null; use a new variable name or cast with 'as'");
         return true;
@@ -919,7 +918,7 @@ pub fn refuse_null_into_dense_link(e: el::El, vars: el_vars::Vars, link: integer
   match ltp {
     TyRefVar { inner } => {
       if !(inner is TyOptional) && ((el_types::base(inner) is TyReference) || (el_types::base(inner) is TyEnum)) {
-        from_nm2 = el_convert::source_type_name(e, ir::TyRefVar { inner: el_types::without_deps(inner) });
+        from_nm2 = el_type_text::source_type_name(e, ir::TyRefVar { inner: el_types::without_deps(inner) });
         lnm2 = el_vars::written_name_of(vars, link);
         el::diag_error(e, at, "Variable '{lnm2}' cannot change type from {from_nm2} to null; use a new variable name or cast with 'as'");
         return true;
@@ -1042,7 +1041,7 @@ pub fn note_assign_struct_lit_pass1(e: el::El, vars: el_vars::Vars, v: integer, 
   }
 }
 
-pub fn note_assign_rhs_pass1(e: el::El, vars: el_vars::Vars, v: integer, declaring: boolean, amp_rhs: boolean, rhs_syn: integer, x: el_ex_base::Ex) {
+pub fn note_assign_rhs_pass1(e: el::El, vars: el_vars::Vars, v: integer, declaring: boolean, amp_rhs: boolean, rhs_syn: integer, x: el_expr::Ex) {
   if !e.first_pass || v < 0 || v >= len(vars.vars) || vars.vars[v]!.argument {
     return;
   }
@@ -1117,9 +1116,9 @@ pub fn break_declaration(e: el::El, vars: el_vars::Vars, v: integer) -> text {
   match el_types::base(el_types::peel_link(vt)) {
     TyIterator { step, inner, keeps } => {
       btp = ir::TyIterator { step: step, inner: inner, keeps: keeps | 4 };
-      ", so its parameter says so: `{name}: {el_convert::source_type_name(e, btp)}`"
+      ", so its parameter says so: `{name}: {el_type_text::source_type_name(e, btp)}`"
     },
-    _ => ", and `{el_convert::source_type_name(e, vt)}`, a type with `operator next`, cannot say so in a parameter yet — keep the function inside its package, or answer a value the caller's loop tests"
+    _ => ", and `{el_type_text::source_type_name(e, vt)}`, a type with `operator next`, cannot say so in a parameter yet — keep the function inside its package, or answer a value the caller's loop tests"
   }
 }
 
@@ -1286,7 +1285,7 @@ pub fn refuse_breaking_fn_value(e: el::El, d_nr: integer, at: integer) {
         }
       }
       if pidx < 0 || !el_types::declares_break(def.attributes[pidx]!.typedef[0] ?? ir::TyVoid) {
-        fname = el_dispatch::original_name(def.name);
+        fname = el_type_text::original_name(def.name);
         el::diag_error(e, at, "`{fname}` can end the loop that walks its `{pnm}` (`{pnm}#break`), and a function value's type says so only when the parameter does: write its type `iterator<T[#break]>`, or call `{fname}` by name inside that loop");
         return;
       }
@@ -1312,7 +1311,7 @@ pub fn break_flag_arg(e: el::El, vars: el_vars::Vars, has_arg: boolean, arg: ir:
   }
   handed_by_pub = cv >= 0 && cv < len(vars.vars) && vars.vars[cv]!.argument && el::def(e, e.context).pub_visible;
   if lv < 0 && !e.first_pass && handed_by_pub {
-    here = el_dispatch::original_name(el::def(e, e.context).name);
+    here = el_type_text::original_name(el::def(e, e.context).name);
     cure = break_declaration(e, vars, cv);
     el::diag_error(e, at, "`{fname}` can end the loop that walks `{param}` (`{param}#break`), and handing it a parameter makes the `pub` function `{here}` end its caller's loop{cure}");
   } else if lv < 0 && !e.first_pass {

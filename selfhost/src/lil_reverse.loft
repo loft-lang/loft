@@ -7,7 +7,6 @@
 // imports (`el_*`, `scope_*`) so fast VM-level proof tests run in seconds on every CI pass.
 
 use crt;
-use ir;
 use state;
 use natives;
 use fill_run;

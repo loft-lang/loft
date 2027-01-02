@@ -246,7 +246,7 @@ fn released_or_handed_on(r: Run, n: ir::Node, out: vector<integer>) {
       nm = r.b.data.definitions[def_nr]!.name;
       moves = if nm == "OpCopyRecord" || nm == "OpCoroutineAdopt" || type_hooks::is_drop_function(r.b.data.definitions[def_nr]!) {
         0
-      } else if nm == "OpAppendVector" || nm == "OpAdoptVector" {
+      } else if nm == "OpAppendVector" || nm == "OpAdoptVector" || nm == "OpSetChildRec" {
         1
       } else if nm == "OpSetDbRef" {
         2

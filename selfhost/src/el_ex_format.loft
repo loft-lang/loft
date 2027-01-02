@@ -11,40 +11,27 @@ use syntax::*;
 use lex;
 use el;
 use el_ir;
-use fold;
 use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use frame;
-use el_length;
-use el_par;
 use el_definitions;
 use el_dispatch;
-use el_trace;
-use own;
-use el_expressions;
 use el_ex_assign;
 use el_ex_object;
 use el_ex_null;
 use el_ex_match;
 use el_ex_loop;
-use el_ex_link;
-use el_ex_pattern;
 use el_ex_vector;
 use el_ex_name;
-use el_ex_walk;
-use binds;
 use el_ex_into;
-use el_ex_bind;
-use opt_length;
-use el_ex_proof;
-use el_walk_replace;
 use el_ex_call;
 use el_ex_operator;
 use el_compare;
 use el_ex_instance;
 use el_ex_substitute;
+use el_type_text;
+use el_expr::*;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.  A nullable one is no target:
 // `c: Cmd? = "b{n}"` is refused, as Rust refuses it.
@@ -124,11 +111,11 @@ fn spec_checks(e: el::El, ck: ir::TypeT, f: Fmt) {
   if ck is TyInteger && !radix_ok {
     el::diag_error(e, -1, "`{letter}` is not an integer format — use `x`, `X`, `b`, `o` or `d`");
   } else if !radix_ok {
-    el::diag_error(e, -1, "`{letter}` has no effect on {el_convert::source_type_name(e, ck)}");
+    el::diag_error(e, -1, "`{letter}` has no effect on {el_type_text::source_type_name(e, ck)}");
   } else if f.pad == 48 && f.width != ir::NdInt { n: 0 } && (ck is TyText || ck is TyBoolean || ck is TyCharacter || heap) {
-    el::diag_error(e, -1, "Zero-padding has no effect on {el_convert::source_type_name(e, ck)}");
+    el::diag_error(e, -1, "Zero-padding has no effect on {el_type_text::source_type_name(e, ck)}");
   } else if has_precision && !(ck is TyFloat) && !(ck is TySingle) && !(ck is TyText) {
-    el::diag_error(e, -1, "a precision has no effect on {el_convert::source_type_name(e, ck)} — `.N` sets fractional digits, which only `float` and `single` have, or cuts a text to N characters");
+    el::diag_error(e, -1, "a precision has no effect on {el_type_text::source_type_name(e, ck)} — `.N` sets fractional digits, which only `float` and `single` have, or cuts a text to N characters");
   }
 }
 
@@ -284,7 +271,7 @@ fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, 
   tnm = el::def(e, target).name;
   if kind == "" {
     if !el_types::is_unknown(t) && !(t is TyNever) {
-      el::diag_error(e, hat, "a {el_convert::source_type_name(e, t)} cannot be interpolated into a {tnm} — a hole is a scalar or a value of a named type, handed to the type rather than rendered into it");
+      el::diag_error(e, hat, "a {el_type_text::source_type_name(e, t)} cannot be interpolated into a {tnm} — a hole is a scalar or a value of a named type, handed to the type rather than rendered into it");
     }
     return true;
   }
@@ -294,7 +281,7 @@ fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, 
   d = type_method(e, target, "#hole_{kind}");
   if d < 0 || len(el::def(e, d).attributes) != 2 {
     if !e.first_pass {
-      el::diag_error(e, hat, "{tnm} has no `operator hole_{kind}(self: {tnm}, v: {el_convert::source_type_name(e, t)})` — declare one to accept this hole");
+      el::diag_error(e, hat, "{tnm} has no `operator hole_{kind}(self: {tnm}, v: {el_type_text::source_type_name(e, t)})` — declare one to accept this hole");
     }
     return true;
   }
@@ -461,7 +448,7 @@ fn slice_append(e: el::El, vars: el_vars::Vars, w: integer, x: Ex, f: Fmt) -> ve
   }
   nx = el_ex_vector::slice_read(e, vars, el_ex_vector::SliceStart { init: init, subj: subj, idx: walk, elem: elem });
   if nx == null {
-    el::refuse(e, "a formatted slice of an element of this kind: {type_kind(elem)}");
+    el::refuse(e, "a formatted slice of an element of this kind: {el_types::type_kind(elem)}");
     return null;
   }
   wv = ir::NdVar { n: w };
@@ -554,7 +541,7 @@ pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer, wid
     f.width = x.code;
     wt = el_types::base(x.tp);
     if !e.first_pass && !(wt is TyInteger || wt is TyNever || el_types::is_unknown(wt)) {
-      what = if wt is TyBoolean { "and this one is a comparison — a digit before `<`, `>` or `^` reads as an operator (`0>5` is `0 > 5`); write `05` to zero-pad, or `*>5` to pad with a non-digit character" } else { "not {el_convert::source_type_name(e, x.tp)}" };
+      what = if wt is TyBoolean { "and this one is a comparison — a digit before `<`, `>` or `^` reads as an operator (`0>5` is `0 > 5`); write `05` to zero-pad, or `*>5` to pad with a non-digit character" } else { "not {el_type_text::source_type_name(e, x.tp)}" };
       el::diag_error(e, -1, "a format width must be a number, {what}");
     }
     i = width_end;
@@ -710,8 +697,8 @@ pub fn vector_row_def(e: el::El, tp: ir::TypeT, at: integer) {
 fn leaf_has_no_row(e: el::El, tp: ir::TypeT) -> boolean {
   match el_types::base(tp) {
     TyVector { inner } => leaf_has_no_row(e, el_types::list_element(e, inner)),
-    TyReference { n } => n >= 0 && el::def(e, n).known_type == el_schema::NO_TYPE,
-    TyEnum { n } => n >= 0 && el::def(e, n).known_type == el_schema::NO_TYPE,
+    TyReference { n } => n >= 0 && el::def(e, n).known_type == el::NO_TYPE,
+    TyEnum { n } => n >= 0 && el::def(e, n).known_type == el::NO_TYPE,
     _ => false
   }
 }
@@ -749,6 +736,27 @@ pub fn un_ref(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   x
 }
 
+// The value of a generic's hole as it is shown at its instance.  `@FR-G-Sat-Print` — a scalar has one
+// rendering, so a program that writes `{7:j}` is refused; the author of a generic does not know the type,
+// and their `:j` writes what the value is inside a list: a text and a character with their quotes.
+pub fn scalar_as_data(e: el::El, vars: el_vars::Vars, radix: integer, value: ir::Node, bound: ir::TypeT) -> Ex {
+  if radix >= 0 {
+    return ex(value, bound);
+  }
+  match el_types::base(bound) {
+    TyText { dep: _ } => ex(text_fn_call(e, vars, el::def_nr(e, "n___text_as_json"), [value]), ir::TyText { dep: [] }),
+    TyCharacter => ex(text_fn_call(e, vars, el::def_nr(e, "n___character_as_json"), [value]), ir::TyText { dep: [] }),
+    _ => ex(value, bound)
+  }
+}
+
+// The radix `scalar_as_data`'s value is written with: a scalar's data form is its plain one.
+pub fn data_radix(radix: integer, bound: ir::TypeT) -> integer {
+  bare = el_types::base(bound);
+  plain = (bare is TyInteger) || (bare is TyFloat) || (bare is TySingle) || (bare is TyBoolean) || (bare is TyCharacter) || (bare is TyText);
+  if radix < 0 && plain { 10 } else { radix }
+}
+
 // `Parser::append_data` with the default output state: the format op a value of this type
 // renders through.  An untyped value (a callee the first pass has not met) renders nothing.
 pub fn check_concrete_format_spec(e: el::El, at: integer, bound: ir::TypeT, pf: Fmt) {
@@ -770,7 +778,7 @@ pub fn check_concrete_format_spec(e: el::El, at: integer, bound: ir::TypeT, pf: 
       if pf.radix != 1 {
         el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
       }
-    } else if bb is TyReference || bb is TyVector || bb is TyEnum || bb is TySorted || bb is TyIndex || bb is TyHash || bb is TyRadix || bb is TyTrie {
+    } else if bb is TyReference || bb is TyTuple || bb is TyVector || bb is TyEnum || bb is TySorted || bb is TyIndex || bb is TyHash || bb is TyRadix || bb is TyTrie {
       if pf.radix != -1 {
         el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
       }
@@ -818,7 +826,7 @@ fn tuple_to_render(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, val
   }
   if !e.first_pass {
     if el_types::type_owns(e, record, []) {
-      el::diag_error(e, e.at, "Cannot format type {el_convert::source_type_name(e, tp)} here — a member has an `operator drop`, and a tuple is formatted as a copy; format the members you want (`.0`, `.1`) or give the tuple a named struct");
+      el::diag_error(e, e.at, "Cannot format type {el_type_text::source_type_name(e, tp)} here — a member has an `operator drop`, and a tuple is formatted as a copy; format the members you want (`.0`, `.1`) or give the tuple a named struct");
       return null;
     }
     el_schema::lay_out_late(e, td);
@@ -868,6 +876,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
   w = ir::NdVar { n: var };
   b0 = el_types::base(tp_in);
   tp = match b0 { TyRefVar { inner } => inner, _ => tp_in };
+  el_vars::note_whole_read(e, vars, val_in, tp);
   val = match b0 {
     TyRefVar { inner } => if el_types::base(inner) is TyInteger { el_convert::guard_range(e, val_in, inner, tp_in, inner is TyOptional) } else { val_in },
     _ => val_in,
@@ -886,6 +895,20 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     if !e.first_pass && !bound_renders(e, el_types::type_var(e, b)) {
       tvn = el::def(e, el_types::type_var(e, b)).name;
       tvn = tvn[0..(tvn.find("#") ?? len(tvn))];
+      // `@FR-G-Companion` — a companion's bound stands in its interface, which a program can not
+      // change where the standard library declares it.
+      point = tvn.find(".");
+      if point != null {
+        iface = tvn[..point];
+        item = tvn[point + 1..];
+        owner = el::def_nr(e, iface);
+        if owner >= 0 && el::def(e, owner).source == el::STD_SOURCE {
+          el::diag_error(e, -1, "companion type {tvn} cannot be formatted — `{iface}` gives it no bound that renders it; take a function that writes it as a parameter: `write: fn(T.{item}) -> text`, `T` being the type bounded by `{iface}`");
+        } else {
+          el::diag_error(e, -1, "companion type {tvn} cannot be formatted — `\"{{…}}\"` needs a bound that renders it; write `type {item}: Printable;` in `interface {iface}` (every built-in satisfies it, and a user type does by defining `operator to_text(self: …) -> text`)");
+        }
+        return;
+      }
       el::diag_error(e, -1, "generic type {tvn} cannot be formatted — `\"{{…}}\"` needs a bound that renders it; write `<{tvn}: Printable>` (every built-in satisfies it, and a user type does by defining `operator to_text(self: {tvn}) -> text`)");
       return;
     }
@@ -993,7 +1016,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
           vk = el_ex_base::stored_row(e, ir::TyVector { inner: inner, dep: [] });
           if pin is TyVector && pvn != "" && vk >= 0 {
             pvd2 = el::def_nr(e, "vector<{pvn}>");
-            if pvd2 >= 0 && el::def(e, pvd2).known_type == el_schema::NO_TYPE {
+            if pvd2 >= 0 && el::def(e, pvd2).known_type == el::NO_TYPE {
               e.b.data.definitions[pvd2].known_type = vk;
             }
           }
@@ -1040,10 +1063,14 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         return;
       }
       kt = el::def(e, n).known_type;
-      // A scalar enum is cast to text before the spec applies, so `:j` renders its name
-      // unquoted (loft#768).
-      if kt == el_schema::NO_TYPE || !is_ref {
-        list += [format_text_as(e, start, w, el::cl(e, "OpCastTextFromEnum", [val, ir::NdInt { n: kt }]), f)];
+      // A scalar enum is cast to text here; `:j` puts its name in the object that it is inside a
+      // list (`@FR-F-Mode`).
+      if kt == el::NO_TYPE || !is_ref {
+        name = el::cl(e, "OpCastTextFromEnum", [val, ir::NdInt { n: kt }]);
+        if f.radix < 0 && !e.first_pass {
+          name = text_fn_call(e, vars, el::def_nr(e, "n___variant_as_json"), [name]);
+        }
+        list += [format_text_as(e, start, w, name, f)];
       } else {
         list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
       }
@@ -1080,7 +1107,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     TyUnknown { n: _ } => {},
     // A value already refused where its type was lost.
     TyNever => {},
-    _ => el::refuse(e, "a formatted value of this type: {type_kind(tp)}")
+    _ => el::refuse(e, "a formatted value of this type: {el_types::type_kind(tp)}")
   }
 }
 
@@ -1108,11 +1135,19 @@ fn cut_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text,
   wv = el_vars::work_text(vars);
   list += [el_ir::v_set(wv, ir::NdText { s: "" })];
   list += [format_text_as(e, "OpFormat", ir::NdVar { n: wv }, val, plain_fmt())];
-  slice = el::def_nr(e, "t_4text_char_slice");
+  cut = text_fn_call(e, vars, el::def_nr(e, "t_4text_char_slice"), [ir::NdVar { n: wv }, ir::NdInt { n: 0 }, prec]);
+  outer = f;
+  outer.width = width;
+  outer.float = false;
+  list += [format_text_as(e, start, w, cut, outer)];
+}
+
+// `text_fn_call`: a call of the loft function `d` that answers a text, with a work text of the caller's
+// for each hidden buffer it takes.
+pub fn text_fn_call(e: el::El, vars: el_vars::Vars, d: integer, visible: vector<ir::Node>) -> ir::Node {
   cargs: vector<ir::Node> = [];
-  visible = [ir::NdVar { n: wv }, ir::NdInt { n: 0 }, prec];
   k = 0;
-  for ca in el::def(e, slice).attributes {
+  for ca in el::def(e, d).attributes {
     if el_types::base(ca.typedef[0] ?? ir::TyVoid) is TyRefVar {
       cwv = el_vars::caller_text_buf(vars);
       cargs += [el_ir::v_block([el_ir::v_set(cwv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: cwv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [cwv] }, "text_fn_work")];
@@ -1121,10 +1156,7 @@ fn cut_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text,
       k += 1;
     }
   }
-  outer = f;
-  outer.width = width;
-  outer.float = false;
-  list += [format_text_as(e, start, w, ir::NdCall { def_nr: slice, args: cargs }, outer)];
+  ir::NdCall { def_nr: d, args: cargs }
 }
 
 pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir::Node {

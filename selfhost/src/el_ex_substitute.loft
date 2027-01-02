@@ -14,6 +14,9 @@ use el_vars;
 use el_types;
 use el_schema;
 use binds;
+use el_dispatch;
+use el_ex_name;
+use own;
 
 // `Data::type_def_nr` for the scalar and record types: the definition a type is named by.
 pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
@@ -48,7 +51,7 @@ pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
     TyNull => -1,
     TyNever => -1,
     _ => {
-      el::refuse(e, "a call whose first argument is a collection, a tuple or a function: {type_kind(t)}");
+      el::refuse(e, "a call whose first argument is a collection, a tuple or a function: {el_types::type_kind(t)}");
       -1
     }
   }
@@ -590,7 +593,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         if el_types::base(bound) is TyTuple {
           stelems = [for sm in (match el_types::base(bound) { TyTuple { elems: se0 } => se0, _ => [] }) { el_types::without_deps(sm) }];
           std = el_types::tuple_def_of(e, stelems);
-          if std >= 0 && el::def(e, std).known_type == el_schema::NO_TYPE {
+          if std >= 0 && el::def(e, std).known_type == el::NO_TYPE {
             el_schema::lay_out_late(e, std);
           }
         }
@@ -605,7 +608,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         // `@FR-L-Null-Tag` — a record that may be absent is behind its tag in the slot, an enum's by
         // its own first word: stamped here, read in the instance's frame (`lower_tv_blocks`).  Not
         // where `h` is the holder of a `T?` element: the template stamped that read itself.
-        if bound is TyOptional && el_types::element_holder_var(e, h) < 0 && (is_nullable_wrapper(e, slot_tp) || el_types::stores_nullable(e, slot_tp) || match el_types::base(bound) { TyEnum { is_ref: sre } => sre, _ => false }) {
+        if bound is TyOptional && el_types::element_holder_var(e, h) < 0 && (el_types::is_nullable_wrapper(e, slot_tp) || el_types::stores_nullable(e, slot_tp) || match el_types::base(bound) { TyEnum { is_ref: sre } => sre, _ => false }) {
           return el_ir::v_block([read], bound, "tvelemread");
         }
         // (A record or a vector element is the element itself: no value read around it — a
@@ -628,7 +631,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
           st_oi = element_stride(e, oi_tp);
           read_oi = ir::NdCall { def_nr: def_nr, args: [sa[0] ?? ir::NdNull, ir::NdInt { n: st_oi }, sa[2] ?? ir::NdNull] };
           pk_oi = element_place_type(e, oi_tp);
-          if nm == "OpGetVectorNullable" && pk_oi >= 0 && !is_nullable_wrapper(e, oi_tp) {
+          if nm == "OpGetVectorNullable" && pk_oi >= 0 && !el_types::is_nullable_wrapper(e, oi_tp) {
             return el::cl(e, "OpGetField", [read_oi, ir::NdInt { n: 0 }, ir::NdInt { n: pk_oi }]);
           }
           by_ref_oi = oi_tp is TyReference || match oi_tp { TyEnum { is_ref: oire } => oire, _ => false };
@@ -715,12 +718,12 @@ pub fn linked_record(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::base(t) {
     TyReference { n } => {
       k = el::def(e, n).known_type;
-      k != el_schema::NO_TYPE && (e.b.types[k]!.linked)
+      k != el::NO_TYPE && (e.b.types[k]!.linked)
     },
     // (…and a struct enum's, `reference<Node>` over an enum.)
     TyEnum { n: en, is_ref: er } => {
       ek = el::def(e, en).known_type;
-      er && ek != el_schema::NO_TYPE && (e.b.types[ek]!.linked)
+      er && ek != el::NO_TYPE && (e.b.types[ek]!.linked)
     },
     _ => false
   }
@@ -1098,7 +1101,7 @@ fn view_lifetime_param(t: ir::TypeT) -> boolean {
     TyVector { inner: _ } => true,
     TyEnum { is_ref } => is_ref,
     TyUnknown { n: _ } => true,
-    _ => keyed_kind(b)
+    _ => el_types::keyed_kind(b)
   }
 }
 
