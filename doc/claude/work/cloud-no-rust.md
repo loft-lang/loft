@@ -34,6 +34,9 @@ Four more in the corpus jobs on `integration-ready` compare with a recorded text
 `called_compiled_test` and `called_placed_test` (its case `a_function_no_backend_carries_is_refused_by_its_name`: a refused build stops
 now and says so).  For each, hold both halves beside the rule, and record the text again only where both say the right thing.
 `run_stores_test` runs out of its time there: see what it repeats.
+Three more: `called_ends_test` (how a run ends, a recorded text too), `isolated_stair_test` (`test_a_stair_is_written_as_a_model` says
+"3:" in both ways of running), and compiled by loft in loft only, `R-LentAnswer/3171-an-answer-whose-copy-can-be-told-is-copied`
+(`test_a_copy_hook_runs`).  `store_records_test` runs out of its time there.
 
 **Then the tree of files, and row 45 of `PORT_WORK.md`.**
 
