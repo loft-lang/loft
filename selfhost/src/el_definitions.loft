@@ -83,6 +83,8 @@ use el_ex_text_return;
 use el_exposed_write;
 use el_ex_substitute;
 use abstract_alias;
+use el_ex_return;
+use el_link_records;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -595,7 +597,7 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
       continue;
     }
     if fgs.stub >= 0 && el::def(e, fgs.stub).def_type == el::DT_TYPE_TEMPLATE && fgs.fn_nr >= 0 && fgs.fn_nr < len(e.b.data.definitions) {
-      inst = el_types::instance_def(e, fgs.stub, fgs.args);
+      inst = el_schema::instance_def(e, fgs.stub, fgs.args);
       if inst >= 0 {
         if lay_out {
           if el_types::is_open_instance(e, inst) {
@@ -626,7 +628,7 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
                   fgs_binds = [for tpi in 0..len(fgs_tps) { el_types::TypeBinding { holder: fgs_tps[tpi]!, bound: e.b.data.definitions[id_fg]!.instance_args[tpi]! } }];
                   fgs_ia = el_ex_base::attr_nr(el::def(e, id_fg), fgs_anm);
                   if fgs_ia >= 0 {
-                    e.b.data.definitions[id_fg].attributes[fgs_ia].typedef = [el_types::close_open(e, ra_fg!, fgs_binds)];
+                    e.b.data.definitions[id_fg].attributes[fgs_ia].typedef = [el_schema::close_open(e, ra_fg!, fgs_binds)];
                   }
                 }
               }
@@ -890,7 +892,7 @@ fn lay_out_deferred(e: el::El) {
   di = 0;
   while di < dn {
     if el::def(e, di).def_type == el::DT_TYPE_TEMPLATE {
-      el_types::refresh_instances(e, di);
+      el_schema::refresh_instances(e, di);
     } else if el::def(e, di).def_type == el::DT_INTERFACE {
       for sb in el::def(e, di).bounds {
         if sb < 0 || el::def(e, sb).def_type != el::DT_INTERFACE {
@@ -1342,13 +1344,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         prev_ipa = e.in_param_attr;
         e.in_param_attr = len(arguments);
-        t = el_types::variant_or_type(e, tp ?? 0);
+        t = el_schema::variant_or_type(e, tp ?? 0);
         e.in_param_attr = prev_ipa;
         if t == null {
           e.pending_param_stubs = saved_pps;
           return "";
         }
-        if init == null && (!e.default || !(el_types::base(t!) is TyVector)) { el_types::refuse_unclear(e, pn, t!); }
+        if init == null && (!e.default || !(el_types::base(t!) is TyVector)) { el_convert::refuse_unclear(e, pn, t!); }
         // `Parser::ref_var_type`: a `&T` parameter is a link to the caller's `T`.  A tuple
         // whose every member a struct field can hold (`ref_tuple_is_record`: no `τ?`, no
         // function, no nested tuple) is a link to its `__tuple<…>` RECORD, as a `&S` is
@@ -1737,14 +1739,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if ret != null {
     prev_irt = e.in_return_type;
     e.in_return_type = true;
-    t = el_types::parse_type(e, ret ?? 0);
+    t = el_schema::parse_type(e, ret ?? 0);
     e.in_return_type = prev_irt;
     if t == null {
       e.context = -1;
       return "";
     }
     declared = t!;
-    if !e.default { el_types::refuse_unclear(e, ret!, t!); }
+    if !e.default { el_convert::refuse_unclear(e, ret!, t!); }
     if ret_amp {
       // @FR-B-RefType-Return — scalar/text returns wrap in `TyRefVar`; tuple returns box.  The
       // `base` peel meets no `?` on a tuple, which is never nullable (`@FR-T-Absent`).

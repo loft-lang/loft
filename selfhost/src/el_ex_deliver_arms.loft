@@ -22,6 +22,7 @@ use el_ex_text_return;
 use el_ex_deliver_exit;
 use el_ex_deliver;
 use el_ex_deliver_syntax;
+use el_walk;
 
 // `classify_ret_promotion` over a branch or `??` tail on the first pass: the work ref the buffer is
 // renamed onto, the first call's `__ref_N` in arm order with no local held ahead of it — a visible

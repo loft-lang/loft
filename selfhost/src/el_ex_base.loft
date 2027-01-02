@@ -8,6 +8,7 @@ use ir;
 use syntax::*;
 use el;
 use el_ir;
+pub use el_ir::projection_op;
 use el_constant_place;
 use el_place_node;
 use el_ex_copy;
@@ -34,6 +35,8 @@ use el_ex_tail_view;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_slot;
+use el_ex_call;
+use el_ex_member;
 
 // An expression's IR and type.
 pub struct Ex {
@@ -1281,9 +1284,6 @@ pub fn rename_list(l: vector<ir::Node>, from: integer, to: integer) -> vector<ir
   [for x in l { rename_var(x, from, to) }]
 }
 
-pub fn projection_op(nm: text) -> boolean {
-  nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpRefFromChildRec"
-}
 
 // port: fn projection_ops (`@FR-B-View`) — does op `nm` answer a VIEW into the store its
 // first argument names?  A record it answers was never delivered, so a name for it borrows: the

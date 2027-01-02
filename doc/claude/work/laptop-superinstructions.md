@@ -4,6 +4,14 @@ How to work, offer and claim: [README.md](README.md).
 
 Merge `origin/tuxedo-merger` before you go on.
 
+**In this order:**
+
+1. The patch updates in `Cargo.lock` that `scripts/thirdparty.py` counts, in one offer with the tests that read them.
+2. **Tree copies that need not be made.**  A third of what loft in loft does is copying trees.  `speed` makes the copy itself
+   cheaper and writes down which routines make the copies, in the commit text of its offer.  Yours is the step after it: which of those
+   copies can go, by your own rule for a lent answer.  Measure `lil_elab` and `lil_middle` before and after.
+3. Issue #3778 (sealed datagrams on Windows).
+
 What blocks a release stands in `doc/claude/RELEASE.md` § What a release must hold.
 A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`.
 
@@ -24,7 +32,6 @@ issue #3171, an answer that is one record, goes to `speed` with its views for th
 
 | Order | Work | Done when |
 |---|---|---|
-| after the two reviews | **#3777**: in a closure a pattern capture shows what another captured closure writes; the same rules as #3769 and #3770.  Take it into that offer if their cure reaches it | its program is right on both backends and in the port |
 | waits | **#3709**, what is left: case 2, a walk over a list that another parameter shrinks (`param_aliases`). It needs `Data::fn_def_nr` to find a function in its own file, which is in the work of `projects` for #2749, and so do the captures released twice. Cases 1, 3 and 4 are cured, and a default member that calls another member with them. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart | case 2 in both halves, with a cell that has a library beside it; the cells of the issue run again as a library |
 
 ## Where new cells go

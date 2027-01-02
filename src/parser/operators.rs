@@ -3139,7 +3139,15 @@ impl Parser {
         };
         if self.lexer.has_token("&") {
             self.amp_pending = true;
+            if at_head == AmpHead::StoredRefField {
+                self.amp_stored = super::AmpStored::Open;
+            }
             let t = self.parse_amp_operand(var_tp, code, parent_tp);
+            // `@FR-B-Ref-StoredRef`, `@FR-N-Present` — `&x!` stored is the place `x`, or a halt.
+            let asserted = matches!(
+                std::mem::take(&mut self.amp_stored),
+                super::AmpStored::Asserted(v) if v == *code
+            );
             // `@FR-E-Eq`, @C91 — `&a == &b` asks whether two names are ONE record.  A `&`
             // just before a `==` / `!=`, or opening the right operand of one, is recorded
             // rather than refused; the comparison claims it only when it is that whole
@@ -3278,7 +3286,9 @@ impl Parser {
                     && !self.is_open_slot_repoint(code)
                 {
                     self.refuse_open_field_link();
-                } else if !Self::is_amp_place(code, &self.data) && !self.is_open_slot_repoint(code)
+                } else if !Self::is_amp_place(code, &self.data)
+                    && !asserted
+                    && !self.is_open_slot_repoint(code)
                 {
                     // #1 — a valid binding RHS still needs a PLACE operand.
                     diagnostic!(
@@ -6953,8 +6963,13 @@ impl Parser {
         // PLACE, which a link needs and `E ?? halt` is not; the bind checks presence after
         // linking (`amp_present`).  A record is checked even where its type says present: an
         // index past the end still names no record.  Any other `!` inside the operand
-        // (`&v[i!]`, `&a!.b`) is followed by more of it and discharges as usual.
+        // (`&v[i!]`, `&a!.b`) is followed by more of it and discharges as usual.  So does the one
+        // closing a `&` a field stores: there is no bound name to check afterwards, and the
+        // reference stored is the value the discharge answers.
+        let stored =
+            self.amp_stored != super::AmpStored::No && Self::is_amp_place(code, &self.data);
         if self.amp_pending
+            && self.amp_stored == super::AmpStored::No
             && (self.lexer.peek_token(";") || self.lexer.peek_token("}"))
             && Self::is_amp_place(code, &self.data)
         {
@@ -6969,6 +6984,9 @@ impl Parser {
         self.pending_default_rhs = Some((halt.clone(), Type::Void));
         self.build_null_coalesce_default(var_tp, code, OPERATORS.len(), ctp, &lhs_type);
         self.last_place_halt = Some(halt);
+        if stored {
+            self.amp_stored = super::AmpStored::Asserted(code.clone());
+        }
     }
 
     /// The discriminant of `target` when `src as target` casts a struct-enum value to one of

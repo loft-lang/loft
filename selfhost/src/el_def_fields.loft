@@ -112,7 +112,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
       if bound {
         parse_fields(e, td, fields);
         if el_def_types::template_is_regular(e, td, fields, [], false, at) {
-          el_types::refresh_instances(e, td);
+          el_schema::refresh_instances(e, td);
         }
       } else {
         el::refuse(e, "a value struct or a struct template");
@@ -135,7 +135,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
       }
     }
     parse_fields(e, td, fields);
-    el_types::refresh_instances(e, td);
+    el_schema::refresh_instances(e, td);
     e.type_vars = saved_tv;
     return;
   }
@@ -270,7 +270,7 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
         if e.first_pass {
           e.in_field_attr = len(e.b.data.definitions[d].attributes);
         }
-        t = el_types::parse_type(e, tn!);
+        t = el_schema::parse_type(e, tn!);
         e.in_field_attr = prev_fa;
         if t == null {
           continue;
@@ -1032,9 +1032,9 @@ fn record_in_scope(e: el::El, d: integer) -> integer {
     own += [ir::TyReference { n: tv, dep: [] }];
   }
   name = def.name;
-  open = el_types::instance_def(e, template, own);
+  open = el_schema::instance_def(e, template, own);
   // (The fields declared above the default are the record's already.)
-  el_types::catch_up_open_instance(e, template, open, [for tv in el::def(e, template).type_params { el_types::TypeBinding { holder: tv, bound: own[tv#index]! } }]);
+  el_schema::catch_up_open_instance(e, template, open, [for tv in el::def(e, template).type_params { el_types::TypeBinding { holder: tv, bound: own[tv#index]! } }]);
   at = if open >= 0 && variant { el::variant_of(e, open, name) } else { open };
   if at < 0 { d } else { at }
 }
@@ -1336,7 +1336,7 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
   if e.first_pass {
     match e.p.nodes[init] {
       SVecLit { at: lat } => {
-        match el_types::parse_type(e, tn) {
+        match el_schema::parse_type(e, tn) {
           TyVector { inner: vin } => {
             vnm = el_types::elem_name(e, vin);
             if vnm != "" && el_schema::wants_vector_def(e, vnm, vin) {

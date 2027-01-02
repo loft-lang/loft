@@ -18,6 +18,7 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
+use el_schema;
 use el_convert;
 use el_expressions;
 use el_ex_object;
@@ -30,6 +31,8 @@ use el_definitions;
 use diagnostics;
 use el_diag;
 use el_ex_substitute;
+use el_ex_instance;
+use own;
 
 // `identity` for an OPEN instance, bound to another template's variable: that variable is spelled by
 // its placeholder's name, `U#2`, alone (`i_3U#2_n_hole`) or as a tuple's member (`__tuple<integer,T#4>`).
@@ -1588,7 +1591,7 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
   fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
   // `Box<T>` and `B.Item` rank as the concrete types the binding names (@PLN165 D5,
   // `@FR-G-Companion`): the associated bindings above, and the open instances it closes.
-  el_types::open_instance_bindings(e, d, fb.vars, fb.types);
+  el_schema::open_instance_bindings(e, d, fb.vars, fb.types);
   params = visible_params(e, d);
   r: vector<integer> = [];
   for p in params[0..len(args)] {
@@ -3105,7 +3108,7 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
     } else {
       ab = associated_bindings(e, selected, b!);
       fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
-      el_types::open_instance_bindings(e, selected, fb.vars, fb.types);
+      el_schema::open_instance_bindings(e, selected, fb.vars, fb.types);
       // (`T := vector<T>`, a template that hands its list on, is put in once.)
       el_ex_substitute::bind_holders(e, el::def(e, selected).returned[0] ?? ir::TyUnknown { n: 0 }, fb.vars, fb.types)
     }

@@ -657,3 +657,7 @@ fn kids_equal_unspanned(a: ir::Node, b: ir::Node) -> boolean {
   }
   true
 }
+
+pub fn projection_op(nm: text) -> boolean {
+  nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpRefFromChildRec"
+}

@@ -53,6 +53,7 @@ use el_ex_substitute;
 use el_ex_match_checks;
 use el_ex_cover;
 use el_ex_report;
+use el_ex_for;
 
 pub fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
   match t {

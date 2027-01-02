@@ -67,14 +67,14 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
       el_variant_answers::by_answers(e, d, gb!, given, first);
       ab = el_dispatch::associated_bindings(e, d, gb!);
       fb = el_ex_generic::Binding { vars: gb!.vars + ab.vars, types: gb!.types + ab.types, ok: true };
-      el_types::open_instance_bindings(e, d, fb.vars, fb.types);
+      el_schema::open_instance_bindings(e, d, fb.vars, fb.types);
       tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
       if !bound_over_holders(e, fb.vars, fb.types) {
         for bt in fb.types {
           gt = el_ex_substitute::substitute(gt, fb.vars[bt#index] ?? -1, bt);
         }
       }
-      gt = el_types::close_open(e, gt, tbinds);
+      gt = el_schema::close_open(e, gt, tbinds);
     }
     match el_types::base(gt) {
       TyFunction { args: ga, result: gr, dep: gd, consts: gc } => {
@@ -760,7 +760,7 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
   fb_types = b!.types + ab.types;
   // `-> Box<T>` predicts the instance the binding names: the open instances it closes are minted
   // here, as Rust's `open_instance_bindings` does before it substitutes.
-  el_types::open_instance_bindings(e, d, fb_vars, fb_types, at: at);
+  el_schema::open_instance_bindings(e, d, fb_vars, fb_types, at: at);
   r0 = el::def(e, d).returned[0] ?? ir::TyVoid;
   from_tv = len([for tv in fb_vars if match el_types::base(r0) { TyReference { n: rn } => rn == tv, _ => false } { 1 }]) > 0;
   r = el_ex_substitute::bind_holders(e, r0, fb_vars, fb_types);
@@ -1206,7 +1206,7 @@ pub fn substitute_many(e: el::El, tp: ir::TypeT, hs: vector<integer>, bounds: ve
     }
     vbinds += [el_types::TypeBinding { holder: h, bound: b }];
   }
-  el_types::close_open(e, cur, vbinds)
+  el_schema::close_open(e, cur, vbinds)
 }
 
 // `@FR-G-Mono`, `@FR-L-CapHeap`, loft#2947: each field takes the storage of the capture's type in this

@@ -5,7 +5,6 @@
 
 use ir;
 use own;
-use el;
 use scope_fn;
 
 // `@FR-WF-Pure`: is sub-rule `d` free of effects a program can see beyond its cursor?  Observable
@@ -24,7 +23,7 @@ pub fn walk_sub_rule_pure(b: ir::Bundle, d: integer, visited: &vector<integer>, 
   visited += [d];
   def = b.data.definitions[d] ?? return false;
   def_body = b.data.bodies[d] ?? return false;
-  if def.def_type != el::DT_FUNCTION {
+  if def.def_type != 1 {
     return false;
   }
   if def.purity == 1 || def.purity == 5 {

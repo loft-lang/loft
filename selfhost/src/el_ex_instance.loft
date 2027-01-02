@@ -419,7 +419,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   nm = el_ex_generic::instance_name(e, g, b!, open: true);
   if nm != "" && el::def_nr(e, nm) < 0 {
     before_defs = len(e.b.data.definitions);
-    el_types::open_instance_bindings(e, g, fb.vars, fb.types);
+    el_schema::open_instance_bindings(e, g, fb.vars, fb.types);
     if !e.first_pass && len(e.b.data.definitions) > before_defs {
       has_enum_inst = false;
       for od in before_defs..len(e.b.data.definitions) {
@@ -603,7 +603,7 @@ fn mint_wrappers_of_refused(e: el::El, g: integer, vars: vector<integer>, bounds
   #decreases len(el::body(e, g).variables.variables) - vi
   while vi < len(el::body(e, g).variables.variables) {
     t = el::body(e, g).variables.variables[vi]!.type_def[0] ?? ir::TyVoid;
-    _ = el_types::close_open(e, t, binds);
+    _ = el_schema::close_open(e, t, binds);
     wn = match el_types::base(t) { TyReference { n } => if el::def(e, n).name.starts_with("main_vector<") { n } else { -1 }, _ => -1 };
     // A vector local whose backing this port's refused template body never made
     // (`out: vector<(T, T)> = []`, no `__vdb_1`) stands for it: Rust's table holds that backing,
@@ -813,7 +813,7 @@ fn binding_rows(e: el::El, g: integer, hs: vector<integer>, bounds: vector<ir::T
       }
     }
   }
-  for c in el_types::closed_instances(e, g, hs, bounds) {
+  for c in el_schema::closed_instances(e, g, hs, bounds) {
     if el::def(e, c.closed).known_type != el::NO_TYPE {
       _ = el_schema::vector_type(e, el::def(e, c.closed).known_type);
     }
@@ -1290,7 +1290,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // whether a local, a list's element or only an operation names it: one that kept the template's
   // row built elements of the placeholder's size (`@FR-H-Stride`).
   if !is_tv && !e.first_pass {
-    for ci in el_types::closed_instances(e, if origin >= 0 { origin } else { g }, left_hs, left_bounds) {
+    for ci in el_schema::closed_instances(e, if origin >= 0 { origin } else { g }, left_hs, left_bounds) {
       if el::def(e, ci.closed).known_type == el_schema::NO_TYPE {
         el_schema::lay_out_late(e, ci.closed);
         el_schema::lay_out_late_enum(e, ci.closed);

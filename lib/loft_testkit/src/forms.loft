@@ -9,9 +9,16 @@
 use process;
 use said;
 
-fn told_cmd(words: const vector<text>) -> process::Command {
+fn told_cmd(words: const vector<text>, tmp: text) -> process::Command {
   c: process::Command = "x";
   c.argv = ["env", "LOFT_NO_CACHE=1"];
+  if tmp != "" {
+    c.argv += ["TMPDIR={tmp}", "LOFT_TMPDIR={tmp}", "TMP={tmp}", "TEMP={tmp}"];
+  }
+  units = "{env_variable("HOME") ?? ""}/.cache/loft/stdlib-units";
+  if env_variable("LOFT_STDLIB_UNIT_DIR") == null && is_dir(units) {
+    c.argv += ["LOFT_STDLIB_UNIT_DIR={units}"];
+  }
   behind = false;
   for w in words {
     if !behind && !w.contains("=") {
@@ -42,9 +49,21 @@ fn drain_err(p: process::Lines) -> process::Run {
   process::Run { ok: r.ok, code: r.code, stdout: r.stdout, stderr: err, timed_out: r.timed_out }
 }
 
+fn unique_tmp_box(tag: text) -> text {
+  base = "{temp_dir() ?? "/tmp"}/{tag}-{now()}-{ticks()}";
+  for k in 0..4096 {
+    cand = if k == 0 { base } else { "{base}-{k}" };
+    if mkdir(cand).ok() {
+      return cand;
+    }
+  }
+  _ = mkdir_all(base);
+  base
+}
+
 // What a call of the loft beside the test writes, `words` with their switches (`NAME=v`) first; it must succeed.
 pub fn told(words: const vector<text>) -> text {
-  check_told(words, told_cmd(words).run(timeout: 240000))
+  check_told(words, told_cmd(words, "").run(timeout: 240000))
 }
 
 // Several independent `told` calls run in concurrent batches, deduplicating identical command lists.
@@ -65,6 +84,7 @@ pub fn told_all(jobs: vector<vector<text>>) -> vector<text> {
     }
     index_of += [found];
   }
+  top = unique_tmp_box("loft-forms");
   answers: vector<text> = [];
   batch = 4;
   from = 0;
@@ -73,7 +93,9 @@ pub fn told_all(jobs: vector<vector<text>>) -> vector<text> {
     till = min(from + batch, len(unique));
     open: vector<process::Lines> = [];
     for i in from..till {
-      open += [told_cmd(unique[i]!).err_lines()];
+      slot_tmp = "{top}/{i}";
+      _ = mkdir_all(slot_tmp);
+      open += [told_cmd(unique[i]!, slot_tmp).err_lines()];
     }
     for pr in open {
       w = unique[from + pr#index]!;
@@ -81,6 +103,7 @@ pub fn told_all(jobs: vector<vector<text>>) -> vector<text> {
     }
     from = till;
   }
+  said::clear_dir(top);
   [for ix in index_of { answers[ix]! }]
 }
 

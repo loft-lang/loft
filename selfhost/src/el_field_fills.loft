@@ -17,6 +17,7 @@ use el_ex_closure;
 use el_ex_object;
 use per_file;
 use program_fills;
+use binds;
 
 // The numbers that stand for the functions of files this process does not read: no definition has one.
 const UNREAD = 1073741824;

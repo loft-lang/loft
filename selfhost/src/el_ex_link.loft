@@ -369,6 +369,9 @@ pub fn is_amp_place(e: el::El, n: ir::Node) -> boolean {
       false
     },
     NdCallRef { args } => len([for a in args if is_amp_place(e, a) { 1 }]) > 0,
+    // `@FR-B-Ref-Lvalue` — a field of a variant not proven held reads off a guarded receiver; the
+    // guard changes the receiver only, so the field is the place it was.
+    NdIf { t, f } => calls(e, f, "OpNullRefSentinel") && is_amp_place(e, t),
     NdCall { def_nr, args } => {
       if def_nr < 0 || def_nr >= len(e.b.data.definitions) {
         return false;
@@ -1426,6 +1429,38 @@ pub fn is_place_return_call(e: el::El, vars: el_vars::Vars, code: ir::Node) -> b
     },
     NdBlock { block } => (block[0].name == "amp arg setup" || block[0].name == "amp slot write-back" || block[0].name == "captured_fn_ref_call" || block[0].name == "place_ref_call" || block[0].name == "place_ref_ret") && len(block[0].operators) > 0 && is_place_return_call(e, vars, block[0].operators[-1]!),
     _ => false
+  }
+}
+
+// Does the operand `n` of a `&` that a field stores name a place, `code` its value?  One asserted
+// present (`&x!`) names the place it asserts, and its value is that place or a halt
+// (`@FR-B-Ref-StoredRef`, `@FR-N-Present`).
+pub fn names_place(e: el::El, vars: el_vars::Vars, n: integer, code: ir::Node) -> boolean {
+  match e.p.nodes[n] {
+    SParen { e: pe } => pe != null && names_place(e, vars, pe!, code),
+    SPostfix { op, e: pe } => op == "!" && pe != null && names_place(e, vars, pe!, asserted_value(code)),
+    _ => is_amp_place(e, code) || (is_place_return_call(e, vars, code) && place_return_borrows_place(e, code))
+  }
+}
+
+// Refuses a `&` a field stores whose operand names no place.
+pub fn refuse_no_place(e: el::El) {
+  el::mistake(e, e.at, "`&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)");
+}
+
+// The value a discharge (an `ncr` block) tests: the one it keeps in its temporary, or the variable
+// it answers.
+fn asserted_value(code: ir::Node) -> ir::Node {
+  match el_ir::unspan(code) {
+    NdBlock { block } => if block[0].name != "ncr" || len(block[0].operators) == 0 {
+      code
+    } else {
+      match el_ir::unspan(block[0].operators[0]!) {
+        NdSet { inner } => inner,
+        _ => block[0].operators[-1]!
+      }
+    },
+    _ => code
   }
 }
 
