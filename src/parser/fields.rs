@@ -3555,27 +3555,42 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// the work-ref (`@FR-H-FreeTwice`).  Any other `code` answers `elems` unchanged.
     /// `LOFT_NO_UNBOX_MEMBER_DEPS=1` leaves the members owning.
     pub(crate) fn unboxed_member_types(code: &Value, elems: &[Type]) -> Vec<Type> {
-        /// The work-refs the unboxes `code` answers bind, one per arm of a branch.
-        fn sources(code: &Value, out: &mut Vec<u16>) {
+        /// The work-refs the unboxes `code` answers bind, one per arm of a branch.  `binds` are the
+        /// names the blocks around it bind: `{ x = <unbox>; …; x }` (`v[1]!`) answers that unbox.
+        fn sources<'a>(code: &'a Value, binds: &mut Vec<(u16, &'a Value)>, out: &mut Vec<u16>) {
             match code.unspan() {
                 Value::Block(b) if b.name == "tuple_unbox" => {
                     if let Some(Value::Set(w, _)) = b.operators.first().map(Value::unspan) {
                         out.push(*w);
                     }
                 }
-                Value::Block(b) => {
-                    if let Some(last) = b.operators.last() {
-                        sources(last, out);
+                value @ (Value::Block(_) | Value::Insert(_)) => {
+                    let operators = match value {
+                        Value::Block(b) => &b.operators,
+                        Value::Insert(ops) => ops,
+                        _ => return,
+                    };
+                    let outer = binds.len();
+                    for o in operators {
+                        if let Value::Set(t, rhs) = o.unspan() {
+                            binds.push((*t, rhs));
+                        }
                     }
-                }
-                Value::Insert(ops) => {
-                    if let Some(last) = ops.last() {
-                        sources(last, out);
+                    if let Some(last) = operators.last() {
+                        sources(last, binds, out);
                     }
+                    binds.truncate(outer);
                 }
                 Value::If(_, then, other) => {
-                    sources(then, out);
-                    sources(other, out);
+                    sources(then, binds, out);
+                    sources(other, binds, out);
+                }
+                Value::Var(x) => {
+                    if let Some(at) = binds.iter().rposition(|(t, _)| t == x) {
+                        // Only the names bound before it can stand in what it was bound to.
+                        let mut before = binds[..at].to_vec();
+                        sources(binds[at].1, &mut before, out);
+                    }
                 }
                 _ => {}
             }
@@ -3594,7 +3609,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             return elems.to_vec();
         }
         let mut held = Vec::new();
-        sources(code, &mut held);
+        sources(code, &mut Vec::new(), &mut held);
         elems
             .iter()
             .enumerate()

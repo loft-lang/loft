@@ -885,6 +885,16 @@ impl Parser {
         if let Some(element) = Self::nullable_element_binding(*copy_tp, bindings, data) {
             return v_block(vec![elem, args[0].clone()], element, Self::TV_ELEM_SET);
         }
+        // A tuple is written member by member, in the instance's own frame, as an append's is.
+        if let Some(tuple) = Self::element_write_binding(*copy_tp, bindings, data)
+            .filter(|bound| matches!(bound.base(), Type::Tuple(_)))
+        {
+            return v_block(
+                vec![elem, args[0].clone()],
+                tuple.clone(),
+                Self::TV_TUPLE_ELEM,
+            );
+        }
         let Some(concrete) = Self::element_write_binding(*copy_tp, bindings, data)
             .filter(|bound| Self::is_rewritable_vector_element_target(bound))
             .cloned()
