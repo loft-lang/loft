@@ -1,0 +1,119 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The write of one field of a record: the operation its type is written with, and the write at a place.
+// Part of the parser (`@I58`).
+
+use ir;
+use el;
+use el_ex_base;
+use el_field_places;
+use el_ir;
+use el_layout_ask;
+use el_schema;
+use el_types;
+
+// `Parser::set_field_check` for a field of a plain type: the write op its type stores through.
+pub fn set_field(e: el::El, d: integer, a: integer, r: ir::Node, val: ir::Node) -> ir::Node {
+  def = el::def(e, d);
+  at = def.attributes[a]!;
+  if e.first_pass && el_types::is_unknown(el_types::base(at.typedef[0] ?? ir::TyVoid)) {
+    return ir::NdNull;
+  }
+  if el_layout_ask::out_of_line(e, d, a) {
+    fd = el_layout_ask::out_of_line_content(e, el_types::base(at.typedef[0]));
+    kt = if e.first_pass || fd < 0 { 65535 } else { el::def(e, fd).known_type };
+    pos = ir::NdInt { n: el_field_places::field_position(e, d, at.name) };
+    val_c = if el_ir::unspan(val) is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { val };
+    return el::cl(e, "OpSetChildRec", [el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: kt }]), val_c, ir::NdInt { n: kt }]);
+  }
+  pos = ir::NdInt { n: el_field_places::field_position(e, d, at.name) };
+  // `set_field_check`'s record arm: a struct field takes a copy of the value; a pointer field
+  // (`reference<T>`) the reference itself.
+  match el_types::base(at.typedef[0]) {
+    TyReference { n: fd, dep } => {
+      // A slot that holds a handle (a closure's capture of a collection) takes the handle,
+      // never the record's bytes (loft#1131).
+      if len(dep) > 0 {
+        return el::cl(e, "OpSetDbRef", [r, pos, val]);
+      }
+      if el::def(e, fd).def_type == el::DT_STRUCT || el::def(e, fd).def_type == el::DT_ENUM_VALUE {
+        k = ir::NdInt { n: el::def(e, fd).known_type };
+        return el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [r, pos, k]), k]);
+      }
+    },
+    // A struct enum's value is a record as well: copied into the field's bytes.
+    TyEnum { n: en, is_ref } => {
+      if is_ref {
+        k = ir::NdInt { n: el::def(e, en).known_type };
+        return el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [r, pos, k]), k]);
+      }
+    },
+    // A vector value is appended into the field's own vector (`OpAppendVector`), as a vector
+    // field takes a copy; a field declared `?` takes the whole-value replace, which leaves it
+    // absent where the source is (`@FR-L-Null`).
+    TyVector { inner: fvi } => {
+      fvn = el_types::elem_name(e, fvi);
+      fvk = if fvn == "" { -1 } else { el_ex_base::vector_store(e, fvi, fvn) };
+      fvr = el_ex_base::append_row(e, fvi);
+      if fvk >= 0 && fvr >= 0 {
+        whole = if at.typedef[0] is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
+        return el::cl(e, whole, [el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: fvk }]), val, ir::NdInt { n: fvr }]);
+      }
+    },
+    _ => {}
+  }
+  if el_types::keyed_kind(el_types::base(at.typedef[0])) && !(el_types::base(at.typedef[0]) is TyVector) {
+    kkt = el_schema::keyed_type(e, el_types::without_deps(el_types::base(at.typedef[0])));
+    kf = el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: kkt }]);
+    kempty = match el_ir::unspan(val) {
+      NdNull => true,
+      NdInsert { items: kii } => len([for ko in kii if !(el_ir::unspan(ko) is NdNull) { 1 }]) == 0,
+      _ => false
+    };
+    return if kempty { el::cl(e, "OpClearKeyed", [kf, ir::NdInt { n: kkt }]) } else { el::cl(e, "OpReplaceKeyed", [val, kf, ir::NdInt { n: kkt }]) };
+  }
+  write_at(e, at, r, pos, val)
+}
+
+// `NarrowIntKind::set_op`.
+pub fn slot_set_op(k: text) -> text {
+  if k == "ShortFull" { "OpSetShortRaw" } else if k == "Int4Full" { "OpSetInt4Raw" } else { "OpSet{k}" }
+}
+
+// A plain field's write at `pos`: an integer through its slot's op, at its declared width
+// (`@FR-L-Narrow`), the rest through `write_op`.
+pub fn write_at(e: el::El, at: ir::Attribute, r: ir::Node, pos: ir::Node, val: ir::Node) -> ir::Node {
+  match el_types::base(at.typedef[0]) {
+    TyInteger { spec } => {
+      sl = el_ex_base::int_slot(e, spec, at.alias_d_nr, at.nullable);
+      if el_ex_base::slot_takes_min(sl.kind) {
+        return el::cl(e, slot_set_op(sl.kind), [r, pos, ir::NdInt { n: sl.min }, val]);
+      }
+      return el::cl(e, slot_set_op(sl.kind), [r, pos, val]);
+    },
+    _ => {}
+  }
+  op = write_op(at);
+  if op == "" {
+    el::refuse(e, "a field write of this type: {el_types::type_kind(at.typedef[0] ?? ir::TyVoid)}");
+    return ir::NdNull;
+  }
+  el::cl(e, op, [r, pos, if op == "OpSetDbRef" && (el_ir::unspan(val) is NdNull) { el::cl(e, "OpNullRefSentinel", []) } else { val }])
+}
+
+// The op a plain field of this attribute's type is written through, or "".
+pub fn write_op(at: ir::Attribute) -> text {
+  match el_types::base(at.typedef[0]) {
+    TyInteger { spec: _ } => "",
+    TyText { dep: _ } => "OpSetText",
+    TyBoolean => "OpSetBoolean",
+    TyFloat => "OpSetFloat",
+    TySingle => "OpSetSingle",
+    TyCharacter => "OpSetCharacter",
+    TyIterator { step: _ } => "OpSetDbRef",
+    TyReference { n: _, dep } => if dep.contains(el_types::MARKER) { "OpSetDbRef" } else { "" },
+    TyEnum { n: _, is_ref, dep } => if is_ref { if dep.contains(el_types::MARKER) { "OpSetDbRef" } else { "" } } else { "OpSetEnum" },
+    _ => ""
+  }
+}

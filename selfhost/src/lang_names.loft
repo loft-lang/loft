@@ -5,11 +5,11 @@
 // @I91 — what each name in a file means, for an editor: read from the tree and from what the elaborator
 // told of its nodes (`El::told`).  So two locals of one name are two things, and `p.x` is no local `x`.
 use el;
-use el_ex_member;
 use el_length;
 use el_types;
 use ir;
 use syntax::*;
+use el_overloads;
 
 pub const GLOBAL = 0;
 pub const LOCAL = 1;
@@ -128,7 +128,7 @@ fn member(e: el::El, w: Walk, tok: integer, of: integer, name: text) {
     see(w, e, tok, name, FIELD, d, a);
     return;
   }
-  m = if r >= 0 { r } else { el_ex_member::find_fn(e, name, bare(t)) };
+  m = if r >= 0 { r } else { el_overloads::find_fn(e, name, bare(t)) };
   if m >= 0 { see(w, e, tok, name, METHOD, m, d); }
 }
 

@@ -61,7 +61,6 @@ use el_manifest;
 use diagnostics;
 use el_keys;
 use el_head_cells;
-use el_convert;
 use el_diag;
 use el_advice;
 use el_own_files;
@@ -83,6 +82,8 @@ use el_closure_slots;
 use el_overloads;
 use el_syntax_text;
 use el_tret;
+use el_package_files;
+use el_ex_tail_view;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -275,7 +276,7 @@ pub fn elab_file(e: el::El, file: integer) {
   }
   if !e.default && e.file != "" {
     el::note_source_file(e, e.source, e.file);
-    el_def_package::register_package_c_libraries(e, e.file);
+    el_package_files::register_package_c_libraries(e, e.file);
     if e.source == el::MAIN_SOURCE && e.placed.per_file {
       per_file::set_source_path(e.placed, e.source, el::absolute(e.file));
       pk = el_def_package::package_key(e.file);
@@ -1336,7 +1337,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           e.pending_param_stubs = saved_pps;
           return "";
         }
-        if init == null && (!e.default || !(el_types::base(t!) is TyVector)) { el_convert::refuse_unclear(e, pn, t!); }
+        if init == null && (!e.default || !(el_types::base(t!) is TyVector)) { el_schema::refuse_unclear(e, pn, t!); }
         // `Parser::ref_var_type`: a `&T` parameter is a link to the caller's `T`.  A tuple
         // whose every member a struct field can hold (`ref_tuple_is_record`: no `τ?`, no
         // function, no nested tuple) is a link to its `__tuple<…>` RECORD, as a `&S` is
@@ -1732,7 +1733,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       return "";
     }
     declared = t!;
-    if !e.default { el_convert::refuse_unclear(e, ret!, t!); }
+    if !e.default { el_schema::refuse_unclear(e, ret!, t!); }
     if ret_amp {
       // @FR-B-RefType-Return — scalar/text returns wrap in `TyRefVar`; tuple returns box.  The
       // `base` peel meets no `?` on a tuple, which is never nullable (`@FR-T-Absent`).
@@ -1752,7 +1753,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         rt = t!;
         if !e.first_pass {
           tsyn = el_ex_link::tagged_slot_form(e, rt, true, ret_const);
-          if tsyn >= 0 && !el_ex_link::hands_back_slot_cell(e, e.context, rt) {
+          if tsyn >= 0 && !el_def_place_return::hands_back_slot_cell(e, e.context, rt) {
             rt = el_ex_link::tagged_slot_spelling(tsyn, rt);
           }
         }
@@ -2185,7 +2186,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       el_ex_closure::share_record_cells(e, vars, e.context);
       add_capture_owner_slots(e, vars, e.context);
       el_link_records::add_link_slots(e);
-      el_ex_base::unrename_mixed_mid_returns(e, vars, e.context, body!, code);
+      el_ex_tail_view::unrename_mixed_mid_returns(e, vars, e.context, body!, code);
       reject_shared_mutable_scalar_captures(e, vars, e.context);
     }
     // `infer_function_null_safe` (@PLN46 W3): a function whose every parameter is null-guarded
@@ -2802,13 +2803,13 @@ pub fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
       if c.parent != iface || c.def_type != el::DT_FUNCTION {
         continue;
       }
-      method = interface_method_name(c.name);
-      stub = el_ex_substitute::bound_stub_name(hname, method, len(c.attributes));
+      method = el_overloads::interface_method_name(c.name);
+      stub = el_overloads::bound_stub_name(hname, method, len(c.attributes));
       if el::def_nr(e, stub) >= 0 {
         continue;
       }
       for a in 1..10 {
-        if !method.starts_with("Op") && a != len(c.attributes) && el::def_nr(e, el_ex_substitute::bound_stub_name(hname, method, a)) >= 0 {
+        if !method.starts_with("Op") && a != len(c.attributes) && el::def_nr(e, el_overloads::bound_stub_name(hname, method, a)) >= 0 {
           el::diag_error_pos(e, pos.file, pos.line, pos.pos, "the bounds on '{type_var_spelling(hname)}' require two different '{method}' — one taking {a} parameter(s) and one taking {len(c.attributes)} — and a method call resolves its receiver before its arguments, so only one of them can be reached. Bound '{type_var_spelling(hname)}' by the interface that declares the one this body calls, and give the other its own generic");
           return false;
         }
@@ -2877,7 +2878,7 @@ fn fill_bound_stub_sig(e: el::El, sd: integer, child_nr: integer, holder: intege
     e.b.data.definitions[sd].attributes += [rbuf];
     rbd = el_types::with_deps(el_types::without_deps(rb), [len(el::def(e, sd).attributes) - 1]);
     rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
-  } else if c.returned_ref && (heap || keyed(rb)) && len(c.attributes) > 0 {
+  } else if c.returned_ref && (heap || el_types::keyed(rb)) && len(c.attributes) > 0 {
     rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
     rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
   }
@@ -2902,39 +2903,6 @@ fn refresh_bound_method_stubs(e: el::El) {
     }
     bi += 3;
   }
-}
-
-pub fn keyed(t: ir::TypeT) -> boolean {
-  t is TyHash || t is TyIndex || t is TySorted || t is TyRadix || t is TyTrie
-}
-
-// `Parser::interface_method_name`: the method an interface child stands for —
-// `__iface_<interface>#<arity>_<method>`, or the legacy `t_4Self_<method>`.
-pub fn interface_method_name(name: text) -> text {
-  if name.starts_with("__iface_") {
-    rest = name[8..];
-    u = rest.find("_");
-    return if u == null { rest } else { rest[u! + 1..] };
-  }
-  if name.starts_with("t_4Self_") {
-    return name[8..];
-  }
-  name
-}
-
-// Is `v` bound, in `env`, to a call that returns a place (`x = first(s)`)?
-pub fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolean {
-  for op in env {
-    match el_ir::unspan(op) {
-      NdSet { var: sv, inner: si } => {
-        if sv == v && match el_ir::unspan(si) { NdCall { def_nr: sd } => sd >= 0 && sd < len(e.b.data.definitions) && el::def(e, sd).returned_ref, _ => false } {
-          return true;
-        }
-      },
-      _ => {}
-    }
-  }
-  false
 }
 
 // `Type::takes_ret_buffer`: a struct record, a struct-enum or a vector.

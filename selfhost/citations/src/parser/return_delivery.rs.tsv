@@ -15,3 +15,4 @@ port	selfhost/src/el_tret.loft
 port	selfhost/src/scope_place_result.loft
 registered	@C182	a call through a function value steps a link-slot return to its record in el_ex_link.loft's wrap_place_call_ref, which cites it	selfhost/src/el_ex_link.loft
 port	selfhost/src/el_ir_ask.loft
+port	selfhost/src/el_deliver_ask.loft

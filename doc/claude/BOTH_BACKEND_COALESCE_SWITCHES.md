@@ -319,6 +319,21 @@ is a captured record or a variable that holds one, so the slot takes a copy and 
 its record (`@FR-H-FreeTwice`; `Parser::name_coalesced`).  **`LOFT_NO_COALESCE_NAME=1`** writes the
 join directly, and the slot's copy releases the captured record.  Guard
 `loft-suite/rules/heap/H-FreeTwice/2949-a-join-over-a-captured-record-is-written-to-a-slot.loft`.
+Where one arm of a choice lends (a local, a parameter, a part) and another keeps what it made in a holder of the
+compiler (a `??`, a check `f()!`, a literal), the two differ in who owns the value, and the name or the field
+that takes the choice released the record beside the holder, or nobody did (`@FR-H-FreeTwice`, `@FR-H-Move`).
+Five rules settle it, each with its switch.  Such an arm is given a name of its own, which takes the holder's
+record over (`Parser::name_discharged_arms`): **`LOFT_NO_ARM_JOIN_NAME=1`** leaves it in the holder.  A local that
+one arm makes a view counts as viewed when its owner witness is chosen (`scopes::witness::bind_kinds`):
+**`LOFT_NO_VIEW_CHOICE_WITNESS=1`** gives it no witness, and the record it takes next is left behind.  A check's
+holder keeps its record where the name releases nothing (`scan_set`): **`LOFT_NCR_MOVES_INTO_VIEW=1`** hands it
+over, and it is left behind.  A literal for a `T?` slot whose payload is taken out again is built as the plain
+record whatever its type (`Parser::plain_literal`): **`LOFT_PLAIN_LITERAL_HOOKS_ONLY=1`** does so only for a type
+with a hook, and the wrapper releases the payload as well.  The witness of a local takes over the literal with a
+hook that an arm built (`scopes::takes_witnessed_literal`): **`LOFT_NO_WITNESS_LITERAL_MOVE=1`** leaves it in its
+buffer, and the hook runs one pass late.  Guards, in `loft-suite/rules/heap/`: `H-FreeTwice/3349-a-local-given-…`
+for the first four, `H-Drop/3347-a-literal-beside-a-part-…` for the last.
+
 A temp an arm hands out is moved past the arm's releases also when its release stands behind a
 test per hidden buffer of the callee (`@FR-H-FreeTwice`; `scope_free_op_var`).
 **`LOFT_NO_GUARDED_RELEASE_VAR=1`** sees only a bare release, and

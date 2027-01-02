@@ -1449,6 +1449,18 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A choice between something you hold and something just made is released once.**  `b = if c { find(k) ?? d } else { d }`
+followed by `b = made(4)` freed a record twice, and so did a field given `if c { find(k) ?? S { … } } else { … }` and a function
+that answers such a choice, whose caller could read another record (loft#3349, loft#3356, loft#3797, loft#3800).
+`b: S? = if c { o.part } else { f = made(200); f }` read a wrong number (loft#3798), and a name given `if c { d } else { null }`
+left its next record behind (loft#3799).  With an `operator drop`, a literal beside a part of a record ran its hook one pass
+of the loop late (loft#3347).
+
+**An enum with a second name that a closure captures is let go when the first name gets another variant.**  In
+`e = A { n: 1 }; own = e; g = fn() { size(own) }; e = B { k: 7 }` one value stayed in memory each time; the answers were
+right.  2026.12.0 left nothing.  Such a name is now checked as one declared with the enum's type: a first value that nothing
+reads before the next one gets the `lost-write` warning (loft#3802).
+
 **A captured value is released once when this run makes no closure over it.**  With `if build { g = fn() { size(e) } }` and
 then another value for `e`, a run that skipped the `if` freed a value twice and stopped the program: for an enum with fields,
 and for a struct whose closure goes into a field that another function fills too.  2026.12.0 did the same (loft#3801).

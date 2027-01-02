@@ -1,0 +1,354 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The copy of a tuple's members into values of their own, and where each is read from.  Part of the
+// parser (`@I58`).
+
+use ir;
+use el_ir_ask;
+use el;
+use el_ex_base;
+use el_ir;
+use el_schema;
+use el_types;
+use el_vars;
+use el_expr;
+
+// The absent arm of a member's copy: the backing `w` ends the record of an earlier round and holds none.
+pub fn copy_none(e: el::El, w: integer) -> ir::Node {
+  el_ir::v_block([el::cl(e, "OpFreeRef", [ir::NdVar { n: w }]), el_ir::v_set(w, el::cl(e, "OpNullRefSentinel", []))], ir::TyVoid, "tuple_member_copy_none")
+}
+
+pub fn copy_source_in(e: el::El, ops: vector<ir::Node>) -> ir::Node? {
+  for ri in 0..len(ops) {
+    op = el_ir::unspan(ops[len(ops) - 1 - ri]!);
+    match op {
+      NdCall { def_nr: cd, args: ca } => {
+        nm = el::def(e, cd).name;
+        if (nm == "OpAppendVector" || nm == "OpReplaceVector") && len(ca) >= 2 {
+          return ca[1]!;
+        }
+        if (nm == "OpReplaceKeyed" || nm == "OpCopyRecord") && len(ca) >= 1 {
+          return ca[0]!;
+        }
+      },
+      NdBlock { block: ib } => {
+        if ib[0].name == "tuple_member_copy_fill" || ib[0].name == "yield_copy_fill" {
+          f = copy_source_in(e, ib[0].operators);
+          if f != null {
+            return f;
+          }
+        }
+      },
+      NdIf { t: it, f: ifl } => {
+        ft = copy_source_in(e, [it]);
+        if ft != null {
+          return ft;
+        }
+        ff = copy_source_in(e, [ifl]);
+        if ff != null {
+          return ff;
+        }
+      },
+      _ => {}
+    }
+  }
+  null
+}
+
+// port: copy_unboxed_members — each heap member of the tuple `x` reads off a record, copied.
+pub fn copy_unboxed_members(e: el::El, vars: el_vars::Vars, x: el_expr::Ex) -> el_expr::Ex {
+  elems = match x.tp { TyTuple { elems: xe } => xe, _ => return x };
+  match el_ir::unspan(x.code) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      items = if bl.name == "tuple_unbox" && len(bl.operators) == 2 { match el_ir::unspan(bl.operators[1]!) { NdTuple { items: its } => its, _ => [] } } else { [] };
+      cursor = if len(items) == 0 { -1 } else { match el_ir::unspan(bl.operators[0]!) { NdSet { var } => var, _ => -1 } };
+      if cursor < 0 || len(items) != len(elems) {
+        return x;
+      }
+      out: vector<ir::Node> = [];
+      tps: vector<ir::TypeT> = [];
+      for m in items {
+        c = member_owned_copy(e, vars, cursor, m, elems[m#index]!);
+        if c == null {
+          return x;
+        }
+        out += [c!.code];
+        tps += [c!.tp];
+      }
+      bl.operators[1] = ir::NdTuple { items: out };
+      el_expr::ex(ir::NdBlock { block: [bl] }, ir::TyTuple { elems: tps })
+    },
+    _ => x
+  }
+}
+
+// `tuple_member_owned_copy` for member `m` (of type `t`) read off the tuple local `base`: a
+// scalar, and the first pass, as it is; a text that borrows a place into a work text; a record
+// or vector through `tuple_member_copy`; a tuple with a heap leaf held once in a `_tuphold_N`
+// (borrowing `base`) and each of ITS members copied by this same rule.  A struct enum is
+// refused by name.
+pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::Node, t: ir::TypeT) -> el_expr::Ex? {
+  b = el_types::base(t);
+  // A fn member read off a tuple is kept as the read: `tuple_member_fn_local` copies only a field
+  // read or a call's answer, and the scope pass's mirror names the record (`@FR-L-CapKeep`).
+  if b is TyFunction {
+    return el_expr::ex(m, t);
+  }
+  if el_ir_ask::is_scalar(b) || e.first_pass {
+    if !el_ir_ask::is_scalar(b) && !(b is TyText) && !(b is TyReference) && !(b is TyVector) && !(b is TyTuple) && !el_types::keyed_kind(b) && !el_types::struct_enum(b) {
+      el::refuse(e, "a tuple bound whole with a member of this type: {el_types::type_kind(b)}");
+      return null;
+    }
+    return el_expr::ex(m, t);
+  }
+  if b is TyText {
+    borrows = len([for d in el_types::deps(t) if d < len(vars.vars) && !vars.vars[d].argument && !el_vars::label(vars, d).starts_with("__work_") { d }]) > 0;
+    if !borrows {
+      return el_expr::ex(m, t);
+    }
+    w = el_vars::work_text_p2(vars);
+    owned = ir::TyText { dep: [w] };
+    return el_expr::ex(el_ir::v_block([el_ir::v_set(w, m), ir::NdVar { n: w }], owned, "tuple_member_copy"), owned);
+  }
+  match b {
+    TyTuple { elems } => {
+      if len([for it in elems if !el_ir_ask::is_scalar(el_types::base(it)) { it }]) == 0 {
+        return el_expr::ex(m, t);
+      }
+      // The hold borrows its source (`@FR-O-Borrow`): every member typed as borrowing `base` alone,
+      // so `@FR-O-Derived` derives no free for it.
+      held: vector<ir::TypeT> = [];
+      for it in elems {
+        held += [el_types::with_deps(it, [base])];
+      }
+      h = el_vars::create_unique(vars, "tuphold", ir::TyTuple { elems: held });
+      el_vars::set_defined(vars, h);
+      items: vector<ir::Node> = [];
+      tps: vector<ir::TypeT> = [];
+      for it in elems {
+        c = member_owned_copy(e, vars, h, ir::NdTupleGet { var: h, idx: it#index }, it);
+        if c == null {
+          return null;
+        }
+        items += [c!.code];
+        tps += [c!.tp];
+      }
+      owned = ir::TyTuple { elems: tps };
+      return el_expr::ex(el_ir::v_block([el_ir::v_set(h, m), ir::NdTuple { items: items }], owned, "tuple_member_copy"), owned);
+    },
+    _ => {}
+  }
+  if !(b is TyReference) && !(b is TyVector) && !el_types::keyed_kind(b) && !el_types::struct_enum(b) {
+    el::refuse(e, "a tuple bound whole with a member of this type: {el_types::type_kind(b)}");
+    return null;
+  }
+  tuple_member_copy(e, vars, el_expr::ex(m, el_types::without_deps(t)))
+}
+
+// `Parser::member_source_once` (`@FR-E-Once`, `@FR-T-Cons`): the record `x` a member copies, and the
+// bind that reads it once.  The copy of a nullable record tests it and then reads it, so a call in its
+// index ran twice (`(3, h.ws[at(c, 0)])`).  The bind is a view of every local the source may lie in,
+// the owner an arm's call is given among them; a source whose holder nothing names is left as it
+// is, since a bind of it would release it.
+pub fn member_source_once(e: el::El, vars: el_vars::Vars, x: el_expr::Ex) -> (vector<ir::Node>, ir::Node) {
+  none: vector<ir::Node> = [];
+  if !(x.tp is TyOptional) || !el_ir_ask::addressing_has_effects(e, x.code) {
+    return (none, x.code);
+  }
+  holders: vector<integer> = [];
+  el_ir_ask::projection_holders(e, x.code, holders);
+  root = if len(holders) == 0 { projection_root(e, x.code) } else { -1 };
+  if root >= 0 {
+    holders += [root];
+  }
+  if len(holders) == 0 {
+    return (none, x.code);
+  }
+  k = el_vars::create_unique(vars, "__tuple_src", el_types::with_deps(x.tp, holders));
+  el_vars::set_defined(vars, k);
+  ([el_ir::v_set(k, x.code)], ir::NdVar { n: k })
+}
+
+// `tuple_member_copy` for a record, keyed or vector local `x`: a keyed collection into a fresh
+// `__ref_N` (`OpDatabase`, `OpReplaceKeyed`), a record copied into a fresh `__ref_p2_N`
+// (`OpDatabase`, `OpCopyRecord` in a "tuple_member_copy_fill" block), a vector into a `_tupcopy_N`
+// given a store of its own and filled with the local's elements; the member borrows that copy.
+// A record's backing is minted from the pass-2-only sequence (`work_ref_p2`): the shared one
+// re-finds a promoted return buffer of the same type, which made the member's store and the
+// buffer one variable (loft#1509).
+pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: el_expr::Ex) -> el_expr::Ex? {
+  is_opt = x.tp is TyOptional;
+  xb = el_types::base(x.tp);
+  if el_types::keyed_kind(xb) && !(xb is TyVector) {
+    base_ktp = el_types::without_deps(xb);
+    keyed_tp = if is_opt { ir::TyOptional { inner: base_ktp } } else { base_ktp };
+    if e.first_pass {
+      return el_expr::ex(ir::NdNull, keyed_tp);
+    }
+    kt = el_schema::keyed_type(e, base_ktp);
+    if kt < 0 {
+      el::refuse(e, "a tuple member copy of a keyed collection with no known type");
+      return null;
+    }
+    // (An absent source is copied as absent: `OpReplaceKeyed`.)
+    ko = el_vars::work_ref(vars, keyed_tp);
+    owned_kt = el_types::with_deps(keyed_tp, [ko]);
+    kops = [el_ir::v_set(ko, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: ko }, ir::NdInt { n: kt }]), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: ko }, ir::NdInt { n: kt }]), ir::NdVar { n: ko }];
+    return el_expr::ex(el_ir::v_block(kops, owned_kt, "tuple_member_copy"), owned_kt);
+  }
+  match xb {
+    TyVector { inner } => {
+      dvt = ir::TyVector { inner: inner, dep: [] };
+      vt = if is_opt { ir::TyOptional { inner: dvt } } else { dvt };
+      // (The copy is the second pass's: the first leaves the member as it is read.)
+      if e.first_pass {
+        return x;
+      }
+      tc = el_vars::create_unique(vars, "tupcopy", vt);
+      row = el_ex_base::append_row(e, inner);
+      rows = el_ex_base::vector_rows(e, inner, 0, true);
+      if rows == null || row < 0 {
+        el::refuse(e, "a tuple member copy of a vector of this element type: {el_types::type_kind(inner)}");
+        return null;
+      }
+      ops = literal_store(e, vars, tc, rows!);
+      // A copy of an absent list is absent (`@FR-L-Null`): the replace carries the null and
+      // reads the source once.
+      if is_opt {
+        ops += [el::cl(e, "OpReplaceVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
+      } else {
+        ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: tc }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
+      }
+      t = el_types::with_deps(vt, [tc]);
+      return el_expr::ex(el_ir::v_block(ops, t, "tuple_member_copy"), t);
+    },
+    TyReference { n } => {
+      rt_base = ir::TyReference { n: n, dep: [] };
+      rt = if is_opt { ir::TyOptional { inner: rt_base } } else { rt_base };
+      if e.first_pass {
+        return el_expr::ex(ir::NdNull, rt);
+      }
+      kt = el::def(e, n).known_type;
+      dtp = el::def(e, n).def_type;
+      if (dtp != el::DT_STRUCT && dtp != el::DT_ENUM_VALUE) || kt == el::NO_TYPE {
+        el::refuse(e, "a tuple member copy of a record of this kind");
+        return null;
+      }
+      w = el_vars::work_ref_p2(vars, rt);
+      // (Absent, the copy is none: in a loop the name still holds the record of an earlier round.)
+      once = member_source_once(e, vars, x);
+      raw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [once.1, ir::NdVar { n: w }, ir::NdInt { n: kt }])], ir::TyVoid, "tuple_member_copy_fill");
+      fill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [once.1]), copy_none(e, w), raw_fill) } else { raw_fill };
+      t = el_types::with_deps(rt, [w]);
+      return el_expr::ex(el_ir::v_block(once.0 + [el_ir::v_set(w, ir::NdNull), fill, ir::NdVar { n: w }], t, "tuple_member_copy"), t);
+    },
+    TyEnum { n, is_ref } => {
+      if is_ref {
+        et_base = ir::TyEnum { n: n, is_ref: true, dep: [] };
+        et = if is_opt { ir::TyOptional { inner: et_base } } else { et_base };
+        if e.first_pass {
+          return el_expr::ex(ir::NdNull, et);
+        }
+        ekt = el::def(e, n).known_type;
+        if ekt == el::NO_TYPE {
+          el::refuse(e, "a tuple member copy of a record of this kind");
+          return null;
+        }
+        ew = el_vars::work_ref_p2(vars, et);
+        eonce = member_source_once(e, vars, x);
+        eraw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: ew }, ir::NdInt { n: ekt }]), el::cl(e, "OpCopyRecord", [eonce.1, ir::NdVar { n: ew }, ir::NdInt { n: ekt }])], ir::TyVoid, "tuple_member_copy_fill");
+        efill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [eonce.1]), copy_none(e, ew), eraw_fill) } else { eraw_fill };
+        etp = el_types::with_deps(et, [ew]);
+        return el_expr::ex(el_ir::v_block(eonce.0 + [el_ir::v_set(ew, ir::NdNull), efill, ir::NdVar { n: ew }], etp, "tuple_member_copy"), etp);
+      }
+    },
+    TyTuple { elems } => {
+      if e.first_pass {
+        return el_expr::ex(ir::NdNull, el_types::without_deps(x.tp));
+      }
+      src_v = match el_ir::unspan(x.code) { NdVar { n: sv } => sv, _ => -1 };
+      held_tps = [for it in elems { if src_v >= 0 { el_types::with_deps(it, [src_v]) } else { it } }];
+      h = el_vars::create_unique(vars, "tuphold", ir::TyTuple { elems: held_tps });
+      el_vars::set_defined(vars, h);
+      citems: vector<ir::Node> = [];
+      ctps: vector<ir::TypeT> = [];
+      for it in elems {
+        mc = member_owned_copy(e, vars, h, ir::NdTupleGet { var: h, idx: it#index }, it);
+        if mc == null {
+          return null;
+        }
+        citems += [mc!.code];
+        ctps += [mc!.tp];
+      }
+      owned_t = ir::TyTuple { elems: ctps };
+      return el_expr::ex(el_ir::v_block([el_ir::v_set(h, x.code), ir::NdTuple { items: citems }], owned_t, "tuple_member_copy"), owned_t);
+    },
+    _ => {}
+  }
+  el::refuse(e, "a tuple with a member of this type: {el_types::type_kind(x.tp)}");
+  null
+}
+
+// port: tuple_member_copy_source
+// The heap local a member-copy block was built from: a tuple RETURN copies the member into its
+// record anyway, so the return path unwraps back to this source and the record's copy is the
+// only one (loft#1109).
+pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
+  match el_ir::unspan(val) {
+    NdBlock { block: b } => if b[0].name == "tuple_member_copy" || b[0].name == "tuple_member_move" || b[0].name == "yield_copy" {
+      copied = copy_source_in(e, b[0].operators);
+      if copied == null {
+        return null;
+      }
+      // A source bound in the block itself (`{ k = if c { f(x) } else { x }; … }`) is what it was
+      // bound to: the block goes, and the bind with it.
+      match el_ir::unspan(copied!) {
+        NdVar { n: k } => match el_ir::unspan(b[0].operators[0]!) {
+          NdSet { var: bound, inner: made } => if k == bound { made } else { copied },
+          _ => copied
+        },
+        _ => copied
+      }
+    } else {
+      null
+    },
+    _ => null
+  }
+}
+
+// port: use_analysis::projection_root — the local a field, element or tuple-member read (`s.h`,
+// `v[i].h`, `t.0`) reads out of, at any depth; -1 for a bare local or anything else.
+pub fn projection_root(e: el::El, value: ir::Node) -> integer {
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      at = if nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 0 } else if nm == "OpStep" || nm == "OpStepKey" { 1 } else { -1 };
+      if at >= 0 && at < len(args) { el_ex_base::place_root(e, args[at]!) } else { -1 }
+    },
+    NdTupleGet { var } => var,
+    _ => -1
+  }
+}
+
+// `vector_db`: a fresh `__vdb_N` store for vector local `v`, the local borrowing it.  The store
+// is a `main_vector<τ>` of the ELEMENT type, which `@FR-H-ClearRelease` reads the element type
+// off.  `slot` -1 is the reserved record id that means ABSENT (loft#917): the local gains a
+// slot without gaining a collection.  A guarded backing the local is leaving goes back to
+// owning its store (`release_guarded_backings`), or nothing releases the old store (loft#1486).
+pub fn literal_store(e: el::El, vars: el_vars::Vars, v: integer, r: el_ex_base::VecRows, rebind: boolean = false, slot: integer = 0, reason: text = "vector_db_init") -> vector<ir::Node> {
+  db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+  if rebind {
+    el_vars::set_skip_free(vars, db, reason);
+    el_vars::mark_inline(vars, db, reason);
+  } else {
+    el_vars::release_guarded_backings(vars, v);
+  }
+  el_vars::depend(vars, v, db);
+  [
+    el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
+    el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: el_ex_base::wrapper_row(e, r) }])),
+    el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: slot }])
+  ]
+}

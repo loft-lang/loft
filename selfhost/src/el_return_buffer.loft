@@ -1,0 +1,225 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What is asked of the buffer a function answers into, and of what reads it: which variable it is, whether a
+// tail is bound to it, and whether a local may take its place.  Part of the parser (`@I58`).
+
+use ir;
+use el;
+use el_ir;
+use el_ir_ask;
+use el_length;
+use el_types;
+use el_vars;
+use own;
+use el_ex_base;
+
+// The record definition a heap type names (a variant's is its enum's), or -1.
+pub fn record_def(e: el::El, t: ir::TypeT) -> integer {
+  d = match el_types::base(t) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  if d < 0 {
+    return -1;
+  }
+  dt = el::def(e, d).def_type;
+  if dt == el::DT_ENUM_VALUE {
+    return el::def(e, d).parent;
+  }
+  if dt == el::DT_STRUCT || dt == el::DT_ENUM { d } else { -1 }
+}
+
+// A local, named or a work-ref, holding a record of another definition than the return: never the
+// return's buffer (`@FR-F-Ret`; a `[a, ..]` binding of a nullable element is a `__nullable<S>`).
+// Both sides are asked as records through `record_def`, so a record ENUM result counts as a
+// struct one does: bound as the buffer, another record's container freed the caller's store
+// twice (loft#2515).
+pub fn work_ref_of_another_record(e: el::El, vars: el_vars::Vars, v: integer, ret: ir::TypeT) -> boolean {
+  vd = record_def(e, el_vars::tp(vars, v));
+  rd = record_def(e, ret);
+  vd >= 0 && rd >= 0 && vd != rd && !vars.vars[v].argument && len(env_variable("LOFT_NO_RET_TYPE_MATCH")) == 0
+}
+
+// Does the value one of the binds in `ops` takes read `var` (`delivered_leaf_reads`)?
+pub fn any_bind_reads(e: el::El, ops: vector<ir::Node>, var: integer) -> boolean {
+  for o in ops {
+    if match el_ir::unspan(o) { NdSet { inner } => delivered_leaf_reads(e, inner, var), _ => false } {
+      return true;
+    }
+  }
+  false
+}
+
+// `delivered_leaf_reads`: does a value the delivery copies out of `tail` read `var` — through an
+// `if`'s arms, a block's (not a literal's, not a re-minting one's) and an insert's last operator.
+pub fn delivered_leaf_reads(e: el::El, tail: ir::Node, var: integer) -> boolean {
+  remint = el::def_nr(e, "OpDatabase");
+  match el_ir::unspan(tail) {
+    NdIf { t, f } => delivered_leaf_reads(e, t, var) || delivered_leaf_reads(e, f, var),
+    NdBlock { block } => {
+      bl = block[0];
+      mints = len([for o in bl.operators if match el_ir::unspan(o) { NdCall { def_nr } => def_nr == remint, _ => false } { 1 }]) > 0;
+      // (A `return_source` block reads its source into a handle first and copies from the
+      // handle: what the bind reads is the copy's source, loft#3614.)
+      if bl.name == "return_source" && env_variable("LOFT_NO_BOUND_SOURCE_READ") == null && any_bind_reads(e, bl.operators, var) {
+        true
+      } else if bl.name != "Object" && !mints {
+        if len(bl.operators) > 0 { delivered_leaf_reads(e, bl.operators[-1]!, var) } else { false }
+      } else {
+        el_ir::reads_var(tail, var)
+      }
+    },
+    NdInsert { items } => if len(items) > 0 { delivered_leaf_reads(e, items[-1]!, var) } else { false },
+    _ => el_ir::reads_var(tail, var)
+  }
+}
+
+// `Parser::return_buffer`: the variable of the function's hidden record return buffer, by
+// whatever name a rename gave it, or -1.
+pub fn return_buffer(e: el::El, vars: el_vars::Vars) -> integer {
+  if template_body(e) {
+    return -1;
+  }
+  for a in el::def(e, e.context).attributes {
+    if a.hidden && !a.work_buffer && el_ir_ask::heap_def(a.typedef[0]) >= 0 {
+      return el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+    }
+  }
+  -1
+}
+
+// Is the body being read a generic template's, whose result is handed up in the store it was built
+// in (`generic_promote_ok`)?  Such a body promotes nothing onto its buffer: which local may be the
+// buffer depends on what an instance puts for the variables.  A tuple's record is delivered as in
+// any function, and a lambda written in a template has its exits delivered in each instance.
+pub fn template_body(e: el::El) -> boolean {
+  if e.context < 0 {
+    return false;
+  }
+  d = el::def(e, e.context);
+  d.def_type == el::DT_GENERIC && !starts_with(ir::def_label(d), "n___lambda_") && match el_types::base(d.returned[0] ?? ir::TyVoid) {
+    TyReference { n, dep: _ } => !(n >= 0 && starts_with(el::def(e, n).name, "__tuple<")),
+    _ => true
+  }
+}
+
+// The hidden vector buffer a function returns through — `__retbuf`, or the local the first pass
+// renamed it onto — or -1.
+pub fn vector_buffer(e: el::El, vars: el_vars::Vars) -> integer {
+  if template_body(e) {
+    return -1;
+  }
+  for a in el::def(e, e.context).attributes {
+    if a.hidden && !a.work_buffer && el_types::base(a.typedef[0]) is TyVector {
+      return el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+    }
+  }
+  -1
+}
+
+// `chain_site_set_shape`: a call that delivers into buffer `w`, made to answer it —
+// `{ w = call; w }`.
+// A `τ?` result keeps the declared type, borrows and all (`chain_site_set_shape`'s `other`
+// arm); a record or a vector borrows `w`.
+// A callee whose return borrows a visible parameter (`fn id(p: S) -> S { p }`, `S["p"]`) delivers
+// nothing on that path: the value that comes back is the argument's store, so the chain's `Set`
+// would alias `w` to it and the free of the lifted argument after the chain would release what
+// `w` names (`@FR-F-Ret`).  Left as the bare call, the site binds it as any other call result.
+pub fn buffer_chain(e: el::El, call: ir::Node, w: integer, result: ir::TypeT) -> ir::Node {
+  match el_ir::unspan(call) {
+    NdCall { def_nr } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) && own::returns_borrowed_view(el::def(e, def_nr)) {
+      return call;
+    },
+    _ => {}
+  }
+  // (`chain_site_set_shape`: a record or a vector result is typed as borrowing `w`; any other —
+  // a `τ?`, a struct enum's `Type::Enum` — is the declared result as it stands.)
+  own = if result is TyReference || result is TyVector { el_types::with_deps(el_types::without_deps(result), [w]) } else { result };
+  el_ir::v_block([el_ir::v_set(w, call), ir::NdVar { n: w }], own, "one_buffer_chain")
+}
+
+pub fn join_leaf(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => join_leaf(inner),
+    NdBlock { block } => if block[0].name == "Object" || block[0].name == "EnumUnitLit" || block[0].name == "join-arm-owner" || len(block[0].operators) == 0 { n } else { join_leaf(block[0].operators[-1]!) },
+    NdInsert { items } => if len(items) == 0 { n } else { join_leaf(items[-1]!) },
+    _ => n
+  }
+}
+
+// `bound_already`: an earlier exit delivered into the unrenamed `__retbuf` (the result's deps
+// name it), so no later one may rename it — that would retire the variable those exits use.
+pub fn buffer_bound(e: el::El) -> boolean {
+  ba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
+  ba >= 0 && el_types::deps(el::def(e, e.context).returned[0]).contains(ba)
+}
+
+// `@PLN85 D-own-2`'s prune once the tail was copied whole into the buffer (`tail_copied`): a
+// visible parameter among the result's deps justifies nothing then — the answer is the copy, for
+// the candidates the copy reaches without being the one bound as well (loft#2467) — and is dropped, unless a mid-body `return` may borrow it (`body_return_borrows`; any `return`
+// in the body keeps every one, a coarser test than Rust's).
+pub fn prune_copied_tail_params(e: el::El, ops: vector<ir::Node>) {
+  for op in ops[..-1] {
+    if el_ir::has_return(op) {
+      return;
+    }
+  }
+  d = e.context;
+  ret = el::def(e, d).returned[0];
+  kept = [for a in el_types::deps(ret) if el::def(e, d).attributes[a].hidden { a }];
+  e.b.data.definitions[d].returned = [el_types::with_deps(ret, kept)];
+}
+
+// The walk's "bound as a copy of another vector" (`copy_bound`): the local filled by exactly one
+// `OpAppendVector` / `OpReplaceVector` outside a loop, and never pushed or inserted into — the
+// whole-vector copy bind.
+pub fn copy_bound(e: el::El, code: ir::Node, v: integer) -> boolean {
+  counts: vector<integer> = [0, 0];
+  el_ex_base::fills(e, code, v, false, counts);
+  counts[0] == 1 && counts[1] == 0
+}
+
+// `admit`'s first declines, read off the body before `finish_body` adds the backing's `= null`:
+// the local declared once as a vector (`trio_sites`, the backing's mint, the bind, the length
+// zeroed) and not inside a loop, assigned once, and its backing named by that declaration alone.
+// A candidate past them may still be declined by the use walk — refused, conservatively.
+pub fn work_buffer_admits(e: el::El, code: ir::Node, v: integer, db: integer) -> boolean {
+  if el_ex_base::trios(e, code, v, db, false) != 1 || el_ex_base::trios(e, code, v, db, true) > 0 {
+    return false;
+  }
+  el_ir_ask::sets(code, v) == 1 && el_ir_ask::sets(code, db) == 0 && el_ir::mentions(code, db) == 3 && !el_ex_base::bare_mention(code, v) && !el_ex_base::copied_whole(e, code, v) && !copy_bound(e, code, v)
+}
+
+// Does the projection chain `n` read out of a loft function's fresh record — a call handed its
+// own hidden work ref, answering no view of its arguments?
+pub fn call_rooted(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  root = el_ir_ask::projection_root(e, n);
+  if root == null {
+    return false;
+  }
+  match el_ir::unspan(root!) {
+    // (A callee that hands back a parameter's record too: Rust's `return_source` holds what the
+    // call answered in `__ret_root_N` and the field is copied out of it all the same.)
+    NdCall { def_nr: _, args } => el_ex_base::hidden_ref_arg(vars, args) >= 0,
+    _ => false
+  }
+}
+
+// `branch_bound_syntax` asked of every block under `n`: is `name` bound to an `if` or a `match`
+// in a statement of the body or of any block inside it?
+// A statement anywhere under `n` binding `name` to a struct literal (`x = Out { … }`): the
+// local's store is the literal's own, minted where it is built.
+pub fn literal_bound_anywhere(e: el::El, n: integer, name: text, depth: integer) -> boolean {
+  if n < 0 || depth > 64 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SLet { name: ln, e: le } => { if ln == name && le != null && e.p.nodes[le!] is SStructLit { return true; } },
+    SAssign { op, target, e: ae } => { if op == "=" && ae != null && e.p.nodes[ae!] is SStructLit && match e.p.nodes[target] { SName { name: tn, member } => tn == name && member == "", _ => false } { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if literal_bound_anywhere(e, c, name, depth + 1) {
+      return true;
+    }
+  }
+  false
+}

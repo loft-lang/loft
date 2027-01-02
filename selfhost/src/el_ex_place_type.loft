@@ -11,10 +11,11 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_length;
-use el_link_records;
 use el_captured_slot;
 use el_field_places;
 use el_ir_ask;
+use el_group_ask;
+use el_layout_ask;
 
 // Does the struct hold a keyed collection (whose views a clear of a sibling resets)?
 pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
@@ -347,7 +348,7 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
         return if kd >= 0 { ir::TyReference { n: kd, dep: [] } } else { ir::TyVoid };
       }
       if nm == "OpGetDbRef" {
-        crt = el_link_records::captured_record(e, n);
+        crt = el_group_ask::captured_record(e, n);
         if crt != null {
           return crt!;
         }
@@ -439,4 +440,46 @@ pub fn place_write(e: el::El, read: ir::Node, val: ir::Node) -> ir::Node? {
     },
     _ => null
   }
+}
+
+// Peel `NdIf` null-sentinel guards regardless of whether `OpNullRefSentinel()` sits in `f`
+// (`tag_in ? raw : sentinel`) or `t` (`enum_slot_read`'s `slot == 0 ? sentinel : raw`).
+pub fn peel_null_sentinel_if(e: el::El, n: ir::Node) -> ir::Node {
+  u = el_ir::unspan(n);
+  match u {
+    NdIf { t, f } => if el_ir_ask::calls(e, el_ir::unspan(f), "OpNullRefSentinel") {
+      peel_null_sentinel_if(e, t)
+    } else if el_ir_ask::calls(e, el_ir::unspan(t), "OpNullRefSentinel") {
+      peel_null_sentinel_if(e, f)
+    } else { u },
+    _ => u
+  }
+}
+
+pub fn resolve_field_owner_def(e: el::El, vars: el_vars::Vars, place: ir::Node, holder: ir::Node) -> integer {
+  pd = record_place_def(e, vars, holder);
+  if pd < 0 {
+    pd = record_place_def(e, vars, peel_null_sentinel_if(e, holder));
+  }
+  if pd >= 0 && el::def(e, pd).def_type == el::DT_ENUM {
+    pos = -1;
+    content = -1;
+    match el_ir::unspan(place) {
+      NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
+        match el_ir::unspan(args[1]!) { NdInt { n: p } => { pos = p; }, _ => {} }
+        match el_ir::unspan(args[2]!) { NdInt { n: c } => { content = c; }, _ => {} }
+      },
+      _ => {}
+    }
+    for vd in e.b.data.definitions {
+      if vd.def_type == el::DT_ENUM_VALUE && vd.parent == pd && vd.known_type != el::NO_TYPE {
+        for vf in el_layout_ask::struct_fields(e, vd.known_type) {
+          if vf.position == pos && (content < 0 || vf.content == content) {
+            return vd#index;
+          }
+        }
+      }
+    }
+  }
+  pd
 }

@@ -19,13 +19,11 @@ use scope_placed_facts;
 use scope_closure_keep;
 use type_json;
 use type_rows;
-use el_def_package;
-use el_dispatch;
-use el_ex_substitute;
 use el_ex_instance;
 use header_write;
 use scope_fn;
 use el_overloads;
+use el_package_files;
 
 pub const TUPLE_MARK = 268435456;
 pub const LATE_MARK = 536870912;
@@ -1025,12 +1023,12 @@ pub fn try_place_library(
   placed_src = e.source;
   e.source = keep_source;
   el::note_source_file(e, placed_src, f);
-  el_def_package::register_package_c_libraries(e, f);
+  el_package_files::register_package_c_libraries(e, f);
   el::key_source(e, placed_src, eff_label);
   per_file::set_source_label(e.placed, placed_src, eff_label);
   per_file::set_source_path(e.placed, placed_src, canon);
   per_file::note_placed(e.placed, f);
-  el_def_package::register_package_c_libraries(e, canon);
+  el_package_files::register_package_c_libraries(e, canon);
   if !e.placed.placed_sources.contains(placed_src) {
     e.placed.placed_sources += [placed_src];
   }
@@ -1341,7 +1339,7 @@ fn adopt_methods(e: el::El, placed: vector<integer>) {
       continue;
     }
     // (`@FR-G-Gen-Scope`: what a bound asks of a type variable is a stub, and no member of it.)
-    name = el_ex_substitute::key_rest(def.name);
+    name = el_overloads::key_rest(def.name);
     if name == "" || def.name.contains("#g") {
       continue;
     }
@@ -1660,7 +1658,7 @@ fn note_named(e: el::El, n: ir::Node, nums: hash<per_file::NumberArg[op]>, named
         // Which member of the set an instance calls is decided by its types.
         called = match bl.operators[2]! { NdText { s } => s, _ => "" };
         for op in bl.operators[..2] {
-          src = el_dispatch::file_of_member(e, per_file::number_of(op), -1);
+          src = el_overloads::file_of_member(e, per_file::number_of(op), -1);
           if src >= 0 {
             for f in el_overloads::set_members(e, el::source_nr(e, src, called)) {
               note_function(e, f, false, named, work);

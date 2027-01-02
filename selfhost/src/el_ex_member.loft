@@ -31,7 +31,6 @@ use el_ex_assign;
 use el_group;
 use el_vp_census;
 use el_ex_call;
-use el_held_defaults;
 use el_ex_instance;
 use el_ex_format;
 use el_ex_link;
@@ -67,6 +66,11 @@ use el_fn_sources;
 use el_field_places;
 use el_ir_ask;
 use el_overloads;
+use el_ex_operator;
+use el_ex_member;
+use el_field_read;
+use el_yield_fn;
+use el_held_defaults;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -409,7 +413,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     // instance closes: `field_default`, `field_check`.)
     tfa = if d >= 0 && d == e.context && el::def(e, d).def_type == el::DT_TYPE_TEMPLATE { el_types::attr_nr(el::def(e, d), name) } else { -1 };
     if tfa >= 0 {
-      return ex(field_get(e, d, tfa, x.code) ?? ir::NdNull, el::def(e, d).attributes[tfa]!.typedef[0] ?? ir::TyVoid);
+      return ex(el_field_read::field_get(e, d, tfa, x.code) ?? ir::NdNull, el::def(e, d).attributes[tfa]!.typedef[0] ?? ir::TyVoid);
     }
     kind = if d >= 0 { "`{el::def(e, d).name}`, {el::def_type_name(el::def(e, d).def_type)}" } else { el_types::type_kind(x.tp) };
     held = el_types::base(rt);
@@ -518,7 +522,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     return ex(if e.first_pass { fread } else { ir::NdSpan { pos: el::pos_at(e, at), inner: fread } }, t);
   }
   el_ex_tuple::note_tuple_read(e, vars, d, a, x.code);
-  got = field_get(e, d, a, x.code);
+  got = el_field_read::field_get(e, d, a, x.code);
   if got == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -632,7 +636,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
         if nroot >= 0 {
           t = el_types::with_deps(t, [nroot]);
         }
-        return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
+        return ex(el_field_read::field_get(e, found, fa, place) ?? ir::NdNull, t);
       }
       uniform = len(owning) == total && len([for ov in owning if el_field_places::field_position(e, ov, name) != el_field_places::field_position(e, found, name) { 1 }]) == 0;
       slot_read = match place { NdCall { def_nr: spd } => own::is_projection_op(e.b, spd), _ => false };
@@ -648,11 +652,11 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   if e.first_pass {
-    return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
+    return ex(el_field_read::field_get(e, found, fa, place) ?? ir::NdNull, t);
   }
   raw_place = place;
   if x.tp is TyOptional {
-    place = el_ex_slot::enum_slot_read(e, place, x.tp, vars);
+    place = el_field_read::enum_slot_read(e, place, x.tp, vars);
   }
   // The declaring variants by offset, in declaration order.
   offsets: vector<integer> = [];
@@ -673,7 +677,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   if len(proven_discs) > 0 {
-    proven_vs = [for pv_v in owning if proven_discs.contains(variant_ord(e, pv_v)) { pv_v }];
+    proven_vs = [for pv_v in owning if proven_discs.contains(el_types::variant_ord(e, pv_v)) { pv_v }];
     if len(proven_vs) == len(proven_discs) && len(proven_vs) > 0 {
       settled = true;
       poffs: vector<integer> = [];
@@ -701,7 +705,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   if non_place_recv {
     if len(offsets) < 2 {
       el_ex_tuple::note_tuple_read(e, vars, found, fa, place);
-      return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
+      return ex(el_field_read::field_get(e, found, fa, place) ?? ir::NdNull, t);
     }
     el::refuse(e, "a field of a struct enum read off something other than a local");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -709,25 +713,25 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   if len(offsets) < 2 {
     recv = if partial { el_ir::v_if(tag_in(e, place, owning), place, el::cl(e, "OpNullRefSentinel", [])) } else { place };
     el_ex_tuple::note_tuple_read(e, vars, found, fa, recv);
-    return ex(field_get(e, found, fa, recv) ?? ir::NdNull, t);
+    return ex(el_field_read::field_get(e, found, fa, recv) ?? ir::NdNull, t);
   }
   // Where the offsets differ, a place an `is` test proved holds one variant reads that variant's field directly.
   for pv in rev(vars.proven) {
     if el_ex_report::same_place(e, pv.place, place) || el_ex_report::same_place(e, pv.place, raw_place) {
       for v in owning {
-        if variant_ord(e, v) == pv.disc {
-          return ex(field_get(e, v, el_types::attr_nr(el::def(e, v), name), place) ?? ir::NdNull, t);
+        if el_types::variant_ord(e, v) == pv.disc {
+          return ex(el_field_read::field_get(e, v, el_types::attr_nr(el::def(e, v), name), place) ?? ir::NdNull, t);
         }
       }
     }
   }
   // The getter: one read per offset, the value's own; an absent variant reads the null.
-  chain = if partial { field_get(e, found, fa, el::cl(e, "OpNullRefSentinel", [])) ?? ir::NdNull } else { ir::NdNull };
+  chain = if partial { el_field_read::field_get(e, found, fa, el::cl(e, "OpNullRefSentinel", [])) ?? ir::NdNull } else { ir::NdNull };
   groups = len(offsets);
   for oi in 0..groups {
     o = offsets[groups - 1 - oi]!;
     vs = [for v in owning if el_field_places::field_position(e, v, name) == o { v }];
-    arm = field_get(e, vs[0]!, el_types::attr_nr(el::def(e, vs[0]!), name), place) ?? ir::NdNull;
+    arm = el_field_read::field_get(e, vs[0]!, el_types::attr_nr(el::def(e, vs[0]!), name), place) ?? ir::NdNull;
     chain = if !partial && oi == 0 { arm } else { el_ir::v_if(tag_in(e, place, vs), arm, chain) };
   }
   ex(el_ir::v_block([chain], t, "variant field"), t)
@@ -773,15 +777,10 @@ fn warn_unchecked_variant_field(e: el::El, vars: el_vars::Vars, enum_d: integer,
 pub fn tag_in(e: el::El, place: ir::Node, vs: vector<integer>) -> ir::Node {
   cond = ir::NdNull;
   for v in vs {
-    test = el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [place, ir::NdInt { n: 0 }])]), ir::NdInt { n: variant_ord(e, v) }]);
+    test = el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [place, ir::NdInt { n: 0 }])]), ir::NdInt { n: el_types::variant_ord(e, v) }]);
     cond = if cond is NdNull { test } else { el_ir::v_if(cond, ir::NdBoolean { b: true }, test) };
   }
   cond
-}
-
-// A struct-enum variant's ordinal: the value of its `enum` attribute.
-pub fn variant_ord(e: el::El, v: integer) -> integer {
-  match el::def(e, v).attributes[0]!.value[0] ?? ir::NdNull { NdEnum { ord } => ord, _ => -1 }
 }
 
 // A plain `.field` step (no call): the receiver of a further step is one when the chain goes on
@@ -979,7 +978,7 @@ fn name_read_record(e: el::El, vars: el_vars::Vars, code: ir::Node, pass2: boole
       match el_ir::unspan(from) {
         NdCall { def_nr: fd } => {
           rec = match el::def(e, fd).returned[0] ?? ir::TyVoid { TyReference { n } => n, _ => -1 };
-          if rec >= 0 && !el::def(e, fd).returned_ref && el_ex_null::loft_defined(el::def(e, fd), el::body(e, fd)) {
+          if rec >= 0 && !el::def(e, fd).returned_ref && el_ir_ask::loft_defined(el::def(e, fd), el::body(e, fd)) {
             holder = ir::TyReference { n: rec, dep: [] };
             w = if pass2 { el_vars::work_ref_p2(vars, holder) } else { el_vars::work_ref(vars, holder) };
             held = el_ir::v_set(w, from);
@@ -1051,7 +1050,25 @@ pub fn is_renamed_return_buffer(e: el::El, vars: el_vars::Vars, v: integer) -> b
 // One more `=` or `+=` pass 1 read into `local`, whatever its value and whether it declares the type:
 // `v: vector<V> = []` binds as a call's member does.
 pub fn count_bind(e: el::El, local: integer) {
-  site = "{e.context}:{local}";
+  count_site(e, "{e.context}:{local}");
+}
+
+// `Parser::record_binds`: one more bind pass 1 read into `local`, and whether there is more than one.
+pub fn count_record_bind(e: el::El, local: integer) {
+  count_site(e, "r{e.context}:{local}");
+}
+
+pub fn is_bound_again(e: el::El, local: integer) -> boolean {
+  site = "r{e.context}:{local}";
+  for b in e.bind_sites {
+    if b == site {
+      return e.bind_counts[b#index]! > 1;
+    }
+  }
+  false
+}
+
+fn count_site(e: el::El, site: text) {
   for b in e.bind_sites {
     if b == site {
       e.bind_counts[b#index] = e.bind_counts[b#index]! + 1;
@@ -1375,7 +1392,7 @@ fn fn_value_arg_refused(e: el::El, vars: el_vars::Vars, x: Ex, pt: ir::TypeT, nr
   }
   callee = fn_value_name(vars, v);
   shown = if callee == "" { "a function value" } else { callee };
-  el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}{el_convert::present_list_cure(e, x.tp, pt)}");
+  el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_type_text::enum_number_cure(e, x.tp, pt)}{el_convert::present_list_cure(e, x.tp, pt)}");
   true
 }
 
@@ -1441,8 +1458,8 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     x = el_ex_literal::read_against(e, vars, ae!, pts[len(given)] ?? ir::TyVoid);
     vars.enum_hint = keep_ref_hint;
     vars.lambda_node = -1;
-    if el_ex_literal::is_empty_literal(x.code) && (lpt is TyVector || el_types::keyed_kind(lpt)) && !el_types::is_unknown(lpt) {
-      eblk = el_ex_literal::empty_literal_to(e, vars, lpt);
+    if el_ex_base::is_empty_literal(x.code) && (lpt is TyVector || el_types::keyed_kind(lpt)) && !el_types::is_unknown(lpt) {
+      eblk = el_ex_base::empty_literal_to(e, vars, lpt);
       etp = match el_ir::unspan(eblk) { NdBlock { block: ebb } => ebb[0].result[0] ?? el_types::without_deps(lpt), _ => el_types::without_deps(lpt) };
       x = ex(eblk, etp);
     }
@@ -1490,7 +1507,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     // A list slot or a field of `S?` handed to an `S?` parameter is read through its tag, as a
     // named function's argument is (`@FR-L-Null-Which`).
     x = el_ex_slot::dense_read(e, vars, x, if pt is TyOptional && !e.first_pass { el_types::base(pt) } else { pt });
-    c = stored(e, vars, x, pt);
+    c = el_ex_operator::stored(e, vars, x, pt);
     if c == null && fn_value_arg_refused(e, vars, x, pt, len(list), v) {
       list += [x.code];
       continue;
@@ -1512,7 +1529,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     }
     given += [x];
     if !e.first_pass {
-      list += [stored(e, vars, x, pts[len(list)] ?? ir::TyVoid) ?? x.code];
+      list += [el_ex_operator::stored(e, vars, x, pts[len(list)] ?? ir::TyVoid) ?? x.code];
     }
   }
   // `fnref_result_type`: the result's borrows, named by parameter, become what those arguments
@@ -1637,7 +1654,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
         if ov < 0 {
           continue;
         }
-        fv = field_get(e, crd, ca#index, ir::NdVar { n: cw });
+        fv = el_field_read::field_get(e, crd, ca#index, ir::NdVar { n: cw });
         if fv != null {
           back += [el_ir::v_set(ov, fv!)];
         }
@@ -1939,7 +1956,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
   named_fit: vector<integer> = if len(given_names) > 0 { el_ex_named::fitting(e, fset, given_names, source) } else { [] };
-  pre_hd = if source >= 0 && fset < 0 { look(e, source, "n_{name}") } else if fset < 0 {
+  pre_hd = if source >= 0 && fset < 0 { el_overloads::look(e, source, "n_{name}") } else if fset < 0 {
     phd0 = el::named_fn(e, name);
     if phd0 >= 0 { phd0 } else {
       pposs = el::possible(e, name);
@@ -1955,7 +1972,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         }
         // `free_call_hint`, asked per argument with the types read so far: its parameter's
         // `fn(…)` types a short lambda argument.  A qualified call asks the library alone.
-        hd = if source >= 0 { look(e, source, "n_{name}") } else { el_dispatch::free_call_hint(e, name, types) };
+        hd = if source >= 0 { el_overloads::look(e, source, "n_{name}") } else { el_dispatch::free_call_hint(e, name, types) };
         if hd < 0 && source < 0 && el_overloads::own_set(e, name) < 0 {
           vis_dflts = el_ex_substitute::visible_iface_defaults(e, -1, name);
           if len(vis_dflts) == 1 {
@@ -2184,7 +2201,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   if e.first_pass && (set >= 0 || has_dflt) {
     lits = [for t in types { t#index < len(args) && literal_argument(e, args[t#index]!) }];
   }
-  d = if set >= 0 || has_dflt { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits, arg_vals: list, names: given_names) } else { find_fn(e, name, routed_receiver(first, types), source) };
+  d = if set >= 0 || has_dflt { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits, arg_vals: list, names: given_names) } else { el_overloads::find_fn(e, name, routed_receiver(first, types), source) };
   // (`@FR-F-Std`: a name the program wrote reaches the standard library's `pub` items only.)
   d = if source < 0 { el::written_or_own(e, d, "n_{name}") } else { d };
   // loft#788 — a bare CALL is ambiguous the way a bare name is, and worse: both import orders
@@ -2800,7 +2817,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // `T { … }.f()`), where the type has no method of that name.
   fd = if x.tp is TyOptional { -1 } else { el_types::struct_ref(e, el_types::base(x.tp)) };
   fa = if fd >= 0 && el_ex_object::literal_def(e, fd) { el_types::attr_nr(el::def(e, fd), name) } else { -1 };
-  if fa >= 0 && find_fn(e, name, x.tp) < 0 {
+  if fa >= 0 && el_overloads::find_fn(e, name, x.tp) < 0 {
     ftp = el::def(e, fd).attributes[fa]!.typedef[0] ?? ir::TyVoid;
     if el_types::base(ftp) is TyFunction {
       note_function_read(e, vars, fd, fa, at);
@@ -2835,9 +2852,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       // (Over a cursor `map` and `filter` are the library's generators, hinted as themselves.)
       cse = el_ex_loop::combinator_source_elem(e, x.tp);
       if cse != null && name != "reduce" && el_types::peel_link(x.tp) is TyIterator {
-        hint_nr = find_fn(e, name, x.tp);
+        hint_nr = el_overloads::find_fn(e, name, x.tp);
       } else if cse != null {
-        hint_nr = find_fn(e, name, ir::TyVector { inner: el_types::list_element(e, cse!), dep: [] });
+        hint_nr = el_overloads::find_fn(e, name, ir::TyVector { inner: el_types::list_element(e, cse!), dep: [] });
       }
     }
     if hint_nr < 0 && el_overloads::own_set(e, name) < 0 {
@@ -3047,7 +3064,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   peeled_recv = match x.tp { TyRefVar { inner: pri } => pri, _ => x.tp };
   // `@FR-N-Coal`: a dense-only method on a nullable collection receiver names the `?` as the cause.
-  if (peeled_recv is TyOptional) && name != "len" && name != "size" && find_fn(e, name, mrecv) < 0 && slot_routine(e, mrecv, name) < 0 {
+  if (peeled_recv is TyOptional) && name != "len" && name != "size" && el_overloads::find_fn(e, name, mrecv) < 0 && slot_routine(e, mrecv, name) < 0 {
     if el_ex_loop::nullable_collection_refusal(e, peeled_recv, "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
       return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
     }
@@ -3060,7 +3077,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   mrecv_tv = el_types::type_var(e, el_types::base(el_types::peel_link(mrecv)));
   mhas_dflt = !(mrecv_tv >= 0 && len(el::def(e, mrecv_tv).bounds) > 0) && len(el_ex_substitute::visible_iface_defaults(e, -1, name)) > 0;
   diag_before = len(e.diags.entries);
-  d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), arg_vals: list, names: mnames) } else { find_fn(e, name, mrecv) };
+  d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), arg_vals: list, names: mnames) } else { el_overloads::find_fn(e, name, mrecv) };
   // (A free function of this program is no method: the type's own, which a used library declares, is
   // reached through its member below.)
   if d >= 0 && !(mset >= 0 || mhas_dflt) && starts_with(el::def(e, d).name, "n_") && (!mslot_ok || slot_routine(e, routed_receiver(x.tp, types), name) >= 0) {
@@ -3076,7 +3093,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // `@FR-I-Cursor` — a slice is no cursor, so a cursor's method does not take one.
   if d < 0 && el_types::base(x.tp) is TyVector && (e.first_pass || slice_value(x.code)) {
     cur_tp = ir::TyIterator { step: match el_types::base(x.tp) { TyVector { inner: cin } => cin, _ => ir::TyVoid }, inner: ir::TyNull };
-    cur_m = look(e, -1, "t_8iterator_{name}");
+    cur_m = el_overloads::look(e, -1, "t_8iterator_{name}");
     if cur_m >= 0 && (e.first_pass || cursor_vector_mismatch(e, x, cur_tp)) {
       return ex(ir::NdNull, el::def(e, cur_m).returned[0] ?? ir::TyVoid);
     }
@@ -3236,17 +3253,6 @@ pub fn after_paren(e: el::El, from: integer) -> integer {
   from
 }
 
-// `Data::candidates`, the rungs a plain receiver reaches: none for an untyped first argument,
-// else the method on the receiver's type under its own nullability spelling and then the
-// other, then the free `n_<name>`.  A variant's type is its enum's; a bound holder answers its
-// one stub.  A generic instance, a variant's own method and the operator fallback are refused
-// by name.
-// `Data::source_nr`: `name` of `source`, or for -1 (a bare name) the current source's or the
-// standard library's.
-pub fn look(e: el::El, source: integer, name: text) -> integer {
-  if source < 0 { el::def_nr(e, name) } else { el::source_nr(e, source, name) }
-}
-
 // The routine a receiver type's member `name` holds (`Type::Routine`), or -1 — a variant's
 // enum's where the variant carries none.
 pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
@@ -3261,155 +3267,11 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
     for a in el::def(e, tn).attributes {
       if a.name == name {
         r = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 };
-        return if r >= 0 && r < len(e.b.data.definitions) && el_ex_substitute::receives(e, r, tn) { r } else { -1 };
+        return if r >= 0 && r < len(e.b.data.definitions) && el_overloads::receives(e, r, tn) { r } else { -1 };
       }
     }
     td = el::def(e, tn);
     tn = if td.def_type == el::DT_ENUM_VALUE && td.parent >= 0 { td.parent } else { td.instance_of };
-  }
-  -1
-}
-
-#long "inherited"
-pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1) -> integer {
-  // A standard-library operator called by its name (`OpAbsInt(x)`) is registered under it
-  // (`Data::add_op`).
-  // (…unless the receiver's type declares a method of that name, `fn OpNot(self: D)`: that is
-  // `t_1D_OpNot`, which `OpNot(a)` and `a.OpNot()` both reach — `Data::candidates`.)
-  if len(name) >= 3 && starts_with(name, "Op") && "{name[2]}" >= "A" && "{name[2]}" <= "Z" {
-    ofirst = match receiver { TyRefVar { inner } => inner, _ => receiver };
-    otn = if el_types::is_unknown(ofirst) || ofirst is TyNull { -1 } else { el_types::type_def_nr(e, ofirst) };
-    if otn >= 0 {
-      otd = el::def(e, otn).name;
-      om = look(e, source, "t_{len(otd)}{otd}_{name}");
-      if om >= 0 && el_ex_substitute::receives(e, om, otn) {
-        return om;
-      }
-    }
-    op = look(e, source, name);
-    if op >= 0 {
-      return op;
-    }
-  }
-  free = look(e, source, "n_{name}");
-  // A method dispatches on the REFERENT of a `&τ`, not on the link (`Data::candidates`, loft#824).
-  first = match receiver { TyRefVar { inner } => inner, _ => receiver };
-  // (Only a bare stub answers the free function alone, as `Data::candidates` asks: a vector of an
-  // element declared below still reaches the vector's methods, `len(h.items)`.)
-  if first is TyUnknown || first is TyNull {
-    return free;
-  }
-  // A generator's handle has no definition of its own to dispatch on: `next` and `exhausted`
-  // are answered by the caller, and the standard library's methods over a cursor (`map`,
-  // `filter`: `@FR-I-Map`, `@FR-I-Filter`) are registered under the type's name.
-  if el_types::base(first) is TyIterator {
-    im = look(e, source, "t_8iterator_{name}");
-    return if im >= 0 { im } else { free };
-  }
-  tn = el_types::type_def_nr(e, first);
-  if tn < 0 {
-    return free;
-  }
-  td = el::def(e, tn);
-  // A variant dispatches on its enum, unless it declares the method
-  // under its own name; then the lookup below stays on the variant.
-  declares_own = false;
-  if td.def_type == el::DT_ENUM_VALUE {
-    for sp in [td.name, "{td.name}?"] {
-      if look(e, source, "t_{len(sp)}{sp}_{name}") >= 0 {
-        declares_own = true;
-      }
-    }
-  }
-  if td.def_type == el::DT_ENUM_VALUE && !declares_own {
-    if td.parent >= 0 && el::def(e, td.parent).def_type == el::DT_ENUM {
-      tn = td.parent;
-      td = el::def(e, tn);
-    }
-  }
-  if td.instance_of >= 0 {
-    tpl = el::def(e, td.instance_of);
-    for sp in [tpl.name, "{tpl.name}?"] {
-      m = look(e, source, "t_{len(sp)}{sp}_{name}");
-      if m >= 0 {
-        return m;
-      }
-    }
-    return free;
-  }
-  // A bound HOLDER's stubs are keyed per signature, and a method call offers no arity: every
-  // arity is probed, and one stub is the answer (two are ambiguous, none the free function).
-  if len(td.bounds) > 0 && el_types::type_var(e, ir::TyReference { n: tn, dep: [] }) >= 0 {
-    stubs: vector<integer> = [];
-    for a in 1..10 {
-      st = look(e, source, el_ex_substitute::bound_stub_name(td.name, name, a));
-      if st >= 0 {
-        stubs += [st];
-      }
-    }
-    if len(stubs) == 1 {
-      return stubs[0] ?? -1;
-    }
-    if len(stubs) > 1 {
-      el::refuse(e, "a method a bound declares at two arities");
-      return -1;
-    }
-    return free;
-  }
-  // A bare name reaches the receiver type's method, the one spelled for the receiver's own
-  // nullability first and the other spelling otherwise (`@FR-F-Recv`).
-  base = td.name;
-  optional = "{base}?";
-  spellings = if first is TyOptional { [optional, base] } else { [base, optional] };
-  for sp in spellings {
-    m = look(e, source, "t_{len(sp)}{sp}_{name}");
-    if m >= 0 {
-      if el_ex_substitute::receives(e, m, tn) {
-        return m;
-      }
-      own = el::source_nr(e, td.source, "t_{len(sp)}{sp}_{name}");
-      if own >= 0 && el_ex_substitute::receives(e, own, tn) {
-        return own;
-      }
-    }
-  }
-  if free < 0 {
-    dispatcher = enum_dispatcher(e, source, name, tn);
-    if dispatcher >= 0 {
-      return dispatcher;
-    }
-  }
-  if free < 0 && e.source == el::STD_SOURCE && len(el::possible(e, name)) > 0 {
-    el::refuse(e, "a call that falls back to a builtin operator");
-  }
-  free
-}
-
-// `Data::enum_dispatcher` (`@FR-F-Recv`): the dispatcher enum `en` carries for the method `name` of its
-// variants, which `x.m()` reads off the enum's own table: `m(x)` reaches it wherever a variant's `m` is
-// in scope.  It is made after the files that import the variants have bound their names, so no import
-// brings it (loft#3422).  -1 for none.
-fn enum_dispatcher(e: el::El, source: integer, name: text, en: integer) -> integer {
-  if el::def(e, en).def_type != el::DT_ENUM {
-    return -1;
-  }
-  d = -1;
-  for a in el::def(e, en).attributes {
-    if a.name == name {
-      d = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 };
-    }
-  }
-  if d < 0 || el::def(e, d).synthetic != "enum_dispatcher" {
-    return -1;
-  }
-  for v in e.b.data.definitions {
-    if v.def_type == el::DT_ENUM_VALUE && v.parent == en {
-      for sp in [v.name, "{v.name}?"] {
-        if look(e, source, "t_{len(sp)}{sp}_{name}") >= 0 {
-          return d;
-        }
-      }
-    }
   }
   -1
 }
@@ -3566,7 +3428,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
     // Whatever place holds the cursor — a variable, a field, an element — the item is its, and is
     // released with it.
     root = cursor_root(e, recv_node);
-    if root >= 0 && el_ex_loop::handed_over(step) {
+    if root >= 0 && el_yield_fn::handed_over(step) {
       ptp = el_types::with_deps(step, [root]);
     }
     return ex(el::cl(e, "OpCursorPeek", [recv_node] + pops), ptp);
@@ -3767,7 +3629,7 @@ pub fn reorder_named_args(e: el::El, d: integer, pos_base: integer, args: vector
 // "" for a name nothing declares.
 fn member_is_no_field(e: el::El, t: ir::TypeT, name: text) -> text {
   shown = el_type_text::source_type_name(e, t);
-  m = find_fn(e, name, t);
+  m = el_overloads::find_fn(e, name, t);
   if m >= 0 && starts_with(el::def(e, m).name, "t_") { return "Expect call of method {shown}.{name}"; }
   hint = free_function_hint(e, t, name);
   if hint == "" { "" } else { "Unknown field {shown}.{name}{hint}" }

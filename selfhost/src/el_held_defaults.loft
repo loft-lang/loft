@@ -10,10 +10,10 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_call;
-use el_convert;
-use el_held_args;
 use scope_fn;
+use el_convert;
+use el_ex_call;
+use el_held_args;
 use el_expr::*;
 
 fn capture_named(e: el::El, name: text) -> integer {
@@ -98,36 +98,6 @@ fn knows(e: el::El, d: integer, from: integer, till: integer) -> boolean {
   true
 }
 
-// The arguments of a call through fn local `v` with the ones it left out filled in, `given` of the
-// `params` written; empty where it left none out or `v` knows no default for one.
-pub fn fill(e: el::El, vars: el_vars::Vars, v: integer, name: text, params: integer, given: vector<Ex>, at: integer) -> vector<Ex> {
-  none: vector<Ex> = [];
-  written = len(given);
-  if written >= params {
-    return none;
-  }
-  held = held_functions(e, vars, v, name);
-  if len(held) == 0 || len([for d in held if !knows(e, d, written, params) { 1 }]) > 0 {
-    return none;
-  }
-  code = [for g in given { g.code }];
-  read = el_held_args::reads(code);
-  types = [for g in given { g.tp }];
-  for a in written..params {
-    x = el_ex_call::omitted_argument(e, vars, held[0]!, a, params, code, types, read);
-    if x == null {
-      return none;
-    }
-    // (No callee is named here for the writers to read a bare null's type of.)
-    code += [if el_ir::is_null(x!.code) { el_convert::null_value(e, x!.tp) ?? x!.code } else { x!.code }];
-    types += [x!.tp];
-  }
-  if !e.first_pass {
-    e.held_defaults += [el::HeldDefault { frame: e.context, v: v, name: name, given: held[0]!, from: written, till: params, at: at }];
-  }
-  [for c in code { ex(c, types[c#index]!) }]
-}
-
 // The body of the function being read is read: every call in it that was given a default is held
 // against all its variable may hold.  A captured variable's is asked again at the end of the body
 // around the lambda (`hand_out`).
@@ -192,4 +162,34 @@ pub fn hand_out(e: el::El, vars: el_vars::Vars, d: integer, outer: integer) {
       e.held_defaults[i]!.v = el_vars::program_var(vars, e.held_defaults[i]!.name);
     }
   }
+}
+
+// The arguments of a call through fn local `v` with the ones it left out filled in, `given` of the
+// `params` written; empty where it left none out or `v` knows no default for one.
+pub fn fill(e: el::El, vars: el_vars::Vars, v: integer, name: text, params: integer, given: vector<Ex>, at: integer) -> vector<Ex> {
+  none: vector<Ex> = [];
+  written = len(given);
+  if written >= params {
+    return none;
+  }
+  held = held_functions(e, vars, v, name);
+  if len(held) == 0 || len([for d in held if !knows(e, d, written, params) { 1 }]) > 0 {
+    return none;
+  }
+  code = [for g in given { g.code }];
+  read = el_held_args::reads(code);
+  types = [for g in given { g.tp }];
+  for a in written..params {
+    x = el_ex_call::omitted_argument(e, vars, held[0]!, a, params, code, types, read);
+    if x == null {
+      return none;
+    }
+    // (No callee is named here for the writers to read a bare null's type of.)
+    code += [if el_ir::is_null(x!.code) { el_convert::null_value(e, x!.tp) ?? x!.code } else { x!.code }];
+    types += [x!.tp];
+  }
+  if !e.first_pass {
+    e.held_defaults += [el::HeldDefault { frame: e.context, v: v, name: name, given: held[0]!, from: written, till: params, at: at }];
+  }
+  [for c in code { ex(c, types[c#index]!) }]
 }

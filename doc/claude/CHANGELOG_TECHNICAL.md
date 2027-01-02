@@ -28,6 +28,26 @@ closure called by its own name in the function that made it.  Three things were 
 A capture that no write reaches stays a view: a write through it reaches the variable.  The notice that a name was copied says
 "a closure" where it named the compiler's own function.  In the port a captured `&` link to an enum with fields is shared, as
 one to a record is, and the questions about a call's argument moved from `scope_view_walk.loft` to `scope_view_args.loft`.
+### A choice whose arms differ in who owns the value has one owner (loft#3349)
+
+`(H-FreeTwice)`, `(H-Move)`, `(H-Drop)`, both halves; loft#3347, loft#3356 and loft#3797 to loft#3800 are the same fault.
+`b = if c { find(k) ?? d } else { d }` keeps what the call found in a holder of the compiler, and the other arm lends.
+#3291 let the name take such holders over only where no arm lends.  `name_discharged_arms` now gives each such arm
+a name where an arm lends or the value goes into a slot, `bind_kinds` counts a local that an arm made a view as viewed, a
+check's holder keeps its record where the name releases nothing, and the witness takes the literal with a hook that
+an arm built.  `mixed_null_spellings` compared the types of two arms with what they depend on, so `S?` out of a field and
+`S?` out of a local of the arm were two kinds and the record was read at the wrong offset; it compares the types alone.
+An answer `S?` out of such a choice no longer releases what it hands back (`free_vars` asked for a bare record type).
+A census of 3,640 programs (who takes the value, two arms out of ten, with and without a hook) found them; what is
+left of it is loft#3772.  Switches: `BOTH_BACKEND_COALESCE_SWITCHES.md`.
+
+### A name that widens from a variant to its enum owns what it gets (loft#3802)
+
+`(B-Copy)`, `(C-Var)`, both halves.  `Parser::parse_var` makes the target of `own = e` independent of `e`.  Where `own` still
+had a variant's type and `e` the enum's, the whole arm was skipped, to let the value keep its own type; `own` then kept its
+link to `e`, and a closure over `own` was taken to hold the store of `e`, whose release was left out.  The arm runs for that
+bind too and answers the enum's type.  `lost-write` sees such a name as it sees one declared with the enum's type: a first
+value that nothing reads is reported now.
 
 ### A local with an owner witness owes no release of its own (loft#3801)
 

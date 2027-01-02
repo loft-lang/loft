@@ -36,7 +36,6 @@ use el_head_cells;
 use el_diag;
 use el_walk;
 use per_file;
-use el_ex_literal;
 use el_ex_vector;
 use binds;
 use el_ex_bind;
@@ -53,6 +52,7 @@ use el_expr::*;
 use el_captures;
 use el_ir_ask;
 use el_tret;
+use el_field_read;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
@@ -752,7 +752,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // parameter's hint — its `_vec_N` and `_elm_N` minted there.)
     // (An empty `[]` given a KEYED parameter is that collection, empty, in a `__kvb_N` of its own —
     // `parse_vector` under the parameter's keyed type, on both passes.)
-    if el_ex_literal::is_empty_literal(arg) && el_types::keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) {
+    if el_ex_base::is_empty_literal(arg) && el_types::keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) {
       if !starts_with(el::def(e, d).name, "i_") {
         kas = empty_arg_syntax(e, vars, a#index, a.name);
         if kas >= 0 {
@@ -776,8 +776,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         continue;
       }
     }
-    if e.first_pass && el_ex_literal::is_empty_literal(arg) && el_types::base(pt) is TyVector && !el_types::is_unknown(pt) {
-      conv += [el_ex_literal::empty_literal_to(e, vars, el_types::base(pt), lit: empty_arg_syntax(e, vars, a#index, a.name))];
+    if e.first_pass && el_ex_base::is_empty_literal(arg) && el_types::base(pt) is TyVector && !el_types::is_unknown(pt) {
+      conv += [el_ex_base::empty_literal_to(e, vars, el_types::base(pt), lit: empty_arg_syntax(e, vars, a#index, a.name))];
       continue;
     }
     if e.first_pass && el_types::base(pt) is TyVector {
@@ -900,12 +900,12 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     // An untyped `[]` is built as the parameter's vector (`convert`'s empty-literal arm; at a
     // generic monomorph's parameter, `call_args`'s `empty_vector_arg` with no `_elm_N`).
-    if el_ex_literal::is_empty_literal(arg) && el_types::base(pt) is TyVector {
+    if el_ex_base::is_empty_literal(arg) && el_types::base(pt) is TyVector {
       if starts_with(el::def(e, d).name, "i_") {
-        ev_blk = el_ex_literal::empty_literal_to(e, vars, el_types::base(pt), elm: false);
+        ev_blk = el_ex_base::empty_literal_to(e, vars, el_types::base(pt), elm: false);
         conv += [match ev_blk { NdBlock { block: evb } => { ev0 = evb[0]; ev0.name = "empty_vector_arg"; ev0.result = [el_types::without_deps(el_types::base(pt))]; ir::NdBlock { block: [ev0] } }, _ => ev_blk }];
       } else {
-        conv += [el_ex_literal::empty_literal_to(e, vars, el_types::base(pt))];
+        conv += [el_ex_base::empty_literal_to(e, vars, el_types::base(pt))];
       }
       continue;
     }
@@ -920,7 +920,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // `enum_slot_read`, which names a holder that is no place: `f(mk(i).code)` calls `mk` once
     // (`@FR-E-Once`).  An `E` parameter takes the slot as it lies, and its body reads the word.
     if !e.first_pass && at is TyOptional && pt is TyOptional && el_types::struct_enum_def(el_types::base(at)) >= 0 && !el_types::is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) {
-      sr = el_ex_slot::enum_slot_read(e, arg, at, vars);
+      sr = el_field_read::enum_slot_read(e, arg, at, vars);
       if sr != arg {
         if !(pt is TyOptional) {
           _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_type_text::original_name(def.name));
@@ -1006,7 +1006,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_types::plain_scalar(pt) && el_types::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && !(el_type_text::display_type_name(e, pt) == el_type_text::display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(el_types::base(pt)))) {
+    } else if !e.first_pass && !(el_type_text::display_type_name(e, pt) == el_type_text::display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_types::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_types::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(el_types::base(pt)))) {
       // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
@@ -1018,7 +1018,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, at)} on {ctx}{el_type_text::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
       conv += [arg];
     } else if el_type_text::display_type_name(e, pt) == el_type_text::display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2 {
       // (`validate_convert`: two different types that render alike — `vector<Fill>` against
@@ -1068,7 +1068,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       } else {
         conv += [arg];
       }
-    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || ((el_types::base(at) is TyTuple) && (el_types::base(pt) is TyTuple)) || (record_enum(e, at) && plain_kind(el_types::base(pt)))) {
+    } else if !e.first_pass && (((plain_kind(at) || el_types::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_types::plain_enum(el_types::base(pt)))) || (el_types::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || ((el_types::base(at) is TyTuple) && (el_types::base(pt) is TyTuple)) || (record_enum(e, at) && plain_kind(el_types::base(pt)))) {
       // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
@@ -1080,7 +1080,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, at)} on {ctx}{el_type_text::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
       conv += [arg];
     } else if cursor_vector_mismatch(e, ex(arg, at), pt) {
       conv += [arg];
@@ -1183,6 +1183,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // An argument that is a variable is borrowed itself; any other value lends what its own
     // type borrows (a literal its store, `resolve_deps`) — except into a `τ?` result, whose
     // borrows Rust keeps only for variables (1a-parser.md § Rust accidents).
+    if !e.first_pass && d != e.context && visible_dep && !e.circles.lent.contains(d) {
+      e.circles.lent += [d];
+    }
     for i in el_types::deps(rp) {
       if i < len(list) && !refused_callee {
         match el_ir::unspan(list[i]) {

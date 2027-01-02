@@ -14,15 +14,12 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_trace;
-use el_ex_return;
 use el_ex_copy;
-use el_ex_deliver_arms;
-use el_ex_if;
-use el_expressions;
-use el_ex_place;
 use opt_lease;
 use el_expr::*;
 use el_ir_ask;
+use el_return_buffer;
+use el_deliver_ask;
 
 // `materialize_view_return` per arm of a `vector_match` tail: an arm that answers a variable it
 // bound (a slice binding, a view of the subject's element) is copied into a fresh `__retbuf`,
@@ -67,7 +64,7 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   // below: 1990's `if i == 99 { S { a: 5 } } else { e }` under `-> S?`.)
   // (A record's the same where an arm yields null; one with no null arm keeps the road below.)
   if_arms = el_ir::unspan(el_ir::last(bl.operators));
-  arms: ir::Node? = if el_expressions::branch_yields_null(e, if_arms) || (result is TyOptional && (el_types::struct_enum(el_types::base(result)) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc" || ncb[0].name == "match" || ncb[0].name == "scalar_match", _ => false })) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
+  arms: ir::Node? = if el_ir_ask::branch_yields_null(e, if_arms) || (result is TyOptional && (el_types::struct_enum(el_types::base(result)) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc" || ncb[0].name == "match" || ncb[0].name == "scalar_match", _ => false })) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
   if arms == null && !mixed {
     is_match_blk = match if_arms { NdBlock { block: mbb } => mbb[0].name == "match" || mbb[0].name == "scalar_match", _ => false };
     if is_match_blk {
@@ -150,8 +147,8 @@ pub fn opt_view_if_leaves(vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
     NdBlock { block: mb } => if (mb[0].name == "match" || mb[0].name == "scalar_match") && len(mb[0].operators) > 0 { el_ir::unspan(mb[0].operators[-1]!) } else { el_ir::unspan(n) },
     _ => el_ir::unspan(n)
   };
-  for arm in el_ex_deliver_arms::branch_arms(root, []) {
-    leaf = el_ir::unspan(el_expressions::join_leaf(arm));
+  for arm in el_deliver_ask::branch_arms(root, []) {
+    leaf = el_ir::unspan(el_return_buffer::join_leaf(arm));
     match leaf {
       NdVar { n: av } => if av >= 0 && av < len(vars.vars) && !vars.vars[av].argument && el_vars::tp(vars, av) is TyOptional && el_ex_copy::views_an_argument(vars, av) && !out.contains(av) {
         out += [av];
@@ -269,7 +266,7 @@ pub fn materialize_match_value(e: el::El, vars: el_vars::Vars, tail: ir::Node, r
   if arms == null {
     return null;
   }
-  if (el_types::struct_enum(el_types::base(result)) || el_types::struct_ref(e, el_types::base(result)) >= 0) && !el_ex_return::match_subject_is_local(vars, tail) {
+  if (el_types::struct_enum(el_types::base(result)) || el_types::struct_ref(e, el_types::base(result)) >= 0) && !el_deliver_ask::match_subject_is_local(vars, tail) {
     for vmd2 in el_types::deps(mb.result[0] ?? ir::TyVoid) {
       if vmd2 >= 0 && vmd2 < len(vars.vars) && !vars.vars[vmd2].argument && (el_types::struct_enum(el_types::base(result)) || el_ex_copy::views_an_argument(vars, vmd2)) {
         el_trace::retpromo(e, vars, vmd2, "Bind");
@@ -482,7 +479,7 @@ fn cursor_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
 pub fn cursor_value_copied(e: el::El, vars: el_vars::Vars, n: ir::Node, result: ir::TypeT) -> ir::Node? {
   td = el_types::struct_ref(e, el_types::base(result));
   // (`__retbuf`, or what an earlier exit renamed it onto.)
-  rb = el_ex_return::return_buffer(e, vars);
+  rb = el_return_buffer::return_buffer(e, vars);
   rba = if rb >= 0 { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb)) } else { -1 };
   if td < 0 || rb < 0 || rba < 0 || el::def(e, e.context).def_type == el::DT_GENERIC || !shows_cursor_item(e, vars, n) {
     return null;
@@ -497,7 +494,7 @@ pub fn cursor_value_copied(e: el::El, vars: el_vars::Vars, n: ir::Node, result: 
   src = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
   el_vars::set_defined(vars, src);
   el_vars::set_skip_free(vars, src, "bind_return_source");
-  copy = el_ex_return::copy_into_buffer(e, vars, ir::NdVar { n: src }, src, rb, result);
+  copy = el_deliver_ask::copy_into_buffer(e, vars, ir::NdVar { n: src }, src, rb, result);
   if copy == null {
     return null;
   }
@@ -519,7 +516,7 @@ fn steps_homed(e: el::El, vars: el_vars::Vars, n: ir::Node, tp: ir::TypeT) -> ir
       }
       ir::NdBlock { block: [bl] }
     },
-    NdCall { def_nr } => if el::def(e, def_nr).name == "OpCoroutineNext" { el_ex_if::own_join_arm(e, vars, n, tp) } else { n },
+    NdCall { def_nr } => if el::def(e, def_nr).name == "OpCoroutineNext" { el_deliver_ask::own_join_arm(e, vars, n, tp) } else { n },
     _ => n
   }
 }
@@ -538,7 +535,7 @@ pub fn cursor_tail_copied(e: el::El, vars: el_vars::Vars, code: ir::Node, result
     return null;
   }
   bl.operators[-1] = if el_ir::unspan(last) is NdReturn { el_ir::respan(last, ir::NdReturn { inner: copied! }) } else { copied! };
-  owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [el_ex_return::return_buffer(e, vars)]);
+  owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [el_return_buffer::return_buffer(e, vars)]);
   bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
   ir::NdBlock { block: [bl] }
 }
@@ -611,7 +608,7 @@ fn lease_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, result
       }
       // (One that may be absent is read twice, to be tested and to be copied: not where reading it
       // does something.)
-      if (result is TyOptional) && el_ex_place::addressing_has_effects(e, n) {
+      if (result is TyOptional) && el_ir_ask::addressing_has_effects(e, n) {
         return n;
       }
       lent += [root];

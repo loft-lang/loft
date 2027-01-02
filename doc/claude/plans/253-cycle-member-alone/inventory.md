@@ -156,3 +156,43 @@ are static functions of the unit that calls them.
 
 `LOFT_NO_CALLEE_DISTURB` still decides answers, but two programs it used to change are now also held by the walk that
 follows its element (`LOFT_NO_WALK_CALL_FOLLOW`); each fails only with both set.  It is not one that can go.
+
+## What holds the parser's files together
+
+61 files of the parser (108,000 lines) reach each other by their `use` lines; 89 before the moves of closed sets, 146
+before the first move.  370 functions, 46,600 lines, call each other around through several files.  All else can move.
+Counted from the text by `probes/call_circles.py` (`--list` names the functions); a function held in a value or called
+as a method is not seen.
+
+**To decide: may four functions be handed down?**  The lower file then gets the function as a value and no longer names
+the file it is in.  With these four, every circle that is left is under 3,100 lines and fits in one file, so moves can do
+the rest and the group is gone.  With none of them, the 46,600 lines stay one group, however the files are cut.
+
+| Function | The question it answers | Named by | The largest circles left, in lines |
+|---|---|---|---|
+| none | | | 46,500 |
+| `expression` | what does the expression inside this one mean | 120 functions | 11,400 and 5,200 |
+| and `call_args` | does each argument fit its parameter | 24 | 7,800 and 5,200 |
+| and `fields_at` | what fills each field of this record | 9 | 5,200 and 3,000 |
+| and `assignment_inner` | what does this write do to its place | 3 | 3,000 and 2,200 |
+
+The price of one call, measured on the trial: 52 instructions become 136 with `--native`, 17 become 24 with `--ship`.
+What that adds to a whole build is not measured: it needs `expression` handed down once.
+
+**No decision needed, by moves:**
+
+| Kind | Functions | What takes it out |
+|---|---|---|
+| Which file does this name come from (`use` lines, libraries) | 9 in 3 files, 460 lines | one file |
+| Is this value there, and does it fit (`stored`, `convert_store`, `presence`) | 7 in 5 files, 520 lines | one file |
+| What does a tag read (`tag_leaves`, `read_through_tag`) | 2 in 2 files, 120 lines | one file |
+| Files that hold no function of a circle | `el_headers`, `el_def_types`, `el_ex_place_record`, `el_ex_record_answers`, `el_ex_instance_rewrite`, `el_held_args` | what they need goes below them |
+| Files with a few such functions beside much other work (`el_dispatch`, `el_ex_link`, `el_convert`, `el_definitions`) | 1 or 2 each | the other work goes to a file below |
+
+These go on now.  By estimate they take about ten files out, and fewer lines are built together.
+
+**After the decision, by moves:** patterns (16 functions, 2,200 lines) in one file, statements and blocks (4) in one file,
+and the defaults and discharges (pairs) each beside their caller.
+
+**A fact asked once and stored** takes none of them out: each of the four answers for one place in the source, with
+the variables known at that place.

@@ -231,7 +231,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   } else if !as_text_cast && (!el_types::plain_scalar(x.tp) || !el_types::plain_scalar(to)) && !(el_types::base(el_types::peel_link(x.tp)) is TyText && el_types::base(to) is TyText) {
     cname_op = el_op_def::conversion_name(e, el_types::base(to));
     if cname_op != "" {
-      plain_fn = el_ex_member::find_fn(e, "to_{cname_op}", el_types::base(el_types::peel_link(x.tp)));
+      plain_fn = el_overloads::find_fn(e, "to_{cname_op}", el_types::base(el_types::peel_link(x.tp)));
       if plain_fn >= 0 && !el::def(e, plain_fn).operator_form {
         if !e.first_pass {
           src_nm_op = el_overloads::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
@@ -443,7 +443,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     },
     TyText { dep: _ } => {
       fb = el_types::base(el_types::peel_link(x.tp));
-      if !(fb is TyText) && !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) && (el_types::type_var(e, fb) >= 0 || el_types::plain_scalar(fb) || el_convert::plain_enum(fb) || el_types::is_collection(fb) || el_types::struct_ref(e, fb) >= 0 || el_types::struct_enum_def(fb) >= 0 || fb is TyTuple || fb is TyIterator || fb is TyFunction) {
+      if !(fb is TyText) && !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) && (el_types::type_var(e, fb) >= 0 || el_types::plain_scalar(fb) || el_types::plain_enum(fb) || el_types::is_collection(fb) || el_types::struct_ref(e, fb) >= 0 || el_types::struct_enum_def(fb) >= 0 || fb is TyTuple || fb is TyIterator || fb is TyFunction) {
         return format_as_text(e, vars, x);
       }
     },
@@ -453,10 +453,10 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   // (`OpCastEnumFromInt`, under the enum's store type; only `1..=n` names a variant, any other
   // integer is null — `@FR-Op-EnumNum` — and the op takes its one operand, @C170), and — directly left of `??` — a text to
   // the value its variant name spells (`OpCastEnumFromText`).
-  if el_convert::plain_enum(el_types::base(x.tp)) && el_types::base(to) is TyInteger && !(to is TyOptional) {
+  if el_types::plain_enum(el_types::base(x.tp)) && el_types::base(to) is TyInteger && !(to is TyOptional) {
     return ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpConvIntFromEnum", [x.code]) }, to);
   }
-  if el_convert::plain_enum(to) && (el_types::base(x.tp) is TyInteger || (coalesced && el_types::base(x.tp) is TyText)) {
+  if el_types::plain_enum(to) && (el_types::base(x.tp) is TyInteger || (coalesced && el_types::base(x.tp) is TyText)) {
     en = match to { TyEnum { n } => n, _ => -1 };
     if el_types::base(x.tp) is TyText {
       return ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpCastEnumFromText", [x.code, ir::NdInt { n: el::def(e, en).known_type }]) }, to);
@@ -554,7 +554,7 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
     return null;
   }
   checked = to is TyOptional;
-  disc = el_ex_member::variant_ord(e, vd);
+  disc = el_types::variant_ord(e, vd);
   place = el_ir::unspan(x.code);
   proven = checked;
   for pv in vars.proven {
@@ -746,7 +746,7 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
     }
     return ex(ir::NdNull, to);
   }
-  if el_convert::plain_enum(el_types::base(x.tp)) && !(x.tp is TyOptional && !(to is TyOptional)) && (el_types::base(to) is TyInteger) {
+  if el_types::plain_enum(el_types::base(x.tp)) && !(x.tp is TyOptional && !(to is TyOptional)) && (el_types::base(to) is TyInteger) {
     return ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpConvIntFromEnum", [x.code]) }, to);
   }
   // (The first pass takes a nullable scalar's cast as typed: whether a guard proved it present —
@@ -755,7 +755,7 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
     return ex(ir::NdNull, to);
   }
   // A value cast to the type it has, or from a `τ?` to its `τ`, is that value: no scalar changes here.
-  if !el_types::plain_scalar(el_types::base(x.tp)) || el_convert::plain_enum(el_types::base(x.tp)) {
+  if !el_types::plain_scalar(el_types::base(x.tp)) || el_types::plain_enum(el_types::base(x.tp)) {
     xb = el_types::base(el_types::peel_link(x.tp));
     if el_types::is_equal(e, xb, el_types::base(to)) {
       ux = el_ex_format::un_ref(e, vars, x);
