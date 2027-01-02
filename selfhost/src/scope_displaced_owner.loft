@@ -47,6 +47,13 @@ pub struct Displaced {
   pub handed_late: vector<integer>
 }
 
+// Is it a fact of the run alone whether the record in `w` or the local `x` ends what the closure
+// read: it may be displaced with `x` still naming that, or after another value for `x`, where the
+// closure may not have been made?
+pub fn unsettled(d: const Displaced, w: integer, x: integer) -> boolean {
+  scope_fn::has(d.mixed, w * 65536 + x) && !scope_fn::has(d.handed_late, w * 65536 + x)
+}
+
 // The owner slots that end with each displaced record of local `w`.
 pub struct EndSlot { pub w: integer, pub at: integer, pub held: vector<ir::TypeT> }
 

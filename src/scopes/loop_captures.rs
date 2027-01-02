@@ -75,6 +75,9 @@ enum Why {
     Part,
     /// A part of a value nothing names, that needs a copy where it is bound and is bound twice.
     ReboundPart,
+    /// A closure in a struct's field may be written over with the value still named or with another
+    /// in its place, and only the run knows which.
+    SomePaths,
 }
 
 /// What each build that needs it does with a value from outside its pass.
@@ -157,6 +160,18 @@ pub(super) fn refusals(
             let x = vars.name(x);
             let read = format!("read what it needs of `{x}` into a variable of the loop first");
             let (why, cure) = match why {
+                Why::SomePaths => {
+                    return ReshapeRefusal {
+                        file: def.position.file.to_string(),
+                        line: if line == 0 { def.position.line } else { line },
+                        message: format!(
+                            "a closure in a struct's field cannot share `{x}` here: on some paths \
+                             only, the closure is made and `{x}` gets another value, and `{x}` is \
+                             written in between — copy it first (`own = {x}`) and use that in the \
+                             closure, or write the closure on every path"
+                        ),
+                    };
+                }
                 Why::Written => (
                     format!("`{x}` is written after the closure is made"),
                     format!(
@@ -428,6 +443,13 @@ fn plan(
         for &(_, x) in &b.captures {
             if unsettled(b, x) {
                 plan.copies.entry(b.node).or_default().push(x);
+                continue;
+            }
+            // (`@C219` keeps the closure's own writes with the closure: no copy either.)
+            if displaced.unsettled(b.record, x)
+                && matches!(refused(code, b, x, &builds, vars, data), Some(Why::Written))
+            {
+                plan.refused.push((b.at.line, u16::MAX, x, Why::SomePaths));
                 continue;
             }
             let part = nameless(x).is_some();

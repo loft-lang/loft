@@ -138,6 +138,14 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
         }];
         continue;
       }
+      if r.why == "some paths" {
+        out += [scope_reshape_refusals::ReshapeRefusal {
+          file: def.position.file,
+          line: if r.line == 0 { def.position.line } else { r.line },
+          message: "a closure in a struct's field cannot share `{x}` here: on some paths only, the closure is made and `{x}` gets another value, and `{x}` is written in between — copy it first (`own = {x}`) and use that in the closure, or write the closure on every path"
+        }];
+        continue;
+      }
       if r.why == "two kept" {
         out += [scope_reshape_refusals::ReshapeRefusal {
           file: def.position.file,
@@ -239,6 +247,11 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
       }
       if unsettled {
         xs += [x];
+        continue;
+      }
+      // (`@C219` keeps the closure's own writes with the closure: no copy either.)
+      if scope_displaced_owner::unsettled(displaced, m.record, x) && refused(b, code, m#index, x, w, f, cw_done, cw_mask) == "written" {
+        p.refused += [Refused { line: m.line, own: -1, x: x, why: "some paths" }];
         continue;
       }
       part = kinds[x#index]! != 0;
