@@ -14,8 +14,7 @@ to #3771 from your branch, because #3777 is built on them.  What is left there f
 
 **After that offer, in this order:**
 
-1. For the January release, so before the `is` names: the patch updates in `Cargo.lock` that `scripts/thirdparty.py` counts, in one offer
-   with the tests that read them.  Then the release row `A-consumer-review` (`doc/claude/CONSUMER_REVIEW.md`): what its tool finds in the
+1. For the January release, so before the `is` names: the release row `A-consumer-review` (`doc/claude/CONSUMER_REVIEW.md`): what its tool finds in the
    libraries, and in the games as far as you can read them.  Write the findings down in a page; change nothing in a game.
    After that, three of the oldest issues without a cure, each run on the current line first, because its answer may have changed:
    #3363 (the claim on it is yours, from `laptop`: a file named in a constant table is not packed), #3361 (an absent record written
