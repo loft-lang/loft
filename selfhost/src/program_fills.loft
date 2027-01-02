@@ -1,0 +1,195 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: which closures the files of a per-file build write into a field
+//
+// `@FR-L-Escape`, `@FR-L-CapOwn` — the closures a program writes into the function fields of types that
+// other files declare.  Such a field holds the closure's record beside it, one record with room for what
+// every closure of the field captures, so its layout is a fact of the whole program.  Each file's header
+// says which closures the file writes into which field; the program's process adds them up (`store`), and a
+// library's process lays the field out from that sum for the files it does not read (`given`).  A sum that
+// changed gives a type another layout, and the files built with the old one are built again
+// (`program_layouts::disagreements`).
+
+use ir;
+use binds;
+use type_hooks;
+use scope_drops;
+use per_file;
+
+// The program's sum, in the directory of its headers.
+const FILLS = "program.fills";
+
+// The name of the record of a variable that closures share starts so.
+pub const CELL = "__cell_";
+pub const FN_RECORD = "__fn_record";
+
+// How a slot of a closure another file writes lies in the record: all a file needs of it.
+// A store, with a slot beside it for the one handed over when the frame ends.
+pub const SLOT_EXIT = 1;
+// A store without one.
+pub const SLOT_STORE = 2;
+// The record of a captured function, released by the function the slot before it holds.
+pub const SLOT_FUNCTION = 3;
+// A variable that closures share.
+pub const SLOT_CELL = 4;
+// A value of a size and an alignment.
+pub const SLOT_INLINE = 5;
+
+const NO_DEP = 65535;
+
+pub struct Slot {
+  pub name: text,
+  pub kind: integer,
+  pub size: integer,
+  pub align: integer,
+  // `h` where it holds a hook, `g` where it holds a generator.
+  pub marks: text
+}
+
+// A closure of a file this process does not read.
+pub struct Given {
+  pub host: text,
+  pub field: text,
+  pub from: text,
+  pub frame: text,
+  pub slots: vector<Slot>
+}
+
+// The key of struct or variant `d`: the same in every process of a build.
+pub fn host_key(b: ir::Bundle, st: per_file::PlacedState, d: integer) -> text {
+  def = &b.data.definitions[d]!;
+  label = per_file::get_source_label(st, b, def.source);
+  if def.parent >= 0 && def.parent < len(b.data.definitions) && def.parent != d {
+    "{label}::{b.data.definitions[def.parent]!.name}::{def.name}"
+  } else {
+    "{label}::{def.name}"
+  }
+}
+
+// What a value of type `t` holds, as the sum marks it.
+pub fn marks_of(b: ir::Bundle, t: ir::TypeT) -> text {
+  "{if type_hooks::owns_droppable(b, t) { "h" } else { "" }}{if scope_drops::type_holds_generator(b, t, []) { "g" } else { "" }}"
+}
+
+// The slots of a shared record that borrow: the verdict of the scope pass on a slot.
+pub fn is_borrowed(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyReference { n: _, dep } => len(dep) == 2 && dep[0]! == NO_DEP && dep[1]! == NO_DEP,
+    _ => false
+  }
+}
+
+pub fn borrowed_dep() -> vector<integer> {
+  [NO_DEP, NO_DEP]
+}
+
+fn slot_of(b: ir::Bundle, record: integer, slot: text) -> Slot {
+  rec = &b.data.definitions[record]!;
+  out = Slot { name: slot, kind: SLOT_INLINE, size: 0, align: 1, marks: "" };
+  for a in rec.attributes {
+    if a.name != slot {
+      continue;
+    }
+    tp = a.typedef[0] ?? ir::TyVoid;
+    out.marks = marks_of(b, tp);
+    match binds::base(tp) {
+      TyReference { n, dep } => if len(dep) > 0 {
+        held = ir::def_label(b.data.definitions[n]!);
+        out.kind = if held == FN_RECORD { SLOT_FUNCTION } else if held.starts_with(CELL) { SLOT_CELL } else if len([for x in rec.attributes if x.name == "{slot}#exit" { 1 }]) > 0 { SLOT_EXIT } else { SLOT_STORE };
+        return out;
+      },
+      _ => {}
+    }
+  }
+  if rec.known_type >= 0 && rec.known_type < len(b.types) {
+    match b.types[rec.known_type]!.parts[0] ?? ir::PtBase {
+      PtStruct { fields } => for f in fields {
+        if f.name == slot {
+          out.size = b.types[f.content]!.size;
+          out.align = b.types[f.content]!.align;
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+fn slot_text(own: text, s: Slot) -> text {
+  how = if s.kind == SLOT_EXIT { "x" } else if s.kind == SLOT_STORE { "r" } else if s.kind == SLOT_FUNCTION { "f" } else if s.kind == SLOT_CELL { "c" } else { "{s.size}/{s.align}" };
+  "{own} {how}{s.marks}"
+}
+
+// Store which closures the program writes into the fields of other files' types into `dir`; false where
+// that fails.
+pub fn store(dir: text, b: ir::Bundle, st: per_file::PlacedState) -> boolean {
+  out = "";
+  for f in st.fills {
+    if !per_file::is_program_record(b, f.record) {
+      continue;
+    }
+    cols: vector<text> = [f.host, f.field, per_file::get_source_label(st, b, b.data.definitions[f.lambda]!.source), if f.frame >= 0 { b.data.definitions[f.frame]!.name } else { "" }];
+    for s in f.slots {
+      cols += [slot_text(s.own, slot_of(b, f.record, s.at))];
+    }
+    out += "{cols.join("\t")}\n";
+  }
+  path = "{dir}/{FILLS}";
+  (file(path).content() ?? "") == out || file(path).write(out).ok()
+}
+
+fn read_slot(t: text) -> Slot? {
+  sp = t.rfind(" ");
+  if sp == null {
+    return null;
+  }
+  marked = t[sp! + 1..];
+  end = marked.size();
+  #decreases end
+  while end > 0 && (marked[0..end].ends_with("h") || marked[0..end].ends_with("g")) {
+    end -= 1;
+  }
+  how = marked[0..end];
+  out = Slot { name: t[0..sp!], kind: SLOT_INLINE, size: 0, align: 1, marks: marked[end..] };
+  if how == "x" {
+    out.kind = SLOT_EXIT;
+  } else if how == "r" {
+    out.kind = SLOT_STORE;
+  } else if how == "f" {
+    out.kind = SLOT_FUNCTION;
+  } else if how == "c" {
+    out.kind = SLOT_CELL;
+  } else {
+    parts = how.split('/');
+    size = (parts[0] ?? "") as integer?;
+    align = (parts[1] ?? "") as integer?;
+    if size == null || align == null {
+      return null;
+    }
+    out.size = size!;
+    out.align = align!;
+  }
+  out
+}
+
+// The closures of the program whose headers lie in `dir`, in the order of the sum.
+pub fn given(dir: text) -> vector<Given> {
+  out: vector<Given> = [];
+  for l in (file("{dir}/{FILLS}").content() ?? "").split('\n') {
+    cols = l.split('\t');
+    if len(cols) < 4 {
+      continue;
+    }
+    slots: vector<Slot> = [];
+    for k in 4..len(cols) {
+      s = read_slot(cols[k]!);
+      if s != null {
+        slots += [s!];
+      }
+    }
+    if len(slots) == len(cols) - 4 {
+      out += [Given { host: cols[0]!, field: cols[1]!, from: cols[2]!, frame: cols[3]!, slots: slots }];
+    }
+  }
+  out
+}

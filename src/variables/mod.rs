@@ -870,6 +870,12 @@ pub struct Function {
     /// [`crate::data::Data::fn_def_nr`] finds it by its kind, so a program's function of the
     /// same name is never taken for it.
     pub made_def: bool,
+    /// The file that declares the definition this is the body of ([`Definition::source`]),
+    /// `u16::MAX` while the table belongs to none: a pass reads the body of a library's function
+    /// with the program's own file active, where the bare name finds nothing or another function.
+    ///
+    /// [`Definition::source`]: crate::data::Definition::source
+    pub def_source: u16,
     pub file: String,
     /// Per-prefix counters for `unique()` temp names (`_<prefix>_<n>`).
     /// Per-PREFIX (not one shared counter) so a temp family created on only
@@ -1342,6 +1348,7 @@ impl Function {
             ref_named: Vec::new(),
             name: name.to_string(),
             made_def: false,
+            def_source: u16::MAX,
             file: file.to_string(),
             unique: HashMap::new(),
             loop_binds: HashMap::new(),
@@ -1804,6 +1811,7 @@ impl Function {
             ref_named: other.ref_named.clone(),
             name: other.name.clone(),
             made_def: other.made_def,
+            def_source: other.def_source,
             file: other.file.clone(),
             current_loop: u16::MAX,
             unique: HashMap::new(),

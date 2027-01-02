@@ -121,9 +121,6 @@ pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
 /// What a function reorders, moves and grows through its parameters, for the walks of its
 /// callers (`parser::walk_position`, `@FR-R-WalkPlain`).
 pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
-/// What the followed form of a function does to the element it follows, and which it removes
-/// (`parser::place_follow::list_forms`, `@FR-E-Place`).
-pub(crate) const FACT_LIST_FORM: &str = "list_form";
 /// Running the function has no effect but its answer (`args::place_call_repeats`, `@FR-E-Place`).
 /// Absent: it may have one.
 pub(crate) const FACT_ONLY_READS: &str = "only_reads";
@@ -385,10 +382,6 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_WALK_EFFECTS,
         compute: Compute::One(|cx, d| cx.data.walk_effects.get(&d).cloned()),
-    },
-    Fact {
-        name: FACT_LIST_FORM,
-        compute: Compute::One(|cx, d| cx.data.list_forms.get(&d).cloned()),
     },
     Fact {
         name: FACT_ONLY_READS,

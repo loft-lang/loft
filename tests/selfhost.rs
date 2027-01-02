@@ -335,6 +335,7 @@ const PORT_CHECK_FILES: &[&str] = &[
     "called_switches_test.loft",
     "called_traces_test.loft",
     "called_uses_test.loft",
+    "called_reach_test.loft",
     "called_kept_test.loft",
     "number_taken_test.loft",
     "pooled_buffer_test.loft",

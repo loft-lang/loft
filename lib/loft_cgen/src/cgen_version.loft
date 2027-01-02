@@ -16,7 +16,6 @@
 
 use binds;
 use ir;
-use cgen_fn;
 use cgen_names;
 use cgen_inputs;
 use loop_shape;
@@ -740,7 +739,7 @@ fn site(x: Cx, w: W, levels: vector<Level>, rebound: vector<boolean>, s: Site, i
     match lf {
       LParam { p: _ } => {
         if shapes[k]!.has_inv {
-          e = as_int(w, cgen_fn::expr(x, w, shapes[k]!.inv, ind));
+          e = as_int(w, x.up.expr(x, w, shapes[k]!.inv, ind));
           if w.why != "" {
             return;
           }
@@ -803,10 +802,10 @@ fn site(x: Cx, w: W, levels: vector<Level>, rebound: vector<boolean>, s: Site, i
     } else if lv.first_kind == 1 {
       guard += ["(({first} = {w.names[lv.first_var]!}), 1)"];
     } else {
-      seed = as_int(w, cgen_fn::expr(x, w, lv.seed, ind));
+      seed = as_int(w, x.up.expr(x, w, lv.seed, ind));
       guard += [if lv.index_form { "loft_vg_lin(cx, {seed}, 1, 1, &{first})" } else { "(({first} = {seed}) != LOFT_NULL)" }];
     }
-    end = if lv.has_end_value { as_int(w, cgen_fn::expr(x, w, lv.end_value, ind)) } else { lv.end };
+    end = if lv.has_end_value { as_int(w, x.up.expr(x, w, lv.end_value, ind)) } else { lv.end };
     min = if len(levels) == 1 { MIN_TRIPS } else { 1 };
     guard += ["loft_vg_span(cx, {first}, {end}, {if lv.inclusive { 1 } else { 0 }}, {min}, &{last})"];
     ends_f += [first];

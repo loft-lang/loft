@@ -3495,9 +3495,8 @@ fn a_placed_callee_answers_what_it_moves_under_a_walk() {
 }
 
 /// `@FR-E-Place`, `@FR-F-Order` — a written place whose list a function of another file moves is
-/// followed from that file's header: the file made the form that follows an element, whether a
-/// caller asked for it or not, and the header names it.  `user::run` writes four places beside such a call,
-/// and walks a list one removes from.
+/// followed by a form that the caller's file asks for and the function's own file makes.
+/// `user::run` writes four places beside such a call, and walks a list one removes from.
 /// By hand, from `1,2,3`: `front` puts 9 in front and answers 5, for the element that held 1:
 /// `9,5,2,3`; `cut` removes that front and answers 6, for the element that held 2: `5,6,3`; `turn`
 /// reverses and answers 7, for the element that held 5, now last: `3,6,7`; the one the program
@@ -3557,6 +3556,244 @@ fn a_written_place_is_followed_through_a_function_of_another_file() {
         String::from_utf8_lossy(&run.stderr)
     );
     for file in ["user", "lists"] {
+        let (cut, alone) = unit_alone(loft, &dir, "whole.loft", file, &[]);
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-E-Place` — a place behind a key whose value is known only when the program runs follows
+/// its element through a function of a file built apart, and so does one moved by a function that
+/// is handed on.  By hand: 5 lands in the element `add` pushed to position 1, `[9,5,2]`; the
+/// insert under key 5 leaves the list of key 4 alone, and 5 lands at 0; the text and the enum
+/// key likewise; `first` pushes again and 6 lands at 1; `still` moves nothing and 7 lands at 1.
+/// @falsified-at e70a9cb6b2: the program prints `[5,1,2] [6,7,1,2][9,1,2][9,5,2][9,5,2]`, each
+/// write behind a number key in the element that stands at the old position.
+#[test]
+fn a_place_behind_a_running_key_is_followed_through_a_function_of_another_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("open_keys");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/grid.loft",
+            "pub enum Co { Red, Blue }\n\
+             pub struct Row { pub n: integer }\n\
+             pub struct Line { pub id: integer, pub items: vector<Row> }\n\
+             pub struct Bag { pub name: text, pub items: vector<Row> }\n\
+             pub struct Col { pub id: Co, pub items: vector<Row> }\n\
+             pub struct Grid { pub s: sorted<Line[id]>, pub t: hash<Bag[name]>, pub c: hash<Col[id]> }\n\n\
+             pub fn rows() -> vector<Row> { [Row { n: 1 }, Row { n: 2 }] }\n\
+             pub fn add(g: Grid, i: integer) -> integer { g.s[i]!.items.insert(0, Row { n: 9 }); 5 }\n\
+             pub fn add_t(g: Grid, k: text) -> integer { g.t[k]!.items.insert(0, Row { n: 9 }); 5 }\n\
+             pub fn add_c(g: Grid, k: Co) -> integer { g.c[k]!.items.insert(0, Row { n: 9 }); 5 }\n\
+             pub fn first(g: Grid) -> integer { add(g, 4) + 1 }\n\
+             pub fn still(g: Grid) -> integer { len(g.s[4]!.items) + 3 }\n\
+             pub fn hand(g: Grid, f: fn(Grid) -> integer) -> integer { f(g) }\n",
+        ),
+        (
+            "lib/user.loft",
+            "use grid;\n\nfn shown(l: vector<grid::Row>) -> text { \"{[for x in l { x.n }]}\" }\n\n\
+             pub fn run(g: grid::Grid, k: integer, u: text, c: grid::Co) -> text {\n  \
+             g.s[k]!.items[0]!.n = grid::add(g, k);\n  out = shown(g.s[4]!.items);\n  \
+             g.s[k]!.items[0]!.n = grid::add(g, k + 1);\n  \
+             g.t[u]!.items[1]!.n = grid::add_t(g, \"{u}\");\n  \
+             g.c[c]!.items[1]!.n = grid::add_c(g, c);\n  \
+             g.s[k]!.items[0]!.n = grid::hand(g, grid::first);\n  \
+             g.s[k]!.items[1]!.n = grid::hand(g, grid::still);\n  \
+             \"{out} {shown(g.s[4]!.items)}{shown(g.s[5]!.items)}{shown(g.t[u]!.items)}{shown(g.c[c]!.items)}\"\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use user;\nuse grid;\n\nfn main() {\n  g = grid::Grid {\n    \
+             s: [grid::Line { id: 4, items: grid::rows() }, grid::Line { id: 5, items: grid::rows() }],\n    \
+             t: [grid::Bag { name: \"k\", items: grid::rows() }],\n    \
+             c: [grid::Col { id: grid::Co::Blue, items: grid::rows() }]\n  };\n  \
+             println(user::run(g, 4, \"k\", grid::Co::Blue));\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "[9,5,2] [9,7,5,2][9,1,2][9,1,5][9,1,5]",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["user", "grid"] {
+        let (cut, alone) = unit_alone(loft, &dir, "whole.loft", file, &[]);
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Visible` — the type of a slot that may be absent is the compiler's own, so it has no
+/// visibility: a program builds into a `vector<Rec?>` of a library on its second run, when the
+/// library comes from its header, as on its first.  A type the library keeps to itself stays
+/// refused there, and one its functions made may be put in.
+#[test]
+fn a_slot_that_may_be_absent_takes_a_librarys_record_on_every_run() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("absent_slots");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/low.loft",
+            r#"pub struct Rec { pub n: integer }
+struct Hid { n: integer }
+pub struct Parts { pub news: vector<Rec?>, pub hids: vector<Hid?> }
+pub fn made(k: integer) -> Hid { Hid { n: k } }
+pub fn show(p: Parts) -> text {
+  "{[for r in p.news { r?.n ?? 0 }]} {[for h in p.hids { h?.n ?? 0 }]}"
+}
+"#,
+        ),
+        (
+            "right.loft",
+            r#"use low;
+fn main() {
+  p = low::Parts { news: [low::Rec { n: 7 }, null], hids: [low::made(3), null] };
+  p.news += [low::Rec { n: 8 }];
+  p.news[1] = low::Rec { n: 9 };
+  p.hids += [low::made(4)];
+  v: vector<low::Rec?> = [low::Rec { n: 5 }];
+  println("{low::show(p)} {v[0]!.n}");
+}
+"#,
+        ),
+        (
+            "wrong.loft",
+            r#"use low;
+fn main() {
+  p = low::Parts { news: [], hids: [low::Hid { n: 3 }] };
+  println("{low::show(p)}");
+}
+"#,
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = |program: &str| {
+        loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .args(["--native", "--lib", "lib", program])
+            .output()
+            .expect("run loft")
+    };
+    for round in ["first", "second", "third"] {
+        let out = run("right.loft");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "[7,9,8] [3,0,4] 5",
+            "the {round} run: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let refused = run("wrong.loft");
+        let said = String::from_utf8_lossy(&refused.stderr).into_owned()
+            + &String::from_utf8_lossy(&refused.stdout);
+        assert!(
+            said.contains("`Hid` is not `pub` in `low`") && !said.contains("__nullable"),
+            "the {round} run: {said}"
+        );
+    }
+}
+
+/// `@FR-E-Place` — a function of another file that calls itself in a write to one list, called
+/// beside a write to another: both writes go to the element their index named, in a file built
+/// alone too.  By hand: `three` inserts twice in `xs` and `ys` and once in `ds`, and 5 lands in the
+/// element that held 1; `even` and `odd` insert 51 in `ds` and 40 in `xs`, and 7 lands where 4 stood.
+/// @falsified-at 9d300ee36d: the program prints `[5,1,2,3]` first.
+#[test]
+fn a_function_that_calls_itself_is_followed_from_another_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("calls_itself");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/rec.loft",
+            r#"pub struct D { pub n: integer }
+pub struct E { pub ds: vector<D>, pub xs: vector<D>, pub ys: vector<D> }
+pub fn three(e: E, k: integer) -> integer {
+  e.xs.insert(0, D { n: 70 + k });
+  e.ys.insert(0, D { n: 60 + k });
+  if k <= 0 { e.ds.insert(0, D { n: 90 }); return 5; }
+  e.ds[k - 1]!.n = three(e, k - 1);
+  k * 10
+}
+pub fn even(e: E, k: integer) -> integer {
+  e.ds.insert(0, D { n: 50 + k });
+  if k <= 0 { return 8; }
+  e.xs[0]!.n = odd(e, k - 1);
+  9
+}
+pub fn odd(e: E, k: integer) -> integer {
+  e.xs.insert(0, D { n: 40 + k });
+  if k <= 0 { return 7; }
+  e.ds[0]!.n = even(e, k - 1);
+  6
+}
+pub fn lists() -> E {
+  E { ds: [D { n: 1 }, D { n: 2 }, D { n: 3 }], xs: [D { n: 4 }, D { n: 5 }], ys: [D { n: 6 }, D { n: 7 }] }
+}
+"#,
+        ),
+        (
+            "lib/user.loft",
+            r#"use rec;
+
+fn shown(v: vector<rec::D>) -> text { "{[for x in v { x.n }]}" }
+
+fn all(e: rec::E) -> text { "{shown(e.ds)}{shown(e.xs)}{shown(e.ys)}" }
+
+pub fn run() -> text {
+  e = rec::lists();
+  e.xs[1]!.n = rec::three(e, 1);
+  g = rec::lists();
+  g.ys[0]!.n = rec::even(g, 1);
+  h = rec::lists();
+  h.ds[1]!.n = rec::even(h, 1);
+  "{all(e)} {all(g)} {all(h)}"
+}
+"#,
+        ),
+        (
+            "whole.loft",
+            "use user;\n\nfn main() { println(user::run()); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "[90,5,2,3][70,71,4,10][60,61,6,7] [51,1,2,3][40,7,5][9,7] [51,1,9,3][40,7,5][6,7]",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["user", "rec"] {
         let (cut, alone) = unit_alone(loft, &dir, "whole.loft", file, &[]);
         let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
         assert!(
@@ -6334,16 +6571,17 @@ fn a_package_files_unpublished_function_links_from_its_unit_built_alone() {
     );
 }
 
-/// `@FR-L-Escape` (@PLN249) — a fn field a capturing lambda is assigned to holds the lambda's
-/// closure record beside it, so its type's layout follows from the file that writes the
-/// lambda, here the program.  The library's unit built alone lays the type out without the
-/// record: the per-file build is refused and the whole build answers.  The answers by hand:
-/// `run` gives `f(1.0) + n`, `1 + 5 + 41` = 47, then `1 + 5 + 51` = 57.
+/// `@FR-L-Escape` — a fn field a capturing lambda is assigned to holds the lambda's closure
+/// record beside it, so its type's layout follows from the file that writes the lambda, here the
+/// program's own, built last.  The library is laid out for it and is built again alone at an edit,
+/// with no build of the whole program.  The answers by hand: `run` gives `f(1.0) + n`,
+/// `1 + 5 + 41` = 47, then `1 + 5 + 51` = 57.
 /// @falsified-at 8315554e6e: the second build fails to link, `t_3Ctx_OpDropAll_m…` undefined;
 /// with that cascade linked, the lambda's capture reads null.
+/// @falsified-at 1e20e39a14: refused, and the whole build answers.
 #[test]
-fn a_closure_another_file_puts_in_a_types_fn_field_builds_whole() {
-    let (first, second, _) = answers_around_a_library_edit(
+fn a_closure_another_file_puts_in_a_types_fn_field_is_built_per_file() {
+    let (first, second, fronts) = answers_around_a_library_edit(
         "cascade_alone",
         &[
             (
@@ -6364,6 +6602,7 @@ fn a_closure_another_file_puts_in_a_types_fn_field_builds_whole() {
     );
     assert_eq!(first, "47");
     assert_eq!(second, "57");
+    assert_eq!(fronts, ["lib/pk.loft"], "the edited library alone");
 }
 
 /// `@FR-F-Package` (@PLN249) — a library file's warnings are said by every build of the program

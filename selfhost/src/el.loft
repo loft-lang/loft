@@ -1322,9 +1322,8 @@ pub struct El {
   // that were decided, to be pointed at their followed forms.
   pub walk_calls: el_walk_rec::WalkCalls = el_walk_rec::no_walk_calls(),
   pub walk_marked: vector<el_walk_rec::MarkedCall> = [],
-  // The followed forms, and the function whose own writes are followed now (`el_place_fixup::goes_round`).
-  pub followed_forms: vector<el_walk_rec::FollowedForm> = [],
-  pub form_writer: integer = -1,
+  // The followed forms asked of other files' functions (`el_place_follow::answer`).
+  pub forms: el_walk_rec::AskForms = el_walk_rec::no_forms(),
   // `@FR-O-Borrow-Final` (`Parser::pass1_ended`, `unsettled_calls`, `ret_site_unsettled`,
   // `unsettled_sites`, `Variable::unresolved_pass1_read`): pass-1/pass-2 return and view facts.
   pub pass1_ended: vector<integer>,
@@ -1945,8 +1944,7 @@ fn reset_el_part3(dst: El, src: El) {
   dst.walk_replace = src.walk_replace;
   dst.walk_calls = src.walk_calls;
   dst.walk_marked = src.walk_marked;
-  dst.followed_forms = src.followed_forms;
-  dst.form_writer = src.form_writer;
+  dst.forms = src.forms;
   dst.pass1_ended = src.pass1_ended;
   dst.unsettled_calls = src.unsettled_calls;
   dst.ret_site_unsettled = src.ret_site_unsettled;

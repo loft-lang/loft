@@ -9,6 +9,7 @@
 // from `types::row`, the runner's port of the same table.
 
 use ir;
+use per_file;
 use types;
 use consts;
 use crt;
@@ -102,6 +103,15 @@ pub fn default_name(x: Cx, tp: integer) -> text {
     x.tables.default_none = true;
   }
   "loft_dflt_{type_ident(x, tp)}"
+}
+
+// The default bytes of record type `tp`.  The record closures of several files share starts as zeroes: a file
+// knows of another's capture where it lies, not its null, and the closure that reads a number has written it.
+pub fn record_default(b: ir::Bundle, tp: integer) -> vector<u8> {
+  if tp >= 0 && tp < len(b.types) && b.types[tp]!.name.contains(per_file::PROGRAM_RECORD) {
+    return [for _ in 0..b.types[tp]!.size { 0 as u8 }];
+  }
+  types::default_image(b.types, tp)
 }
 
 // `enum_names`: the C name of plain enum `tp`'s value names, registered for the unit.

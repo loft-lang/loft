@@ -3450,7 +3450,7 @@ into a store, pointing at records that hold their own key — is exactly what th
 
 ---
 
-## C111 — a drop cascade reaches a container's death, not an element's removal
+## C111 — a drop runs where its value is replaced, removed or ends
 
 **Catalogue:** @F-drop (`OpDrop`, @PLN125 arc B) · loft#849
 
@@ -3539,6 +3539,13 @@ this boundary actually hurts, and none exists yet: @PLN138's registry wraps ONE 
 backend and drops it whole. New evidence means such a consumer, not the observation that Rust's
 `Vec` drops its elements on `remove` — Rust can afford it because `Drop::drop` is an ordinary
 monomorphised call, not a re-entry into an interpreter.
+
+**Revised 2027-01-02 (owner, loft#3783).**  "So currently replacing a value in a list or array doesn't drop the Record?  That
+is a bug."  The entry was *a drop cascade reaches a container's death, not an element's removal*: it held that a removal
+releases through the run-time free cascade, which may not call loft code.  That premise does not hold for a statement: the
+compiler knows the type there, and has released the displaced record of a local that way since loft#1362.  The use case is a
+list of the active textures with references elsewhere: the references already read null or the new record, and the card kept
+the old texture.  Breaks the freeze: a program that relied on the missing drop changes.
 
 ## C112 — a binding position mints a local whatever else carries that name; the function stays reachable as a call
 

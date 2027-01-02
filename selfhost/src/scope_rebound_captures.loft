@@ -994,9 +994,8 @@ pub fn cascade_frees_slot(b: ir::Bundle, f: ir::Function, record: integer, off: 
   if rec < 0 || rec >= len(b.data.definitions) {
     return false;
   }
-  nm = b.data.definitions[rec]!.name;
-  drop = scope_fn::def_nr(b, "t_{len(nm)}{nm}_OpDropAll");
-  if drop < 0 || len(b.data.bodies[drop]!.code) == 0 {
+  drop = type_hooks::drop_cascade_nr(b, rec);
+  if drop == type_hooks::NONE || len(b.data.bodies[drop]!.code) == 0 {
     return false;
   }
   cascade_frees_walk(b.data.bodies[drop]!.code[0]!, off, free_ref, get_dbref)

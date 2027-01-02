@@ -1402,6 +1402,9 @@ dead-store-dbg: fn=n_max_of var=result uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=n_max_of var=i uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=n_sum var=result uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=n_sum var=x uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_landed var=n uses=1 reads=2 write_targets=0
+dead-store-dbg: fn=n_landed var=x uses=4 reads=2 write_targets=0
+dead-store-dbg: fn=n_landed var=first uses=1 reads=1 write_targets=0
 dead-store-dbg: fn=t_6vector_sort var=n uses=5 reads=5 write_targets=0
 dead-store-dbg: fn=t_6vector_sort var=src uses=8 reads=7 write_targets=1
 dead-store-dbg: fn=t_6vector_sort var=width uses=3 reads=4 write_targets=0

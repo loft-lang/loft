@@ -13,6 +13,7 @@
 // Part of the parser (`@I58`).
 use diagnostics;
 use el;
+use el_closure_flow;
 use el_convert;
 use el_dispatch;
 use el_types;
@@ -39,7 +40,7 @@ struct LineAt {
 
 // Function `d` is used as a value at `at`.
 pub fn note_function_value(e: el::El, d: integer, at: ir::Position) {
-  if !e.first_pass && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyFunction {
+  if !e.first_pass && (answers_a_function(e, d) || takes_a_function(e, d)) {
     e.value_fn += [d];
     e.value_at += [at];
   }
@@ -153,6 +154,41 @@ fn mixed_answer(e: el::El, d: integer, of: scope_closure_copy::Gives) -> text {
   "{who} answers {where_at}: its caller cannot tell which of them to release. Answer {g.way_out} in place of the given one"
 }
 
+fn answers_a_function(e: el::El, d: integer) -> boolean {
+  el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyFunction
+}
+
+fn takes_a_function(e: el::El, d: integer) -> boolean {
+  for a in el::def(e, d).attributes {
+    if !a.hidden && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction {
+      return true;
+    }
+  }
+  false
+}
+
+// port: kept_by_values — refuse each function in `values` that keeps a function it is given: a place in a store holds a
+// plain one, and a call through a value cannot tell whether the function it hands over captures.
+fn refuse_keepers(e: el::El, values: vector<integer>, ats: vector<ir::Position>) {
+  told: vector<integer> = [];
+  for d in values {
+    p = el_closure_flow::first_kept(e.b, d);
+    if p < 0 || told.contains(d) {
+      continue;
+    }
+    def = el::def(e, d);
+    a = def.attributes[p] ?? return;
+    calls = calls_it(e, a.name, a.typedef[0] ?? ir::TyVoid);
+    keeps = "keeps the function it is given (`{a.name}`) in a collection, a struct field or a stored tuple, which holds a plain function, and a call through a function value cannot tell whether that one captures";
+    if is_lambda(def.name) {
+      told += [d];
+      refuse(e, def.position, "this closure {keeps}. Store {calls} in a struct field instead");
+    } else {
+      refuse(e, ats[d#index]!, "`{el_dispatch::original_name(def.name)}` cannot be used as a value: it {keeps}. Call it by its name, or let it store {calls} in a struct field");
+    }
+  }
+}
+
 fn is_lambda(name: text) -> boolean {
   name.contains("__lambda")
 }
@@ -195,6 +231,8 @@ pub fn check_given_answers(e: el::El) {
   if scope_fn::given_answer_refusal_off() {
     return;
   }
+  lambdas = [for d in 0..len(e.b.data.definitions) if is_lambda(el::def(e, d).name) && takes_a_function(e, d) { d }];
+  refuse_keepers(e, values + lambdas, ats + [for d in lambdas { el::def(e, d).position }]);
   held_on_in_loops(e);
   refused: vector<integer> = [];
   for d in 0..len(e.b.data.definitions) {
@@ -213,7 +251,7 @@ pub fn check_given_answers(e: el::El) {
     }
   }
   for d in values {
-    if refused.contains(d) {
+    if refused.contains(d) || !answers_a_function(e, d) {
       continue;
     }
     of = scope_closure_copy::gives(e.b, d, []);

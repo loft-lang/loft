@@ -310,7 +310,7 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
   if !does.moves {
     return node;
   }
-  if goes_round(e, ev.d, seen) {
+  if goes_round(e, ev.d, gives, ev.handed, seen) {
     note_unwritten(f, "a write in a function that calls itself, below another such write");
     return node;
   }
@@ -323,6 +323,10 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
     },
     _ => {}
   }
+  if nests_without_end(e, f, ev.d, args) {
+    note_unwritten(f, "a walk in a function that calls itself");
+    return node;
+  }
   from = len(follow.levels);
   for h in ev.handed {
     if h.from < from {
@@ -332,20 +336,73 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
   given = [for l in follow.levels if l#index >= from && l.index >= 0 { l.index }];
   keys = [for k in open_keys(e, follow.levels, from) { k.key }];
   behind = written_params(el::def(e, ev.d));
-  list = list_form_serves(e, ev.d, ev.handed);
-  form = -1;
-  if list != null {
-    // Where the element is gone, what lay in it is not found behind it.
-    given = given[0..1];
-    keys = [];
-    form = list_form(e, ev.d, list!);
-  } else {
-    form = followed_form(e, ev.d, ev.handed, follow, from, does.by_handed, gives.functions);
+  form = if form_is_shared(e, ev.d) { shared_form(e, ev.d, ask_of(e, ev.d, gives.functions, ev.handed)) } else { followed_form(e, ev.d, ev.handed, follow, from, does.by_handed, gives.functions) };
+  if form < 0 {
+    note_unwritten(f, NOT_ANSWERED);
+    return node;
   }
   if follow_report() {
     eprintln("[place follow] {op_name(e, form)} of {el::def(e, form).position.file}");
   }
   call_form(e, f, form, args[0..behind], args[behind..len(args)], given, keys, ev.handed[0]!.conds)
+}
+
+// `@FR-I-Index` — would the form of the form `d` lead to a form of that one, and so on?  A function that calls
+// itself inside its own walk hands on the walk's position; each level has one more, and a form has a fixed
+// number.  Such a call keeps the positions it has: the place followed here stays where it was, as in a form read
+// with its caller (loft#3724).
+fn nests_without_end(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>) -> boolean {
+  if e.forms.writes || !ir_keys::is_list_form(el::def(e, d)) || !ir_keys::is_list_form(el::def(e, e.forms.caller)) {
+    return false;
+  }
+  plain = plain_of(e, d);
+  caller = plain_of(e, e.forms.caller);
+  if plain < 0 || caller < 0 {
+    return false;
+  }
+  own = [for a in args if a#index >= written_params(el::def(e, plain)) && a#index < written_params(el::def(e, d)) && names_a_local(e, f, a) { 1 }];
+  len(own) > 0 && calls_on_to(e, plain, caller)
+}
+
+fn names_a_local(e: el::El, f: ir::Function, a: ir::Node) -> boolean {
+  match el_ir::unspan(a) {
+    NdCall { def_nr, args } => op_name(e, def_nr) == "OpCreateStack" && len(args) > 0
+      && match el_ir::unspan(args[0]!) { NdVar { n } => !el_walk_places::fn_is_arg(f, n), _ => false },
+    _ => false
+  }
+}
+
+// Does a call in `from`, or in a function it calls, call `to`?  A form counts as its function.
+fn calls_on_to(e: el::El, from: integer, to: integer) -> boolean {
+  seen: vector<integer> = [from];
+  at = 0;
+  #ends "each round looks at the next function found, and a function is added once"
+  while at < len(seen) {
+    called: vector<integer> = [];
+    plain_calls(e, body_of(e, seen[at]!), called);
+    if called.contains(to) {
+      return true;
+    }
+    seen += [for c in called if !seen.contains(c) { c }];
+    at += 1;
+  }
+  false
+}
+
+// The functions `n` calls, each once.
+fn plain_calls(e: el::El, n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdCall { def_nr } => {
+      c = plain_of(e, def_nr);
+      if c >= 0 && !out.contains(c) {
+        out += [c];
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    plain_calls(e, c, out);
+  }
 }
 
 fn by_link(e: el::El, f: ir::Function, v: integer) -> ir::Node {
@@ -404,34 +461,140 @@ fn followed_form(e: el::El, d: integer, handed: vector<Handed>, follow: el_walk_
   form_named(e, d, name, handed, follow, from, functions)
 }
 
-// The form of `d` that follows an element of `list`, made where it is not there yet.
-pub fn list_form(e: el::El, d: integer, list: Handed) -> integer {
-  form_named(e, d, list_form_name(e, d, list), [list], list.below, 0, [])
-}
-
-// The function `d` is a followed form of; `d` itself for another function.
-fn base_of(e: el::El, d: integer) -> integer {
-  for m in e.followed_forms {
-    if m.form == d {
-      return m.of;
+// The form of the shared function `d` that follows `place`: declared here where its file is read here, its body
+// to come (`fill_forms`).  -1 where its file is built apart and has not made it yet.
+pub fn shared_form(e: el::El, d: integer, place: text) -> integer {
+  handed = handed_of(e, d, place);
+  if len(handed) == 0 {
+    return -1;
+  }
+  def = el::def(e, d);
+  name = "{def.name}@pl{[for h in handed { spelled(h) }].join("")}";
+  kinds = answer(e, d, place).split(' ')[0] ?? "";
+  if kinds.contains("h") {
+    for g in place.split(' ') {
+      if g.starts_with("f") {
+        parts = g[1..g.size()].split('=');
+        of = parts[1] ?? "-";
+        name += "_g{parts[0]!}_" + (if of == "-" { "any" } else { of });
+      }
     }
   }
-  d
+  known = el::source_nr(e, def.source, el::made_key(name, def.made));
+  if known >= 0 {
+    return known;
+  }
+  if e.placed.placed_sources.contains(def.source) {
+    return -1;
+  }
+  form = add_form_of(e, d, name);
+  e.b.data.bodies[form].code = [ir::NdNull];
+  _ = place_params(e, form, whole_place(handed), 0);
+  e.forms.unfilled += [el_walk_rec::UnfilledForm { d: d, form: form, place: place }];
+  form
 }
 
-// Would the form `d` need a form of its own for a write of the function it comes back to?  `seen`: what a call of
-// `d` runs.  Every form would ask for a next one there.
-fn goes_round(e: el::El, d: integer, seen: const vector<text>) -> boolean {
-  if e.form_writer < 0 || base_of(e, d) == d {
+// `el_walk_places::add_form` of a function that may itself be a form without its body yet.
+fn add_form_of(e: el::El, d: integer, name: text) -> integer {
+  if len(el::body(e, d).code) == 0 {
+    e.b.data.bodies[d].code = [ir::NdNull];
+  }
+  el_walk_places::add_form(e, d, name, WHY)
+}
+
+// The place behind every parameter of `handed`: the one that holds most of it.
+fn whole_place(handed: vector<Handed>) -> el_walk_rec::FollowPlace {
+  most = handed[0]!;
+  for h in handed {
+    if h.from < most.from {
+      most = h;
+    }
+  }
+  most.below
+}
+
+// Gives each form declared so far its body.
+pub fn fill_forms(e: el::El) {
+  #ends "each round fills one form, and a form is declared once for each function and place"
+  while len(e.forms.unfilled) > 0 {
+    u = el_walk_rec::UnfilledForm { ..e.forms.unfilled[0]! };
+    e.forms.unfilled.remove(0);
+    handed = handed_of(e, u.d, u.place);
+    made = ir::Definition { ..el::def(e, u.form) };
+    of = ir::Definition { ..el::def(e, u.d) };
+    of.name = made.name;
+    of.parent = made.parent;
+    of.pub_visible = made.pub_visible;
+    of.synthetic = made.synthetic;
+    of.position = made.position;
+    e.b.data.definitions[u.form] = of;
+    vars = scope_fn::copy_function(el::body(e, u.d).variables);
+    vars.name = made.name;
+    e.b.data.bodies[u.form].code = [el_ir::clone_node(body_of(e, u.d))];
+    e.b.data.bodies[u.form].variables = vars;
+    fill_form(e, u.form, handed, whole_place(handed), 0, functions_of_ask(e, u.d, u.place));
+  }
+}
+
+// Would the form `d` need a form of its own for a write of the function it comes back to?  A write in a form
+// follows its element through one more form of each function its value calls; where such a call comes back to the
+// function the write stands in, every form asks for a next one.  A write of a place `d` follows already gets none; a
+// program has so many places, so there is a last form.  `seen`: what a call of `d` runs, as far as its bodies were
+// read.
+fn goes_round(e: el::El, d: integer, gives: Given, handed: vector<Handed>, seen: &vector<text>) -> boolean {
+  if e.forms.writer < 0 || !follows_already(el::def(e, d).name, handed) {
     return false;
   }
-  writer = base_of(e, e.form_writer);
+  if form_is_shared(e, d) {
+    e.forms.through = true;
+    // Where it stops does not matter: what it came by is in `seen`.
+    _ = body_effect(e, base_of(e, d), gives, handed, seen);
+    e.forms.through = false;
+  }
+  writer = base_of(e, e.forms.writer);
   for s in seen {
     if base_of(e, el_place_follow::seen_function(s)) == writer {
       return true;
     }
   }
   false
+}
+
+// Is `name` that of a form that follows the place it is `handed`?
+fn follows_already(name: const text, handed: vector<Handed>) -> boolean {
+  place = [for h in handed { spelled(h) }].join("");
+  parts = name.split('@');
+  for k in 1..len(parts) {
+    form = parts[k]!;
+    if form.starts_with("pf{place}") || form.starts_with("pl{place}") {
+      rest = form[2 + place.size()..form.size()];
+      if rest == "" || rest.starts_with("_g") {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// Is `def` a followed form, a shared one or one of its own file (`<name>@pf…`)?
+fn is_followed_form(def: ir::Definition) -> boolean {
+  ir_keys::is_list_form(def) || def.name.contains("@pf")
+}
+
+// The function `d` is a followed form of; `d` itself for another function, and for a form whose function is not
+// known here.
+fn base_of(e: el::El, d: integer) -> integer {
+  if d < 0 {
+    return d;
+  }
+  def = el::def(e, d);
+  if !is_followed_form(def) {
+    return d;
+  }
+  shared = def.name.find("@pl_") ?? def.name.size();
+  own = def.name.find("@pf") ?? def.name.size();
+  found = el::source_nr(e, def.source, el::made_key(def.name[0..if own < shared { own } else { shared }], def.made));
+  if found < 0 { d } else { found }
 }
 
 // The form of `d` called `name`, made where it is not there yet.
@@ -442,9 +605,21 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
     return known;
   }
   form = el_walk_places::add_form(e, d, name, WHY);
-  e.followed_forms += [el_walk_rec::FollowedForm { form: form, of: base_of(e, d) }];
-  first = written_params(el::def(e, form));
-  at = first;
+  fill_form(e, form, handed, follow, from, functions);
+  form
+}
+
+// The parameters a form got for the place: the index of each level, -1 for one found by key, and each open key.
+struct PlaceParams {
+  given: vector<integer>,
+  keys: vector<OpenKey>,
+  key_params: vector<integer>
+}
+
+// Gives `form` a parameter for the index of each level of `follow` from `from` on, and behind those one for each
+// open key.
+fn place_params(e: el::El, form: integer, follow: el_walk_rec::FollowPlace, from: integer) -> PlaceParams {
+  at = written_params(el::def(e, form));
   given: vector<integer> = [];
   for k in from..len(follow.levels) {
     if follow.levels[k]!.index < 0 {
@@ -460,18 +635,30 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
     key_params += [scope_pure_reuse::insert_param(e.b, form, at, k.tp)];
     at += 1;
   }
+  PlaceParams { given: given, keys: keys, key_params: key_params }
+}
+
+// Writes the indices of `follow` into `form`, a copy of the function that is `handed` them.
+fn fill_form(e: el::El, form: integer, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer, functions: vector<integer>) {
+  outer = e.forms.caller;
+  e.forms.caller = form;
+  first = written_params(el::def(e, form));
+  got = place_params(e, form, follow, from);
+  at = first + len([for g in got.given if g >= 0 { 1 }]) + len(got.keys);
   code = el_ir::clone_node(body_of(e, form));
   vars = scope_fn::copy_function(el::body(e, form).variables);
-  if is_sort(e, d) && len(given) > 0 && given[0]! >= 0 {
-    counted = el_place_sort::count_in_sort(e, d, vars, code, given[0]!);
+  of = base_of(e, form);
+  if is_sort(e, of) && len(got.given) > 0 && got.given[0]! >= 0 {
+    counted = el_place_sort::count_in_sort(e, of, vars, code, got.given[0]!);
     if counted == null {
       note_unwritten(vars, "a sort of another shape");
     }
     e.b.data.bodies[form].code = [counted ?? code];
-    return form;
+    e.forms.caller = outer;
+    return;
   }
-  writer = e.form_writer;
-  e.form_writer = -1;
+  writer = e.forms.writer;
+  e.forms.writer = -1;
   body = body_facts(e, vars, code);
   body.functions = given_functions(el_walk_places::fn_arguments(vars)[0..first], functions);
   for h in handed {
@@ -480,10 +667,10 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
       under.root += at - first;
     }
     for k in 0..len(under.levels) {
-      under.levels[k]!.index = given[h.from - from + k]!;
-      for o in keys {
+      under.levels[k]!.index = got.given[h.from - from + k]!;
+      for o in got.keys {
         if o.level == h.from - from + k {
-          under.levels[k]!.keys[o.nth] = node_var(key_params[o#index]!);
+          under.levels[k]!.keys[o.nth] = node_var(got.key_params[o#index]!);
         }
       }
     }
@@ -491,13 +678,14 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
   }
   e.b.data.bodies[form].variables = vars;
   e.b.data.bodies[form].code = [code];
-  e.form_writer = writer;
-  form
+  e.forms.writer = writer;
+  e.forms.caller = outer;
 }
 
 // ── The written place ──
 
-// Every write of the program whose operands move its element.
+// Every write of the program whose operands move its element (`el_place_list_form::follow_written_places`
+// runs it between what the other files ask and what this one does).
 pub fn follow_written_places(e: el::El) {
   if !follow_enabled() {
     return;
@@ -506,6 +694,8 @@ pub fn follow_written_places(e: el::El) {
   // A form made on the way is a function like the others.
   #ends "each round looks at the next definition, and a form is made once for each function and place"
   while d < len(e.b.data.definitions) {
+    fill_forms(e);
+    e.forms.caller = d;
     def = el::def(e, d);
     def_body = el::body(e, d);
     if def.def_type == el::DT_FUNCTION && !el_walk_effects::is_def_done(e, d) && len(def_body.code) > 0 && may_write_a_moved_place(e, def_body.code[0]!) {
@@ -513,6 +703,16 @@ pub fn follow_written_places(e: el::El) {
     }
     d += 1;
   }
+  e.forms.writer = -1;
+}
+
+// The bodies whose writes were followed stand in the program from here on.
+pub fn take_followed(e: el::El) {
+  for b in e.forms.followed {
+    e.b.data.bodies[b.d].variables = b.variables;
+    e.b.data.bodies[b.d].code = [b.code];
+  }
+  e.forms.followed = [];
 }
 
 fn follow_function(e: el::El, d: integer) {
@@ -524,7 +724,7 @@ fn follow_function(e: el::El, d: integer) {
     return;
   }
   vars = scope_fn::copy_function(def_body.variables);
-  e.form_writer = d;
+  e.forms.writer = d;
   w = Writes { function: d, line: def.position.line, has_at: false, at: ir::Position { ..def.position }, body: body, changed: false, group_done: false };
   before: vector<ir::Node> = [];
   code = follow_writes_in(e, vars, el_ir::clone_node(def_body.code[0]!), before, true, w);
@@ -532,8 +732,7 @@ fn follow_function(e: el::El, d: integer) {
     if follow_report() {
       eprintln("[place follow] {vars.name} of {def.position.file} follows");
     }
-    e.b.data.bodies[d].variables = vars;
-    e.b.data.bodies[d].code = [code];
+    e.forms.followed += [el_walk_rec::FollowedBody { d: d, variables: vars, code: code }];
   }
 }
 

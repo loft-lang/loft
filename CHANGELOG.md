@@ -55,6 +55,8 @@ said the copy was its place (#3706).
 
 **A loop that makes a value with references again stays fast.**  With `reference` fields between the records of `g`, each pass of
 `for i in 0..n { g = G { … }; fill(g); }` was slower than the one before, and so was a pass that empties such a list with `ns = []` (#3752).
+**A reference stored in a loop names the record of its own pass.**  `for i in 0..3 { p = mk(i); h.r = &p; }` with `h` a parameter left
+the first pass's record in `h.r`, and with a choice of two calls a freed one (#3740).
 
 **A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
 the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
@@ -1436,6 +1438,9 @@ record that may be null stopped the interpreter.  Each value is released once (#
 `v += [maybe(k) ?? return 0]` the `drop` of an item ran twice: for the value that was being built and for the list
 that took it.  The item now moves to the list (#3739, #3741).
 
+**On Windows a debugger hears the answer to `quit`.**  The program wrote `D:quitting` and ended, and Windows took the
+answer away with the connection.  The program now waits, for a second at most, until the other side has read it (#3774).
+
 **`loft compat` holds each form of a name against its own twin.**  A library with two operators of one name on one
 type, as `DateTime - DateTime` and `DateTime - Duration`, was told that it had broken what it had not touched; two
 methods of one name had the same, and a function that gained a second form read as gone.  A form that is gone or
@@ -1540,6 +1545,11 @@ the element behind the new one, and a second `insert` stopped the program (#3696
 A closure that ends in the name of a list a call filled no longer loses a list at every call.  `fn() -> vector<integer> {
 r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
 fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
+
+A function that stores the function it is given (`fn keep(f: fn() -> integer) { h = H { h: f }; … }`) can no longer be used
+as a value, and a lambda cannot store one.  A call by name already refused a closure that captures; through a value
+nothing did, and the closure was read after it had been released.  Call the function by its name, or store a closure that
+calls it: `H { h: fn() -> integer { f() } }` (#3441).
 
 A write to an element of a list behind a key goes to the element it named, whatever form the key has.
 `g.nums[4]!.items[0]!.n = num(g, 4)`, where `num` inserts at `g.nums[i]!.items`, wrote to the element that had arrived at

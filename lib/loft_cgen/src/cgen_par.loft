@@ -16,12 +16,12 @@ use lower;
 use cgen_types;
 use cgen_names;
 use cgen_tables;
-use cgen_fn;
 use cgen_value;
 use cgen_gen;
 use narrow;
 use loop_shape;
 use cgen_ask;
+use cgen_arg;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -275,20 +275,20 @@ pub fn par_native(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer)
   get = if name == "n_parallel_buf_get" { "loft_par_get" } else if name == "n_parallel_buf_get_float" { "loft_par_get_float" } else if name == "n_parallel_buf_get_single" { "loft_par_get_single" } else if name == "n_parallel_buf_get_ref" { "loft_par_get_ref" } else if name == "n_parallel_buf_get_fn" { "loft_par_get_fn" } else { "" };
   if get != "" && len(args) == 1 {
     kind = if name == "n_parallel_buf_get_float" { K_FLOAT } else if name == "n_parallel_buf_get_single" { K_SINGLE } else if name == "n_parallel_buf_get_ref" { K_REF } else if name == "n_parallel_buf_get_fn" { K_FN } else { K_INT };
-    i = cgen_fn::expr(x, w, args[0], ind);
+    i = x.up.expr(x, w, args[0], ind);
     return E { code: "{get}(cx, {as_int(w, i)})", kind: kind };
   }
   if name == "n_parallel_buf_get_text" && len(args) == 1 {
-    i = cgen_fn::expr(x, w, args[0], ind);
+    i = x.up.expr(x, w, args[0], ind);
     t = temp(w, "text");
     line(w, ind, "loft_text_free(cx, &{t});");
     line(w, ind, "{t} = loft_par_get_text(cx, {as_int(w, i)});");
     return held_value(w, t, "text");
   }
   if name == "n_parallel_buf_get_narrow" && len(args) == 3 {
-    i = cgen_fn::arg(x, w, args, 0, ind);
-    n = cgen_fn::arg(x, w, args, 1, ind);
-    s = cgen_fn::arg(x, w, args, 2, ind);
+    i = cgen_arg::arg(x, w, args, 0, ind);
+    n = cgen_arg::arg(x, w, args, 1, ind);
+    s = cgen_arg::arg(x, w, args, 2, ind);
     return E { code: "loft_par_get_narrow(cx, {as_int(w, i)}, {as_int(w, n)}, {as_int(w, s)})", kind: K_INT };
   }
   if (name == "n_parallel_buf_drop" || name == "n_parallel_buf_drop_text" || name == "n_parallel_buf_drop_narrow" || name == "n_parallel_buf_drop_fn") && len(args) == 0 {
@@ -310,7 +310,7 @@ fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
     return none();
   }
   def = x.b.data.definitions[d]!;
-  input = as_ref(w, cgen_fn::expr(x, w, args[0], ind));
+  input = as_ref(w, x.up.expr(x, w, args[0], ind));
   shapes: vector<text> = [];
   first = true;
   for a in def.attributes {
@@ -327,7 +327,7 @@ fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   extra: vector<text> = [];
   for k in 5..len(args) - 1 {
     i = k - 5;
-    e = cgen_fn::expr(x, w, args[k]!, ind);
+    e = x.up.expr(x, w, args[k]!, ind);
     extra += [as_shape(w, e, if i < len(shapes) { shapes[i]! } else { "int" })];
   }
   if w.why != "" {
@@ -492,7 +492,7 @@ fn threaded_site(x: Cx, w: W, name: text, input: text, esz: integer, threads: ir
   }
   worker_body = resolve_tuples(x, body);
   x.gen_bodies += [worker_body];
-  t = as_int(w, cgen_fn::expr(x, w, threads, ind));
+  t = as_int(w, x.up.expr(x, w, threads, ind));
   n = temp(w, "int");
   line(w, ind, "{n} = loft_vec_len(cx, {input});");
   line(w, ind, "{{");
@@ -538,9 +538,9 @@ fn fold(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
   }
   f = cgen_names::c_name(x.b, x.dups, d);
   ops = [args[0], args[1], args[3]];
-  input = as_ref(w, cgen_fn::arg(x, w, ops, 0, ind));
-  init = as_int(w, cgen_fn::arg(x, w, ops, 1, ind));
-  threads = as_int(w, cgen_fn::arg(x, w, ops, 2, ind));
+  input = as_ref(w, cgen_arg::arg(x, w, ops, 0, ind));
+  init = as_int(w, cgen_arg::arg(x, w, ops, 1, ind));
+  threads = as_int(w, cgen_arg::arg(x, w, ops, 2, ind));
   if w.why != "" {
     return none();
   }
