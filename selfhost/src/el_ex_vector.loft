@@ -1801,10 +1801,10 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
         ksome_kt = el::def(e, ksome_d).known_type;
         ks_kt = el::def(e, ksd_n).known_type;
         el_vars::set_var_type(vars, elm, ir::TyReference { n: ksome_d, dep: [if link >= 0 { link } else { v }] });
-        kpay = el::cl(e, "OpGetField", [at, ir::NdInt { n: el_schema::field_position(e, ksome_kt, "payload") }, ir::NdInt { n: ks_kt }]);
+        kpay = el::cl(e, "OpGetField", [at, ir::NdInt { n: el_types::field_position(e, ksome_kt, "payload") }, ir::NdInt { n: ks_kt }]);
         ls += [
           el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: kt }, ir::NdInt { n: kpos }])),
-          el::cl(e, "OpSetEnum", [at, ir::NdInt { n: el_schema::field_position(e, ksome_kt, "enum") }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }])
+          el::cl(e, "OpSetEnum", [at, ir::NdInt { n: el_types::field_position(e, ksome_kt, "enum") }, ir::NdEnum { ord: 2, tp: el::NO_TYPE }])
         ];
         kgive_n = (el_ir::unspan(kx.code) is NdCall && el_ex_link::gives_away_its_store(e, kx.code));
         kdest_n = if el_schema::payload_has_home(e, ksd_n) { el::cl(e, "OpChildRecInPlace", [kpay, ir::NdInt { n: ks_kt }]) } else { kpay };
@@ -3217,7 +3217,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
       // (…also inside parentheses and in the arms of an `if` or a `match`: `Parser::expected`.)
       outer_en = vars.expect_node;
       outer_ex = ex(ir::NdNull, vars.expect);
-      vars.expect_node = unparen(e, n);
+      vars.expect_node = el_syntax_text::unparen(e, n);
       vars.expect = el_types::without_deps(el_types::base(a.tp));
       parts += [el_ex_assign::expression(e, vars, n)];
       vars.expect_node = outer_en;

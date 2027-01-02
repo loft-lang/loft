@@ -14,7 +14,6 @@ use ir;
 use el;
 use el_vars;
 use el_types;
-use el_dispatch;
 use el_given_answers;
 use el_ex_object;
 use scope_fn;
@@ -22,6 +21,7 @@ use scope_par_writes;
 use binds;
 use diagnostics;
 use scope_closure_keeps;
+use el_type_text;
 
 // `Parser::record_closure_arguments` — each argument of the call to `callee` that
 // may carry a closure record (`fn_ref_source_captures`), with where it was written: argument
@@ -77,7 +77,7 @@ pub fn check_closure_keeps(e: el::El) {
     }
     def = el::def(e, c);
     def_body = el::body(e, c);
-    callee = el_dispatch::original_name(def.name);
+    callee = el_type_text::original_name(def.name);
     param = if arg < len(def_body.variables.variables) { def_body.variables.variables[arg]!.name } else { "" };
     at = ats[i]!;
     if scope_closure_keeps::yielded_has(ks, c, arg) {

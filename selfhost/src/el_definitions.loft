@@ -93,7 +93,7 @@ pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
     TyTuple { elems } => {
       concern = el_types::has_lifetime_concern(t);
       td = if concern { el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], if e.at >= 0 { el::pos_at(e, e.at) } else { el::pos_at(e, 0) }) } else { -1 };
-      if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
+      if !e.first_pass && td >= 0 && el::def(e, td).known_type == el::NO_TYPE {
         el_schema::lay_out_late(e, td);
       }
       if td < 0 { t } else { ir::TyReference { n: td, dep: [] } }
@@ -1619,7 +1619,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // its full parameter spelling.
   // `@FR-Op-Home` (@C206) — `Data::add_fn`: an operator on a built-in left operand and a type of this
   // source is keyed by the pair, joins no set and takes no slot on the built-in type.
-  pair_rd = if !std_op && !made && is_op && len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both") { el_dispatch::builtin_left_operand(e, name_in, [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) } else { -1 };
+  pair_rd = if !std_op && !made && is_op && len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both") { el_op_def::builtin_left_operand(e, name_in, [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) } else { -1 };
   builtin_left = pair_rd >= 0;
   if builtin_left {
     pair_key = el_dispatch::builtin_left_key(e, name_in, arguments[0]!.typedef, pair_rd);
@@ -3416,7 +3416,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
   // The receiver's slot this definition takes over, as the nullability twin's dense half.
   take_slot = -1;
   // (`@FR-Op-Home`, @C206: an operator keyed by its pair takes no slot on its built-in `self`.)
-  builtin_left = name.starts_with("#") && el_dispatch::builtin_left_operand(e, name[1..], [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) >= 0;
+  builtin_left = name.starts_with("#") && el_op_def::builtin_left_operand(e, name[1..], [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) >= 0;
   if len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both") && !builtin_left {
     t = arguments[0].typedef;
     tn = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });

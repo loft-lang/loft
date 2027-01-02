@@ -15,7 +15,6 @@ use el;
 use el_ir;
 use el_length;
 use el_own_files;
-use el_schema;
 use diagnostics;
 use scope_fn;
 use scope_pure;
@@ -27,6 +26,7 @@ use post_scope_lost_parameter;
 use scope_capture_keep;
 use vp_census;
 use written_params::(def_name, is_proj_op, is_write_first_arg, place_root, arg_roots, callee_written_params, new_memo, WrittenParamsMemo);
+use el_types;
 
 fn pure_write_target(nm: text) -> integer {
   if nm == "OpCopyRecord" {
@@ -1973,7 +1973,7 @@ pub fn warn_upgrade_nulls(e: el::El, b: ir::Bundle) {
       if !stored_null || a.nullable {
         continue;
       }
-      at = el_schema::field_position(e, b.data.definitions[item]!.known_type, a.name);
+      at = el_types::field_position(e, b.data.definitions[item]!.known_type, a.name);
       if at == el::NO_TYPE || written.contains(at) {
         continue;
       }

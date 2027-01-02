@@ -672,8 +672,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             v_is_variant = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: rvd } => el::def(e, rvd).def_type == el::DT_ENUM_VALUE, _ => false };
             if el_types::struct_enum_def(el_vars::tp(vars, v)) < 0 && !v_is_variant {
               sd0 = struct_ref(e, el_types::base(el_vars::tp(vars, v)));
-              skt = if sd0 >= 0 { el::def(e, sd0).known_type } else { el_schema::NO_TYPE };
-              if sd0 < 0 || skt == el_schema::NO_TYPE {
+              skt = if sd0 >= 0 { el::def(e, sd0).known_type } else { el::NO_TYPE };
+              if sd0 < 0 || skt == el::NO_TYPE {
                 el::refuse(e, "an out-of-line field given the record it lies in (the demote)");
                 return ex(ir::NdNull, ir::TyUnknown { n: 0 });
               }
@@ -2760,7 +2760,7 @@ fn unspared_reads(e: el::El, n: ir::Node, root: integer, off: integer) -> intege
 fn four_byte_field_rows(e: el::El, d: integer, fname: text, inner: ir::TypeT) -> vector<integer> {
   four = match inner { TyInteger { spec } => el_types::int4(spec) || el_types::uint4(spec), _ => false };
   k = el::def(e, d).known_type;
-  if !four || e.first_pass || k == el_schema::NO_TYPE {
+  if !four || e.first_pass || k == el::NO_TYPE {
     return [];
   }
   for sf in el_schema::struct_fields(e, k) {
@@ -2796,14 +2796,14 @@ pub fn field_at_offset(to: ir::Node, off: integer, content: integer = -1) -> ir:
 pub fn linked_offsets(e: el::El, d: integer) -> vector<integer> {
   k = el::def(e, d).known_type;
   out: vector<integer> = [];
-  if k == el_schema::NO_TYPE {
+  if k == el::NO_TYPE {
     return out;
   }
   for a in el::def(e, d).attributes {
     if !el_types::is_collection(el_types::base(a.typedef[0] ?? ir::TyVoid)) {
       continue;
     }
-    off = el_schema::field_position(e, k, a.name);
+    off = el_types::field_position(e, k, a.name);
     for f in el_schema::struct_fields(e, k) {
       if f.position == off && len(f.other_indexes) > 0 && !out.contains(off) {
         out += [off];
@@ -3234,7 +3234,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     // next: o.g }`, `h.items[0] = Node { v: 2, next: h.items[0] }`): the old record is snapshot
     // by a copy into a work ref ahead of the field writes (`staged_heap_copy`), and the child set
     // from the copy.
-    if init && same && len(vars.lit_place) == 1 && !(x.tp is TyOptional && !calls(e, xc, "OpGetVector")) && kt != el_schema::NO_TYPE && sd >= 0 && el::def(e, sd).def_type == el::DT_STRUCT {
+    if init && same && len(vars.lit_place) == 1 && !(x.tp is TyOptional && !calls(e, xc, "OpGetVector")) && kt != el::NO_TYPE && sd >= 0 && el::def(e, sd).def_type == el::DT_STRUCT {
       spl = vars.lit_place[0]!;
       spr = if vars.lit_root >= 0 { vars.lit_root } else { place_root(e, spl) };
       if spr >= 0 && (xc is NdVar || el_ex_copy::record_read(e, xc)) && literal_place_read(e, vars, xc, spr, spl) {
@@ -3754,7 +3754,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       }
       if is_dflt && el_types::keyed_kind(ft) {
         hkkt = el_schema::keyed_type(e, el_types::base(ft));
-        if hkkt < 0 || hkkt == el_schema::NO_TYPE {
+        if hkkt < 0 || hkkt == el::NO_TYPE {
           el::refuse(e, "a hoisted field default of this type: {el_types::type_kind(ft)}");
           return null;
         }

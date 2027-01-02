@@ -28,8 +28,6 @@ use el_def_fields;
 use el_default;
 use el_ex_base;
 use el_registry_hint;
-use el_dispatch;
-use el_schema;
 use el_type_text;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
@@ -3578,7 +3576,7 @@ pub fn note_list_call(e: el::El, vars: el_vars::Vars, d: integer, list: ir::Node
     return;
   }
   if changes_its_list(e, d) {
-    list_written(e, vars, el_dispatch::original_name(el::def(e, d).name), list, tp);
+    list_written(e, vars, el_type_text::original_name(el::def(e, d).name), list, tp);
   }
 }
 
@@ -3597,7 +3595,7 @@ pub fn refuse_constant_list(e: el::El, vars: el_vars::Vars, d: integer, list: ir
 
 // `Parser::list_writer`: is `d` a function of the standard library that changes the list it is called on?
 pub fn changes_its_list(e: el::El, d: integer) -> boolean {
-  (el::def(e, d).source == 0 || el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) && writes_its_list(el_dispatch::original_name(el::def(e, d).name))
+  (el::def(e, d).source == 0 || el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) && writes_its_list(el_type_text::original_name(el::def(e, d).name))
 }
 
 fn list_written(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp: ir::TypeT) {
@@ -3633,7 +3631,7 @@ fn list_written(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp
           if sd >= 0 {
             holder = el::def(e, sd).name;
             for a in el::def(e, sd).attributes {
-              if field == "" && el_schema::field_position(e, el::def(e, sd).known_type, a.name) == off {
+              if field == "" && el_types::field_position(e, el::def(e, sd).known_type, a.name) == off {
                 field = a.name;
               }
             }

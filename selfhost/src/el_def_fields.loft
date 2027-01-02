@@ -13,7 +13,6 @@ use el_vars;
 use el_types;
 use el_ex_base;
 use el_ex_assign;
-use el_dispatch;
 use el_schema;
 use el_ex_tuple;
 use el_ir;
@@ -812,7 +811,7 @@ fn has_declared_callable(e: el::El, cn: text) -> boolean {
   }
   suf = "_{cn}";
   for d in e.b.data.definitions {
-    if d.def_type == el::DT_FUNCTION && (d.name.starts_with("t_") || d.name.starts_with("f_") || d.name.starts_with("i_")) && d.name.ends_with(suf) && el_dispatch::original_name(d.name) == cn && !el_types::is_unknown(d.returned[0] ?? ir::TyVoid) {
+    if d.def_type == el::DT_FUNCTION && (d.name.starts_with("t_") || d.name.starts_with("f_") || d.name.starts_with("i_")) && d.name.ends_with(suf) && el_type_text::original_name(d.name) == cn && !el_types::is_unknown(d.returned[0] ?? ir::TyVoid) {
       return true;
     }
   }
@@ -1116,7 +1115,7 @@ fn is_open_call(e: el::El, n: integer) -> boolean {
   }
   written = "_{cn}";
   for d in e.b.data.definitions {
-    if d.def_type == el::DT_GENERIC && d.name.contains(written) && el_dispatch::original_name(d.name) == cn {
+    if d.def_type == el::DT_GENERIC && d.name.contains(written) && el_type_text::original_name(d.name) == cn {
       return true;
     }
   }
@@ -1371,7 +1370,7 @@ pub fn leading_null_guards(e: el::El, body: ir::Node) -> vector<integer> {
 fn null_guard_param(e: el::El, st: ir::Node) -> integer {
   match el_ir::unspan(st) {
     NdIf { cond, t, f: _ } => {
-      if !el_ex_instance::has_return(t) {
+      if !el_ir::has_return(t) {
         return -1;
       }
       match el_ir::unspan(cond) {

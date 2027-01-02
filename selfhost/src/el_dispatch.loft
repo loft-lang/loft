@@ -323,42 +323,6 @@ pub fn declared(e: el::El, d: integer) -> text {
   }
 }
 
-// `Data::builtin_left_operand` (`@FR-Op-Home`, @C206): the right operand's type when an operator of
-// `form` on `params` (its visible parameters, `self` first) has a built-in `self` beside a struct
-// or enum of THIS source, so only that source can write the pair; -1 for any other definition.  A
-// struct declared below is still its stub on the first pass.  A text's `+` appends any value
-// (`@FR-F-Render`): no exception, and `@FR-Op-Home` refuses it.
-pub fn builtin_left_operand(e: el::El, form: text, params: vector<ir::TypeT>) -> integer {
-  if e.source == el::STD_SOURCE || len(params) != 2 {
-    return -1;
-  }
-  if form != "compare" && form != "plus" && form != "minus" && form != "times" && form != "divided_by" && form != "remainder" {
-    return -1;
-  }
-  builtin = match el_types::base(params[0]!) {
-    TyInteger => true,
-    TyFloat => true,
-    TySingle => true,
-    TyBoolean => true,
-    TyCharacter => true,
-    TyText => form != "plus",
-    _ => false
-  };
-  if !builtin {
-    return -1;
-  }
-  d = match el_types::base(params[1]!) {
-    TyReference { n } => n,
-    TyEnum { n } => n,
-    TyUnknown { n } => n,
-    _ => -1
-  };
-  if d < 0 || d >= len(e.b.data.definitions) {
-    return -1;
-  }
-  if el::def(e, el::method_family(e, d)).source == e.source { d } else { -1 }
-}
-
 // `Data::builtin_left_operator` (`@FR-Op-Home`, @C206, `@FR-Op-Left`): the definition a built-in
 // left operand reaches for `form` with a struct or enum right operand — keyed by the pair, in the
 // source of the right operand's type; -1 where that source writes none.
@@ -749,7 +713,7 @@ pub fn enum_fn(e: el::El) {
       continue;
     }
     en = match el::def(e, recv).returned[0] ?? ir::TyVoid { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
-    name = source_name(d.name);
+    name = el_type_text::source_name(d.name);
     if en < 0 || enum_answers(e, name, en) || has_attribute(el::def(e, en), name) {
       continue;
     }
@@ -847,7 +811,7 @@ fn join_enum_lattice_sets(e: el::El) {
     if en < 0 {
       continue;
     }
-    name = source_name(d.name);
+    name = el_type_text::source_name(d.name);
     g = -1;
     for x in groups {
       if x.name == name && x.en == en {
@@ -1137,54 +1101,8 @@ pub fn file_has_pending_fn(e: el::El, name: text) -> boolean {
   if declared == 0 {
     return false;
   }
-  reached = len([for d in e.b.data.definitions if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.position.file == e.file && source_name(d.name) == name { 1 }]);
+  reached = len([for d in e.b.data.definitions if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.position.file == e.file && el_type_text::source_name(d.name) == name { 1 }]);
   declared > reached
-}
-
-// The name of a definition key as a message shows it: an operator's without the mark of its key.
-pub fn original_name(key: text) -> text {
-  r = source_name(key);
-  if r.starts_with("#") { r[1..] } else { r }
-}
-
-// The name a definition key was written as (`source_name_of_key`), by which one is found and made:
-// a method's or a free overload's rest, an instance key's template key read again.  An operator's
-// keeps its mark (`#drop`): the dispatcher of a hook written on a variant is found by it.
-fn source_name(key: text) -> text {
-  k = key;
-  for _step in 0..len(key) {
-    if k.starts_with("n_") {
-      at = k.find("@");
-      return if at != null { k[2..at!] } else { k[2..] };
-    }
-    if !(k.starts_with("t_") || k.starts_with("f_") || k.starts_with("i_")) {
-      break;
-    }
-    body = k[2..];
-    digits = 0;
-    #decreases len(body) - digits
-    while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
-      digits += 1;
-    }
-    if digits == 0 {
-      break;
-    }
-    rest = body[digits + (body[0..digits] as integer ?? 0)..];
-    if rest.starts_with("#g") {
-      us = rest.find("_");
-      if us != null {
-        return rest[us! + 1..];
-      }
-    }
-    if !rest.starts_with("_") {
-      break;
-    }
-    if !k.starts_with("i_") {
-      return rest[1..];
-    }
-    k = rest[1..];
-  }
-  if len(k) > 2 { k[2..] } else { k }
 }
 
 // `Data::user_facing_name` (tests/scripts/850, tests/lib/dupmethod_a): `Type.name` for a method
@@ -3133,7 +3051,7 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
 // Does the program (anything outside the stdlib prelude) declare a function or generic named `name`?
 pub fn program_declares_fn(e: el::El, name: text) -> boolean {
   for d in e.b.data.definitions {
-    if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.source != el::STD_SOURCE && source_name(d.name) == name {
+    if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.source != el::STD_SOURCE && el_type_text::source_name(d.name) == name {
       return true;
     }
   }
@@ -3715,12 +3633,12 @@ pub fn refuse_uncovered_variants(e: el::El, dispatcher: integer, at: integer) {
   if en < 0 {
     return;
   }
-  name = source_name(dd.name);
+  name = el_type_text::source_name(dd.name);
   enum_name = el::def(e, en).name;
   impls: vector<integer> = [];
   implemented: vector<integer> = [];
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || d.synthetic != "" || source_name(d.name) != name {
+    if d.def_type != el::DT_FUNCTION || d.synthetic != "" || el_type_text::source_name(d.name) != name {
       continue;
     }
     v = receiver_def_nr(e, d#index);
@@ -3808,7 +3726,7 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
       ret_const = true;
     }
   }
-  name = source_name(el::def(e, from).name);
+  name = el_type_text::source_name(el::def(e, from).name);
   if ret_mismatch {
     if mismatch_nr >= 0 {
       a_ps = [for a in el::def(e, from).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ");

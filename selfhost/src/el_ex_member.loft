@@ -53,18 +53,17 @@ use el_handover;
 use el_def_package;
 use el_auto_use;
 use el_ex_proof;
-use ir_pass_tree;
 use el_ex_substitute;
 use el_ex_slot;
 use el_place_node;
 use el_ex_report;
 use el_ex_tuple;
 use el_held_args;
-use scope_ask;
 use scope_inline_returns;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_fn_sources;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -1904,7 +1903,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     if el_types::base(ix.tp) is TyFunction {
       ideps = el_types::deps(ix.tp);
       // (A forwarder, `fn fwd(j) { made(j) }`, answers no deps, and its closure is the caller's too.)
-      owns = len([for idp in ideps if idp >= el_ex_assign::CALLEE_FRAME && idp != el_types::MARKER { idp }]) > 0 || (!e.first_pass && answers_own_closure(e, vars, ix.code));
+      owns = len([for idp in ideps if idp >= el_ex_assign::CALLEE_FRAME && idp != el_types::MARKER { idp }]) > 0 || (!e.first_pass && el_fn_sources::answers_own_closure(e, vars, ix.code));
       it = el_types::with_deps(el_types::base(ix.tp), if owns { ideps } else { [] });
       iw = el_vars::create_unique(vars, "__fn_ref_tmp", it);
       if !e.first_pass {
@@ -3439,7 +3438,7 @@ pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::Ty
   match pt {
     TyReference { n: d } => {
       df = el::def(e, d);
-      if df.def_type != el::DT_STRUCT || df.known_type == el_schema::NO_TYPE || el_types::is_type_var_placeholder(e, d) {
+      if df.def_type != el::DT_STRUCT || df.known_type == el::NO_TYPE || el_types::is_type_var_placeholder(e, d) {
         return null;
       }
       return ex(el::cl(e, "OpSizeStruct", list + [ir::NdInt { n: e.b.types[df.known_type]!.size }]), wide);
@@ -3464,7 +3463,7 @@ pub fn elem_stride(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyReference { n: d } => {
       k = el::def(e, d).known_type;
-      if el::def(e, d).def_type != el::DT_STRUCT || k == el_schema::NO_TYPE {
+      if el::def(e, d).def_type != el::DT_STRUCT || k == el::NO_TYPE {
         return -1;
       }
       kt = e.b.types[k]!;
@@ -3485,15 +3484,15 @@ pub fn elem_stride(e: el::El, t: ir::TypeT) -> integer {
     TyEnum { n: en, is_ref } => {
       k = el::def(e, en).known_type;
       if is_ref {
-        if k == el_schema::NO_TYPE { -1 } else if e.b.types[k]!.linked { 4 } else { e.b.types[k]!.size }
+        if k == el::NO_TYPE { -1 } else if e.b.types[k]!.linked { 4 } else { e.b.types[k]!.size }
       } else {
-        if k == el_schema::NO_TYPE { 1 } else { e.b.types[k]!.size }
+        if k == el::NO_TYPE { 1 } else { e.b.types[k]!.size }
       }
     },
     TyTuple { elems } => {
       td = el_types::tuple_def_of(e, [for tm in elems { el_types::without_deps(tm) }]);
-      k = if td >= 0 { el::def(e, td).known_type } else { el_schema::NO_TYPE };
-      if k == el_schema::NO_TYPE { -1 } else { e.b.types[k]!.size }
+      k = if td >= 0 { el::def(e, td).known_type } else { el::NO_TYPE };
+      if k == el::NO_TYPE { -1 } else { e.b.types[k]!.size }
     },
     TyOptional { inner } => {
       nw = match inner { TyInteger { spec } => el_types::nullable_width(spec), _ => 0 };
@@ -3680,7 +3679,7 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
         types += [ir::TyNull];
       } else {
         if !e.first_pass {
-          el::diag_error(e, -1, "missing argument for parameter '{ka.name}' of `{el_dispatch::original_name(el::def(e, d).name)}` — the call supplies too few arguments (add it, or give the parameter a default `= …`)");
+          el::diag_error(e, -1, "missing argument for parameter '{ka.name}' of `{el_type_text::original_name(el::def(e, d).name)}` — the call supplies too few arguments (add it, or give the parameter a default `= …`)");
         }
         kbt = el_types::without_deps(kpt);
         list += [if el_types::plain_scalar(kbt) { el_ex_object::to_default(e, kbt) } else { ir::NdNull }];
@@ -3904,36 +3903,3 @@ pub fn closure_bound_once(e: el::El, vars: el_vars::Vars, statement: ir::Node) -
   [statement]
 }
 
-// `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry
-// one but at a parameter the callee owns?  Then the closure it answers, if any, is the caller's (`scope_displaced_closure`).
-pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
-  through = scope_fn::value_call(call);
-  if through >= 0 {
-    return !scope_fn::given_answer_refusal_off() && through < len(vars.vars) && scope_inline_returns::answers_a_function(el_vars::tp(vars, through));
-  }
-  match el_ir::unspan(call) {
-    NdCall { def_nr, args } => {
-      d = el::def(e, def_nr);
-      if d.def_type != el::DT_FUNCTION || ir_pass_tree::is_operator(d) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
-        return false;
-      }
-      len([for a in args if !scope_ask::takes_closure(e.b, def_nr, a#index) && may_carry_fn(e, vars, a) { 1 }]) == 0
-    },
-    _ => false
-  }
-}
-
-// `scope_inline_returns::value_may_carry`, read of a body still being built.
-fn may_carry_fn(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
-  here = match n {
-    NdVar { n: x } => scope_inline_returns::may_carry(e.b, el_vars::tp(vars, x), []),
-    NdCall { def_nr } => scope_inline_returns::may_carry(e.b, el::def(e, def_nr).returned[0] ?? ir::TyVoid, []),
-    NdFnRef { var } => var != scope_fn::NONE,
-    NdCallRef { var } => match el_types::base(el_vars::tp(vars, var)) {
-      TyFunction { result } => scope_inline_returns::may_carry(e.b, result, []),
-      _ => true
-    },
-    _ => false
-  };
-  here || len([for c in scope_fn::children(n) if may_carry_fn(e, vars, c) { 1 }]) > 0
-}

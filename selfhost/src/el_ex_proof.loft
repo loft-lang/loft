@@ -8,7 +8,6 @@ use ir;
 use el;
 use el_ir;
 use el_vars;
-use el_convert;
 use el_ex_vector;
 use el_head_cells;
 use el_types;
@@ -84,7 +83,7 @@ pub fn divisor_nonzero(e: el::El, vars: el_vars::Vars, d: ir::Node) -> boolean {
     // (Any expression that const-folds to a non-zero number — `1.5 * HEX_SIZE`, a named float
     // constant — as Rust's `const_eval` reads it, floats included.)
     _ => {
-      c = el_convert::const_int(e, d);
+      c = el_expr::const_int(e, d);
       if c != null {
         return c! != 0;
       }

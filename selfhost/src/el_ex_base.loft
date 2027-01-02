@@ -1334,19 +1334,6 @@ pub fn syn_kind(e: el::El, n: integer) -> text {
   s[0..cut]
 }
 
-// The operand of `n` read first: `parse_operators`' first primary, through a binary chain's
-// left side, a member's receiver, an index's subject and a postfix's operand.
-pub fn leftmost(e: el::El, n: integer) -> integer {
-  match e.p.nodes[n] {
-    SBin { l } => leftmost(e, l),
-    SMember { e: re } => if re == null { n } else { leftmost(e, re!) },
-    SIndex { e: ie } => if ie == null { n } else { leftmost(e, ie!) },
-    SPostfix { e: pe } => if pe == null { n } else { leftmost(e, pe!) },
-    SParen { e: pe } => if pe == null { n } else { leftmost(e, pe!) },
-    _ => n
-  }
-}
-
 // Does `n` take a step (`.f`, `[i]`) into parentheses around the operand read first?
 pub fn steps_out_of_paren(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
@@ -1365,14 +1352,6 @@ fn steps_into(e: el::El, n: integer) -> boolean {
     SParen => true,
     SPostfix { e: pe } => pe != null && steps_into(e, pe!),
     _ => steps_out_of_paren(e, n)
-  }
-}
-
-// `n` without the parentheses around it.
-pub fn unparen(e: el::El, n: integer) -> integer {
-  match e.p.nodes[n] {
-    SParen { e: pe } => if pe == null { n } else { unparen(e, pe!) },
-    _ => n
   }
 }
 
@@ -1917,10 +1896,10 @@ pub fn reads_field(n: ir::Node, rec: integer, pos: integer) -> boolean {
 // while the struct has no type yet (the first pass).
 pub fn field_position(e: el::El, d: integer, name: text) -> integer {
   k = el::def(e, d).known_type;
-  if k == el_schema::NO_TYPE {
+  if k == el::NO_TYPE {
     return k;
   }
-  el_schema::field_position(e, k, name)
+  el_types::field_position(e, k, name)
 }
 
 // `NarrowSlot::of_slot` for an integer field: its width (the alias's `size(n)`, else the spec's
@@ -1979,11 +1958,11 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
     TyVector { inner } => {
       // The schema is laid out after the first pass, whose code is not kept.
       // A vector field of a linked record is its own `array<T>` (laid out by id).
-      ak = if e.first_pass || def.known_type == el_schema::NO_TYPE { -1 } else { el_schema::array_field_type(e, def.known_type, def.attributes[a]!.name) };
+      ak = if e.first_pass || def.known_type == el::NO_TYPE { -1 } else { el_schema::array_field_type(e, def.known_type, def.attributes[a]!.name) };
       i4 = match inner { TyInteger { spec: isp } => el_types::int4(isp), _ => false };
       fc4 = if i4 && !e.first_pass { el_schema::field_content(e, def.known_type, def.attributes[a]!.name) } else { -1 };
       vk = if e.first_pass { 0 } else if ak >= 0 { ak } else if fc4 >= 0 { fc4 } else { vector_store(e, inner, el_types::elem_name(e, inner)) };
-      if vk < 0 && !e.first_pass && def.known_type != el_schema::NO_TYPE {
+      if vk < 0 && !e.first_pass && def.known_type != el::NO_TYPE {
         vk = el_schema::field_content(e, def.known_type, def.attributes[a]!.name);
       }
       if vk < 0 {
@@ -2603,8 +2582,8 @@ pub fn slice_elem(e: el::El, elm: ir::TypeT, at: ir::Node) -> ir::Node {
   // (A plain struct's element is read the same way, at the struct's own type: a view of its
   // slot.)
   psd = struct_ref(e, el_types::base(elm));
-  place = if psd >= 0 { el::def(e, psd).known_type } else if el_types::base(elm) is TyVector { if e.first_pass { 1 } else { el_schema::vector_type(e, el_schema::NO_TYPE) } } else { element_place_type(e, elm) };
-  if (el_types::struct_enum_def(elm) >= 0 || psd >= 0 || (el_types::base(elm) is TyVector)) && place >= 0 && place != el_schema::NO_TYPE {
+  place = if psd >= 0 { el::def(e, psd).known_type } else if el_types::base(elm) is TyVector { if e.first_pass { 1 } else { el_schema::vector_type(e, el::NO_TYPE) } } else { element_place_type(e, elm) };
+  if (el_types::struct_enum_def(elm) >= 0 || psd >= 0 || (el_types::base(elm) is TyVector)) && place >= 0 && place != el::NO_TYPE {
     return el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: place }]);
   }
   elem_read(e, elm, at)
@@ -2770,7 +2749,7 @@ pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_
           _ => {}
         }
         // (Before the first pass's end no field has a place: each would equal every other.)
-        if base_d >= 0 && off >= 0 && off != el_schema::NO_TYPE {
+        if base_d >= 0 && off >= 0 && off != el::NO_TYPE {
           for fa in el::def(e, base_d).attributes {
             if fa.value_const && !fa.hidden && field_position(e, base_d, fa.name) == off {
               if el::def(e, base_d).name.starts_with("__closure_") {
@@ -2938,7 +2917,7 @@ pub fn stored_row(e: el::El, t: ir::TypeT) -> integer {
       }
       kn = el_types::type_key_name(e, t);
       kd = if kn == "" { -1 } else { el::def_nr(e, kn) };
-      if kd >= 0 && el::def(e, kd).known_type != el_schema::NO_TYPE {
+      if kd >= 0 && el::def(e, kd).known_type != el::NO_TYPE {
         return el::def(e, kd).known_type;
       }
       s = stored_row(e, inner);
@@ -2951,8 +2930,8 @@ pub fn stored_row(e: el::El, t: ir::TypeT) -> integer {
     TyCharacter => el_schema::content_type(e, t),
     TyText { dep: _ } => el_schema::content_type(e, t),
     TyIterator { step: _ } => el_schema::content_type(e, t),
-    TyReference { n } => if !e.first_pass && n >= 0 && el::def(e, n).known_type != el_schema::NO_TYPE { el::def(e, n).known_type } else { -1 },
-    TyEnum { n } => if !e.first_pass && n >= 0 && el::def(e, n).known_type != el_schema::NO_TYPE { el::def(e, n).known_type } else { -1 },
+    TyReference { n } => if !e.first_pass && n >= 0 && el::def(e, n).known_type != el::NO_TYPE { el::def(e, n).known_type } else { -1 },
+    TyEnum { n } => if !e.first_pass && n >= 0 && el::def(e, n).known_type != el::NO_TYPE { el::def(e, n).known_type } else { -1 },
     TyInteger { spec: _ } => if el_types::elem_name(e, t) == "integer" { el_schema::content_type(e, t) } else { -1 },
     _ => -1
   }
@@ -3006,15 +2985,15 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     if srow >= 0 {
       vr = el_schema::vector_type(e, srow);
       vrd = el::def_nr(e, "vector<{rn}>");
-      if t is TyVector && vrd >= 0 && (e.b.types[vr].name == "vector<{rn}>" || el::def(e, vrd).known_type == el_schema::NO_TYPE) {
+      if t is TyVector && vrd >= 0 && (e.b.types[vr].name == "vector<{rn}>" || el::def(e, vrd).known_type == el::NO_TYPE) {
         e.b.data.definitions[vrd].known_type = vr;
       }
       if has_nullable_vec_elem(t) || el_types::holds_generator(e, t, []) {
         md0 = el::def_nr(e, "main_vector<{rn}>");
-        if !e.first_pass && md0 >= 0 && el::def(e, md0).known_type == el_schema::NO_TYPE {
+        if !e.first_pass && md0 >= 0 && el::def(e, md0).known_type == el::NO_TYPE {
           el_schema::lay_out_late(e, md0);
         }
-        if !e.first_pass && md0 >= 0 && el::def(e, md0).known_type != el_schema::NO_TYPE {
+        if !e.first_pass && md0 >= 0 && el::def(e, md0).known_type != el::NO_TYPE {
           return VecRows { main_def: md0, main_known: el::def(e, md0).known_type, vec_known: vr };
         }
         if e.first_pass {
@@ -3089,22 +3068,22 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
   // (A wrapper the second pass makes — the element declared below the literal, unknown to the
   // first — is laid out where it is made, its field's vector store type with it: Rust's
   // `main_vector<Node>` store type ahead of `vector<Node>`'s.)
-  if !e.first_pass && md >= 0 && el::def(e, md).known_type == el_schema::NO_TYPE {
+  if !e.first_pass && md >= 0 && el::def(e, md).known_type == el::NO_TYPE {
     el_schema::lay_out_late(e, md);
   }
   vk = vector_store(e, t, nm);
   vd_own = el::def_nr(e, "vector<{nm}>");
-  if !e.first_pass && vk >= 0 && vd_own >= 0 && el::def(e, vd_own).known_type != el_schema::NO_TYPE && e.b.types[vk].name == "vector<{nm}>" {
+  if !e.first_pass && vk >= 0 && vd_own >= 0 && el::def(e, vd_own).known_type != el::NO_TYPE && e.b.types[vk].name == "vector<{nm}>" {
     e.b.data.definitions[vd_own].known_type = vk;
   }
   // `Parser::vector_of`, on either pass: an element whose record already has its store type —
   // a library's, laid out when that library's file ended — has its `vector<T>` store type made
   // here, ahead of the `main_vector<T>` wrapper the schema lays out after the pass.
-  ek = match t { TyReference { n } => el::def(e, n).known_type, TyEnum { n } => el::def(e, n).known_type, TyOptional { inner } => match inner { TyEnum { n } => el::def(e, n).known_type, TyCharacter => el::def(e, el::source_nr(e, 0, "character")).known_type, _ => el_schema::NO_TYPE }, _ => el_schema::NO_TYPE };
+  ek = match t { TyReference { n } => el::def(e, n).known_type, TyEnum { n } => el::def(e, n).known_type, TyOptional { inner } => match inner { TyEnum { n } => el::def(e, n).known_type, TyCharacter => el::def(e, el::source_nr(e, 0, "character")).known_type, _ => el::NO_TYPE }, _ => el::NO_TYPE };
   // (An enum's is made by the literal that writes an element: `[]` and a comprehension number
   // nothing on the first pass, and its row follows the wrapper's or the first push.)
   writes_enum = !(el_types::base(t) is TyEnum) || match e.p.nodes[lit] { SVecLit { items: wi } => len(wi) > 0, _ => false };
-  if vk < 0 && ek != el_schema::NO_TYPE && (writes_enum || !e.first_pass) {
+  if vk < 0 && ek != el::NO_TYPE && (writes_enum || !e.first_pass) {
     vk = el_schema::vector_type(e, ek);
   }
   // (The library made under the 32-bit regime names its integers `i32`, so what holds the runtime's own
@@ -3112,7 +3091,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
   if vk < 0 && !e.first_pass && nm == "integer" {
     vk = el_schema::vector_type(e, el_schema::content_type(e, t));
   }
-  if md < 0 || vk < 0 || el::def(e, md).known_type == el_schema::NO_TYPE {
+  if md < 0 || vk < 0 || el::def(e, md).known_type == el::NO_TYPE {
     // Laid out by `fill_all` after the first pass.
     if !e.first_pass {
       el::refuse(e, "a vector of an element type the library has no rows for: {nm}");
@@ -3183,14 +3162,14 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
   md = el_schema::wrapper_def_of(e, t, nm);
   // `vector_wrapper_known_type`: a wrapper first minted on the second pass — its tuple's member
   // declared below the literal — is laid out here, its tuple record with it (`@FR-F-Order`).
-  if !e.first_pass && md >= 0 && td >= 0 && !el_types::is_open_instance(e, td) && el::def(e, md).known_type == el_schema::NO_TYPE {
+  if !e.first_pass && md >= 0 && td >= 0 && !el_types::is_open_instance(e, td) && el::def(e, md).known_type == el::NO_TYPE {
     el_schema::lay_out_late(e, md);
   }
   tk = el::def(e, td).known_type;
   if !e.first_pass && md >= 0 && el_types::is_open_instance(e, td) {
-    return VecRows { main_def: md, main_known: el_schema::NO_TYPE, vec_known: el_schema::NO_TYPE };
+    return VecRows { main_def: md, main_known: el::NO_TYPE, vec_known: el::NO_TYPE };
   }
-  if e.first_pass || md < 0 || tk == el_schema::NO_TYPE || el::def(e, md).known_type == el_schema::NO_TYPE {
+  if e.first_pass || md < 0 || tk == el::NO_TYPE || el::def(e, md).known_type == el::NO_TYPE {
     return null;
   }
   vname = "vector<{e.b.types[tk].name}>";
@@ -3278,17 +3257,17 @@ pub fn record_size(e: el::El, t: ir::TypeT) -> integer {
     // A nullable struct enum is its enum's record.
     TyOptional { inner } => if match inner { TyEnum { is_ref } => is_ref, _ => false } { record_size(e, inner) } else { -1 },
     TyEnum { n, is_ref } => {
-      k = if is_ref { el::def(e, n).known_type } else { el_schema::NO_TYPE };
-      if k == el_schema::NO_TYPE { -1 } else { e.b.types[k]!.size }
+      k = if is_ref { el::def(e, n).known_type } else { el::NO_TYPE };
+      if k == el::NO_TYPE { -1 } else { e.b.types[k]!.size }
     },
     TyTuple { elems } => {
       td = el_types::tuple_def_of(e, elems);
-      k = if td < 0 { el_schema::NO_TYPE } else { el::def(e, td).known_type };
-      if k == el_schema::NO_TYPE { -1 } else { e.b.types[k]!.size }
+      k = if td < 0 { el::NO_TYPE } else { el::def(e, td).known_type };
+      if k == el::NO_TYPE { -1 } else { e.b.types[k]!.size }
     },
     TyReference { n } => {
       k = el::def(e, n).known_type;
-      if k == el_schema::NO_TYPE { -1 } else { e.b.types[k]!.size }
+      if k == el::NO_TYPE { -1 } else { e.b.types[k]!.size }
     },
     _ => -1
   }
@@ -3356,7 +3335,7 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
           return el_schema::elem_vector_store(e, pe, el::def(e, pen).name);
         }
         penk = el::def(e, pen).known_type;
-        return if penk < 0 || penk == el_schema::NO_TYPE { -1 } else { el_schema::vector_type(e, penk) };
+        return if penk < 0 || penk == el::NO_TYPE { -1 } else { el_schema::vector_type(e, penk) };
       },
       _ => {}
     },
@@ -3400,7 +3379,7 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   match t {
     TyTuple { elems: tes } => {
       ttd = el_types::tuple_def_of(e, tes);
-      return if ttd < 0 || el::def(e, ttd).known_type == el_schema::NO_TYPE { -1 } else { el_schema::vector_type(e, el::def(e, ttd).known_type) };
+      return if ttd < 0 || el::def(e, ttd).known_type == el::NO_TYPE { -1 } else { el_schema::vector_type(e, el::def(e, ttd).known_type) };
     },
     _ => {}
   }

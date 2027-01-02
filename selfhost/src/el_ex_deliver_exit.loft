@@ -19,7 +19,6 @@ use el_ex_link;
 use el_ex_vector;
 use el_expressions;
 use el_ex_copy;
-use el_ex_instance;
 use ir_pass_tree;
 use scope_fn;
 use binds;
@@ -511,7 +510,7 @@ pub fn forward_copy_tail(e: el::El, vars: el_vars::Vars, bl: ir::Block, tail: ir
   }
   // (An arm that leaves delivers through a `__fwd` of its own: the tail's then takes another name.)
   fc_fwd_tp = ir::TyVector { inner: fc_elm, dep: [] };
-  fc_leaves = el_ex_instance::has_return(tail);
+  fc_leaves = el_ir::has_return(tail);
   fc_fwd = if fc_leaves { el_vars::create_unique(vars, "__fwd", fc_fwd_tp) } else { el_vars::add_variable(vars, "__fwd", fc_fwd_tp, el_vars::Made) };
   el_vars::set_defined(vars, fc_fwd);
   fc_tail = if fc_leaves { el_ex_base::mid_deliver(e, vars, tail, rb, fc_tp) } else { tail };
@@ -580,7 +579,7 @@ pub fn fill_buffer_at_exits(e: el::El, vars: el_vars::Vars, code: ir::Node) -> i
   elm = match el_types::base(def.returned[0] ?? ir::TyVoid) { TyVector { inner } => inner, _ => return code };
   // (No row is asked for on the first pass: a tuple laid out before `fill_all` stores its `S?`
   // member without the tag that says it is absent, `@FR-L-Null-Tag`.)
-  row = if e.first_pass { el_schema::NO_TYPE } else { el_ex_vector::append_row(e, elm) };
+  row = if e.first_pass { el::NO_TYPE } else { el_ex_vector::append_row(e, elm) };
   at = Exits { buf: buf, elm: elm, rec_tp: row, filled: 0 };
   bl.operators = [for o in bl.operators { fill_returns(e, vars, at, o) }];
   before = at.filled;

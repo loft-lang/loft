@@ -50,7 +50,7 @@ fn record_frame_release(e: el::El, vars: el_vars::Vars, d_nr: integer, rec: ir::
     if !el_types::holds_generator(e, tp, []) {
       continue;
     }
-    pos = el_schema::field_position(e, kt, a.name);
+    pos = el_types::field_position(e, kt, a.name);
     content = -1;
     for sf in el_schema::struct_fields(e, kt) {
       if sf.name == a.name {

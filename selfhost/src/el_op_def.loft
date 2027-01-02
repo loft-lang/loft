@@ -13,7 +13,6 @@ use el;
 use el_types;
 use el_definitions;
 use diagnostics;
-use el_dispatch;
 use el_type_text;
 
 // The table's names not built yet, and the form each will back.
@@ -147,7 +146,7 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
   }
   // `@FR-Op-Home` (@C206) — a built-in `self` where the other operand is a type of this source: only
   // this source can write the pair, and nothing is commuted.
-  pair_right = el_dispatch::builtin_left_operand(e, name, [for va in visible { va.typedef }]);
+  pair_right = builtin_left_operand(e, name, [for va in visible { va.typedef }]);
   if pair_right >= 0 {
     check_operator_shape(e, at, name, symbol, len(visible), result, pair_right);
     return;
@@ -422,4 +421,40 @@ pub fn refuse_op_named_function(e: el::El, start: integer, name: text, arguments
   el::diag_error_coded(e, "retired-operator-function", at, "`fn {name}` {cure.0}, and a function's name is lower case: {cure.1}");
   conversion = name.starts_with("OpConv") || name.starts_with("OpCast");
   diagnostics::fix_last(e.diags, cure.1, "`{name}` was written to give the type its operator", if conversion { "type conversions · @F5" } else { "operators · @F37" });
+}
+
+// `Data::builtin_left_operand` (`@FR-Op-Home`, @C206): the right operand's type when an operator of
+// `form` on `params` (its visible parameters, `self` first) has a built-in `self` beside a struct
+// or enum of THIS source, so only that source can write the pair; -1 for any other definition.  A
+// struct declared below is still its stub on the first pass.  A text's `+` appends any value
+// (`@FR-F-Render`): no exception, and `@FR-Op-Home` refuses it.
+pub fn builtin_left_operand(e: el::El, form: text, params: vector<ir::TypeT>) -> integer {
+  if e.source == el::STD_SOURCE || len(params) != 2 {
+    return -1;
+  }
+  if form != "compare" && form != "plus" && form != "minus" && form != "times" && form != "divided_by" && form != "remainder" {
+    return -1;
+  }
+  builtin = match el_types::base(params[0]!) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText => form != "plus",
+    _ => false
+  };
+  if !builtin {
+    return -1;
+  }
+  d = match el_types::base(params[1]!) {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TyUnknown { n } => n,
+    _ => -1
+  };
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return -1;
+  }
+  if el::def(e, el::method_family(e, d)).source == e.source { d } else { -1 }
 }

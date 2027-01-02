@@ -35,7 +35,6 @@ use el_ex_deliver_arms;
 use el_ex_tuple;
 use el_ex_into;
 use el_materialize;
-use el_ex_instance;
 use el_ex_closure;
 use el_ex_literal;
 use el_ex_object;
@@ -3521,7 +3520,7 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   // A branch that can leave the function from inside an arm is copied arm by arm, its
   // sources bound first (`leaving_branch`, `bind_leaving_source`) — on the second pass, by
   // `materialize_join_tail`; the first still takes `Bind`, the buffer named in the result.
-  if !e.first_pass && el_ex_instance::has_return(el_ir::last(bl.operators)) && el_types::struct_enum_def(ret) < 0 {
+  if !e.first_pass && el_ir::has_return(el_ir::last(bl.operators)) && el_types::struct_enum_def(ret) < 0 {
     return null;
   }
   // Pass 2, the buffer already among the result's deps (`bound_already`): every named local

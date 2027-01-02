@@ -1149,7 +1149,7 @@ fn element_size(e: el::El, elem: ir::TypeT) -> integer {
     TyCharacter => 4,
     // (A vector element is its four-byte handle, `@FR-H-Stride`; `element_store_size` asks
     // `vector_element_type`, which makes the bare `vector` row where it is missing.)
-    TyVector { inner: _ } => { if !e.first_pass { _ = el_schema::vector_type(e, el_schema::NO_TYPE); } 4 },
+    TyVector { inner: _ } => { if !e.first_pass { _ = el_schema::vector_type(e, el::NO_TYPE); } 4 },
     _ => -1
   }
 }
@@ -1507,7 +1507,7 @@ fn synth_nullable_par_wrapper(e: el::El, par: integer, label: text, elem: ir::Ty
   el_vars::set_defined(wvars, e_var);
   base_ref = if linked { el::cl(e, "OpGetRef", [ir::NdVar { n: e_var }, ir::NdInt { n: 0 }]) } else { ir::NdVar { n: e_var } };
   some_d = el::variant_of(e, enum_d, "Some");
-  off = if some_d >= 0 { el_schema::field_position(e, el::def(e, some_d).known_type, "payload") } else { 0 };
+  off = if some_d >= 0 { el_types::field_position(e, el::def(e, some_d).known_type, "payload") } else { 0 };
   coerced = el::cl(e, "OpGetField", [base_ref, ir::NdInt { n: off }, ir::NdInt { n: el::def(e, struct_d).known_type }]);
   call_args: vector<ir::Node> = [coerced];
   copy_worker_tail_params(e, worker_d_nr, w_d_nr, wvars, call_args);
@@ -1584,7 +1584,7 @@ fn ensure_par_tuple_def(e: el::El, tp: ir::TypeT, pos: ir::Position) -> integer 
         }
       }
       td = el_types::tuple_def(e, clean, pos);
-      if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
+      if !e.first_pass && td >= 0 && el::def(e, td).known_type == el::NO_TYPE {
         el_schema::lay_out_late(e, td);
       }
       td

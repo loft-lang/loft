@@ -12,7 +12,6 @@ use type_hooks;
 use el;
 use el_ir;
 use own;
-use el_ex_instance;
 use lower;
 use diagnostics;
 use scope_fn;
@@ -389,7 +388,7 @@ fn tuple_answered(b: ir::Bundle, n: ir::Node) -> integer {
         return scope_lease_calls::tuple_returned_by_members(ops, lower::find(b, "OpCopyRecord") ?? -1);
       }
       for op in ops {
-        if op#index + 1 < len(ops) && el_ex_instance::has_return(op) { return -1; }
+        if op#index + 1 < len(ops) && el_ir::has_return(op) { return -1; }
       }
       tuple_answered(b, ops[len(ops) - 1]!)
     },

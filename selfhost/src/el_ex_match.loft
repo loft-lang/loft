@@ -2639,7 +2639,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     if rec_enum && md >= 0 {
       el_schema::fill_wrapper(e, md);
       svk = el_schema::vector_type(e, el::def(e, sen).known_type);
-      if el::def(e, md).known_type != el_schema::NO_TYPE && svk >= 0 {
+      if el::def(e, md).known_type != el::NO_TYPE && svk >= 0 {
         rows = el_ex_base::VecRows { main_def: md, main_known: el::def(e, md).known_type, vec_known: svk };
       }
     } else {
@@ -3968,7 +3968,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
         rows: el_ex_base::VecRows? = null;
         el_schema::fill_wrapper(e, rmd);
         rvk = if rmd >= 0 && rsd >= 0 { el_schema::vector_type(e, el::def(e, rsd).known_type) } else { -1 };
-        if rmd >= 0 && rvd >= 0 && rvk >= 0 && el::def(e, rmd).known_type != el_schema::NO_TYPE {
+        if rmd >= 0 && rvd >= 0 && rvk >= 0 && el::def(e, rmd).known_type != el::NO_TYPE {
           rows = el_ex_base::VecRows { main_def: rmd, main_known: el::def(e, rmd).known_type, vec_known: rvk };
         } else {
           rows = el_ex_base::vector_rows(e, rt, el0, false);

@@ -421,7 +421,7 @@ fn after_next_semi(e: el::El, stmts: vector<integer>, from: integer) -> integer 
 
 // Is the function being read declared `-> T not null`?
 fn result_not_null(e: el::El) -> boolean {
-  nm = el_dispatch::original_name(el::def(e, e.context).name);
+  nm = el_type_text::original_name(el::def(e, e.context).name);
   for d in e.p.nodes {
     if d is SFn { name, ret } {
       if name == nm && ret != null {
@@ -1002,7 +1002,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   }
   if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {
     if result_not_null(e) {
-      el::warn_past(e, "missing-return-path", el::after_node(e, n), "Not all code paths return a value — function '{el_dispatch::original_name(el::def(e, e.context).name)}' may return null");
+      el::warn_past(e, "missing-return-path", el::after_node(e, n), "Not all code paths return a value — function '{el_type_text::original_name(el::def(e, e.context).name)}' may return null");
     } else {
       misfit(e, stmts[-1] ?? n, "expected {el_type_text::source_type_name(e, result)}, got void on {answer_of(e)}");
     }
@@ -2248,7 +2248,7 @@ fn keyed_group_member(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
       pos = match el_ir::unspan(args[1]!) { NdInt { n: pn } => pn, _ => -1 };
       me = -1;
       for a in el::def(e, sd).attributes {
-        if el_schema::field_position(e, el::def(e, sd).known_type, a.name) == pos {
+        if el_types::field_position(e, el::def(e, sd).known_type, a.name) == pos {
           me = el_types::keyed_elem(el_types::base(a.typedef[0] ?? ir::TyVoid));
         }
       }
@@ -2413,7 +2413,7 @@ fn writes_removed_lock(e: el::El, target: integer) -> boolean {
 // failed binding is, so its reads add nothing.
 fn nothing_to_bind(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer, code: ir::Node) -> Ex {
   callee = match el_ir::unspan(code) {
-    NdCall { def_nr } => if !starts_with(el::def(e, def_nr).name, "Op") { el_dispatch::original_name(el::def(e, def_nr).name) } else { "" },
+    NdCall { def_nr } => if !starts_with(el::def(e, def_nr).name, "Op") { el_type_text::original_name(el::def(e, def_nr).name) } else { "" },
     _ => ""
   };
   why = if callee != "" { " — `{callee}` declares no result: give it one (`-> T`), or call it as a statement, `{callee}(…);`" } else { "" };
@@ -2494,7 +2494,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           gpos = match el_ir::unspan(vars.mv_origin_reads[gbi]!) { NdCall { args: gra2 } => match el_ir::unspan(gra2[1] ?? ir::NdNull) { NdInt { n: gp } => gp, _ => -1 }, _ => -1 };
           gfnr = -1;
           for gf in el_schema::struct_fields(e, el::def(e, gvd).known_type) {
-            if el_schema::field_position(e, el::def(e, gvd).known_type, gf.name) == gpos {
+            if el_types::field_position(e, el::def(e, gvd).known_type, gf.name) == gpos {
               gfnr = gf#index;
             }
           }
@@ -2936,7 +2936,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         el::refuse(e, "a tuple local linked by a `&` parameter, of a shape with no record");
         return ex(ir::NdNull, ir::TyVoid);
       }
-      if el::def(e, rtd).known_type == el_schema::NO_TYPE {
+      if el::def(e, rtd).known_type == el::NO_TYPE {
         el_schema::lay_out_late(e, rtd);
       }
       rw = el_vars::work_ref(vars, ir::TyReference { n: rtd, dep: [] });
@@ -3558,7 +3558,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, klist, kops!) }, ir::TyVoid);
   }
-  urhs_lit = el_ex_base::unparen(e, rhs!);
+  urhs_lit = el_syntax_text::unparen(e, rhs!);
   if e.p.nodes[urhs_lit] is SVecLit {
     ve_hint = match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: vei } => if !el_types::is_unknown(vei) { vei } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
     return el_ex_literal::vector_into(e, vars, v, urhs_lit, ve_hint);
@@ -3723,7 +3723,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     vars.concat_dest = v;
   }
   outer_into = vars.read_into;
-  vars.read_into = leftmost(e, rhs!);
+  vars.read_into = el_syntax_text::leftmost(e, rhs!);
   outer_part = vars.reads_part;
   vars.reads_part = steps_out_of_paren(e, rhs!);
   // (The expectation a statement around this bind set — a function tail's — comes back after
@@ -4577,7 +4577,7 @@ fn variant_group_member(e: el::El, vd: integer, read: ir::Node) -> boolean {
   }
   me = -1;
   for a in el::def(e, vd).attributes {
-    if el_schema::field_position(e, el::def(e, vd).known_type, a.name) == pos {
+    if el_types::field_position(e, el::def(e, vd).known_type, a.name) == pos {
       at = el_types::base(a.typedef[0] ?? ir::TyVoid);
       me = match at { TyVector { inner: ai } => struct_ref(e, ai), _ => if el_types::keyed_kind(at) { el_types::keyed_elem(at) } else { -1 } };
     }

@@ -593,7 +593,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         if el_types::base(bound) is TyTuple {
           stelems = [for sm in (match el_types::base(bound) { TyTuple { elems: se0 } => se0, _ => [] }) { el_types::without_deps(sm) }];
           std = el_types::tuple_def_of(e, stelems);
-          if std >= 0 && el::def(e, std).known_type == el_schema::NO_TYPE {
+          if std >= 0 && el::def(e, std).known_type == el::NO_TYPE {
             el_schema::lay_out_late(e, std);
           }
         }
@@ -718,12 +718,12 @@ pub fn linked_record(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::base(t) {
     TyReference { n } => {
       k = el::def(e, n).known_type;
-      k != el_schema::NO_TYPE && (e.b.types[k]!.linked)
+      k != el::NO_TYPE && (e.b.types[k]!.linked)
     },
     // (…and a struct enum's, `reference<Node>` over an enum.)
     TyEnum { n: en, is_ref: er } => {
       ek = el::def(e, en).known_type;
-      er && ek != el_schema::NO_TYPE && (e.b.types[ek]!.linked)
+      er && ek != el::NO_TYPE && (e.b.types[ek]!.linked)
     },
     _ => false
   }

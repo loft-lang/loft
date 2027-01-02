@@ -13,7 +13,6 @@ use el;
 use el_vars;
 use el_types;
 use el_ex_base;
-use el_dispatch;
 use el_ex_link;
 use el_ir;
 use own;
@@ -352,7 +351,7 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
 // `check_place_return_value`'s diagnostics: an exit rooted in an owned local or in no place, two
 // parameters rooting the exits, or only `null` exits with no single parameter to tie them to.
 fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt: ir::TypeT, at: ir::Position) {
-  fname = el_dispatch::original_name(el::def(e, e.context).name);
+  fname = el_type_text::original_name(el::def(e, e.context).name);
   rd = el_type_text::display_type_name(e, rt);
   if marks[1] == PLACE_REFUSED {
     return;

@@ -978,7 +978,7 @@ pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, hs: vec
   wnm = match welem {
     TyTuple { elems: wte } => {
       wtd_tup = el_types::tuple_def(e, wte, wpos);
-      if wtd_tup >= 0 && el::def(e, wtd_tup).known_type == el_schema::NO_TYPE && !el_types::is_open_instance(e, wtd_tup) {
+      if wtd_tup >= 0 && el::def(e, wtd_tup).known_type == el::NO_TYPE && !el_types::is_open_instance(e, wtd_tup) {
         el_schema::lay_out_late(e, wtd_tup);
       }
       wsp = el_types::tuple_spelling_e(e, wte, ", ");
@@ -993,10 +993,10 @@ pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, hs: vec
     }
   }
   wmd = el_schema::wrapper_def_of(e, welem, wnm);
-  if wmd >= 0 && el::def(e, wmd).known_type == el_schema::NO_TYPE {
+  if wmd >= 0 && el::def(e, wmd).known_type == el::NO_TYPE {
     el_schema::lay_out_late(e, wmd);
   }
-  if wtd_tup >= 0 && el::def(e, wtd_tup).known_type != el_schema::NO_TYPE {
+  if wtd_tup >= 0 && el::def(e, wtd_tup).known_type != el::NO_TYPE {
     wtv_nm = "vector<{e.b.types[el::def(e, wtd_tup).known_type].name}>";
     wtv_k = el_schema::schema_type(e, wtv_nm);
     if wtv_k >= 0 && el::def_nr(e, wtv_nm) < 0 {
@@ -1005,7 +1005,7 @@ pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, hs: vec
       e.b.data.definitions[wcv].known_type = wtv_k;
     }
   }
-  if wmd < 0 || el::def(e, wmd).known_type == el_schema::NO_TYPE {
+  if wmd < 0 || el::def(e, wmd).known_type == el::NO_TYPE {
     return -1;
   }
   if el::def(e, wd).known_type != el::NO_TYPE {
@@ -1394,7 +1394,7 @@ pub fn lambda_instance_returns_own(e: el::El, inst: integer) {
         el_schema::make_vector_def(e, ve, vnm, ir::Position { ..el::def(e, inst).position }, true, narrow_early: false);
       }
       wmd = el_schema::wrapper_def_of(e, ve, vnm);
-      if wmd >= 0 && el::def(e, wmd).known_type == el_schema::NO_TYPE {
+      if wmd >= 0 && el::def(e, wmd).known_type == el::NO_TYPE {
         el_schema::lay_out_late(e, wmd);
       }
       el_ex_vector::append_row(e, ve)
@@ -1748,7 +1748,7 @@ pub fn copy_returned_views_into(e: el::El, vars: el_vars::Vars, node: ir::Node, 
       ir::NdInsert { items: [for op in items { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, views, tail && op#index + 1 == n) }] }
     },
     // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
-    _ => if el_ex_instance::has_return(node) { el_ir::with_kids(node, [for c in el_ir::children(node) { copy_returned_views_into(e, vars, c, copy, owned, rec_tp, views, false) }]) } else { node }
+    _ => if el_ir::has_return(node) { el_ir::with_kids(node, [for c in el_ir::children(node) { copy_returned_views_into(e, vars, c, copy, owned, rec_tp, views, false) }]) } else { node }
   }
 }
 
@@ -1825,7 +1825,7 @@ pub fn inst_attr_type(e: el::El, t0: ir::TypeT, pos: ir::Position) -> ir::TypeT 
         if el_ex_base::ref_tuple_record_ok(clean) {
           td = el_types::tuple_def(e, clean, pos);
           if td >= 0 {
-            if !e.first_pass && el::def(e, td).known_type == el_schema::NO_TYPE {
+            if !e.first_pass && el::def(e, td).known_type == el::NO_TYPE {
               el_schema::lay_out_late(e, td);
             }
             ir::TyRefVar { inner: if inner is TyOptional { ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } } } else { ir::TyReference { n: td, dep: [] } } }

@@ -13,7 +13,6 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_schema;
 use el_length;
 use el_trace;
 use own;
@@ -543,7 +542,7 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
               } else {
                 for aid in 0..len(el::def(e, td).attributes) {
                   vattr = el::def(e, td).attributes[aid]!;
-                  if el_types::base(vattr.typedef[0] ?? ir::TyVoid) is TyVector && el_schema::field_position(e, el::def(e, td).known_type, vattr.name) == off {
+                  if el_types::base(vattr.typedef[0] ?? ir::TyVoid) is TyVector && el_types::field_position(e, el::def(e, td).known_type, vattr.name) == off {
                     vfg = el_ex_base::field_get(e, td, aid, ir::NdVar { n: buf });
                     if vfg != null {
                       cur = el::cl(e, "OpClearVector", [vfg!]);

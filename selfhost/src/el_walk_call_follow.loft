@@ -86,7 +86,7 @@ pub fn note_walk_calls(e: el::El, f: &ir::Function, body: vector<ir::Node>, code
 }
 
 fn ir_same(a: ir::Node, b: ir::Node) -> boolean {
-  el_walk_places::nodes_equal_unspanned(a, b)
+  el_ir::nodes_equal_unspanned(a, b)
 }
 
 fn sets(n: ir::Node, v: integer) -> boolean {

@@ -14,7 +14,6 @@ use el_types;
 use el_ex_assign_link;
 use el_schema;
 use el_convert;
-use el_dispatch;
 use own;
 use el_ex_call;
 use el_ex_literal;
@@ -1214,7 +1213,7 @@ pub fn settle_parametric_amp_links(e: el::El, d: integer, tmpl_vars: ir::Functio
               clean = [for m in elems { el_types::without_deps(m) }];
               synth = el_types::tuple_def(e, clean, ir::Position { ..el::def(e, d).position });
               if synth >= 0 {
-                if el::def(e, synth).known_type == el_schema::NO_TYPE {
+                if el::def(e, synth).known_type == el::NO_TYPE {
                   el_schema::lay_out_late(e, synth);
                 }
                 el_vars::set_var_type(vars, av, ir::TyRefVar { inner: ir::TyReference { n: synth, dep: [] } });
@@ -1355,7 +1354,7 @@ pub fn link_slot_kt(e: el::El, returned: ir::TypeT, ret_ref: boolean, ret_const:
     return -1;
   }
   kt = el::def(e, s).known_type;
-  if kt > 0 && kt != el_schema::NO_TYPE { kt } else { -1 }
+  if kt > 0 && kt != el::NO_TYPE { kt } else { -1 }
 }
 
 pub fn declare_tagged_place_returns(e: el::El) {
@@ -2498,7 +2497,7 @@ pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, 
     el_type_text::display_type_name(e, ret_base)
   };
   why_sub = why.replace("{{tau}}", tau);
-  fn_name = el_dispatch::original_name(def.name);
+  fn_name = el_type_text::original_name(def.name);
   sp = match leaf { NdSpan { pos } => pos, _ => def.position };
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'{fn_name}' returns {what} as a writable `&{tau}?` — the `?` of a writable place return is what the place holds{why_sub}", sp.file, sp.line, sp.pos);
   true

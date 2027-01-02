@@ -22,6 +22,7 @@ use loft_version;
 use el_ask_registry;
 use diagnostics;
 use semver;
+use el_package_files;
 
 fn note_placed_import(e: el::El, into_src: integer, lib_src: integer, name: text, bind: text, public: boolean) {
   if !e.placed.per_file || lib_src < 0 || into_src == lib_src {
@@ -60,7 +61,7 @@ pub fn use_region(e: el::El, items: vector<integer>) {
 fn bind_own_name(e: el::El) {
   named = false;
   manifest = "{beside_dir(e.file)}/../loft.toml";
-  own = if exists(manifest) { toml_unquote(toml_raw(manifest, "[package]", 0, "name")) } else { "" };
+  own = if exists(manifest) { el_package_files::toml_unquote(el_package_files::toml_raw(manifest, "[package]", 0, "name")) } else { "" };
   if own == "" { own = el_diag::library_of(e.file); }
   for ti in 1..len(e.p.src) {
     if e.p.src[ti]! is Scope {
@@ -137,12 +138,12 @@ pub fn reach_by_name(e: el::El, name: text) -> boolean {
 // library `name`: neither its own name, nor a module beside the file, nor a dependency its
 // manifest declares.  "" otherwise: that file may load `name` without a `use`.
 fn undeclared_in(e: el::El, f: text, name: text) -> text {
-  root = package_root(el::place(f));
-  if root == "" || root == package_root(el::place(main_script(e))) || exists("{script_dir(f)}/{name}.loft") {
+  root = el_package_files::package_root(el::place(f));
+  if root == "" || root == el_package_files::package_root(el::place(main_script(e))) || exists("{el_package_files::script_dir(f)}/{name}.loft") {
     return "";
   }
   toml = "{root}/loft.toml";
-  if toml_unquote(toml_raw(toml, "[package]", 0, "name")) == name || toml_keys(toml, "[dependencies]").contains(name) {
+  if el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "name")) == name || toml_keys(toml, "[dependencies]").contains(name) {
     return "";
   }
   root
@@ -151,12 +152,12 @@ fn undeclared_in(e: el::El, f: text, name: text) -> text {
 // What a `use name;` of `f` needs where no library answers it: the entry its package's manifest
 // lacks.  "" for a file of no package, or one that declares it.
 fn declare_here(f: text, name: text) -> text {
-  root = package_root(el::place(f));
+  root = el_package_files::package_root(el::place(f));
   toml = "{root}/loft.toml";
   if root == "" || toml_keys(toml, "[dependencies]").contains(name) {
     return "";
   }
-  package = toml_unquote(toml_raw(toml, "[package]", 0, "name"));
+  package = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "name"));
   "; declare `{name}` under `[dependencies]` in the `loft.toml` of `{package}`"
 }
 
@@ -167,7 +168,7 @@ pub fn declare_too(e: el::El, f: text, name: text) -> text {
   if root == "" {
     return "";
   }
-  package = toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name"));
+  package = el_package_files::toml_unquote(el_package_files::toml_raw("{root}/loft.toml", "[package]", 0, "name"));
   ", and declare `{name}` under `[dependencies]` in the `loft.toml` of `{package}`"
 }
 
@@ -233,8 +234,8 @@ fn use_decl(e: el::El, it: integer) {
       return;
     }
   }
-  root = package_root(e.file);
-  pkg = if root != "" { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
+  root = el_package_files::package_root(e.file);
+  pkg = if root != "" { el_package_files::toml_unquote(el_package_files::toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
   if own {
     if !public && !star && len(names) == 0 && alias == "" {
       // `@C98`: a bare `use` binds a qualifier alone, and a package's own module has none (loft#976).
@@ -274,7 +275,7 @@ fn use_decl(e: el::El, it: integer) {
   // package's own name nor a declared dependency binds the package's own `<module>.loft`, keyed
   // `<pkg>::<module>`; the short name stays a qualifier for it (an alias, a name of its own in
   // the table — so the next library's source number is one further on, as Rust's).
-  if pkg != "" && lib != pkg && toml_raw("{root}/loft.toml", "[dependencies]", 0, lib) == "" {
+  if pkg != "" && lib != pkg && el_package_files::toml_raw("{root}/loft.toml", "[dependencies]", 0, lib) == "" {
     own_mod = own_module_file(e, lib, root);
     if own_mod != "" {
       key = "{pkg}::{lib}";
@@ -380,15 +381,15 @@ fn source_loaded_from(e: el::El, f: text) -> integer {
 }
 
 fn check_library_placement(e: el::El, f: text) {
-  root = package_root(f);
+  root = el_package_files::package_root(f);
   if root == "" {
     return;
   }
   prog = if e.entry != "" { e.entry } else { e.file };
-  if package_root(prog) == root {
+  if el_package_files::package_root(prog) == root {
     return;
   }
-  raw_p = toml_unquote(toml_raw("{root}/loft.toml", "[library]", 0, "placement")).trim();
+  raw_p = el_package_files::toml_unquote(el_package_files::toml_raw("{root}/loft.toml", "[library]", 0, "placement")).trim();
   if raw_p == "" || raw_p == "inproc" {
     return;
   }
@@ -679,28 +680,6 @@ pub fn missing_import(e: el::El, lib: integer, name: text, by: text) -> text {
   if kept != "" { kept } else { "Name '{name}' not found in library" }
 }
 
-// One `key = value` line of the TOML file at `path`: the raw value (quotes kept, trimmed) of the
-// first `key` in a section named `section` (`[package]`, or `[[package]]` with `at` the index of
-// the block among those of that name), "" where there is none.
-pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
-  cur = "";
-  block = -1;
-  for ln in lil_manifest::statements(file(path).content() ?? "") {
-    if starts_with(ln, "[") {
-      cur = ln;
-      if cur == section {
-        block += 1;
-      }
-      continue;
-    }
-    eq = ln.find("=");
-    if cur == section && block == at && eq != null && ln[..eq!].trim() == key {
-      return ln[eq! + 1..].trim();
-    }
-  }
-  ""
-}
-
 // `manifest::split_list`.
 pub fn toml_string_list(v: text) -> vector<text> {
   lil_manifest::strings_of(v)
@@ -723,16 +702,16 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
   if e.default || f == "" {
     return;
   }
-  pkg_dir = package_root(el::absolute(f));
+  pkg_dir = el_package_files::package_root(el::absolute(f));
   if pkg_dir == "" {
     return;
   }
   toml = "{pkg_dir}/loft.toml";
   tell_faults(e, toml);
-  c_libs = toml_string_list(toml_raw(toml, "[c]", 0, "libs"));
-  c_shims = toml_string_list(toml_raw(toml, "[c]", 0, "shim"));
-  c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional-libs"));
-  component = toml_unquote(toml_raw(toml, "[native]", 0, "component"));
+  c_libs = toml_string_list(el_package_files::toml_raw(toml, "[c]", 0, "libs"));
+  c_shims = toml_string_list(el_package_files::toml_raw(toml, "[c]", 0, "shim"));
+  c_opt = toml_string_list(el_package_files::toml_raw(toml, "[c]", 0, "optional-libs"));
+  component = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[native]", 0, "component"));
   if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 && component == "" {
     return;
   }
@@ -741,12 +720,12 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
       return;
     }
   }
-  pkg_name = toml_unquote(toml_raw(toml, "[package]", 0, "name"));
+  pkg_name = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "name"));
   if pkg_name == "" {
     slash = pkg_dir.rfind("/") ?? -1;
     pkg_name = if slash >= 0 { pkg_dir[slash + 1..] } else { pkg_dir };
   }
-  pkg_ver = toml_unquote(toml_raw(toml, "[package]", 0, "version"));
+  pkg_ver = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "version"));
   if pkg_ver == "" {
     pkg_ver = "0";
   }
@@ -782,11 +761,6 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
   }
 }
 
-// A raw TOML string value without its quotes ("" for no quoted string).
-pub fn toml_unquote(v: text) -> text {
-  lil_manifest::quoted_text(v)
-}
-
 // `manifest::inline_field`: one `field = "…"` of an inline-table dependency value, "".
 fn inline_field(v: text, field: text) -> text {
   lil_manifest::field_of(v, field)
@@ -797,7 +771,7 @@ fn inline_field(v: text, field: text) -> text {
 // `Parser::own_module_path`: the package's own `<id>.loft` beside the file, in its `lib/`, or in
 // the package's `src/`; "" where none is.
 fn own_module_file(e: el::El, id: text, root: text) -> text {
-  cur_dir = script_dir(e.file);
+  cur_dir = el_package_files::script_dir(e.file);
   if cur_dir == "" {
     return "";
   }
@@ -837,8 +811,8 @@ fn loaded_file(e: el::El, id: text) -> text {
 // says `use` names for it: a copy that package excludes is refused, whichever `use` loaded it.
 fn loaded_copy_in_range(e: el::El, id: text, at: integer) {
   range = declared_range(e.file, id);
-  copy = package_root(loaded_file(e, id));
-  version = if range == "" || copy == "" { "" } else { toml_unquote(toml_raw("{copy}/loft.toml", "[package]", 0, "version")) };
+  copy = el_package_files::package_root(loaded_file(e, id));
+  version = if range == "" || copy == "" { "" } else { el_package_files::toml_unquote(el_package_files::toml_raw("{copy}/loft.toml", "[package]", 0, "version")) };
   if version == "" || semver::satisfies(version, range) {
     return;
   }
@@ -847,22 +821,22 @@ fn loaded_copy_in_range(e: el::El, id: text, at: integer) {
     return;
   }
   e.ambiguity_reported += [key];
-  name = toml_unquote(toml_raw("{package_root(e.file)}/loft.toml", "[package]", 0, "name"));
+  name = el_package_files::toml_unquote(el_package_files::toml_raw("{el_package_files::package_root(e.file)}/loft.toml", "[package]", 0, "name"));
   importer = if name != "" { name } else { e.file };
   el::diag_error(e, at, "`{importer}` needs `{id} {range}`, and the copy of `{id}` this program loads ({copy}) is {version} — the two declarations disagree, so neither copy can stand in for the other");
 }
 
 // The directory the manifest at or above `f` names as the path of its dependency `id`, or "".
 fn declared_path_root(f: text, id: text) -> text {
-  root = package_root(el::place(f));
-  rel = if root == "" { "" } else { inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path") };
+  root = el_package_files::package_root(el::place(f));
+  rel = if root == "" { "" } else { inline_field(el_package_files::toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path") };
   if rel == "" { "" } else { el::place(el::from_dir(root, rel)) }
 }
 
 // The name of the package `f` belongs to, or `f` where it belongs to none.
 fn package_name_of(f: text) -> text {
-  root = package_root(el::place(f));
-  name = if root == "" { "" } else { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) };
+  root = el_package_files::package_root(el::place(f));
+  name = if root == "" { "" } else { el_package_files::toml_unquote(el_package_files::toml_raw("{root}/loft.toml", "[package]", 0, "name")) };
   if name == "" { f } else { name }
 }
 
@@ -871,7 +845,7 @@ fn package_name_of(f: text) -> text {
 // version, and is refused.  A `--lib` directory of this run answers for every file (@C173).
 fn loaded_copy_is_the_declared_one(e: el::El, id: text, at: integer) {
   declared = declared_path_root(e.file, id);
-  copy = package_root(loaded_file(e, id));
+  copy = el_package_files::package_root(loaded_file(e, id));
   loaded = if copy == "" { "" } else { el::place(copy) };
   if declared == "" || loaded == "" || declared == loaded {
     return;
@@ -905,7 +879,7 @@ fn loaded_copy_is_the_declared_one(e: el::El, id: text, at: integer) {
 // differently than it does alone: a warning to the consumer; otherwise advice, with the
 // `use self::` cure where the file has a package to qualify with.  Once per name.
 fn module_name_clash(e: el::El, id: text, root: text, at: integer) {
-  if root != "" && toml_raw("{root}/loft.toml", "[dependencies]", 0, id) != "" {
+  if root != "" && el_package_files::toml_raw("{root}/loft.toml", "[dependencies]", 0, id) != "" {
     return;
   }
   own = own_module_file(e, id, root);
@@ -917,8 +891,8 @@ fn module_name_clash(e: el::El, id: text, root: text, at: integer) {
   if loaded == "" || el::place(loaded) == el::place(own_canonical) {
     return;
   }
-  own_root = package_root(own_canonical);
-  if own_root != "" && own_root == package_root(loaded) {
+  own_root = el_package_files::package_root(own_canonical);
+  if own_root != "" && own_root == el_package_files::package_root(loaded) {
     return;
   }
   // tests/fixtures/libs/graphics: report a module file name captured or declared twice across packages.
@@ -927,13 +901,13 @@ fn module_name_clash(e: el::El, id: text, root: text, at: integer) {
     return;
   }
   e.ambiguity_reported += [key];
-  project = package_root(el::absolute(main_script(e)));
+  project = el_package_files::package_root(el::absolute(main_script(e)));
   captured_by_root = project != "" && starts_with(loaded, "{project}/") && !starts_with(own_canonical, "{project}/");
   if captured_by_root {
     el::diag_warn(e, "module-name-shadowed", at, "this project's '{loaded}' captured the module name '{id}', which dependency module '{own_canonical}' was already using — a module's file name is shared across the whole dependency graph, so that dependency's own '{id}' never loads and this `use` binds the project's file instead. The dependency now answers differently than it does on its own. Rename this project's '{id}.loft'; the dependency's author can end it for every consumer by writing `use self::{id}`");
     return;
   }
-  pkg = if root != "" { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
+  pkg = if root != "" { el_package_files::toml_unquote(el_package_files::toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
   cure = if pkg != "" { "Write `use self::{id}` to bind this package's own file" } else { "Rename one file and its `use` if you meant the other" };
   el::diag_advice(e, "module-name-shadowed", at, "module '{id}' is declared by two files — '{own_canonical}' and '{loaded}' — and a module's file name is shared across the whole dependency graph, so this `use` binds the second one. {cure}");
 }
@@ -953,7 +927,7 @@ fn main_script(e: el::El) -> text {
 }
 
 fn own_package_entry(root: text, id: text) -> text {
-  if toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) != id {
+  if el_package_files::toml_unquote(el_package_files::toml_raw("{root}/loft.toml", "[package]", 0, "name")) != id {
     return "";
   }
   package_entry(root, id)
@@ -962,7 +936,7 @@ fn own_package_entry(root: text, id: text) -> text {
 // `Parser::lib_path_manifest_resolve`'s entry: the package directory `dir`'s `[library] entry`,
 // else `src/<id>.loft` (`id` as the caller names the directory), where that file exists; else "".
 fn package_entry(dir: text, id: text) -> text {
-  entry = toml_unquote(toml_raw("{dir}/loft.toml", "[library]", 0, "entry"));
+  entry = el_package_files::toml_unquote(el_package_files::toml_raw("{dir}/loft.toml", "[library]", 0, "entry"));
   f = if entry != "" { "{dir}/{entry}" } else { "{dir}/src/{id}.loft" };
   if exists(f) { f } else { "" }
 }
@@ -982,7 +956,7 @@ pub fn flag_lib_entry(e: el::El, id: text) -> text {
       }
     }
   }
-  for dir in search_dirs("LOFT_ELAB_LIB") {
+  for dir in el_package_files::search_dirs("LOFT_ELAB_LIB") {
     if dir != "" {
       if exists("{dir}/{id}.loft") {
         return "{dir}/{id}.loft";
@@ -1000,7 +974,7 @@ pub fn flag_lib_entry(e: el::El, id: text) -> text {
 // when it is that package (its last name is `id` and it holds a manifest, loft#408), else
 // `<dir>/<id>` — where that directory and its entry exist; "".
 pub fn manifest_entry_in(dir: text, id: text) -> text {
-  last = if script_dir(dir) == "" { dir } else { dir[size(script_dir(dir)) + 1..] };
+  last = if el_package_files::script_dir(dir) == "" { dir } else { dir[size(el_package_files::script_dir(dir)) + 1..] };
   pkg = if last == id && exists("{dir}/loft.toml") { dir } else { "{dir}/{id}" };
   if !exists(pkg) {
     return "";
@@ -1030,11 +1004,11 @@ pub struct Road {
 // declarations accept, and the directory above `tests/`.  A candidate inside the package is no
 // answer for a name its manifest declares (`shadowed`); a `--lib` copy always is one.
 fn declared_path_dep_root(dir0: text, id: text) -> text {
-  root = package_root(if dir0 == "" { "." } else { "{dir0}/_" });
+  root = el_package_files::package_root(if dir0 == "" { "." } else { "{dir0}/_" });
   if root == "" {
     return "";
   }
-  rel = inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
+  rel = inline_field(el_package_files::toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
   if rel == "" {
     return "";
   }
@@ -1057,11 +1031,11 @@ fn lib_flag_overrides(e: el::El, id: text, used: text, cur_dir: text, use_end: i
 }
 
 pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
-  cur_dir = script_dir(e.file);
+  cur_dir = el_package_files::script_dir(e.file);
   base_dir = tests_base_dir(cur_dir);
-  root = package_root(e.file);
+  root = el_package_files::package_root(e.file);
   prog = if e.entry != "" { e.entry } else { e.file };
-  prog_root = package_root(prog);
+  prog_root = el_package_files::package_root(prog);
   beside = "{beside_dir(e.file)}/{id}.loft";
   f = if root != "" { own_package_entry(root, id) } else { "" };
   if f == "" && !exists(beside) {
@@ -1104,7 +1078,7 @@ pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
     near += ["{base_dir}/lib/{id}.loft"];
   }
   if root != "" {
-    near += [sibling_file(script_dir(root), id)];
+    near += [sibling_file(el_package_files::script_dir(root), id)];
   }
   if e.file.ends_with(".loft") {
     near += ["{e.file[..size(e.file) - 5]}/{id}.loft"];
@@ -1121,15 +1095,15 @@ pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
   for l in dirs {
     far += [manifest_entry_in(l, id)];
   }
-  shared = search_dirs("LOFT_LIB");
+  shared = el_package_files::search_dirs("LOFT_LIB");
   for l in shared {
     far += ["{l}/{id}.loft"];
   }
   for l in shared {
     far += [manifest_entry_in(l, id)];
   }
-  if user_home() != "" {
-    far += [manifest_entry_in("{user_home()}/.loft/lib", id)];
+  if el_package_files::user_home() != "" {
+    far += [manifest_entry_in("{el_package_files::user_home()}/.loft/lib", id)];
   }
   if cur_dir != "" {
     far += ["{cur_dir}/{id}.loft"];
@@ -1154,11 +1128,6 @@ fn first_open(candidates: vector<text>, id: text, root: text) -> text {
   ""
 }
 
-// The directories an environment variable lists, separated as `PATH` is.
-pub fn search_dirs(name: text) -> vector<text> {
-  el::directories(env_variable(name) ?? "", el::on_windows())
-}
-
 // `Parser::probe_cache_newest`: the newest copy the registry's cache holds that this loft can
 // load and every declaration in force accepts — the root project's (none for a bare script) and
 // that of the package whose file says `use`, which holds in every scope.
@@ -1178,10 +1147,10 @@ fn cached_road(e: el::El, id: text) -> Road {
   }
   line = library_line(e, id, own);
   got = el_ask_registry::answer(e.registry, registry_ask(e, id, ranges.join(", "), line));
-  held = cached_versions(id);
+  held = el_package_files::cached_versions(id);
   version = if got.version != "" { got.version } else { newest_cached(id, held, ranges, line) };
   if version != "" {
-    return Road { entry: package_entry("{registry_dir()}/{id}-{version}", "{id}-{version}"), registry: true, pinned: lock_pin_in_force(e, id) == version, version: version };
+    return Road { entry: package_entry("{el_package_files::registry_dir()}/{id}-{version}", "{id}-{version}"), registry: true, pinned: lock_pin_in_force(e, id) == version, version: version };
   }
   if len(ranges) == 0 || len(held) == 0 {
     return Road {};
@@ -1193,38 +1162,17 @@ fn cached_road(e: el::El, id: text) -> Road {
 // What the registry is asked for `id`: the ranges in force, and where the answer is recorded — in the
 // lock of the program's package, never beside a published library or for a script.
 fn registry_ask(e: el::El, id: text, range: text, line: text) -> el_ask_registry::Ask {
-  root = package_root(e.file);
-  published = root != "" && starts_with("{el::place(root)}/", "{el::place(registry_dir())}/");
+  root = el_package_files::package_root(e.file);
+  published = root != "" && starts_with("{el::place(root)}/", "{el::place(el_package_files::registry_dir())}/");
   lock = if published { "" } else { governing_lock(e) };
   prog = if e.entry != "" { e.entry } else { e.file };
   // (The tests of a published library are a project of its own, which has no lock.)
-  library = if line == "" && !(published && package_root(prog) == root) {
+  library = if line == "" && !(published && el_package_files::package_root(prog) == root) {
     ""
   } else {
-    "{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name"))}@{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "version"))}"
+    "{el_package_files::toml_unquote(el_package_files::toml_raw("{root}/loft.toml", "[package]", 0, "name"))}@{el_package_files::toml_unquote(el_package_files::toml_raw("{root}/loft.toml", "[package]", 0, "version"))}"
   };
   el_ask_registry::Ask { name: id, range: range, line: line, library: library, lock: lock, records: el_ask_registry::is_recorded(prog, lock) }
-}
-
-pub fn registry_dir() -> text {
-  "{home_dir()}/.loft/registry"
-}
-
-// The versions of `id` the cache holds, oldest first (`registry_index::cached_versions`).
-pub fn cached_versions(id: text) -> vector<text> {
-  out: vector<text> = [];
-  for ent in file(registry_dir()).files() {
-    name = file_name_of(ent.path);
-    if starts_with(name, "{id}-") {
-      v = name[size(id) + 1..];
-      if v != "" && v[0] >= '0' && v[0] <= '9' && is_dir(ent.path) {
-        before = [for o in out if semver::semver_cmp(o, v) <= 0 { o }];
-        after = [for o in out if semver::semver_cmp(o, v) > 0 { o }];
-        out = before + [v] + after;
-      }
-    }
-  }
-  out
 }
 
 // The newest of `held` that satisfies `ranges`, is no prerelease and that this loft can load;
@@ -1234,15 +1182,15 @@ pub fn newest_cached(id: text, held: vector<text>, ranges: vector<text>, line: t
   any = "";
   in_line = "";
   for v in held {
-    toml = "{registry_dir()}/{id}-{v}/loft.toml";
+    toml = "{el_package_files::registry_dir()}/{id}-{v}/loft.toml";
     if v.find("-") != null || !exists(toml) || len([for r in ranges if !semver::satisfies(v, r) { r }]) > 0 {
       continue;
     }
-    if loft_version::floor_problem(id, toml_unquote(toml_raw(toml, "[package]", 0, "loft")), loft_version::LOFT_VERSION) != "" || loft_version::contract_answer(id, toml_unquote(toml_raw(toml, "[package]", 0, "contract")), loft_version::CONTRACT).refusal != "" {
+    if loft_version::floor_problem(id, el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "loft")), loft_version::LOFT_VERSION) != "" || loft_version::contract_answer(id, el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "contract")), loft_version::CONTRACT).refusal != "" {
       continue;
     }
     any = v;
-    floor = toml_unquote(toml_raw(toml, "[package]", 0, "api_compatible_with"));
+    floor = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "api_compatible_with"));
     if line != "" && (floor == "" || semver::semver_cmp(floor, line) <= 0) {
       in_line = v;
     }
@@ -1254,13 +1202,13 @@ pub fn newest_cached(id: text, held: vector<text>, ranges: vector<text>, line: t
 // library declares, unless the project chose a version itself, by its lock or by a declaration
 // (a published library tested as its own project declares floors, not choices).
 fn library_line(e: el::El, id: text, own_range: text) -> text {
-  cache = "{el::place(registry_dir())}/";
-  root = package_root(e.file);
+  cache = "{el::place(el_package_files::registry_dir())}/";
+  root = el_package_files::package_root(e.file);
   if own_range == "" || root == "" || !starts_with("{el::place(root)}/", cache) {
     return "";
   }
   prog = if e.entry != "" { e.entry } else { e.file };
-  prog_root = package_root(prog);
+  prog_root = el_package_files::package_root(prog);
   released = prog_root != "" && starts_with("{el::place(prog_root)}/", cache);
   if governing_lock(e) != "" && (lock_pin_in_force(e, id) != "" || (!released && declared_range(prog, id) != "")) {
     return "";
@@ -1284,13 +1232,13 @@ pub fn range_floor(range: text) -> text {
 // A library's file whose package asks for another loft: refused here, the one thing said about
 // it.  Said once, for a package read from more than one place.
 fn refused_by_its_floor(e: el::El, id: text, f: text, at: integer) -> boolean {
-  root = package_root(f);
-  if root == "" || root == package_root(e.file) {
+  root = el_package_files::package_root(f);
+  if root == "" || root == el_package_files::package_root(e.file) {
     return false;
   }
   toml = "{root}/loft.toml";
-  c = loft_version::contract_answer(id, toml_unquote(toml_raw(toml, "[package]", 0, "contract")), loft_version::CONTRACT);
-  floor = loft_version::floor_problem(id, toml_unquote(toml_raw(toml, "[package]", 0, "loft")), loft_version::LOFT_VERSION);
+  c = loft_version::contract_answer(id, el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "contract")), loft_version::CONTRACT);
+  floor = loft_version::floor_problem(id, el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[package]", 0, "loft")), loft_version::LOFT_VERSION);
   why = if floor != "" { floor } else { c.refusal };
   said = if why != "" { why } else { c.drifted };
   if said != "" && !e.ambiguity_reported.contains(said) {
@@ -1315,7 +1263,7 @@ pub fn pin_behind_notice(e: el::El, id: text, version: text) {
     return;
   }
   cur = el::absolute(e.file);
-  if starts_with(cur, "{el::absolute(registry_dir())}/") {
+  if starts_with(cur, "{el::absolute(el_package_files::registry_dir())}/") {
     return;
   }
   key = "pin-behind\t{id}";
@@ -1335,7 +1283,7 @@ pub fn pin_behind_notice(e: el::El, id: text, version: text) {
 pub fn newest_cached_release(kept: el_ask_registry::Kept, id: text) -> text {
   if !kept.notice_checked {
     kept.notice_checked = true;
-    idx_path = "{registry_dir()}/index.json";
+    idx_path = "{el_package_files::registry_dir()}/index.json";
     doc_bytes = read_bytes(idx_path) ?? [];
     if len(doc_bytes) > 0 {
       raw_sig = read_bytes("{idx_path}.sig") ?? [];
@@ -1395,12 +1343,12 @@ fn heed_advisories(e: el::El, id: text, version: text, at: integer) {
 // not declare: the program runs here and nothing says the project depends on it.  Silent for a
 // file with no manifest above it, and for one of a published package.
 fn undeclared_registry_dep(e: el::El, id: text, at: integer) {
-  root = package_root(e.file);
-  if root == "" || (env_variable("LOFT_NO_UNDECLARED_DEP") ?? "") != "" || starts_with("{el::place(root)}/", "{el::place(registry_dir())}/") {
+  root = el_package_files::package_root(e.file);
+  if root == "" || (env_variable("LOFT_NO_UNDECLARED_DEP") ?? "") != "" || starts_with("{el::place(root)}/", "{el::place(el_package_files::registry_dir())}/") {
     return;
   }
   key = "undeclared-dependency\t{id}";
-  if toml_raw("{root}/loft.toml", "[dependencies]", 0, id) != "" || e.ambiguity_reported.contains(key) {
+  if el_package_files::toml_raw("{root}/loft.toml", "[dependencies]", 0, id) != "" || e.ambiguity_reported.contains(key) {
     return;
   }
   e.ambiguity_reported += [key];
@@ -1411,12 +1359,12 @@ fn undeclared_registry_dep(e: el::El, id: text, at: integer) {
 // `Parser::probe_manifest_path_dep` at the manifest in `dir`: where it declares `id` as a
 // `{ path = … }` dependency, that package's `[library] entry`, else `src/<id>.loft`; "".
 pub fn path_dep_entry(dir: text, id: text) -> text {
-  rel = inline_field(toml_raw("{dir}/loft.toml", "[dependencies]", 0, id), "path");
+  rel = inline_field(el_package_files::toml_raw("{dir}/loft.toml", "[dependencies]", 0, id), "path");
   if rel == "" {
     return "";
   }
   pkg = el::from_dir(dir, rel);
-  entry = toml_unquote(toml_raw("{pkg}/loft.toml", "[library]", 0, "entry"));
+  entry = el_package_files::toml_unquote(el_package_files::toml_raw("{pkg}/loft.toml", "[library]", 0, "entry"));
   file = if entry != "" { "{pkg}/{entry}" } else { "{pkg}/src/{id}.loft" };
   if exists(file) { file } else { "" }
 }
@@ -1426,11 +1374,11 @@ pub fn path_dep_entry(dir: text, id: text) -> text {
 // dependency, never as a same-named file of the package — unless it lies inside the directory
 // a `{ path = … }` declaration of it names (loft#963).
 fn shadowed(cand: text, id: text, root: text) -> boolean {
-  if cand == "" || toml_raw("{root}/loft.toml", "[dependencies]", 0, id) == "" {
+  if cand == "" || el_package_files::toml_raw("{root}/loft.toml", "[dependencies]", 0, id) == "" {
     return false;
   }
   c = el::place(cand);
-  rel = inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
+  rel = inline_field(el_package_files::toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
   if rel != "" && starts_with(c, "{el::place(el::from_dir(root, rel))}/") {
     return false;
   }
@@ -1461,20 +1409,20 @@ fn program_lib_dirs(e: el::El, prog: text) -> vector<text> {
       out += [d];
     }
   }
-  for d in search_dirs("LOFT_ELAB_LIB") {
+  for d in el_package_files::search_dirs("LOFT_ELAB_LIB") {
     if d != "" && !out.contains(d) {
       out += [d];
     }
   }
-  pr = package_root(prog);
+  pr = el_package_files::package_root(prog);
   if pr == "" {
     return out;
   }
-  entry = toml_unquote(toml_raw("{pr}/loft.toml", "[library]", 0, "entry"));
-  sd = if entry == "" { "src" } else { script_dir(entry) };
+  entry = el_package_files::toml_unquote(el_package_files::toml_raw("{pr}/loft.toml", "[library]", 0, "entry"));
+  sd = if entry == "" { "src" } else { el_package_files::script_dir(entry) };
   out += [if sd == "" { pr } else { "{pr}/{sd}" }];
-  if toml_has_keys("{pr}/loft.toml", "[dependencies]") && script_dir(pr) != "" {
-    out += [script_dir(pr)];
+  if toml_has_keys("{pr}/loft.toml", "[dependencies]") && el_package_files::script_dir(pr) != "" {
+    out += [el_package_files::script_dir(pr)];
   }
   out
 }
@@ -1497,25 +1445,9 @@ pub fn toml_keys(path: text, section: text) -> vector<text> {
   out
 }
 
-// `LOFT_HOME`, else `HOME` (`registry_index::cache_dir`'s home).
-pub fn home_dir() -> text {
-  h = env_variable("LOFT_HOME") ?? "";
-  if h != "" { h } else if user_home() != "" { user_home() } else { "." }
-}
-
-// The directory of the user, "" where nothing says it.  (Windows names it by a variable of its own, and
-// Git's shell there by both.)
-fn user_home() -> text { env_variable("HOME") ?? env_variable("USERPROFILE") ?? "" }
-
-// The last name of a path.
-pub fn file_name_of(p: text) -> text {
-  d = script_dir(p);
-  if d == "" { p } else { p[size(d) + 1..] }
-}
-
 // `Parser::beside_dir`: the importing file's directory, `.` for a file named without one.
 fn beside_dir(f: text) -> text {
-  d = script_dir(f);
+  d = el_package_files::script_dir(f);
   if d == "" { "." } else { d }
 }
 
@@ -1528,7 +1460,7 @@ fn governing_lock(e: el::El) -> text {
   if exists(el_ask_registry::lock_beside(prog)) {
     return el_ask_registry::lock_beside(prog);
   }
-  root = package_root(prog);
+  root = el_package_files::package_root(prog);
   if root == "" { "" } else { "{root}/loft.lock" }
 }
 
@@ -1544,12 +1476,12 @@ pub fn locked_version(lock: text, id: text) -> text {
   b = 0;
   #ends "b counts the lock's [[package]] blocks: past the last one the name reads empty and the loop returns"
   while true {
-    name = toml_raw(lock, "[[package]]", b, "name");
+    name = el_package_files::toml_raw(lock, "[[package]]", b, "name");
     if name == "" {
       return "";
     }
-    if toml_unquote(name) == id {
-      return toml_unquote(toml_raw(lock, "[[package]]", b, "version"));
+    if el_package_files::toml_unquote(name) == id {
+      return el_package_files::toml_unquote(el_package_files::toml_raw(lock, "[[package]]", b, "version"));
     }
     b += 1;
   }
@@ -1559,12 +1491,12 @@ pub fn locked_version(lock: text, id: text) -> text {
 // `manifest::extract_version_req` of `id`'s `[dependencies]` value in the manifest of the
 // package holding `f` ("" for none: no package, no declaration, or a declaration with no range).
 pub fn declared_range(f: text, id: text) -> text {
-  root = package_root(f);
+  root = el_package_files::package_root(f);
   if root == "" {
     return "";
   }
-  v = toml_raw("{root}/loft.toml", "[dependencies]", 0, id);
-  if starts_with(v, "{{") { inline_field(v, "version") } else { toml_unquote(v) }
+  v = el_package_files::toml_raw("{root}/loft.toml", "[dependencies]", 0, id);
+  if starts_with(v, "{{") { inline_field(v, "version") } else { el_package_files::toml_unquote(v) }
 }
 
 // `Parser::lock_pin_in_force`: the pinned version while every declaration in force still
@@ -1590,20 +1522,7 @@ fn pinned_entry(e: el::El, id: text) -> text {
   if version == "" {
     return "";
   }
-  package_entry("{home_dir()}/.loft/registry/{id}-{version}", "{id}-{version}")
-}
-
-// The directory holding a `loft.toml` at or above `f`'s, or "".
-pub fn package_root(f: text) -> text {
-  d = script_dir(f);
-  #decreases len(d)
-  while d != "" {
-    if exists("{d}/loft.toml") {
-      return d;
-    }
-    d = script_dir(d);
-  }
-  ""
+  package_entry("{el_package_files::home_dir()}/.loft/registry/{id}-{version}", "{id}-{version}")
 }
 
 // `headers::package_key`: file `f`'s package name and its path inside the package's source
@@ -1611,22 +1530,22 @@ pub fn package_root(f: text) -> text {
 // file itself is the package's name alone.  "" with no `loft.toml` in the eight directories
 // above it, or a manifest without a name, or a file outside that source directory.
 pub fn package_key(f: text) -> text {
-  d = script_dir(f);
+  d = el_package_files::script_dir(f);
   #ends "at most eight directories up"
   for _ in 0..8 {
     if d == "" {
       return "";
     }
     if exists("{d}/loft.toml") {
-      name = toml_unquote(toml_raw("{d}/loft.toml", "[package]", 0, "name"));
+      name = el_package_files::toml_unquote(el_package_files::toml_raw("{d}/loft.toml", "[package]", 0, "name"));
       if name == "" {
         return "";
       }
-      entry = toml_unquote(toml_raw("{d}/loft.toml", "[library]", 0, "entry"));
+      entry = el_package_files::toml_unquote(el_package_files::toml_raw("{d}/loft.toml", "[library]", 0, "entry"));
       if entry == "" {
         entry = "src/{name}.loft";
       }
-      sub_dir = script_dir(entry);
+      sub_dir = el_package_files::script_dir(entry);
       base = if sub_dir == "" { d } else { "{d}/{sub_dir}" };
       if !f.starts_with("{base}/") {
         return "";
@@ -1638,18 +1557,9 @@ pub fn package_key(f: text) -> text {
       tail = rel.replace("/", "::");
       return if tail == name { name } else { "{name}::{tail}" };
     }
-    d = script_dir(d);
+    d = el_package_files::script_dir(d);
   }
   ""
-}
-
-// `packages::script_dir`: everything before the last `/`.
-pub fn script_dir(f: text) -> text {
-  i = size(f) - 1;
-  while i >= 0 && f[i] != '/' {
-    i -= 1;
-  }
-  if i < 0 { "" } else { f[..i] }
 }
 
 // `packages::tests_base_dir`: the directory above a `/tests/` in `dir`, or "".

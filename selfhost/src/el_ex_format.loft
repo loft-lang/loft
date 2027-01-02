@@ -697,8 +697,8 @@ pub fn vector_row_def(e: el::El, tp: ir::TypeT, at: integer) {
 fn leaf_has_no_row(e: el::El, tp: ir::TypeT) -> boolean {
   match el_types::base(tp) {
     TyVector { inner } => leaf_has_no_row(e, el_types::list_element(e, inner)),
-    TyReference { n } => n >= 0 && el::def(e, n).known_type == el_schema::NO_TYPE,
-    TyEnum { n } => n >= 0 && el::def(e, n).known_type == el_schema::NO_TYPE,
+    TyReference { n } => n >= 0 && el::def(e, n).known_type == el::NO_TYPE,
+    TyEnum { n } => n >= 0 && el::def(e, n).known_type == el::NO_TYPE,
     _ => false
   }
 }
@@ -1016,7 +1016,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
           vk = el_ex_base::stored_row(e, ir::TyVector { inner: inner, dep: [] });
           if pin is TyVector && pvn != "" && vk >= 0 {
             pvd2 = el::def_nr(e, "vector<{pvn}>");
-            if pvd2 >= 0 && el::def(e, pvd2).known_type == el_schema::NO_TYPE {
+            if pvd2 >= 0 && el::def(e, pvd2).known_type == el::NO_TYPE {
               e.b.data.definitions[pvd2].known_type = vk;
             }
           }
@@ -1065,7 +1065,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
       kt = el::def(e, n).known_type;
       // A scalar enum is cast to text here; `:j` puts its name in the object that it is inside a
       // list (`@FR-F-Mode`).
-      if kt == el_schema::NO_TYPE || !is_ref {
+      if kt == el::NO_TYPE || !is_ref {
         name = el::cl(e, "OpCastTextFromEnum", [val, ir::NdInt { n: kt }]);
         if f.radix < 0 && !e.first_pass {
           name = text_fn_call(e, vars, el::def_nr(e, "n___variant_as_json"), [name]);

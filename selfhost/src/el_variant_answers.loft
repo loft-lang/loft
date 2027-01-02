@@ -12,6 +12,7 @@ use el_ex_generic;
 use el_types;
 use el_vars;
 use ir;
+use el_type_text;
 
 // Is `bound` a variant, and `answer` the enum it is of or another variant of that?
 pub fn answers_another(e: el::El, bound: ir::TypeT, answer: ir::TypeT) -> boolean {
@@ -213,7 +214,7 @@ pub fn report_one_variant(e: el::El, g: integer, types: vector<ir::TypeT>, b: el
       if en >= 0 && p#index < len(types) && el_types::type_mentions(e, declared, v) {
         other = gives(e, declared, v, types[p#index]!);
         if first != "" && el_types::base(declared) is TyFunction && el_types::variant_parent(e, other) == en {
-          el::diag_error(e, -1, "`{el_dispatch::original_name(el::def(e, g).name)}` binds {el_dispatch::type_var_spelling(el::def(e, v).name)} to {el_dispatch::source_type_name(e, bound)} through `{first}` and to {el_dispatch::source_type_name(e, other)} through `{p.name}` — a type variable is one type at a call; pass `{p.name}` a value of the same type, or give the two parameters a variable each");
+          el::diag_error(e, -1, "`{el_type_text::original_name(el::def(e, g).name)}` binds {el_dispatch::type_var_spelling(el::def(e, v).name)} to {el_dispatch::source_type_name(e, bound)} through `{first}` and to {el_dispatch::source_type_name(e, other)} through `{p.name}` — a type variable is one type at a call; pass `{p.name}` a value of the same type, or give the two parameters a variable each");
           return true;
         }
         if first == "" && !el_types::is_unknown(other) {

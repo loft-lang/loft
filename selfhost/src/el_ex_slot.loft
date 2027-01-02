@@ -61,9 +61,9 @@ pub fn nullable_set_null(e: el::El, vars: el_vars::Vars, syn: integer, to: ir::N
     write = nullable_set_null(e, vars, syn, held!);
     return ir::NdInsert { items: steps + [write] };
   }
-  set_null = el::cl(e, "OpSetEnum", [to, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]);
+  set_null = el::cl(e, "OpSetEnum", [to, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el::NO_TYPE }]);
   kt = el::def(e, syn).known_type;
-  if e.first_pass || kt == el_schema::NO_TYPE {
+  if e.first_pass || kt == el::NO_TYPE {
     return set_null;
   }
   el_ir::v_block([el::cl(e, "OpClearKeyed", [to, ir::NdInt { n: kt }]), set_null], ir::TyVoid, "nullable_elem_set_null")
@@ -92,20 +92,20 @@ fn nullable_slot_write_of(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref
   present: vector<ir::Node> = [];
   // `@FR-H-Claim`: a FRESH slot (an element the construction just minted) holds no value to
   // release; its payload copy is flagged a fresh destination and its absent arm only sets the tag.
-  if kt != el_schema::NO_TYPE && !fresh && !homed {
+  if kt != el::NO_TYPE && !fresh && !homed {
     present += [el::cl(e, "OpClearKeyed", [slot_ref, ir::NdInt { n: kt }])];
   }
   s_kt = ir::NdInt { n: el::def(e, sd).known_type + (if fresh { 16384 } else { 0 }) };
   pay_kt = ir::NdInt { n: el::def(e, sd).known_type };
-  pay_field = el::cl(e, "OpGetField", [slot_ref, ir::NdInt { n: el_schema::field_position(e, some_kt, "payload") }, pay_kt]);
+  pay_field = el::cl(e, "OpGetField", [slot_ref, ir::NdInt { n: el_types::field_position(e, some_kt, "payload") }, pay_kt]);
   copy_op = if homed {
     el::cl(e, "OpSetChildRec", [pay_field, source, pay_kt])
   } else {
     el::cl(e, "OpCopyRecord", [source, pay_field, s_kt])
   };
-  present += [el::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }]), copy_op];
+  present += [el::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 2, tp: el::NO_TYPE }]), copy_op];
   test = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [source])]);
-  absent = if fresh { el::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]) } else { nullable_set_null(e, vars, syn, slot_ref) };
+  absent = if fresh { el::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el::NO_TYPE }]) } else { nullable_set_null(e, vars, syn, slot_ref) };
   el_ir::v_if(test, ir::NdInsert { items: present }, absent)
 }
 
@@ -127,7 +127,7 @@ pub fn in_slot_form(e: el::El, vars: el_vars::Vars, syn: integer, val: ir::Node)
     NdCall { def_nr: d, args } => if d >= 0 && d < len(e.b.data.definitions) {
       if el::def(e, d).name == "OpGetField" && len(args) == 3 {
         skt = el::def(e, syn).known_type;
-        return skt != el_schema::NO_TYPE && el_ir::unspan(args[2]!) == ir::NdInt { n: skt };
+        return skt != el::NO_TYPE && el_ir::unspan(args[2]!) == ir::NdInt { n: skt };
       }
       el::def(e, d).returned[0] ?? ir::TyVoid
     } else { return false },
@@ -364,7 +364,7 @@ fn plain_literal(e: el::El, vars: el_vars::Vars, syn: integer, value: ir::Node) 
     list += [for o in ops[4..-1] { o }];
   } else {
     some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
-    payload = el::cl(e, "OpGetField", [ir::NdVar { n: wrapper }, ir::NdInt { n: el_schema::field_position(e, some_kt, "payload") }, ir::NdInt { n: s_kt }]);
+    payload = el::cl(e, "OpGetField", [ir::NdVar { n: wrapper }, ir::NdInt { n: el_types::field_position(e, some_kt, "payload") }, ir::NdInt { n: s_kt }]);
     list += [for o in ops[3..-1] { el_ir::replace_subtree(o, payload, ir::NdVar { n: held }) }];
   }
   list += [ir::NdVar { n: held }];
@@ -394,7 +394,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
   rt = if proven { ir::TyReference { n: sd, dep: el_types::deps(x.tp) } } else { ir::TyOptional { inner: ir::TyReference { n: sd, dep: el_types::deps(x.tp) } } };
   some_kt = el::def(e, some_d).known_type;
   s_kt = el::def(e, sd).known_type;
-  if e.first_pass || some_kt == el_schema::NO_TYPE || s_kt == el_schema::NO_TYPE {
+  if e.first_pass || some_kt == el::NO_TYPE || s_kt == el::NO_TYPE {
     return ex(x.code, rt);
   }
   // A choice (an `if`, a `match`) between slots is read at the arm it takes, so each arm is a
@@ -409,7 +409,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
   if plain != null {
     return ex(plain!, rt);
   }
-  pp = el_schema::field_position(e, some_kt, "payload");
+  pp = el_types::field_position(e, some_kt, "payload");
   homed = el_schema::payload_has_home(e, sd);
   if el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
     return ex(nullable_pick(e, x.code, pp, s_kt, homed: homed), rt);
@@ -606,7 +606,7 @@ pub fn nullable_member_read(e: el::El, slot: ir::Node, wt: ir::TypeT) -> ir::Nod
   syn = el_types::struct_enum_def(wt);
   sd = el_types::nullable_payload(e, syn);
   some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
-  nullable_pick(e, slot, el_schema::field_position(e, some_kt, "payload"), el::def(e, sd).known_type, homed: el_schema::payload_has_home(e, sd))
+  nullable_pick(e, slot, el_types::field_position(e, some_kt, "payload"), el::def(e, sd).known_type, homed: el_schema::payload_has_home(e, sd))
 }
 
 // `nullable_pick`: the payload of slot `slot` where its discriminant says present, else the
@@ -637,8 +637,8 @@ pub fn nullable_some_literal(e: el::El, vars: el_vars::Vars, syn: integer, node:
   some_kt = el::def(e, some_d).known_type;
   s_kt = el::def(e, sd).known_type;
   w = el_vars::work_ref(vars, ir::TyEnum { n: syn, is_ref: true, dep: [] });
-  list = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: some_kt }]), el::cl(e, "OpSetEnum", [ir::NdVar { n: w }, ir::NdInt { n: el_schema::field_position(e, some_kt, "enum") }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }])];
-  payload = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: el_schema::field_position(e, some_kt, "payload") }, ir::NdInt { n: s_kt }]);
+  list = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: some_kt }]), el::cl(e, "OpSetEnum", [ir::NdVar { n: w }, ir::NdInt { n: el_types::field_position(e, some_kt, "enum") }, ir::NdEnum { ord: 2, tp: el::NO_TYPE }])];
+  payload = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: el_types::field_position(e, some_kt, "payload") }, ir::NdInt { n: s_kt }]);
   if el_schema::payload_has_home(e, sd) {
     c = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [w] });
     el_vars::set_skip_free(vars, c, "nullable_some_literal");

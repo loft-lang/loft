@@ -10,7 +10,7 @@
 use ir;
 use el;
 use el_types;
-use el_schema;
+use el_ir;
 
 // The variant each enum met defaults to, as a number past the last for one that has none.
 struct Choice {
@@ -133,7 +133,7 @@ fn default_parts(e: el::El, d: integer, stored: boolean, parts: &vector<integer>
   for a in el::def(e, d).attributes {
     declared = a.value[0] ?? ir::NdNull;
     own = !(declared is NdNull) || a.constant || a.hidden;
-    if own && !(stored && !a.constant && !a.hidden && el_schema::fold_declared_default(e, declared) == null) {
+    if own && !(stored && !a.constant && !a.hidden && fold_declared_default(e, declared) == null) {
       continue;
     }
     if !parts_of(e, a.typedef[0] ?? ir::TyVoid, parts) && !own {
@@ -177,5 +177,83 @@ pub fn record_default_variants(e: el::El) {
     if df.def_type == el::DT_ENUM && df.known_type >= 0 && df.known_type < len(e.b.types) && !df.name.starts_with("__") {
       e.b.types[df.known_type].default_tag = (default_variant(e, df#index, stored: true) + 1) & 255;
     }
+  }
+}
+
+// The tag the literal of a unit variant writes (`OpSetEnum`).
+pub fn unit_literal_tag(e: el::El, ops: vector<ir::Node>) -> ir::DbContent? {
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdCall { def_nr, args } => {
+        if el::def(e, def_nr).name == "OpSetEnum" && len(args) > 0 {
+          return fold_declared_default(e, args[-1]!);
+        }
+      },
+      _ => {}
+    }
+  }
+  null
+}
+
+// The constant a function's body answers, where only the clearing of its locals precedes it.
+pub fn body_answer(e: el::El, ops: vector<ir::Node>) -> ir::DbContent? {
+  for i in 0..len(ops) - 1 {
+    clears = match el_ir::unspan(ops[i]!) { NdSet { var: _, inner } => inner is NdNull, _ => false };
+    if !clears {
+      return null;
+    }
+  }
+  if len(ops) == 0 { null } else { fold_declared_default(e, ops[-1]!) }
+}
+
+// A field's declared default folded into `DbField.default` for JSON/prefill (`@FR-D-Rec`)
+// when it is a literal, else null: a constant default is part of the type, a computed one part
+// of construction (LOFT.md).  An enum default is its 1-based discriminant (loft#2079).
+pub fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
+  match val {
+    NdSpan { inner } => fold_declared_default(e, inner),
+    NdInt { n } => ir::DcLong { v: n },
+    NdLong { n } => if n == null { null } else { ir::DcLong { v: n! } },
+    NdEnum { ord } => if ord > 0 { ir::DcLong { v: ord } } else { null },
+    NdBoolean { b } => ir::DcLong { v: if b { 1 } else { 0 } },
+    NdFloat { f } => ir::DcFloat { v: f },
+    NdSingle { f } => ir::DcSingle { v: f },
+    NdText { s } => ir::DcStr { v: s },
+    // A function that captures nothing is its number, as its slot holds it.
+    NdFnRef { def_nr, var } => if var == 65535 { ir::DcLong { v: def_nr } } else { null },
+    // A default lowered into a function of its own, because the enum is declared further down or
+    // the field narrows it (`u8? = 3`), is as constant as its body.
+    NdCall { def_nr, args: _ } if el::is_default_fn(e, def_nr) => {
+      body = el::body(e, def_nr).code;
+      if len(body) == 0 { null } else { fold_declared_default(e, body[0]!) }
+    },
+    // A struct enum's unit variant, built as a record: the tag it is given.  A function's body:
+    // what it answers, when nothing comes before that but the clearing of its locals.
+    NdBlock { block } => {
+      if block[0].name == "EnumUnitLit" { unit_literal_tag(e, block[0].operators) } else if block[0].name == "block" { body_answer(e, block[0].operators) } else { null }
+    },
+    NdReturn { inner } => fold_declared_default(e, inner),
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if len(args) == 1 && (nm == "OpMinSingleInt" || nm == "OpMinSingleFloat" || nm == "OpMinSingleSingle") {
+        inner = fold_declared_default(e, args[0]!);
+        if inner == null {
+          null
+        } else {
+          match inner! {
+            DcLong { v } => ir::DcLong { v: -v },
+            DcFloat { v } => ir::DcFloat { v: -v },
+            DcSingle { v } => ir::DcSingle { v: -v },
+            _ => null
+          }
+        }
+      } else if len(args) == 1 && nm == "OpConvCharacterFromInt" {
+        // `= 'z'`: a character literal is its code, converted.
+        fold_declared_default(e, args[0]!)
+      } else {
+        null
+      }
+    },
+    _ => null
   }
 }

@@ -10,12 +10,12 @@ use el;
 use el_ir;
 use el_types;
 use el_vars;
-use el_dispatch;
-use el_ex_base;
 use el_walk_places;
 use scope_par_writes;
 use written_params;
 use el_self;
+use el_syntax_text;
+use el_type_text;
 
 // A step into a collection: which element is no fact of the code.
 const ELEMENT = -1;
@@ -166,35 +166,6 @@ fn changes(e: el::El, from: integer, callee: integer, param: integer, rest: vect
   false
 }
 
-// Do `a` and `b` spell one place: a name, a field of one, an element at a plain index?
-pub fn same_spelling(e: el::El, a: integer, b: integer) -> boolean {
-  x = el_ex_base::unparen(e, a);
-  y = el_ex_base::unparen(e, b);
-  match e.p.nodes[x] {
-    SName { name: xn, member: xm } => match e.p.nodes[y] { SName { name: yn, member: ym } => xn == yn && xm == ym, _ => false },
-    SInt { v: xv } => match e.p.nodes[y] { SInt { v: yv } => xv == yv, _ => false },
-    SMember { e: xe, name: xf, call: xc } => match e.p.nodes[y] {
-      SMember { e: ye, name: yf, call: yc } => !xc && !yc && xf == yf && xe != null && ye != null && same_spelling(e, xe!, ye!),
-      _ => false
-    },
-    SIndex { e: xe, keys: xk, range: xr } => match e.p.nodes[y] {
-      SIndex { e: ye, keys: yk, range: yr } => {
-        if xr || yr || xe == null || ye == null || len(xk) != len(yk) {
-          return false;
-        }
-        for k in xk {
-          if !same_spelling(e, k, yk[k#index]!) {
-            return false;
-          }
-        }
-        same_spelling(e, xe!, ye!)
-      },
-      _ => false
-    },
-    _ => false
-  }
-}
-
 // Is `target op rhs` a compound assignment: spelled `op=`, or `place = place op e`?
 fn is_compound(e: el::El, op: text, target: integer, rhs: integer) -> boolean {
   if op != "=" {
@@ -206,7 +177,7 @@ fn is_compound(e: el::El, op: text, target: integer, rhs: integer) -> boolean {
     match e.p.nodes[n] {
       SBin { op: o, l } => {
         if !(e.p.nodes[l] is SBin) {
-          return ["+", "-", "*", "/", "%"].contains(o) && same_spelling(e, l, target);
+          return ["+", "-", "*", "/", "%"].contains(o) && el_syntax_text::same_spelling(e, l, target);
         }
         n = l;
       },
@@ -290,7 +261,7 @@ pub fn close_assign(e: el::El, vars: el_vars::Vars, op: text, rhs: integer?, cod
   written = o.written;
   handed: vector<el::HandedPlace> = [];
   collect_handed(e, code, o, written, handed);
-  at = el_ex_base::leftmost(e, rhs!);
+  at = el_syntax_text::leftmost(e, rhs!);
   if written {
     nm = el_vars::written_name_of(vars, o.root);
     el::diag_error(e, e.p.nodes[at].at, "the right side changes '{nm}' where this `{op}` writes it, so the line does not say which value counts: make that change first, in a statement of its own");
@@ -311,7 +282,7 @@ pub fn check_compound_writes(e: el::El) {
     }
     for h in c.handed {
       if changes(e, c.def_nr, h.callee, h.param, h.rest, memo) {
-        by = el_dispatch::original_name(el::def(e, h.callee).name);
+        by = el_type_text::original_name(el::def(e, h.callee).name);
         nm = root_name(el::body(e, c.def_nr).variables, c.root);
         op = c.op;
         way_out = if (el::def(e, h.callee).returned[0] ?? ir::TyVoid) is TyVoid { "make that change first, in a statement of its own" } else { "take the value first (`x = {by}(…);`), then use `x` here" };
