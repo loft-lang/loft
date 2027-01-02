@@ -28,7 +28,8 @@ the cut and write its list, as you did in `C_WRITER_CUT.md`, and change no file 
 order, both halves each, offered together: issue #3780 (`:j` writes an enum value without fields as a bare name, which
 is no JSON), issue #3781 (`:j` in a generic bounded by `Printable` is refused), issue #3345 (a refused constant
 gives a second, untrue error at each use), issue #3782 (the error for printing a companion type names a bound that can not be
-written).  Claim each before you begin.  The scope cut goes before them the moment this page
+written), issue #3786 (the `if` of a `for` takes a loop variable for a `&` parameter: the rule refuses it and loft
+in loft does too, so only the Rust changes).  Claim each before you begin.  The scope cut goes before them the moment this page
 says that it may start.
 
 **With the scope cut: the missing `use` lines.**  A file that names another module without a `use` line of its own hides an edge
