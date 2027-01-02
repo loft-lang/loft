@@ -8,12 +8,11 @@
 // Part of the scope and lifetime tracker (`@I60`).
 use ir;
 use scope_fn;
-use scope_capture_builds;
-use scope_capture_adoption;
 use scope_const_fn;
 use scope_unnamed_vectors;
 use type_hooks;
 use scope_state;
+use scope_capture_life;
 
 // Where a value goes, beside a local or closure record of this frame (its number).
 const NOWHERE = -1;
@@ -26,78 +25,15 @@ struct Flow {
 }
 
 // A closure record local of the frame, its record type, and whether it may leave.
-struct Built {
-  w: integer,
-  record: integer,
-  leaves: boolean
-}
-
-// The closure records left behind on every path, each with a captured local that a record which
-// may leave captured too, as `record * 65536 + capture`.  The one that stays borrows the local,
-// wherever it was built, and the holder's store goes to the one that leaves, or ends with the frame
-// on the runs that build none.
-//
-// Only a local given its value once, outside every loop: a store a later value displaces is ended
-// there, and the record that stays may still read it.
-//
-// Only records that hold the local's store: a reader of a value struct has a copy of its own
-// (`@FR-L-CapScalar`), so it takes nothing over when it leaves.
-//
-// `LOFT_NO_STAYING_CLOSURE_BORROW=1` gives the store to the first of them that is built.
-pub fn stays_beside_a_leaver(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, code: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
-  if env_variable("LOFT_NO_STAYING_CLOSURE_BORROW") != null {
-    return out;
-  }
-  records: vector<Built> = [];
-  for w in 0..scope_fn::count(f) {
-    if scope_capture_builds::is_record_local(f, w) {
-      match scope_fn::base(scope_fn::tp(f, w)) {
-        TyReference { n } => records += [Built { w: w, record: n, leaves: false }],
-        _ => {}
-      }
-    }
-  }
-  if len(records) < 2 {
-    return out;
-  }
-  gone = carried_out(b, f, code);
-  leaving = 0;
-  for k in 0..len(records) {
-    w = records[k]!.w;
-    if scope_fn::has(gone, w) || scope_capture_adoption::record_leaves_frame(s, b, f, w) {
-      records[k].leaves = true;
-      leaving += 1;
-    }
-  }
-  if leaving == 0 || leaving == len(records) {
-    return out;
-  }
-  for c in 0..scope_fn::count(f) {
-    if !scope_fn::is_captured(f, c) || scope_fn::is_argument(f, c) {
-      continue;
-    }
-    shared = false;
-    stay: vector<integer> = [];
-    for r in records {
-      if captures(b, f, builds, records, r.record, c) {
-        if may_leave(records, r.record) {
-          shared = true;
-        } else {
-          scope_state::set_add(stay, r.record * 65536 + c);
-        }
-      }
-    }
-    if shared && len(stay) > 0 && assignments(code, c) == 1 {
-      out += stay;
-    }
-  }
-  out
+pub struct Built {
+  pub w: integer,
+  pub record: integer,
+  pub leaves: boolean
 }
 
 // Does record type `record` hold the store of `c`, and is no local of it built in a loop?
-fn captures(b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, records: vector<Built>, record: integer, c: integer) -> boolean {
-  slot = scope_capture_builds::local_slot(b, f, record, c, "");
+pub fn captures(b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, records: vector<Built>, record: integer, c: integer) -> boolean {
+  slot = scope_capture_life::local_slot(b, f, record, c, "");
   if slot < 0 || inline_value_capture(b, b.data.definitions[record]!.attributes[slot]!.typedef[0] ?? ir::TyVoid) {
     return false;
   }
@@ -140,7 +76,7 @@ fn nullable_payload(b: ir::Bundle, n: integer) -> integer {
   -1
 }
 
-fn may_leave(records: vector<Built>, record: integer) -> boolean {
+pub fn may_leave(records: vector<Built>, record: integer) -> boolean {
   for r in records {
     if r.record == record && r.leaves {
       return true;
@@ -150,7 +86,7 @@ fn may_leave(records: vector<Built>, record: integer) -> boolean {
 }
 
 // How often does `n` assign `v`?
-fn assignments(n: ir::Node, v: integer) -> integer {
+pub fn assignments(n: ir::Node, v: integer) -> integer {
   k = match n {
     NdSet { var } => if var == v { 1 } else { 0 },
     _ => 0
@@ -164,7 +100,7 @@ fn assignments(n: ir::Node, v: integer) -> integer {
 // The locals whose closure may leave the frame, on some path and under any name: what no one of
 // them can carry out stays.  A name bound to another, an arm of a branch and a closure's captures
 // are followed; a use that is not known to keep the closure here counts as carrying it out.
-fn carried_out(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+pub fn carried_out(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
   flows: vector<Flow> = [];
   closure_flows(b, code, OUT, flows);
   out: vector<integer> = [];
@@ -203,7 +139,7 @@ fn may_hold_closure(t: ir::TypeT) -> boolean {
 
 // The local or record an operand is rooted at, `other` where it has none.
 fn into(args: vector<ir::Node>, k: integer, other: integer) -> integer {
-  v = if k < len(args) { scope_capture_adoption::base_var(args[k]!) } else { -1 };
+  v = if k < len(args) { scope_capture_life::base_var(args[k]!) } else { -1 };
   if v < 0 { other } else { v }
 }
 
@@ -243,7 +179,7 @@ fn closure_flows(b: ir::Bundle, n0: ir::Node, goes: integer, flows: vector<Flow>
 fn is_own_record(b: ir::Bundle, a: ir::Node, g: integer) -> boolean {
   match scope_fn::unspan(a) {
     NdCall { def_nr, args } => b.data.definitions[def_nr]!.name == "OpFnRefClosure" && len(args) > 0
-      && scope_fn::unspan(args[0]!) is NdVar && scope_capture_adoption::base_var(args[0]!) == g,
+      && scope_fn::unspan(args[0]!) is NdVar && scope_capture_life::base_var(args[0]!) == g,
     _ => false
   }
 }

@@ -57,6 +57,7 @@ use scope_view_places;
 use scope_copy_events;
 use scope_ask;
 use scope_state;
+use scope_capture_leave;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -1487,7 +1488,7 @@ fn reads_variant_payload(w: VW, b: ir::Bundle, rhs: ir::Node) -> boolean {
           !is_nullable_wrapper_tp(b, bt) && match bt { TyEnum { is_ref } => is_ref, _ => false }
         },
         NdCall { def_nr: gd, args: gargs } => {
-          tp = if scope_ask::def_name(b, gd) == "OpGetField" { scope_view_places::int_arg(gargs, 2) ?? -1 } else { -1 };
+          tp = if scope_ask::def_name(b, gd) == "OpGetField" { scope_capture_leave::int_arg(gargs, 2) ?? -1 } else { -1 };
           is_db_struct_enum(b, tp)
         },
         _ => false
@@ -1836,7 +1837,7 @@ fn lit_key_sig(b: ir::Bundle, value: ir::Node) -> text {
       if scope_ask::def_name(b, def_nr) != "OpGetRecord" {
         return "";
       }
-      n = scope_view_places::int_arg(args, 2) ?? -1;
+      n = scope_capture_leave::int_arg(args, 2) ?? -1;
       if n <= 0 || len(args) < 3 + n {
         return "";
       }
@@ -1869,7 +1870,7 @@ fn collect_rem_keys_walk(w: VW, b: ir::Bundle, n: ir::Node, out: &vector<RemKey>
         is_sorted = if q.f == ANY {
           opt_names::peel_link(scope_fn::tp(w.f, q.v)) is TySorted
         } else {
-          raw_tp = scope_view_places::int_arg(args, 2) ?? -1;
+          raw_tp = scope_capture_leave::int_arg(args, 2) ?? -1;
           tp = if raw_tp >= 0 { raw_tp & 32767 } else { -1 };
           tp < 0 || tp >= len(b.types) || len(b.types[tp]!.parts) == 0 || (b.types[tp]!.parts[0]! is PtSorted) || (b.types[tp]!.parts[0]! is PtOrdered)
         };
@@ -2317,7 +2318,7 @@ fn producers_seq(w: VW, b: ir::Bundle, ops: vector<ir::Node>) {
     if is_value_write_clear_at(b, ops, op#index) {
       match scope_fn::unspan(op) {
         NdCall { args } => {
-          kt_vw = scope_view_places::int_arg(args, 1);
+          kt_vw = scope_capture_leave::int_arg(args, 1);
           sz_vw = if kt_vw != null && kt_vw! >= 0 && kt_vw! < len(b.types) { b.types[kt_vw!]!.size } else { -1 };
           q_vw = arg_place(b, args, 0);
           ri_vw = opt_vr_disturb::root_element_index(b, args[0]!);
@@ -2413,7 +2414,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
         }
       } else if nm == "OpCopyRecord" && len(args) == 3 {
-        raw = scope_view_places::int_arg(args, 2);
+        raw = scope_capture_leave::int_arg(args, 2);
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
           tpn = raw! & 16383;
           sz = if tpn >= 0 && tpn < len(b.types) { b.types[tpn]!.size } else { -1 };
@@ -2440,7 +2441,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
       } else if nm == "OpClearKeyed" && len(args) == 2 {
         // A null written into a tagged `__nullable<S>` slot ends the view of its payload too: at
         // the slot's own depth (`shake_payload_views`), through the view it lies in as well.
-        kt_ck = scope_view_places::int_arg(args, 1);
+        kt_ck = scope_capture_leave::int_arg(args, 1);
         if kt_ck != null && kt_ck! >= 0 && kt_ck! < len(b.types) && b.types[kt_ck!]!.name.starts_with("__nullable<") {
           sz_ck = b.types[kt_ck!]!.size;
           q = arg_place(b, args, 0);
@@ -2463,7 +2464,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         p = arg_place(b, args, 0);
         p_arg = 0;
         w.cause = GROWN;
-        fld = scope_view_places::int_arg(args, 2);
+        fld = scope_capture_leave::int_arg(args, 2);
         if p.v >= 0 && fld != null && fld! != 65535 {
           // The grown field's offset needs the record's type; unknown, the whole variable.
           off = scope_view_places::new_record_offset(b, w.f, args, fld!);
@@ -4521,7 +4522,7 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
         w.copy_seq += 1;
       }
       if nm == "OpCopyRecord" && len(args) == 3 {
-        raw = scope_view_places::int_arg(args, 2);
+        raw = scope_capture_leave::int_arg(args, 2);
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
           p = arg_place(b, args, 1);
           ri_w = opt_vr_disturb::root_element_index(b, args[1]!);
@@ -4568,12 +4569,12 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
         p = arg_place(b, args, 0);
         ri_w = opt_vr_disturb::root_element_index(b, args[0]!);
         if nm.starts_with("OpSet") && nm != "OpSetChildRec" && len(args) >= 2 && p.depth == 0 {
-          off = scope_view_places::int_arg(args, 1);
+          off = scope_capture_leave::int_arg(args, 1);
           if off != null {
             p = opt_vr_disturb::Place { v: p.v, f: opt_vr_disturb::add_offset(p.f, off!), depth: 0 };
           }
         } else if nm == "OpNewRecord" && len(args) >= 3 && p.depth == 0 {
-          fld_nr = scope_view_places::int_arg(args, 2);
+          fld_nr = scope_capture_leave::int_arg(args, 2);
           if fld_nr != null && fld_nr! != 65535 {
             off_nr = scope_view_places::new_record_offset(b, w.f, args, fld_nr!);
             if off_nr >= 0 {
@@ -4735,18 +4736,18 @@ fn end_replaced_captures(w: VW, b: ir::Bundle, n: ir::Node) {
     NdCall { def_nr, args } => {
       nm = scope_ask::def_name(b, def_nr);
       if nm == "OpCopyRecord" && len(args) == 3 {
-        raw = scope_view_places::int_arg(args, 2) ?? -1;
+        raw = scope_capture_leave::int_arg(args, 2) ?? -1;
         if raw >= 0 && raw & 16384 == 0 {
           end_written_place(w, b, args[1]!, row_size(b, raw), 0);
         }
       } else if nm == "OpClearKeyed" && len(args) == 2 {
-        kt = scope_view_places::int_arg(args, 1) ?? -1;
+        kt = scope_capture_leave::int_arg(args, 1) ?? -1;
         if kt >= 0 {
           size = row_size(b, kt);
           end_written_place(w, b, args[0]!, if size < COLLECTION_SLOT { COLLECTION_SLOT } else { size }, 0);
         }
       } else if nm == "OpClear" && len(args) == 2 {
-        row = scope_view_places::int_arg(args, 1) ?? -1;
+        row = scope_capture_leave::int_arg(args, 1) ?? -1;
         if row >= 0 {
           end_written_place(w, b, args[0]!, row_size(b, row), 0);
         }
@@ -4819,7 +4820,7 @@ fn inner_offset(w: VW, b: ir::Bundle, n: ir::Node) -> integer {
       if nm != "OpGetField" && nm != "OpGetText" && nm != "OpSetText" && nm != "OpSetTextReplace" {
         return 0;
       }
-      off = scope_view_places::int_arg(args, 1) ?? -1;
+      off = scope_capture_leave::int_arg(args, 1) ?? -1;
       base = if off >= 0 { inner_offset(w, b, args[0]!) } else { scope_capture_keep::UNKNOWN };
       if base < 0 { scope_capture_keep::UNKNOWN } else { base + off }
     },

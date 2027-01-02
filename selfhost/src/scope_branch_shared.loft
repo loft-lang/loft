@@ -8,10 +8,9 @@
 use ir;
 use scope_fn;
 use scope_closure_keep;
-use scope_capture_builds;
-use scope_capture_adoption;
 use scope_ask;
 use scope_state;
+use scope_capture_life;
 
 // What fn-ref local `v` may hold: the closures, each `local * 4294967296 + assignment count` of
 // the local that first held it, and whether a branch chose — an arm that captures nothing names
@@ -214,7 +213,7 @@ fn visit(b: ir::Bundle, sw: SharedWalk, n: ir::Node) {
       if def_nr == sw.set_dbref && len(args) > 2 {
         w = match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
         c = scope_ask::filled_capture(b, args[2]);
-        if w >= 0 && c >= 0 && c % 2 == 1 && scope_capture_builds::is_record_local(sw.f, w) {
+        if w >= 0 && c >= 0 && c % 2 == 1 && scope_capture_life::is_record_local(sw.f, w) {
           note_capture(sw, w, c / 2);
         }
       }
@@ -308,7 +307,7 @@ fn borrow_group(b: ir::Bundle, f: ir::Function, code: ir::Node, caps: vector<FnC
       leavers += [i];
     }
     for j in group {
-      if j#index > i#index && (caps[i]!.w == caps[j]!.w || !scope_capture_adoption::builds_are_mutually_exclusive(b, code, caps[i]!.w, caps[j]!.w, [for r in caps[i]!.roots { r / ROOT }])) {
+      if j#index > i#index && (caps[i]!.w == caps[j]!.w || !scope_capture_life::builds_are_mutually_exclusive(b, code, caps[i]!.w, caps[j]!.w, [for r in caps[i]!.roots { r / ROOT }])) {
         coexist = true;
       }
     }

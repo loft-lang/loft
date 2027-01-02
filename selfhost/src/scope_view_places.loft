@@ -17,19 +17,10 @@ use cgen_types;
 use scope_capture_keep;
 use scope_ask;
 use scope_call_writes;
+use scope_capture_leave;
 
 const ANY = 4294967295;
 const MAXD = 255;
-
-pub fn int_arg(args: vector<ir::Node>, i: integer) -> integer? {
-  if i >= len(args) {
-    return null;
-  }
-  match scope_fn::unspan(args[i]!) {
-    NdInt { n } => n,
-    _ => null
-  }
-}
 
 // `grown_containers`' field offset of an `OpNewRecord(parent, tp, fld)`: -1 when the type or
 // the field cannot be read.
@@ -46,7 +37,7 @@ pub fn record_field_offset(b: ir::Bundle, f: ir::Function, args: vector<ir::Node
       tp = if td >= 0 { b.data.definitions[td]!.known_type } else { -1 };
     },
     _ => {
-      tp = int_arg(args, tp_arg) ?? -1;
+      tp = scope_capture_leave::int_arg(args, tp_arg) ?? -1;
     }
   }
   if tp < 0 || tp >= len(b.types) || len(b.types[tp].parts) == 0 {
@@ -531,7 +522,7 @@ fn choice_places(b: ir::Bundle, value: ir::Node, f: ir::Function, env: scope_cal
       inner: vector<VPlace> = [];
       choice_places(b, args[0]!, f, env, depth + 1, inner);
       is_field = scope_ask::def_name(b, def_nr) == "OpGetField";
-      off = if is_field { int_arg(args, 1) } else { null };
+      off = if is_field { scope_capture_leave::int_arg(args, 1) } else { null };
       for ip in inner {
         pf = if ip.depth == 0 && off != null { if ip.f == ANY { off! } else { ip.f + off! } } else { ip.f };
         note_place(out, ip.v, pf, if is_field { ip.depth } else { min(ip.depth + 1, MAXD) });

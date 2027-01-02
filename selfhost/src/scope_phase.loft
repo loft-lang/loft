@@ -28,7 +28,6 @@ use scope_handoff;
 use scope_capture_builds;
 use scope_capture_keep;
 use scope_capture_writes;
-use scope_staying_closures;
 use scope_closure_keep;
 use scope_view_walk;
 use scope_const_fn;
@@ -38,6 +37,7 @@ use scope_steps;
 use scope_mixed_names;
 use scope_ask;
 use scope_state;
+use scope_capture_leave;
 
 pub struct Phase {
   pub code: ir::Node,
@@ -247,7 +247,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_state::Ops, vw: scope_view_walk:
     }
   }
   s.capture_build_backing = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, function, orig_code, s.views_to_materialise);
-  s.capture_build_backing.stays_beside_a_leaver = scope_staying_closures::stays_beside_a_leaver(s, b, function, s.capture_build_backing, orig_code);
+  s.capture_build_backing.stays_beside_a_leaver = scope_capture_leave::stays_beside_a_leaver(s, b, function, s.capture_build_backing, orig_code);
   for lent in scope_closure_keep::captures_lent_to_a_call(b, function, orig_code) {
     scope_state::set_add(s.capture_build_backing.stays_beside_a_leaver, lent);
   }

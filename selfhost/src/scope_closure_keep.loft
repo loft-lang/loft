@@ -19,7 +19,6 @@ use scope_backings;
 use scope_scan;
 use binds;
 use scope_capture_binds;
-use scope_capture_builds;
 use scope_capture_adoption;
 use scope_drops;
 use scope_displaced_closure;
@@ -31,6 +30,9 @@ use scope_wrapped_builds;
 use scope_capture_takeover;
 use scope_ask;
 use scope_state;
+use scope_capture_leave;
+use scope_capture_life;
+use scope_capture_names;
 
 // A build, a flow or an argument build of the confinement walk: the record (or fn-ref) `a`,
 // the holder `g`, the callee and argument, the loop (-1 outside every loop).
@@ -586,9 +588,9 @@ fn called_argument(b: ir::Bundle, w: CWalk, f: ir::Function, ab: const Flow) -> 
 // The local whose value field `a` of closure record type `record` captures, -1 for none.  Two blocks
 // may each declare the name (loft#3140): `w.taken` says which of them the build stored.
 fn captured_local(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, a: integer) -> integer {
-  nm = scope_capture_builds::capture_name(b, f, record, a);
+  nm = scope_capture_life::capture_name(b, f, record, a);
   for p in w.taken {
-    if scope_capture_builds_record(f, p / 65536) == record && scope_capture_builds::goes_by(f, p % 65536, nm) {
+    if scope_capture_builds_record(f, p / 65536) == record && scope_capture_life::goes_by(f, p % 65536, nm) {
       return p % 65536;
     }
   }
@@ -724,7 +726,7 @@ fn capture_set_in(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, lp:
   old = env_variable("LOFT_LOOP_LOCAL_CAPTURE_UNCONFINES") != null;
   for at in b.data.definitions[record]!.attributes {
     a = at#index;
-    if !old && !scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
+    if !old && !scope_capture_leave::capture_attr_is_cascade_relevant(b, record, a) {
       continue;
     }
     c = captured_local(b, w, f, record, a);
@@ -1237,7 +1239,7 @@ fn call_rebinds_a_build(k: scope_state::ClosureKeep, b: ir::Bundle, f: ir::Funct
   built: vector<integer> = [];
   answered: vector<integer> = [];
   holders_given(k, b, f, code, database, built, answered);
-  len([for h in answered if scope_fn::has(built, h) && scope_mixed_names::releases_its_closure(f, h) { h }]) > 0
+  len([for h in answered if scope_fn::has(built, h) && scope_capture_names::releases_its_closure(f, h) { h }]) > 0
 }
 
 fn holders_given(k: scope_state::ClosureKeep, b: ir::Bundle, f: ir::Function, n: ir::Node, database: integer, built: vector<integer>, answered: vector<integer>) {
@@ -2699,7 +2701,7 @@ pub fn closure_keep_pass_end(s: scope_state::Scopes, b: ir::Bundle, bl: ir::Bloc
         // (A build's own snapshot is the frame's as well, `record_adopts_capture`: the record
         // borrows it, so a frame that lets go of it here leaves its store to nobody.)
         cl = s.closure_keep.capture_locals[ci]!;
-        if s.closure_keep.capture_records[ci]! == r && (scope_fn::has(reassigned, cl) || scope_capture_builds::is_build_snapshot(f, cl)) {
+        if s.closure_keep.capture_records[ci]! == r && (scope_fn::has(reassigned, cl) || scope_capture_life::is_build_snapshot(f, cl)) {
           has_reassigned = true;
         }
       }
@@ -2965,7 +2967,7 @@ fn owned_capture_pair(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, r:
     _ => return []
   };
   xm = scope_state::mapped(s, x);
-  a = scope_capture_builds::local_slot(b, f, record, xm, "");
+  a = scope_capture_life::local_slot(b, f, record, xm, "");
   if a < 0 {
     return [];
   }
@@ -3423,10 +3425,10 @@ fn walk_adopted_detach(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, n
         holders: vector<integer> = [];
         bk = scope_state::get(s.capture_build_backing.backing, x);
         if bk >= 0 {
-          if scope_fn::fn_label(f, bk).starts_with("__vdb_") && scope_fn::has(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, bk), rec) {
+          if scope_fn::fn_label(f, bk).starts_with("__vdb_") && scope_fn::has(scope_capture_leave::owning_record_locals(s, b, f, s.capture_build_backing, bk), rec) {
             holders = [bk];
           }
-        } else if scope_fn::has(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, x), rec) {
+        } else if scope_fn::has(scope_capture_leave::owning_record_locals(s, b, f, s.capture_build_backing, x), rec) {
           holders = [for wb in scope_state::list_of(s.witness_buffer, x) { wb }];
         }
         off = args[1]!;

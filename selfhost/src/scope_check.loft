@@ -77,7 +77,6 @@ use scope_const_fn;
 use scope_exit_record;
 use scope_handles;
 use scope_called_closures;
-use scope_capture_builds;
 use scope_rebound_captures;
 use scope_leaving_exit;
 use scope_record_presence;
@@ -103,6 +102,7 @@ use store_records;
 use call_groups;
 use frame;
 use scope_state;
+use scope_capture_life;
 
 // Every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
@@ -729,7 +729,7 @@ fn lay_out_closure_frames(b: ir::Bundle, from: integer, settled: vector<boolean>
     if !(settled[d_nr] ?? false) || len(d.code) == 0 {
       continue;
     }
-    records: vector<integer> = [for x in d.variables.variables if scope_capture_builds::is_record_local(d.variables, x#index) { x#index }];
+    records: vector<integer> = [for x in d.variables.variables if scope_capture_life::is_record_local(d.variables, x#index) { x#index }];
     if len(records) > 0 && record_shares_a_live_slot(d.variables, scope::intervals(scope::zero_var_size(d.code[0]!), d.variables, scope::ops_of(b)), records) {
       relayout_host_result(b, d_nr, ivs_out);
     }

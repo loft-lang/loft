@@ -24,6 +24,8 @@ use scope_capture_builds;
 use scope_capture_adoption;
 use scope_arm_release;
 use scope_state;
+use scope_capture_leave;
+use scope_capture_names;
 
 // The frees a scope exit emits.  Free placement is
 // derived, not decided (`@FR-O-Derived`): a local is freed iff it owns its store and does not
@@ -54,7 +56,7 @@ pub fn get_free_vars(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, to_
   vars = claimants_after_their_tuples(s, scope_state::variables(s, to_scope));
   // loft#1443's second half — the closure records this frame writes OUT through a `&fn(…)` link:
   // delivered, as a `return` delivers (`@FR-B-Ref-Uniform`).
-  link_delivered = scope_capture_adoption::link_written_closure_records(s, b, f);
+  link_delivered = scope_capture_leave::link_written_closure_records(s, b, f);
   // `@FR-O-Complete`, loft#3054.
   // `LOFT_NO_PAR_EXIT_DROP=1` drops a `par` loop's results past its last row alone.
   every_exit = env_variable("LOFT_NO_PAR_EXIT_DROP") == null;
@@ -166,7 +168,7 @@ pub fn get_free_vars(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, to_
       // @FR-L-CapOwn, loft#1464 — a witnessed local a closure record adopted under a CONDITIONAL
       // build: released unless the record was built, by identity against the witness.
       if scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
-        records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
+        records = scope_capture_leave::owning_record_locals(s, b, f, s.capture_build_backing, v);
         if len(records) > 0 {
           guarded += [scope_capture_builds::free_unless_record_built(s, v, records, w, null)];
         }
@@ -474,60 +476,13 @@ fn claim_add(m: vector<scope_state::VarList>, w: integer, t: integer) {
   m += [scope_state::VarList { v: w, items: [t] }];
 }
 
-// What a fn local holds, read from its assignments: the closure record locals of this frame that
-// made it, whether one is a call's answer, and whether that is all of it.  Not known where the
-// frame may release the closure by another name as well: the local is given another one, or given
-// to one.
-struct Named { known: boolean, answered: boolean, records: vector<integer> }
-
-fn closure_sources(f: ir::Function, n: ir::Node, v: integer, out: &Named) {
+fn closure_sources(f: ir::Function, n: ir::Node, v: integer, out: &scope_capture_names::Named) {
   match n {
-    NdSet { var: to, inner } => closure_leaf(f, inner, to, v, out),
+    NdSet { var: to, inner } => scope_capture_names::closure_leaf(f, inner, to, v, out),
     _ => {}
   }
   for c in scope_fn::children(n) {
     closure_sources(f, c, v, out);
-  }
-}
-
-fn closure_leaf(f: ir::Function, n: ir::Node, to: integer, v: integer, out: &Named) {
-  match scope_fn::unspan(n) {
-    NdIf { t, f: other } => {
-      closure_leaf(f, t, to, v, out);
-      closure_leaf(f, other, to, v, out);
-    },
-    NdBlock { block } => {
-      ops = block[0]!.operators;
-      if len(ops) > 0 {
-        closure_leaf(f, ops[len(ops) - 1]!, to, v, out);
-      }
-    },
-    NdInsert { items } => if len(items) > 0 {
-      closure_leaf(f, items[len(items) - 1]!, to, v, out);
-    },
-    // The compiler's own copy of a name bound again is no name of the program's.
-    NdVar { n: from } => if to == v || (from == v && scope_fn::fn_label(f, to) == "") {
-      out.known = false;
-    },
-    NdNull => {},
-    // A function without captures holds no closure.
-    NdInt { n: _ } => {},
-    NdFnRef { var: w } => if to == v {
-      if !scope_capture_builds::is_record_local(f, w) {
-        out.known = false;
-      } else if !scope_fn::has(out.records, w) {
-        out.records += [w];
-      }
-    },
-    NdCall { def_nr: _ } => if to == v {
-      out.answered = true;
-    },
-    NdCallRef { var: _ } => if to == v {
-      out.answered = true;
-    },
-    _ => if to == v {
-      out.known = false;
-    }
   }
 }
 
@@ -592,7 +547,7 @@ fn fnref_release(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   }
   // `closure_records_of_source`: a fn-ref local's own type names the record it holds.
   carried: vector<integer> = [];
-  scope_capture_adoption::closure_records_of_source(b, f, v, carried);
+  scope_capture_leave::closure_records_of_source(b, f, v, carried);
   // …and the fn-ref that carries a record OUT through a `&fn(…)` link (loft#1443).
   link_carries = false;
   for w in carried {
@@ -644,7 +599,7 @@ fn fnref_release(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   // the arm says which closure leaves (`answer_settles_records`), the arm released the others.
   if keep_holder && ret_var >= 0 && !scope_arm_release::answer_settles_records(f, s.def_code, ret_var) && ret_var != v && scope_fn::has(s.closure_keep.holders, ret_var) && env_variable("LOFT_NO_HAND_BACK_NAME") == null {
     for r in local_records {
-      if scope_capture_adoption::arm_value_delivers_record(b, ir::NdVar { n: ret_var }, r, f, s.def_code) {
+      if scope_capture_leave::arm_value_delivers_record(b, ir::NdVar { n: ret_var }, r, f, s.def_code) {
         arm_released = false;
       }
     }
@@ -658,10 +613,10 @@ fn fnref_release(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   // `@FR-L-CapOwn` — where the build that adopted this closure sits on a path, a run that skips it
   // leaves the release with the frame, as for a captured struct.
   if may_free && adopted && frame_releases_closure(s, b, f, v) {
-    records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
+    records = scope_capture_leave::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
       hook: ir::Node? = if s.ops.any_closure_drop { ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: v }] } } else { null };
-      named = Named { known: true, answered: false, records: [] };
+      named = scope_capture_names::Named { known: true, answered: false, records: [] };
       closure_sources(f, def_body.code[0] ?? ir::NdNull, v, named);
       // A name given several lambdas holds the last build of ONE of these records: its type names
       // the last lambda alone.
@@ -720,10 +675,10 @@ fn frame_releases_closure(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function
     && !scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, c) {
     return false;
   }
-  if len(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, c)) == 0 {
+  if len(scope_capture_leave::owning_record_locals(s, b, f, s.capture_build_backing, c)) == 0 {
     return false;
   }
-  named = Named { known: true, answered: false, records: [] };
+  named = scope_capture_names::Named { known: true, answered: false, records: [] };
   closure_sources(f, b.data.bodies[s.d_nr]!.code[0] ?? ir::NdNull, c, named);
   named.known && !(named.answered && len(named.records) > 0)
 }
@@ -996,7 +951,7 @@ fn record_release(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, v: int
     }
     guarded += [scope_capture_builds::free_unless_leaver_holds(s, v, owners, rets, captors, owner_hook(s, b, f, v, exited, guarded_hooks))];
   } else if !emit && captured_ref && stands_in && scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
-    records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
+    records = scope_capture_leave::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
       // loft#2835 — a local the loop binds again holds a store of its own each pass: the record
       // slot ends with the pass, so a record there is this pass's.
@@ -1210,7 +1165,7 @@ fn unbuilt_capture_release(s: scope_state::Scopes, b: ir::Bundle, f: ir::Functio
     return [];
   }
   slots: vector<integer> = [];
-  for r in scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v) {
+  for r in scope_capture_leave::owning_record_locals(s, b, f, s.capture_build_backing, v) {
     off = scope_capture_builds::capture_release_slot(b, f, r, v);
     if off >= 0 {
       slots += [r * 65536 + off];

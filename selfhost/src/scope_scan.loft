@@ -28,7 +28,6 @@ use scope_tuple_members;
 use scope_drops;
 use scope_witness;
 use scope_handoff;
-use scope_capture_builds;
 use scope_closure_keep;
 use scope_capture_adoption;
 use scope_capture_keep;
@@ -39,6 +38,8 @@ use loop_shape;
 use scope_read_holder;
 use scope_ask;
 use scope_state;
+use scope_capture_life;
+use scope_capture_names;
 
 // What the scan of function `d_nr` settled for the verdicts read after the pass.
 pub struct FrameFact {
@@ -979,7 +980,7 @@ fn scan_call(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<
       NdCall { def_nr: g, args: ga } => if g == s.ops.get_dbref && c >= 0 && len(ga) > 1 {
         rec = var_node(ga[0]!);
         at = match scope_fn::unspan(ga[1]!) { NdInt { n } => n, _ => -1 };
-        if rec >= 0 && at >= 0 && record_slot_pos(s, b, f, rec, scope_state::mapped(s, c), "") == at {
+        if rec >= 0 && at >= 0 && scope_capture_names::record_slot_pos(s, b, f, rec, scope_state::mapped(s, c), "") == at {
           oh = owner_slot_handoff(s, b, f, rec, c);
           if oh != null {
             rec_v = scope_state::mapped(s, rec);
@@ -1641,36 +1642,6 @@ pub struct OwnerHolders {
   pub temps: vector<integer>
 }
 
-// The byte position of the slot of record local `rec` that holds capture `c`, or of the one beside it
-// that `suffix` names; -1 for none.
-fn record_slot_pos(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c: integer, suffix: text) -> integer {
-  r = scope_state::mapped(s, rec);
-  record = match scope_fn::base(scope_fn::tp(f, r)) {
-    TyReference { n } => n,
-    _ => -1
-  };
-  slot = if record < 0 { -1 } else { scope_capture_builds::local_slot(b, f, record, c, suffix) };
-  if slot < 0 {
-    return -1;
-  }
-  field = b.data.definitions[record]!.attributes[slot]!.name;
-  t = b.types[b.data.definitions[record]!.known_type];
-  if t == null {
-    return -1;
-  }
-  fields: vector<ir::DbField> = match t!.parts[0] {
-    PtStruct { fields } => fields,
-    PtEnumValue { fields } => fields,
-    _ => []
-  };
-  for fld in fields {
-    if fld.name == field {
-      return if fld.position == 65535 { -1 } else { fld.position };
-    }
-  }
-  -1
-}
-
 // loft#2131: where the build of closure record local
 // `rec` hands capture `c` to its OWNER slot, the slot's position and the frame's holders.
 pub fn owner_slot_handoff(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c0: integer) -> OwnerHolders? {
@@ -1686,14 +1657,14 @@ pub fn owner_slot_handoff(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function
   if record < 0 {
     return null;
   }
-  if !scope_capture_adoption::owner_slot_takes(b, f, s.capture_build_backing, record, c) {
+  if !scope_capture_life::owner_slot_takes(b, f, s.capture_build_backing, record, c) {
     return null;
   }
-  own_pos = record_slot_pos(s, b, f, rec, c, "__own");
+  own_pos = scope_capture_names::record_slot_pos(s, b, f, rec, c, "__own");
   if own_pos < 0 {
     return null;
   }
-  temps = scope_capture_adoption::join_arm_holders(f, s.capture_build_backing, c);
+  temps = scope_capture_life::join_arm_holders(f, s.capture_build_backing, c);
   // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
   // pass, so the builds read ahead of it name none.
   for t in scope_state::list_of(s.join_holders, c) {

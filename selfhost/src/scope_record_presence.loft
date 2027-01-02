@@ -11,9 +11,9 @@
 
 use ir;
 use scope_fn;
-use scope_capture_builds;
 use ir_pass_tree;
 use scope_state;
+use scope_capture_life;
 
 // What holds on every path to a point: the record locals that name a record and those that name
 // none; one in neither list is unknown.  `reached` is false where control does not get there.
@@ -91,7 +91,7 @@ pub fn decide_record_tests(b: ir::Bundle, from: integer, settled: vector<boolean
     f = d_body.variables;
     records = false;
     for w in 0..scope_fn::count(f) {
-      if scope_capture_builds::is_record_local(f, w) {
+      if scope_capture_life::is_record_local(f, w) {
         records = true;
       }
     }
@@ -161,7 +161,7 @@ fn follow(b: ir::Bundle, f: ir::Function, ops: scope_state::Ops, s: Presence, n:
     },
     NdSet { var: v, inner } => {
       rhs = follow(b, f, ops, s, inner, at);
-      if s.after.reached && scope_capture_builds::is_record_local(f, v) {
+      if s.after.reached && scope_capture_life::is_record_local(f, v) {
         s.after = learnt(s.after, v, names_a_record(b, ops, rhs));
       }
       return ir::NdSet { var: v, inner: rhs };
@@ -239,7 +239,7 @@ fn called(b: ir::Bundle, f: ir::Function, ops: scope_state::Ops, s: Presence, d:
   nm = def.name;
   for a in args {
     v = ir_pass_tree::var_of(a) ?? -1;
-    if v < 0 || !scope_capture_builds::is_record_local(f, v) {
+    if v < 0 || !scope_capture_life::is_record_local(f, v) {
       continue;
     }
     if nm == "OpDatabase" {

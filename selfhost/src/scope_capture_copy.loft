@@ -12,9 +12,9 @@
 
 use ir;
 use scope_fn;
-use scope_capture_builds;
 use ir_pass_tree;
 use scope_state;
+use scope_capture_life;
 
 // A lambda a fn local is bound to, and the closure record its build fills.
 struct Lambda { def_nr: integer, record: integer }
@@ -381,7 +381,7 @@ fn copy(b: ir::Bundle, s: ir::Node, x: integer, f: ir::Function, ops: scope_stat
   if record < 0 {
     return -1;
   }
-  slot = scope_capture_builds::local_slot(b, f, record, x, "__clos");
+  slot = scope_capture_life::local_slot(b, f, record, x, "__clos");
   if slot < 0 {
     return -1;
   }

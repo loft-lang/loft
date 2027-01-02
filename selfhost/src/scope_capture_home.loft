@@ -19,12 +19,12 @@ use scope_fn;
 use scope_backings;
 use scope_move_elide;
 use ir_pass_tree;
-use scope_capture_adoption;
 use scope_call_writes;
 use scope_pass_handover;
 use scope_reshape_refusals;
 use type_hooks;
 use scope_state;
+use scope_capture_life;
 
 // A literal bind of a captured local: the backing it fills, its place in the text, its loop depth.
 struct Bind { x: integer, backing: integer, at: integer, depth: integer }
@@ -424,7 +424,7 @@ fn hold(f: ir::Function, n: ir::Node, line: integer, around: vector<Around>, hel
     NdSet { var: to, inner } => match scope_fn::unspan(inner) {
       NdVar { n: from } => { held.moved += [Moved { from: from, to: to, around: around }]; },
       NdCall { def_nr, args } => if def_nr == child && len(args) > 0 {
-        h = scope_capture_adoption::base_var(args[0]!);
+        h = scope_capture_life::base_var(args[0]!);
         if h >= 0 {
           held.hosts += [Pair { from: to, to: h }];
         }

@@ -30,6 +30,7 @@ use scope_buffers;
 use ir_tail_frame;
 use scope_ask;
 use scope_state;
+use scope_capture_leave;
 
 // The return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -177,8 +178,8 @@ pub fn free_vars(s: scope_state::Scopes, b: ir::Bundle, is_return: boolean, expr
     // adopter nulls its capture slots first, so its cascade reaches no capture the delivered one
     // still holds.  A record handed out through a `&fn(…)` link is never in the tail, so no arm
     // speaks for it.
-    adopters = scope_capture_adoption::capture_store_adopters(b, f, s.capture_build_backing).groups;
-    link_delivered = scope_capture_adoption::link_written_closure_records(s, b, f);
+    adopters = scope_capture_leave::capture_store_adopters(b, f, s.capture_build_backing).groups;
+    link_delivered = scope_capture_leave::link_written_closure_records(s, b, f);
     leaving: vector<integer> = [];
     for v in 0..scope_fn::count(f) {
       if scope_fn::is_argument(f, v) {
@@ -188,7 +189,7 @@ pub fn free_vars(s: scope_state::Scopes, b: ir::Bundle, is_return: boolean, expr
         TyReference { n } => n,
         _ => -1
       };
-      if rec >= 0 && ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") && scope_capture_adoption::record_store_leaves_frame(s, b, f, v) && !scope_fn::has(link_delivered, v) {
+      if rec >= 0 && ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") && scope_capture_leave::record_store_leaves_frame(s, b, f, v) && !scope_fn::has(link_delivered, v) {
         leaving += [v];
       }
     }
@@ -385,7 +386,7 @@ pub fn free_vars(s: scope_state::Scopes, b: ir::Bundle, is_return: boolean, expr
   // `@FR-L-CapOwn` — a record that captured the closure this return hands out lets go of it ahead
   // of every release (`return f` while a closure that calls `f` stays): the caller has it now.
   if is_return && ret_var != scope_fn::NONE && scope_fn::base(scope_fn::tp(f, ret_var)) is TyFunction {
-    ls = scope_arm_release::captors_let_go(s, b, f, scope_arm_release::captured_record(f, s.def_code, ret_var), ret_var, []) + ls;
+    ls = scope_arm_release::captors_let_go(s, b, f, scope_capture_leave::captured_record(f, s.def_code, ret_var), ret_var, []) + ls;
   }
   // loft#2671 — a backing the sweep already releases is that free's; and a buffer guarded against
   // a source that owns nothing needs the join leg's temp to be re-keyed on.

@@ -20,12 +20,13 @@
 
 use ir;
 use scope_fn;
-use scope_capture_builds;
 use scope_capture_adoption;
 use scope_closure_keep;
 use scope_displaced_closure;
 use scope_wrapper_chains;
 use scope_state;
+use scope_capture_life;
+use scope_capture_names;
 
 // What the body does with one fn local: the record locals of the closures built for it, whether it
 // is given a call's closure, and whether it is given or used in a way that is none of these.
@@ -65,7 +66,7 @@ fn under_a_wrapper(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<int
   }
   names: vector<Name> = [for v in 0..scope_fn::count(f) if names_a_closure(f, v) { Name { f: v } }];
   read_names(b, f, code, names, true);
-  lives = scope_capture_adoption::lifetimes_of(scope_state::ops_of(b), b, code);
+  lives = scope_capture_life::lifetimes_of(scope_state::ops_of(b), b, code);
   for n in names {
     if len(n.built) != 1 || len([for p in over if p.value == n.f { 1 }]) == 0 {
       continue;
@@ -96,7 +97,7 @@ fn under_a_wrapper(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<int
 // The builds of `frame_builds` whose name is given a call's closure elsewhere.
 fn beside_a_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
-  records = len([for v in 0..scope_fn::count(f) if scope_capture_builds::is_record_local(f, v) { v }]);
+  records = len([for v in 0..scope_fn::count(f) if scope_capture_life::is_record_local(f, v) { v }]);
   if records == 0 || env_variable("LOFT_NO_MIXED_NAME_BORROW") != null {
     return out;
   }
@@ -105,11 +106,11 @@ fn beside_a_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integ
     return out;
   }
   read_names(b, f, code, names, false);
-  mixed = [for n in names if n.answered && !n.other && len(n.built) == 1 && releases_its_closure(f, n.f) { n }];
+  mixed = [for n in names if n.answered && !n.other && len(n.built) == 1 && scope_capture_names::releases_its_closure(f, n.f) { n }];
   if len(mixed) == 0 {
     return out;
   }
-  lives = scope_capture_adoption::lifetimes_of(scope_state::ops_of(b), b, code);
+  lives = scope_capture_life::lifetimes_of(scope_state::ops_of(b), b, code);
   for n in mixed {
     if scope_capture_adoption::outlive(lives, n.built[0]!, [n.f]) {
       out += [n.built[0]!];
@@ -125,12 +126,6 @@ pub fn names_a_closure(f: ir::Function, v: integer) -> boolean {
     && !scope_fn::is_argument(f, v)
     && !scope_fn::is_captured(f, v)
     && !scope_fn::is_compiler_generated(f, v)
-}
-
-// Does fn local `v` release what it holds?  Its type names the record local instead where that one
-// does (`f = made(1); f = fn() { k }`).
-pub fn releases_its_closure(f: ir::Function, v: integer) -> boolean {
-  len([for r in scope_fn::depend(scope_fn::tp(f, v)) if r < scope_fn::count(f) && scope_capture_builds::is_record_local(f, r) { r }]) == 0
 }
 
 fn note_other(names: vector<Name>, v: integer) {

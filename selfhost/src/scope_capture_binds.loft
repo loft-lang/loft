@@ -30,12 +30,12 @@ use ir_pass_tree;
 use own;
 use scope_arm_binds;
 use scope_backings;
-use scope_capture_builds;
 use scope_closure_keep;
 use scope_fn;
 use scope_loop_names;
 use scope_move_elide;
 use scope_ask;
+use scope_capture_life;
 
 struct Cut {
   get_field: integer,
@@ -441,7 +441,7 @@ fn lending_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_ref: integer, o
     NdCall { def_nr: d, args } => if d == set_ref && len(args) > 2 {
       w = match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 };
       q = match scope_fn::unspan(args[2]!) { NdVar { n: v } => v, _ => -1 };
-      if w >= 0 && q >= 0 && is_lent(f, q) && scope_capture_builds::is_record_local(f, w) {
+      if w >= 0 && q >= 0 && is_lent(f, q) && scope_capture_life::is_record_local(f, w) {
         match scope_fn::base(scope_fn::tp(f, w)) {
           TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__closure_") {
             out += [r];

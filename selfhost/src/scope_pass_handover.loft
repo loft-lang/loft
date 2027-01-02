@@ -34,9 +34,9 @@ use scope_backings;
 use scope_call_writes;
 use scope_closure_keep;
 use scope_capture_adoption;
-use scope_capture_builds;
 use ir_pass_tree;
 use scope_state;
+use scope_capture_life;
 
 // One capture a closure record's build writes, the slot the closure reads it from (-1: not known),
 // and the innermost loop around the build (0: none).
@@ -352,7 +352,7 @@ fn walk(w: Found, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, in_l
         }
       } else if !(scope_fn::is_null(inner)) {
         bk = backing_of(b, f, v, inner, o.get_field);
-        if bk >= 0 && bk != v && scope_capture_adoption::base_var(inner) == bk {
+        if bk >= 0 && bk != v && scope_capture_life::base_var(inner) == bk {
           w.views = [for x in w.views if x.local != v { x }] + [View { local: v, code: scope_fn::unspan(inner) }];
         }
         if bk >= 0 {
@@ -513,7 +513,7 @@ fn owner_slot(b: ir::Bundle, f: ir::Function, r: integer, x: integer) -> integer
   if record < 0 {
     return -1;
   }
-  a = scope_capture_builds::local_slot(b, f, record, x, "#exit");
+  a = scope_capture_life::local_slot(b, f, record, x, "#exit");
   if a < 0 {
     return -1;
   }
@@ -655,7 +655,7 @@ fn settle_of(w: Found, b: ir::Bundle, f: ir::Function, at: integer, made: vector
   all: vector<Holder> = [];
   for c in takers {
     field = hosted_of(w, c.record)!.field;
-    add_holder(all, Holder { host: scope_capture_adoption::base_var(field), field: field });
+    add_holder(all, Holder { host: scope_capture_life::base_var(field), field: field });
   }
   i = 0;
   #decreases 1 + len(w.uses.renamed) * 2 + len(takers) - i
@@ -678,7 +678,7 @@ fn settle_of(w: Found, b: ir::Bundle, f: ir::Function, at: integer, made: vector
   // counts as a writer here.
   shares = len([for c in takers if !only_reads(w, b, c.record) { 1 }]) > 0;
   holders = [for h in all if named_in(w, h.host, at, true) && named_in(w, h.host, at, false) { h }];
-  [Settle { shares: shares, holders: holders, read: first.slot, owner: owner, view_of: scope_capture_adoption::base_var(view), view: view, copy: -1 }]
+  [Settle { shares: shares, holders: holders, read: first.slot, owner: owner, view_of: scope_capture_life::base_var(view), view: view, copy: -1 }]
 }
 
 // Does the closure in `record` only read what it captured, and answer a scalar or a text?
@@ -793,7 +793,7 @@ fn give(m: Moves, w: Found, b: ir::Bundle, f: ir::Function, made: vector<integer
       given += [Taker { record: c.record, local: c.local, slot: slot }];
     }
     if !in_place {
-      host = scope_capture_adoption::base_var(first.field);
+      host = scope_capture_life::base_var(first.field);
       if !scope_fn::has(w.stays, host) || type_hooks::owns_droppable(b, scope_fn::tp(f, local)) {
         return;
       }
@@ -1233,7 +1233,7 @@ fn without_release(n: ir::Node, released: vector<integer>, free_if: integer) -> 
 fn releases_one(w: ir::Node, released: vector<integer>, free_if: integer) -> boolean {
   match scope_fn::unspan(w) {
     NdIf { t } => match scope_fn::unspan(t) {
-      NdCall { def_nr, args } => def_nr == free_if && len(args) > 0 && scope_fn::has(released, scope_capture_adoption::base_var(args[0]!)),
+      NdCall { def_nr, args } => def_nr == free_if && len(args) > 0 && scope_fn::has(released, scope_capture_life::base_var(args[0]!)),
       _ => false
     },
     _ => false

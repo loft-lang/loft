@@ -19,8 +19,8 @@ use scope_fn;
 use ir_pass_tree;
 use scope_capture_copy;
 use scope_displaced_closure;
-use scope_arm_release;
 use scope_ask;
+use scope_capture_leave;
 
 // Write every held answer of the bodies from `from` on where it is given.
 pub fn answer_in_place(b: ir::Bundle, from: integer) {
@@ -108,7 +108,7 @@ fn answers_chosen(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, a
       }
       return false;
     },
-    NdVar { n: v } => { return at_exit && !scope_fn::is_argument(f, v) && scope_arm_release::captured_record(f, code, v) < 0 && !scope_arm_release::built_in_a_loop(b, code, scope_arm_release::possible_records(f, code, v), false); },
+    NdVar { n: v } => { return at_exit && !scope_fn::is_argument(f, v) && scope_capture_leave::captured_record(f, code, v) < 0 && !scope_capture_leave::built_in_a_loop(b, code, scope_capture_leave::possible_records(f, code, v), false); },
     _ => {}
   }
   for c in scope_fn::children(u) {

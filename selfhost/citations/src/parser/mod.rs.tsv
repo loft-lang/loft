@@ -110,3 +110,5 @@ registered	loft#2922	the switch reader `vector_value_body_off` is ported beside 
 registered	loft#2008	The port counts the staged reads of a keyed destination, which takes no snapshot, in its variable table (`keyed_stage_len`), set by the keyed append and read where the `=` puts its clear.	selfhost/src/el_vars.loft
 registered	@C127	The port keeps the ranges a statement's comprehensions may leave with its variables.	selfhost/src/el_vars.loft
 port	selfhost/src/el_rebind.loft
+port	selfhost/src/scope_capture_leave.loft
+port	selfhost/src/scope_capture_life.loft
