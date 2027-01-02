@@ -32,6 +32,11 @@ written), issue #3786 (the `if` of a `for` takes a loop variable for a `&` param
 in loft does too, so only the Rust changes).  Claim each before you begin.  The scope cut goes before them the moment this page
 says that it may start.
 
+**Your cure of the copied program is joined**, and the next integration pass builds the tools from it: measure the writing of
+`tools/fmt/fmt.loft` on those, and say whether it is back at what it took before the cut.  The cause is wider than your file: naming a
+part of a record (`b = x.b`) became a copy of the whole part because the record holds function values.  The plain spelling should be
+the fast one.  File it as a performance defect with the smallest program, unless one exists.
+
 **With the scope cut: the missing `use` lines.**  A file that names another module without a `use` line of its own hides an edge
 from the tree of files.  `nouse.py` lists them and `--add` writes the lines; it comes into `scripts/` with the next offer of
 `projects`.  Yours are `scope_*` and the C writer.
