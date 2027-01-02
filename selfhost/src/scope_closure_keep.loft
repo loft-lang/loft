@@ -16,23 +16,20 @@ use own;
 use scope_fn;
 use scope_tuple_fn_mirror;
 use scope_backings;
-use scope_scan;
 use binds;
-use scope_capture_binds;
-use scope_capture_adoption;
 use scope_drops;
-use scope_displaced_closure;
 use scope_handles;
 use ir_pass_tree;
-use scope_called_closures;
-use scope_mixed_names;
-use scope_wrapped_builds;
 use scope_capture_takeover;
 use scope_ask;
 use scope_state;
 use scope_capture_leave;
 use scope_capture_life;
 use scope_capture_names;
+use scope_inline_returns;
+use scope_value_names;
+use scope_wrapper_chains;
+use type_hooks;
 
 // A build, a flow or an argument build of the confinement walk: the record (or fn-ref) `a`,
 // the holder `g`, the callee and argument, the loop (-1 outside every loop).
@@ -154,7 +151,7 @@ pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
   w = make_cwalk(b, f);
   cwalk(b, w, code, -1);
   out = settle_cwalk(b, w, f);
-  for r in scope_capture_binds::lending_records(b, f, code) {
+  for r in lending_records(b, f, code) {
     if !scope_fn::has(out, r) {
       out += [r];
     }
@@ -931,7 +928,7 @@ pub struct ClosureParam {
 pub fn closure_param_facts(b: ir::Bundle, d: integer) -> vector<ClosureParam> {
   out: vector<ClosureParam> = [];
   f = b.data.bodies[d]!.variables;
-  carriers = [for v in 0..scope_fn::count(f) if scope_fn::is_argument(f, v) && scope_displaced_closure::may_carry(b, scope_fn::tp(f, v), []) { v }];
+  carriers = [for v in 0..scope_fn::count(f) if scope_fn::is_argument(f, v) && scope_inline_returns::may_carry(b, scope_fn::tp(f, v), []) { v }];
   if len(carriers) == 0 {
     return out;
   }
@@ -960,7 +957,7 @@ pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> bool
   }
   scalar = match scope_fn::base(d.attributes[arg]!.typedef[0] ?? ir::TyVoid) {
     // A function value answers no closure it was handed or holds (`el_given_answers`).
-    TyFunction { result } => (scope_fn::base(result) is TyFunction && !scope_fn::given_answer_refusal_off()) || !scope_displaced_closure::may_carry(b, result, []),
+    TyFunction { result } => (scope_fn::base(result) is TyFunction && !scope_fn::given_answer_refusal_off()) || !scope_inline_returns::may_carry(b, result, []),
     _ => false
   };
   if !scalar {
@@ -1034,14 +1031,14 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> scope
     return out;
   }
   out.one_holders = one_holder_records(b, f, code);
-  out.given = scope_called_closures::given_builds(b, f, code);
+  out.given = given_builds(b, f, code);
   // What the record captured stays with the frame, so no backing goes along.
-  for r in scope_mixed_names::frame_builds(b, f, code) {
+  for r in frame_builds(b, f, code) {
     if !scope_state::list_has_key(out.given, r) {
       out.given += [scope_state::VarList { v: r, items: [] }];
     }
   }
-  for m in scope_wrapped_builds::moved(b, f, code) {
+  for m in moved(b, f, code) {
     if !scope_state::list_has_key(out.given, m.v) {
       out.given += [m];
     }
@@ -1067,7 +1064,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> scope
       TyFunction => if scope_tuple_fn_mirror::is_mirror(f, v) {
         out.holders += [v];
         mirrored = true;
-      } else if !scope_fn::is_compiler_generated(f, v) || scope_called_closures::waits(f, v) || binds::is_closure_owner(f, v) {
+      } else if !scope_fn::is_compiler_generated(f, v) || waits(f, v) || binds::is_closure_owner(f, v) {
         // A displaced closure that waits for a generator's handle is a name like any other.
         out.holders += [v]; },
       TyReference { n: r } => if scope_fn::fn_label(f, v).starts_with("___clos_") {
@@ -1284,7 +1281,7 @@ pub fn rhs_is_another_closure(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::F
     NdCall { def_nr, args } => {
       def = b.data.definitions[def_nr]!;
       def.def_type == 1 && !ir_pass_tree::is_operator(def)
-        && len([for a in args if scope_fn::reads_var(a, v) || scope_displaced_closure::value_may_carry(b, a, f) { 1 }]) == 0
+        && len([for a in args if scope_fn::reads_var(a, v) || scope_inline_returns::value_may_carry(b, a, f) { 1 }]) == 0
     },
     _ => false
   }
@@ -2234,7 +2231,7 @@ fn keep_captures(b: ir::Bundle, f: ir::Function, n: ir::Node, k: scope_state::Cl
   fn_closure = scope_fn::def_nr(b, "OpFnRefClosure");
   // loft#2961 — a record in a struct that stays borrows, and ends with the struct: no name keeps
   // it, and its slot may not be read past the struct's end.
-  hosted = scope_capture_adoption::staying_records(b, f, n);
+  hosted = staying_records(b, f, n);
   named = [for r in k.records if !scope_fn::has(hosted, match scope_fn::base(scope_fn::tp(f, r)) { TyReference { n: t } => t, _ => -1 }) { r }];
   keep_captures_walk(n, set_dbref, fn_closure, named, k);
 }
@@ -2759,7 +2756,7 @@ pub fn closure_keep_pass_end(s: scope_state::Scopes, b: ir::Bundle, bl: ir::Bloc
           continue;
         }
         c = s.closure_keep.capture_locals[ci]!;
-        gb = scope_scan::owner_slot_give_back(s, b, f, r, c);
+        gb = owner_slot_give_back(s, b, f, r, c);
         if gb != null {
           release += [gb!];
         }
@@ -2958,7 +2955,7 @@ pub fn closure_keep_backing(s: scope_state::Scopes, stmt: ir::Node, f: ir::Funct
 }
 
 fn owned_capture_pair(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, r: integer, view: ir::Node, x: integer) -> vector<ir::Node> {
-  oh = scope_scan::owner_slot_handoff(s, b, f, r, x);
+  oh = owner_slot_handoff(s, b, f, r, x);
   if oh != null {
     return [ir::NdInt { n: oh!.own }, view];
   }
@@ -3484,4 +3481,536 @@ pub fn adopted_backing_detach(s: scope_state::Scopes, b: ir::Bundle, stmt: ir::N
   }
   walk_adopted_detach(s, b, f, stmt, seen, out);
   out
+}
+
+// loft#2885: the closure record TYPES built
+// in a fn field of a local struct (`W = OpChildRec(OpGetField(h, …), …)`) that stays in the frame
+// (loft#2961), or that the frame passes to a function.  A host that leaves is left out; a nested
+// literal's temporary copied into a struct (`OpCopyRecord({…; tmp}, o.h, _)`) is handed, or
+// leaves, with it.
+pub fn handed_host_records(o: scope_state::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  builds = scope_capture_life::handed_host_builds(o, b, f, code);
+  made = scope_capture_life::built_records(o, b, f, code);
+  for hb in builds {
+    if hb.leaves || !(hb.handed || (scope_capture_life::frame_host_borrows() && type_stays(f, builds, made, hb.record_local))) {
+      continue;
+    }
+    match scope_fn::base(scope_fn::tp(f, hb.record_local)) {
+      TyReference { n: r } => if !scope_fn::has(out, r) { out += [r]; },
+      _ => {}
+    }
+  }
+  for w in frame_builds(b, f, code) {
+    scope_state::set_add(out, record_type(f, w));
+  }
+  out
+}
+
+// The closure record types whose records borrow because their struct stays in the frame.
+pub fn staying_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  if !scope_capture_life::frame_host_borrows() {
+    return [];
+  }
+  handed_host_records(scope_state::ops_of(b), b, f, code)
+}
+
+pub fn record_type(f: ir::Function, w: integer) -> integer {
+  match scope_fn::base(scope_fn::tp(f, w)) { TyReference { n: r } => r, _ => -1 }
+}
+
+// One type may serve several closures of one text, and the answer is the type's: does every closure
+// of the type of `w` lie in a struct that stays, and capture only what the frame names for as long
+// as the struct lives?
+fn type_stays(f: ir::Function, builds: vector<scope_capture_life::HandedBuild>, made: vector<integer>, w: integer) -> boolean {
+  r = record_type(f, w);
+  for w2 in made {
+    if record_type(f, w2) != r {
+      continue;
+    }
+    if len([for hb in builds if hb.record_local == w2 && !hb.leaves && hb.outlived { 1 }]) == 0 {
+      return false;
+    }
+  }
+  true
+}
+
+// Does every local `record` captured keep its value while one of `holders` lives?  The blocks that
+// made it enclose the holders', and nothing gives it another value from the capture on, or anywhere
+// in a loop inside the holders' block that captures it again.
+pub fn outlive(l: scope_capture_life::Lifetimes, record: integer, holders: vector<integer>) -> boolean {
+  len(scope_capture_life::outlived_captures(l, record, holders)) == len(scope_capture_life::captured_by(l, record))
+}
+
+// `@FR-L-CapOwn`: the compiler temps capture `c` only VIEWS after a second bind through `!` or
+// `??`: the `__lift_N` that holds the copy of a place (`k = b.o!`, `lifts`), the buffer of a call
+// the place is read out of (`k = mk().o!`) and a `??` subject (`k = mk() ?? d`), which `c`'s deps
+// name.  The frame releases each at its end, under a record that leaves.  Not a temp whose value
+// owns a droppable: its hook runs where the temp is released.
+pub fn viewed_temp_holders(b: ir::Bundle, f: ir::Function, c: integer, lifts: vector<integer>) -> vector<integer> {
+  out = [for t in lifts if scope_fn::fn_label(f, t).starts_with("__lift_") { t }];
+  for t in scope_fn::deps(f, c) {
+    if t != c && t < scope_fn::count(f) && (scope_fn::fn_label(f, t).starts_with("__ref_") || scope_fn::fn_label(f, t).starts_with("__ncc_"))
+      && !scope_fn::is_argument(f, t) && !scope_fn::is_skip_free(f, t)
+      && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, t))) != null && len(scope_fn::deps(f, t)) == 0 {
+      out += [t];
+    }
+  }
+  [for t in out if !type_hooks::owns_droppable(b, scope_fn::tp(f, t)) { t }]
+}
+
+// The closure records that capture a view `lend` made: they end no later than the vector, so
+// they borrow, and the frame's own release stands.  Read off the builds: the vector, its view and
+// the local a closure that leaves took the elements to all have one name.
+pub fn lending_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  lending_walk(b, f, code, scope_fn::def_nr(b, "OpSetDbRef"), out);
+  out
+}
+
+fn lending_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_ref: integer, out: vector<integer>) {
+  match n { NdSpan { inner } => { lending_walk(b, f, inner, set_ref, out); return; }, _ => {} }
+  match n {
+    NdCall { def_nr: d, args } => if d == set_ref && len(args) > 2 {
+      w = match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 };
+      q = match scope_fn::unspan(args[2]!) { NdVar { n: v } => v, _ => -1 };
+      if w >= 0 && q >= 0 && is_lent(f, q) && scope_capture_life::is_record_local(f, w) {
+        match scope_fn::base(scope_fn::tp(f, w)) {
+          TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__closure_") {
+            out += [r];
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  match n {
+    NdCall { args } => for kid in args { lending_walk(b, f, kid, set_ref, out); },
+    NdCallRef { args } => for kid in args { lending_walk(b, f, kid, set_ref, out); },
+    NdBlock { block } => for kid in block[0]!.operators { lending_walk(b, f, kid, set_ref, out); },
+    NdLoop { block } => for kid in block[0]!.operators { lending_walk(b, f, kid, set_ref, out); },
+    NdInsert { items } => for kid in items { lending_walk(b, f, kid, set_ref, out); },
+    NdTuple { items } => for kid in items { lending_walk(b, f, kid, set_ref, out); },
+    NdParallel { arms } => for kid in arms { lending_walk(b, f, kid, set_ref, out); },
+    NdSet { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdReturn { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdDrop { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdYield { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdTuplePut { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdIf { cond: when, t: yes, f: no } => { lending_walk(b, f, when, set_ref, out); lending_walk(b, f, yes, set_ref, out); lending_walk(b, f, no, set_ref, out); },
+    NdIter { create, next, init } => { lending_walk(b, f, create, set_ref, out); lending_walk(b, f, next, set_ref, out); lending_walk(b, f, init, set_ref, out); },
+    _ => {}
+  }
+}
+
+// What the views of `lent_until` are called.
+pub LENT = "__lent_";
+
+// Is `q`, which a record captures, a view `lend` made: does it depend on nothing but the vector's
+// own local, which no closure captures and which has the same name, or lent it under `LENT`?  The
+// scan gives a view a variable per scope, so its own `captured` mark is not asked.
+fn is_lent(f: ir::Function, q: integer) -> boolean {
+  deps = own::depend_of(scope_fn::tp(f, q));
+  if len(deps) != 1 {
+    return false;
+  }
+  p = deps[0]!;
+  p != q && !scope_fn::is_captured(f, p)
+    && (scope_fn::name(f, p) == scope_fn::name(f, q) || scope_fn::fn_label(f, q).starts_with(LENT))
+}
+
+// The frame's holders of a capture's store an owner-slot hand-off takes: the owner witness, or
+// the join arms' and the adopted literal buffers' temps.
+pub struct OwnerHolders {
+  pub own: integer,
+  pub witness: integer,
+  pub temps: vector<integer>
+}
+
+// loft#2131: where the build of closure record local
+// `rec` hands capture `c` to its OWNER slot, the slot's position and the frame's holders.
+pub fn owner_slot_handoff(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c0: integer) -> OwnerHolders? {
+  rec_v = scope_state::mapped(s, rec);
+  c = scope_state::mapped(s, c0);
+  if !scope_fn::fn_label(f, rec_v).starts_with("___clos_") {
+    return null;
+  }
+  record = match scope_fn::base(scope_fn::tp(f, rec_v)) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  if record < 0 {
+    return null;
+  }
+  if !scope_capture_life::owner_slot_takes(b, f, s.capture_build_backing, record, c) {
+    return null;
+  }
+  own_pos = scope_capture_names::record_slot_pos(s, b, f, rec, c, "__own");
+  if own_pos < 0 {
+    return null;
+  }
+  temps = scope_capture_life::join_arm_holders(f, s.capture_build_backing, c);
+  // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
+  // pass, so the builds read ahead of it name none.
+  for t in scope_state::list_of(s.join_holders, c) {
+    if scope_fn::fn_label(f, t).starts_with("__lift_") && !scope_fn::has(temps, t) {
+      temps += [t];
+    }
+  }
+  for t in viewed_temp_holders(b, f, c, scope_state::list_of(s.lift_viewers, c)) {
+    if !scope_fn::has(temps, t) {
+      temps += [t];
+    }
+  }
+  buffers: vector<integer> = [];
+  for e in s.capture_build_backing.buffer_adopted {
+    hit = false;
+    for pr in e.items {
+      if scope_state::mapped(s, pr / 65536) == rec_v && scope_state::mapped(s, pr % 65536) == c {
+        hit = true;
+      }
+    }
+    bm = scope_state::mapped(s, e.v);
+    if hit && !scope_fn::has(temps, bm) {
+      buffers += [bm];
+    }
+  }
+  for x in scope_handles::sorted(buffers) {
+    temps += [x];
+  }
+  w = scope_state::get(s.owner_witness, c);
+  if w < 0 && len(temps) == 0 {
+    return null;
+  }
+  OwnerHolders { own: own_pos, witness: w, temps: temps }
+}
+
+// `@FR-L-CapKeep`, loft#2131: the statement that gives
+// the OWNER slot of record `rec` for capture `c` back to the frame's holder where the capture
+// still names the store it holds; run before every release of a live record that could have
+// adopted `c` through its owner slot.  `null` where the record has no owner slot for `c`.
+pub fn owner_slot_give_back(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c: integer) -> ir::Node? {
+  oh = owner_slot_handoff(s, b, f, rec, c);
+  if oh == null {
+    return null;
+  }
+  c_v = scope_state::mapped(s, c);
+  held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }] };
+  live = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: rec }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: rec }] } };
+  sentinel = ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] };
+  clear_own = ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }, sentinel] };
+  back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
+  give_back = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] }, t: ir::NdNull, f: ir::NdInsert { items: [
+    scope_fn::v_set(back, held),
+    clear_own
+  ] } };
+  ir::NdIf { cond: live, t: give_back, f: ir::NdNull }
+}
+
+// What the body does with one fn local: the record locals of the closures built for it, whether it
+// is given a call's closure, and whether it is given or used in a way that is none of these.
+struct Name {
+  f: integer,
+  built: vector<integer>,
+  answered: boolean,
+  other: boolean
+}
+
+// The record local of each closure that is built for a name which stays in the frame and is given a
+// call's closure elsewhere, where all it captured keeps its value while that name lives, and of each
+// built for a name a call makes a closure over (`under_a_wrapper`).
+pub fn frame_builds(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out = beside_a_call(b, f, code);
+  for r in under_a_wrapper(b, f, code) {
+    if !scope_fn::has(out, r) {
+      out += [r];
+    }
+  }
+  out
+}
+
+// The record local of each closure built in a loop for a name that a call makes a closure over
+// (`f = fn() { o.a }; a = wrap(f)`), where all it captured keeps its value while `f` and every name of
+// such a closure live, and none of them hands its closure on: `f`'s end gives the record to the
+// closure over it, and what the record captured stays with the frame.
+// `LOFT_NO_WRAPPED_BUILD_BORROW=1` answers none.
+fn under_a_wrapper(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  if env_variable("LOFT_NO_WRAPPED_BUILD_BORROW") != null {
+    return out;
+  }
+  over = scope_wrapper_chains::over(b, code);
+  if len(over) == 0 {
+    return out;
+  }
+  names: vector<Name> = [for v in 0..scope_fn::count(f) if names_a_closure(f, v) { Name { f: v } }];
+  read_names(b, f, code, names, true);
+  lives = scope_capture_life::lifetimes_of(scope_state::ops_of(b), b, code);
+  for n in names {
+    if len(n.built) != 1 || len([for p in over if p.value == n.f { 1 }]) == 0 {
+      continue;
+    }
+    reach = [n.f];
+    at = 0;
+    #ends "a name is reached once, and `at` steps through them"
+    while at < len(reach) {
+      from = reach[at]!;
+      at += 1;
+      for p in over {
+        if p.value == from {
+          scope_state::set_add(reach, p.name);
+        }
+      }
+    }
+    stay = true;
+    for r in reach {
+      stay = stay && len([for m in names if m.f == r && !m.other { 1 }]) == 1;
+    }
+    if stay && (scope_fn::base(scope_fn::tp(f, n.built[0]!)) is TyReference) && outlive(lives, n.built[0]!, reach) {
+      out += [n.built[0]!];
+    }
+  }
+  out
+}
+
+// The builds of `frame_builds` whose name is given a call's closure elsewhere.
+fn beside_a_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  records = len([for v in 0..scope_fn::count(f) if scope_capture_life::is_record_local(f, v) { v }]);
+  if records == 0 || env_variable("LOFT_NO_MIXED_NAME_BORROW") != null {
+    return out;
+  }
+  names: vector<Name> = [for v in 0..scope_fn::count(f) if names_a_closure(f, v) { Name { f: v } }];
+  if len(names) == 0 {
+    return out;
+  }
+  read_names(b, f, code, names, false);
+  mixed = [for n in names if n.answered && !n.other && len(n.built) == 1 && scope_capture_names::releases_its_closure(f, n.f) { n }];
+  if len(mixed) == 0 {
+    return out;
+  }
+  lives = scope_capture_life::lifetimes_of(scope_state::ops_of(b), b, code);
+  for n in mixed {
+    if outlive(lives, n.built[0]!, [n.f]) {
+      out += [n.built[0]!];
+    }
+  }
+  out
+}
+
+// Is `v` a local of the program's that holds a function and that no closure captured?
+pub fn names_a_closure(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < scope_fn::count(f)
+    && (scope_fn::base(scope_fn::tp(f, v)) is TyFunction)
+    && !scope_fn::is_argument(f, v)
+    && !scope_fn::is_captured(f, v)
+    && !scope_fn::is_compiler_generated(f, v)
+}
+
+fn note_other(names: vector<Name>, v: integer) {
+  for n in names {
+    if n.f == v {
+      names[n#index].other = true;
+    }
+  }
+}
+
+// Every use of a fn local in `n`.  A call of it and a call that only calls it leave it alone.  Any
+// other read may give its closure a second name or hand it out, and counts as `other`.  With `wraps`,
+// a call bound to a name leaves alone what it makes the closure of that name over.
+fn read_names(b: ir::Bundle, f: ir::Function, n: ir::Node, names: vector<Name>, wraps: boolean) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => {
+      named = [for name in names if name.f == var { name#index }];
+      if len(named) > 0 {
+        rest = if wraps && len(closure_build(u)) == 0 {
+          scope_wrapper_chains::beside_what_it_wraps(b, inner)
+        } else {
+          scope_wrapper_chains::Beside { ok: false, args: [] }
+        };
+        if rest.ok {
+          for a in rest.args {
+            read_names(b, f, a, names, wraps);
+          }
+          return;
+        }
+        note_value(b, f, u, inner, names, named[0]!);
+      }
+    },
+    NdVar { n: v } => note_other(names, v),
+    NdFnRef { var } => note_other(names, var),
+    NdFnRefDnr { n: v } => note_other(names, v),
+    NdCallRef { var, args } => {
+      for a in args {
+        // A closure's own record is handed to its body beside the arguments.
+        if !is_record_of(b, a, var) {
+          read_names(b, f, a, names, wraps);
+        }
+      }
+      return;
+    },
+    NdCall { def_nr, args } => {
+      for a in args {
+        lent = (scope_fn::unspan(a) is NdVar) && only_calls_argument(b, def_nr, a#index);
+        if !lent {
+          read_names(b, f, a, names, wraps);
+        }
+      }
+      return;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    read_names(b, f, c, names, wraps);
+  }
+}
+
+// What the statement `stmt` gives name `at`, its value `rhs`.
+fn note_value(b: ir::Bundle, f: ir::Function, stmt: ir::Node, rhs: ir::Node, names: vector<Name>, at: integer) {
+  build = closure_build(stmt);
+  if len(build) > 0 {
+    made = built_by(build, scope_fn::def_nr(b, "OpDatabase"));
+    if len(made) > 0 {
+      names[at].built += [made[0]!];
+    } else {
+      names[at].other = true;
+    }
+  } else if scope_inline_returns::answers_own_closure(b, rhs, f) {
+    names[at].answered = true;
+  } else {
+    match scope_fn::unspan(rhs) {
+      NdNull => {},
+      NdInt => {},
+      _ => { names[at].other = true; }
+    }
+  }
+}
+
+// Is `a` the record of the closure in `v`, as a call of it hands it to the body?
+pub fn is_record_of(b: ir::Bundle, a: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(a) {
+    NdCall { def_nr, args } => b.data.definitions[def_nr]!.name == "OpFnRefClosure" && len(args) > 0
+      && match scope_fn::unspan(args[0]!) { NdVar { n: x } => x == v, _ => false },
+    _ => false
+  }
+}
+
+// Is `v` a closure's waiting local (`__fwait_N`)?
+pub fn waits(f: ir::Function, v: integer) -> boolean {
+  scope_fn::fn_label(f, v).starts_with("__fwait_")
+}
+
+// The closure records whose closure a generator frame of this body takes, each with the backings
+// of what its build captures (`scope_closure_keep::builds_given`).
+pub fn given_builds(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_state::VarList> {
+  adopt = scope_fn::def_nr(b, "OpCoroutineAdopt");
+  taken: vector<integer> = [];
+  takers(code, adopt, taken);
+  out: vector<scope_state::VarList> = [];
+  for v in taken {
+    g = builds_given(b, v, f, code, false);
+    if g.ok {
+      out += g.records;
+    }
+  }
+  out
+}
+
+fn takers(n: ir::Node, adopt: integer, out: vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => if def_nr == adopt { out += [ir_pass_tree::var_of(args[1]!) ?? -1]; },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner: sub } => { takers(sub, adopt, out); },
+    NdCall { args: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdCallRef { args: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { takers(kid, adopt, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { takers(kid, adopt, out); },
+    NdInsert { items: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdTuple { items: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdParallel { arms: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdSet { inner: sub } => { takers(sub, adopt, out); },
+    NdReturn { inner: sub } => { takers(sub, adopt, out); },
+    NdDrop { inner: sub } => { takers(sub, adopt, out); },
+    NdYield { inner: sub } => { takers(sub, adopt, out); },
+    NdTuplePut { inner: sub } => { takers(sub, adopt, out); },
+    NdIf { cond: when, t: yes, f: no } => { takers(when, adopt, out); takers(yes, adopt, out); takers(no, adopt, out); },
+    NdIter { create: made, next: walked, init: start } => { takers(made, adopt, out); takers(walked, adopt, out); takers(start, adopt, out); },
+    _ => {}
+  }
+}
+
+pub fn unread(code: ir::Node, locals: vector<integer>, v: integer, nth: integer) -> boolean {
+  for h in locals {
+    if !unread_after_set(code, h, v, nth) {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn off() -> boolean {
+  env_variable("LOFT_NO_WRAPPED_BUILD_MOVE") != null
+}
+
+// The records of the closures that move to their name, each with the backings it takes along.
+// Only where the record can leave its local (`scope_closure_keep::builds_given`).
+pub fn moved(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_state::VarList> {
+  out: vector<scope_state::VarList> = [];
+  if off() {
+    return out;
+  }
+  names = Handed { names: [], taken: [] };
+  handed(b, code, false, f, names);
+  for x in names.names {
+    g = builds_given(b, x, f, code, names.taken[x#index] ?? false);
+    if g.ok {
+      out += g.records;
+    }
+  }
+  out
+}
+
+// The locals of the frame such calls are handed, and whether the callee takes each over.
+struct Handed { names: vector<integer>, taken: vector<boolean> }
+
+// In a loop a call that holds the closure takes it; anywhere, one that owns its parameter.
+fn handed(b: ir::Bundle, n: ir::Node, looped: boolean, f: ir::Function, out: Handed) {
+  inner = looped || n is NdLoop;
+  match n {
+    NdCall { def_nr, args } => {
+      for a in args {
+        if scope_ask::takes_closure(b, def_nr, a#index) {
+          note_handed(a, true, f, out);
+        }
+      }
+      if looped {
+        for p in scope_value_names::wrapped_params(b, def_nr) {
+          note_handed(args[p] ?? ir::NdNull, false, f, out);
+        }
+      }
+    },
+    NdCallRef { args: given } => for a in given {
+      if scope_ask::is_handed(a) {
+        note_handed(ir::NdVar { n: scope_ask::handed_local(a) }, true, f, out);
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    handed(b, c, inner, f, out);
+  }
+}
+
+fn note_handed(a: ir::Node, taken: boolean, f: ir::Function, out: Handed) {
+  match scope_fn::unspan(a) {
+    NdVar { n: x } => if x >= 0 && !scope_fn::is_argument(f, x) && !scope_fn::has(out.names, x) {
+      out.names += [x];
+      out.taken += [taken];
+    },
+    _ => {}
+  }
 }

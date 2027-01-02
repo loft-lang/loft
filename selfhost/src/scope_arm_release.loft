@@ -8,13 +8,13 @@ use ir_pass_tree;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_fn;
-use scope_get_free_vars;
 use scope_handles;
 use scope_tuple_fn_mirror;
 use scope_ask;
 use scope_state;
 use scope_capture_leave;
 use scope_capture_life;
+use scope_capture_names;
 
 // One capture slot of a released record: whether the record adopted it (`known`), the local it
 // captured, the records that hold the same store, and whether this record releases it where the
@@ -220,7 +220,7 @@ fn known_slot(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, g: scope_c
   c = scope_capture_life::captured_local(b, f, s.capture_build_backing, v, record, a);
   others: vector<integer> = [for l in g.locals if l != v { l }];
   keeps = true;
-  if c >= 0 && scope_get_free_vars::frame_releases_capture(s, b, f, in_scope, c) {
+  if c >= 0 && frame_releases_capture(s, b, f, in_scope, c) {
     // The frame releases this store itself on the runs no record is there to, and the arm
     // leaves none there.
     keeps = false;
@@ -555,4 +555,46 @@ fn holds_no_closure(tp: ir::TypeT) -> boolean {
     TyVector { inner } => holds_no_closure(inner),
     _ => false
   }
+}
+
+pub fn closure_sources(f: ir::Function, n: ir::Node, v: integer, out: &scope_capture_names::Named) {
+  match n {
+    NdSet { var: to, inner } => scope_capture_names::closure_leaf(f, inner, to, v, out),
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    closure_sources(f, c, v, out);
+  }
+}
+
+// `@FR-L-CapOwn` — does the sweep of an exit with the locals `in_scope` release capture `c` by
+// itself on the runs that built no record over it?
+pub fn frame_releases_capture(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, in_scope: vector<integer>, c: integer) -> boolean {
+  if scope_fn::base(scope_fn::tp(f, c)) is TyFunction {
+    return scope_fn::has(in_scope, c) && frame_releases_closure(s, b, f, c);
+  }
+  // A local of a block or a pass that has ended is not among them: this exit's sweep does not
+  // reach it, and its record is the only one left to release it.
+  (scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, c)
+    || scope_capture_builds::rebound_join_capture(s.capture_build_backing, c))
+    && len([for x in scope_capture_builds::capture_stores(s.capture_build_backing, c) if scope_fn::has(in_scope, x) { 1 }]) > 0
+}
+
+// The same of the closure in fn local `c`.  In a frame whose names are compared by store, its
+// record local lets go of what `c` holds, so an exit ahead of the build that captures `c` leaves
+// the release with `c` too.
+pub fn frame_releases_closure(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, c: integer) -> boolean {
+  if env_variable("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE") != null || scope_fn::is_skip_free(f, c) {
+    return false;
+  }
+  if !(s.closure_keep.gated && scope_fn::has(s.closure_keep.holders, c))
+    && !scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, c) {
+    return false;
+  }
+  if len(scope_capture_leave::owning_record_locals(s, b, f, s.capture_build_backing, c)) == 0 {
+    return false;
+  }
+  named = scope_capture_names::Named { known: true, answered: false, records: [] };
+  closure_sources(f, b.data.bodies[s.d_nr]!.code[0] ?? ir::NdNull, c, named);
+  named.known && !(named.answered && len(named.records) > 0)
 }

@@ -35,7 +35,6 @@ use scope_fn;
 use scope_loop_names;
 use scope_move_elide;
 use scope_ask;
-use scope_capture_life;
 
 struct Cut {
   get_field: integer,
@@ -202,7 +201,7 @@ fn lent_until(b: ir::Bundle, ops: vector<ir::Node>, leaves: integer, q: integer,
   head = apart(ops[..at], q, f, c);
   move = moved_into(b, q, head.local, wv!, w, elem, f);
   // A name of its own: the record that leaves finds its capture by the name `q` has.
-  lent = scope_fn::add_temp_var(f, "{LENT}{len(f.variables)}", scope_fn::tp(f, q));
+  lent = scope_fn::add_temp_var(f, "{scope_closure_keep::LENT}{len(f.variables)}", scope_fn::tp(f, q));
   f.variables[lent].captured = true;
   views = lend(head.ops, head.local, lent, f, c);
   c.minted += [w];
@@ -424,67 +423,6 @@ fn placed(b: ir::Bundle, n: ir::Node, q: integer, c: Cut, only: scope_closure_ke
 
 fn is_closure(n: ir::Node) -> boolean {
   match scope_fn::unspan(n) { NdBlock { block } => block[0].name == "fn_ref_with_closure", _ => false }
-}
-
-// The closure records that capture a view `lend` made: they end no later than the vector, so
-// they borrow, and the frame's own release stands.  Read off the builds: the vector, its view and
-// the local a closure that leaves took the elements to all have one name.
-pub fn lending_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
-  lending_walk(b, f, code, scope_fn::def_nr(b, "OpSetDbRef"), out);
-  out
-}
-
-fn lending_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_ref: integer, out: vector<integer>) {
-  match n { NdSpan { inner } => { lending_walk(b, f, inner, set_ref, out); return; }, _ => {} }
-  match n {
-    NdCall { def_nr: d, args } => if d == set_ref && len(args) > 2 {
-      w = match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 };
-      q = match scope_fn::unspan(args[2]!) { NdVar { n: v } => v, _ => -1 };
-      if w >= 0 && q >= 0 && is_lent(f, q) && scope_capture_life::is_record_local(f, w) {
-        match scope_fn::base(scope_fn::tp(f, w)) {
-          TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__closure_") {
-            out += [r];
-          },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  match n {
-    NdCall { args } => for kid in args { lending_walk(b, f, kid, set_ref, out); },
-    NdCallRef { args } => for kid in args { lending_walk(b, f, kid, set_ref, out); },
-    NdBlock { block } => for kid in block[0]!.operators { lending_walk(b, f, kid, set_ref, out); },
-    NdLoop { block } => for kid in block[0]!.operators { lending_walk(b, f, kid, set_ref, out); },
-    NdInsert { items } => for kid in items { lending_walk(b, f, kid, set_ref, out); },
-    NdTuple { items } => for kid in items { lending_walk(b, f, kid, set_ref, out); },
-    NdParallel { arms } => for kid in arms { lending_walk(b, f, kid, set_ref, out); },
-    NdSet { inner } => { lending_walk(b, f, inner, set_ref, out); },
-    NdReturn { inner } => { lending_walk(b, f, inner, set_ref, out); },
-    NdDrop { inner } => { lending_walk(b, f, inner, set_ref, out); },
-    NdYield { inner } => { lending_walk(b, f, inner, set_ref, out); },
-    NdTuplePut { inner } => { lending_walk(b, f, inner, set_ref, out); },
-    NdIf { cond: when, t: yes, f: no } => { lending_walk(b, f, when, set_ref, out); lending_walk(b, f, yes, set_ref, out); lending_walk(b, f, no, set_ref, out); },
-    NdIter { create, next, init } => { lending_walk(b, f, create, set_ref, out); lending_walk(b, f, next, set_ref, out); lending_walk(b, f, init, set_ref, out); },
-    _ => {}
-  }
-}
-
-// What the views of `lent_until` are called.
-LENT = "__lent_";
-
-// Is `q`, which a record captures, a view `lend` made: does it depend on nothing but the vector's
-// own local, which no closure captures and which has the same name, or lent it under `LENT`?  The
-// scan gives a view a variable per scope, so its own `captured` mark is not asked.
-fn is_lent(f: ir::Function, q: integer) -> boolean {
-  deps = own::depend_of(scope_fn::tp(f, q));
-  if len(deps) != 1 {
-    return false;
-  }
-  p = deps[0]!;
-  p != q && !scope_fn::is_captured(f, p)
-    && (scope_fn::name(f, p) == scope_fn::name(f, q) || scope_fn::fn_label(f, q).starts_with(LENT))
 }
 
 // `ops` with a local of its own for the vector, which no closure captures, and `q` a view of it

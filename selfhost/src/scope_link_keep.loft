@@ -31,6 +31,7 @@ use scope_held_places;
 use scope_link_reaim;
 use scope_view_walk;
 use scope_acting_links;
+use scope_reshape_refusals;
 
 // A link call to copy, between the judgement and the copy: the numbers follow the finished body.
 // Its `scope` holds the holder, its `var_size` one more than the local bound out of it;
@@ -116,12 +117,6 @@ fn calls_a_link(b: ir::Bundle, n: ir::Node) -> boolean {
   false
 }
 
-// Is `t` a value held by its place: no number, truth value or text?
-fn by_place(t: ir::TypeT) -> boolean {
-  bt = scope_fn::base(t);
-  !own::is_scalar(t) && !(bt is TyText) && !(bt is TyNull) && !(bt is TyVoid)
-}
-
 // `n` with every link call whose record is copied put in a block named `MARK`; `walks` are the locals
 // that hold such a link's element or list while its holder is moved.
 fn marked(b: ir::Bundle, facts: Facts, n: ir::Node, f: ir::Function, walks: vector<integer>) -> ir::Node {
@@ -173,13 +168,13 @@ fn bound_links(b: ir::Bundle, n: ir::Node, f: ir::Function, out: &vector<Todo>) 
   match n {
     NdSet { var, inner } => {
       t = scope_fn::tp(f, var);
-      if by_place(t) && !(scope_fn::base(t) is TyRefVar) {
+      if scope_held_places::by_place(t) && !(scope_fn::base(t) is TyRefVar) {
         holders: vector<integer> = [];
         if is_slice(f, var) {
-          h = link_holder(b, inner);
+          h = scope_held_places::link_holder(b, inner);
           if h >= 0 { holders += [h]; }
         } else if !scope_fn::is_compiler_generated(f, var) {
-          held_holders(b, inner, holders);
+          scope_reshape_refusals::held_holders(b, inner, holders);
         }
         for h in holders { out += [Todo { d: var, slot: h }]; }
       }
@@ -214,7 +209,7 @@ fn handed_while_moved(b: ir::Bundle, facts: Facts, n: ir::Node, names: vector<in
 
 fn hands_a_name(a: ir::Node, names: vector<integer>, f: ir::Function) -> boolean {
   for x in names {
-    if by_place(scope_fn::tp(f, x)) && scope_held_places::uses_of(a, x) > 0 {
+    if scope_held_places::by_place(scope_fn::tp(f, x)) && scope_held_places::uses_of(a, x) > 0 {
       return true;
     }
   }
@@ -225,7 +220,7 @@ fn hands_a_name(a: ir::Node, names: vector<integer>, f: ir::Function) -> boolean
 fn handed(b: ir::Bundle, facts: Facts, d: integer, args: vector<ir::Node>, f: ir::Function) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for a in args {
-    if !handed_by_place(b, d, a#index) || !hands_a_held_link(b, a) {
+    if !handed_by_place(b, d, a#index) || !scope_reshape_refusals::hands_a_held_link(b, a) {
       out += [a];
       continue;
     }
@@ -250,7 +245,7 @@ fn has_mark(n: ir::Node) -> boolean {
 
 // Is parameter `j` of `d` a heap value that is no link?  Nothing known of `d` counts as one.
 fn handed_by_place(b: ir::Bundle, d: integer, j: integer) -> boolean {
-  d < 0 || parameter_by_place(b, d, j) && !(scope_fn::base(b.data.definitions[d]!.attributes[j]!.typedef[0] ?? ir::TyVoid) is TyRefVar)
+  d < 0 || scope_reshape_refusals::parameter_by_place(b, d, j) && !(scope_fn::base(b.data.definitions[d]!.attributes[j]!.typedef[0] ?? ir::TyVoid) is TyRefVar)
 }
 
 fn writes(b: ir::Bundle, facts: Facts, d: integer, j: integer) -> boolean {
@@ -278,10 +273,10 @@ fn held(b: ir::Bundle, facts: Facts, n: ir::Node, f: ir::Function, to: Hand) -> 
         };
         return ir::NdCall { def_nr: d, args: [first] + args[1..] };
       }
-      if !binds::loft_defined(b, d) || !by_place(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) {
+      if !binds::loft_defined(b, d) || !scope_held_places::by_place(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) {
         return n;
       }
-      ir::NdCall { def_nr: d, args: [for a in args { if parameter_by_place(b, d, a#index) { held(b, facts, a, f, to) } else { a } }] }
+      ir::NdCall { def_nr: d, args: [for a in args { if scope_reshape_refusals::parameter_by_place(b, d, a#index) { held(b, facts, a, f, to) } else { a } }] }
     },
     NdSet { var, inner } => scope_fn::v_set(var, held(b, facts, inner, f, to)),
     NdIf { cond, t, f: other } => ir::NdIf { cond: cond, t: held(b, facts, t, f, to), f: held(b, facts, other, f, to) },
@@ -298,18 +293,13 @@ fn held(b: ir::Bundle, facts: Facts, n: ir::Node, f: ir::Function, to: Hand) -> 
   }
 }
 
-fn parameter_by_place(b: ir::Bundle, d: integer, j: integer) -> boolean {
-  at = b.data.definitions[d]!.attributes;
-  j < len(at) && by_place(at[j]!.typedef[0] ?? ir::TyVoid)
-}
-
 // The path `n` with the link call it starts at marked, where `to` moves what holds its place.
 fn under(b: ir::Bundle, facts: Facts, n: ir::Node, f: ir::Function, to: Hand) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: under(b, facts, inner, f, to) },
     NdCall { def_nr: d, args } => {
       if b.data.definitions[d]!.returned_ref {
-        h = holder(b, d, args);
+        h = scope_held_places::holder(b, d, args);
         if h >= 0 && (to.d < 0 || moves(b, facts, to.d, to.args, to.but, h, f, false) && !(to.written && moves(b, facts, to.d, to.args, to.but, h, f, true))) {
           return ir::NdBlock { block: [ir::Block { name: MARK, operators: [n], result: [ir::TyVoid], scope: h, var_size: if to.d < 0 && len(to.args) == 0 { to.but + 1 } else { 0 } }] };
         }
@@ -334,44 +324,6 @@ fn under(b: ir::Bundle, facts: Facts, n: ir::Node, f: ir::Function, to: Hand) ->
       }
     },
     _ => n
-  }
-}
-
-// The variable the place a `-> &T` call answers lives in, through further such calls; -1 for none.
-pub fn holder(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> integer {
-  def = &b.data.definitions[d]!;
-  at = -1;
-  for a in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
-    if a < len(def.attributes) && !def.attributes[a]!.hidden {
-      if at >= 0 {
-        return -1;
-      }
-      at = a;
-    }
-  }
-  if at < 0 || at >= len(args) { -1 } else { root(b, args[at]!) }
-}
-
-fn root(b: ir::Bundle, n: ir::Node) -> integer {
-  match scope_fn::unspan(n) {
-    NdVar { n: v } => v,
-    NdCall { def_nr: d, args } => {
-      if b.data.definitions[d]!.returned_ref {
-        return holder(b, d, args);
-      }
-      if len(args) == 0 || !(b.data.definitions[d]!.name == "OpCreateStack" || scope_held_places::names_a_place(b, d)) {
-        return -1;
-      }
-      root(b, args[0]!)
-    },
-    NdBlock { block } => {
-      bl = &block[0]!;
-      if len(bl.operators) == 0 || bl.name != "ncr" && bl.name != "ncc" {
-        return -1;
-      }
-      match scope_fn::unspan(bl.operators[0]!) { NdSet { inner } => root(b, inner), _ => -1 }
-    },
-    _ => -1
   }
 }
 
@@ -476,21 +428,21 @@ fn note_moved(out: vector<Slots>, work: &vector<Todo>, d: integer, p: integer) {
 fn direct_moves(b: ir::Bundle, d: integer, n: ir::Node, f: ir::Function, out: vector<Slots>, fed: vector<Fed>, work: &vector<Todo>) {
   match n {
     NdCallRef { args } => for a in args {
-      for p in parameters_of(a, f) { note_moved(out, work, d, p); }
+      for p in scope_held_places::parameters_of(a, f) { note_moved(out, work, d, p); }
     },
     NdCall { def_nr: c, args } => {
       nm = b.data.definitions[c]!.name;
       if nm == "OpCopyRecord" || nm == "OpRemove" {
         if len(args) > 1 {
-          for p in parameters_of(args[1]!, f) { note_moved(out, work, d, p); }
+          for p in scope_held_places::parameters_of(args[1]!, f) { note_moved(out, work, d, p); }
         }
       } else if moves_first(nm) {
         if len(args) > 0 {
-          for p in parameters_of(args[0]!, f) { note_moved(out, work, d, p); }
+          for p in scope_held_places::parameters_of(args[0]!, f) { note_moved(out, work, d, p); }
         }
       } else if binds::loft_defined(b, c) {
         for a in args {
-          for p in parameters_of(a, f) { fed[c]!.by += [Feeds { caller: d, slot: a#index, p: p }]; }
+          for p in scope_held_places::parameters_of(a, f) { fed[c]!.by += [Feeds { caller: d, slot: a#index, p: p }]; }
         }
       }
     },
@@ -503,71 +455,7 @@ fn direct_moves(b: ir::Bundle, d: integer, n: ir::Node, f: ir::Function, out: ve
 
 // Does operator `nm` move, remove or replace elements of its first argument?
 fn moves_first(nm: text) -> boolean {
-  moves_the_room(nm) || nm == "OpReverseVector" || nm == "OpSortVector"
-}
-
-pub fn moves_the_room(nm: text) -> boolean {
-  binds::moves_the_room(nm)
-}
-
-// Does function `d` move a list that may hold a record of `target`, reached from its parameter `slot`
-// through a name of its own?
-pub fn moves_through_a_name(b: ir::Bundle, d: integer, slot: integer, target: integer, seen: vector<integer>) -> boolean {
-  key = d * 65536 + slot;
-  if seen.contains(key) || d < 0 || d >= len(b.data.definitions) || !binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!) {
-    return false;
-  }
-  next_seen = seen + [key];
-  // A callee placed from its header answers from the lists its body grows.
-  fact = own::placed_fact(b, d, "walk_effects");
-  if fact != null {
-    grows = "g{slot}=";
-    return len([for w in fact!.split(' ') if w.starts_with(grows) { 1 }]) > 0;
-  }
-  def = &b.data.bodies[d]!;
-  moves_through_in(b, def.code[0]!, def.variables, slot, target, next_seen)
-}
-
-fn moves_through_in(b: ir::Bundle, n: ir::Node, f: ir::Function, slot: integer, target: integer, seen: vector<integer>) -> boolean {
-  match n {
-    NdCall { def_nr: c, args } => {
-      if binds::loft_defined(b, c) {
-        for a in args {
-          if parameters_of(a, f).contains(slot) && moves_through_a_name(b, c, a#index, target, seen) {
-            return true;
-          }
-        }
-      } else if moves_the_room(b.data.definitions[c]!.name) && len(args) > 0 {
-        pl = opt_vr_disturb::call_arg_place(b, args[0]!);
-        if pl.v >= 0 && !scope_fn::is_argument(f, pl.v) && parameters_of(args[0]!, f).contains(slot) && (target < 0 || may_hold(b, scope_fn::tp(f, pl.v), target)) {
-          return true;
-        }
-      }
-    },
-    _ => {}
-  }
-  for k in scope_fn::children(n) {
-    if moves_through_in(b, k, f, slot, target, seen) {
-      return true;
-    }
-  }
-  false
-}
-
-fn may_hold(b: ir::Bundle, tp: ir::TypeT, target: integer) -> boolean {
-  match scope_fn::base(tp) {
-    TyReference { n: rd } => if rd == target {
-      for a in b.data.definitions[rd]!.attributes {
-        if own::type_reaches(b, a.typedef[0] ?? ir::TyVoid, target, []) {
-          return true;
-        }
-      }
-      false
-    } else {
-      own::type_reaches(b, tp, target, [])
-    },
-    _ => own::type_reaches(b, tp, target, [])
-  }
+  scope_held_places::moves_the_room(nm) || nm == "OpReverseVector" || nm == "OpSortVector"
 }
 
 fn mark_reads_beside_moves(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function, start_line: integer) -> ir::Node {
@@ -655,40 +543,6 @@ fn apply_beside_marks(n: ir::Node, cur: vector<integer>, link_holders: vector<in
   out
 }
 
-// The parameters held by their place that `n` names, or views through locals.
-fn parameters_of(n: ir::Node, f: ir::Function) -> vector<integer> {
-  queue: vector<integer> = [];
-  variables_of(n, queue);
-  found: vector<integer> = [];
-  at = 0;
-  #ends "a variable enters the queue once, and at passes one per turn"
-  while at < len(queue) {
-    v = queue[at]!;
-    at += 1;
-    t = scope_fn::tp(f, v);
-    if !by_place(t) {
-      continue;
-    }
-    if scope_fn::is_argument(f, v) {
-      found += [v];
-    }
-    for x in scope_fn::depend(t) {
-      if !queue.contains(x) { queue += [x]; }
-    }
-  }
-  found
-}
-
-fn variables_of(n: ir::Node, out: &vector<integer>) {
-  match n {
-    NdVar { n: v } => if !out.contains(v) { out += [v]; },
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    variables_of(c, out);
-  }
-}
-
 // Does anything in `n` move or replace something `holds` holds?
 fn moved_in(b: ir::Bundle, facts: Facts, n: ir::Node, holds: integer, f: ir::Function) -> boolean {
   match n {
@@ -712,26 +566,6 @@ fn moved_in(b: ir::Bundle, facts: Facts, n: ir::Node, holds: integer, f: ir::Fun
     }
   }
   false
-}
-
-// The holder of the link call the path `n` starts at, -1 for none.
-pub fn link_holder(b: ir::Bundle, n: ir::Node) -> integer {
-  match scope_fn::unspan(n) {
-    NdCall { def_nr: d, args } => {
-      if b.data.definitions[d]!.returned_ref {
-        return holder(b, d, args);
-      }
-      if len(args) == 0 || !scope_held_places::names_a_place(b, d) { -1 } else { link_holder(b, args[0]!) }
-    },
-    NdBlock { block } => {
-      bl = &block[0]!;
-      if len(bl.operators) == 0 || bl.name != "ncr" && bl.name != "ncc" {
-        return -1;
-      }
-      match scope_fn::unspan(bl.operators[0]!) { NdSet { inner } => link_holder(b, inner), _ => -1 }
-    },
-    _ => -1
-  }
 }
 
 fn walked_while_moved(b: ir::Bundle, facts: Facts, n: ir::Node, list: integer, holds: integer, f: ir::Function) -> boolean {
@@ -877,42 +711,4 @@ fn names_beside_copies(n: ir::Node, holder: integer) -> boolean {
     }
   }
   false
-}
-
-// Is an element of a called link's list among what `n` hands over?
-pub fn hands_a_held_link(b: ir::Bundle, n: ir::Node) -> boolean {
-  holders: vector<integer> = [];
-  held_holders(b, n, holders);
-  len(holders) > 0
-}
-
-// The holders of the links under an element read of `n`, as `held` finds them.
-fn held_holders(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
-  match scope_fn::unspan(n) {
-    NdCall { def_nr: d, args } => {
-      if scope_held_places::names_a_place(b, d) {
-        if len(args) == 0 {
-          return;
-        }
-        if b.data.definitions[d]!.name == "OpGetField" {
-          held_holders(b, args[0]!, out);
-        } else {
-          h = link_holder(b, args[0]!);
-          if h >= 0 { out += [h]; }
-        }
-      } else if binds::loft_defined(b, d) && by_place(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) {
-        for a in args {
-          if parameter_by_place(b, d, a#index) { held_holders(b, a, out); }
-        }
-      }
-    },
-    NdSet { inner } => held_holders(b, inner, out),
-    NdIf { t, f } => {
-      held_holders(b, t, out);
-      held_holders(b, f, out);
-    },
-    NdBlock { block } => for o in block[0]!.operators { held_holders(b, o, out); },
-    NdInsert { items } => for o in items { held_holders(b, o, out); },
-    _ => {}
-  }
 }

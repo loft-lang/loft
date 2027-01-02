@@ -32,19 +32,6 @@ use scope_ask;
 use scope_state;
 use scope_capture_leave;
 
-// The return's sources; the locals whose hook the return
-// already placed (`arm_dropped`); the holders whose record it may be handing out
-// (`moved_out`: the returned local `moved_x`, -1 for none, and its `moved_holders`).
-pub struct Delivered {
-  pub sources: vector<integer>,
-  pub arm_dropped: vector<integer>,
-  pub moved_x: integer,
-  pub moved_holders: vector<integer>,
-  // `@FR-L-CapKeep` — the closure records the returned value itself builds (`built_records`): the
-  // one that was built leaves with the value.
-  pub built: vector<integer> = []
-}
-
 // The record local of each closure `v` builds and answers (`return fn() { … }`, a local bound to one
 // and returned at once, the arms of a choice between them).  No name holds that record yet when the
 // exit's sweep asks the frame's fn-refs who keeps it, so the sweep would release the closure it
@@ -61,19 +48,6 @@ fn built_records(v: ir::Node, out: vector<integer>) {
     },
     _ => {}
   }
-}
-
-pub fn no_delivery() -> Delivered {
-  Delivered { sources: [], arm_dropped: [], moved_x: -1, moved_holders: [] }
-}
-
-// A holder's hook runs only where it holds a record
-// other than the one this return hands out (loft#1628).
-pub fn unless_moved(s: scope_state::Scopes, b: ir::Bundle, d: Delivered, h: integer, hook: ir::Node?) -> ir::Node? {
-  if hook == null || d.moved_x < 0 || !scope_fn::has(d.moved_holders, h) {
-    return hook;
-  }
-  ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpNeRef"), args: [ir::NdVar { n: h }, ir::NdVar { n: d.moved_x }] }, t: hook!, f: ir::NdNull }
 }
 
 // `tp` with a dep on the hidden TEXT buffer
@@ -381,7 +355,7 @@ pub fn free_vars(s: scope_state::Scopes, b: ir::Bundle, is_return: boolean, expr
   if is_return {
     built_records(expr, built);
   }
-  ls = scope_get_free_vars::get_free_vars(s, b, f, to_scope, tp, ret_var, Delivered { sources: sources, arm_dropped: arm_dropped, moved_x: moved_x, moved_holders: moved_holders, built: built });
+  ls = scope_get_free_vars::get_free_vars(s, b, f, to_scope, tp, ret_var, scope_get_free_vars::Delivered { sources: sources, arm_dropped: arm_dropped, moved_x: moved_x, moved_holders: moved_holders, built: built });
   s.arm_released_records = [];
   // `@FR-L-CapOwn` — a record that captured the closure this return hands out lets go of it ahead
   // of every release (`return f` while a closure that calls `f` stays): the caller has it now.

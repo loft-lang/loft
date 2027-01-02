@@ -25,14 +25,7 @@ use scope_arm_binds;
 use scope_loop_names;
 use scope_read_holder;
 use scope_state;
-
-// The operators that answer a place inside their first argument.
-const PROJECTIONS = ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef", "OpWalkVec"];
-
-// `projection_ops`: does operator `name` answer a place inside its first argument?
-pub fn answers_a_place(name: text) -> boolean {
-  len([for p in PROJECTIONS if p == name { p }]) > 0
-}
+use scope_staying_closures;
 
 struct Namer {
   cascades: vector<integer>,
@@ -351,7 +344,7 @@ fn name_arg(nm: &Namer, b: ir::Bundle, f: ir::Function, given: ir::Node, inside:
   reads_on = match scope_fn::unspan(arg) {
     NdCall { def_nr } => {
       name = ir_pass_tree::def_name(b, def_nr);
-      name == "OpGetText" || binds::loft_defined(b, def_nr) || answers_a_place(name)
+      name == "OpGetText" || binds::loft_defined(b, def_nr) || scope_staying_closures::answers_a_place(name)
     },
     NdCallRef => true,
     NdIf => true,

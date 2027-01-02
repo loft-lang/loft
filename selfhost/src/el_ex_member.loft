@@ -63,8 +63,6 @@ use el_def_package;
 use el_auto_use;
 use el_ex_proof;
 use ir_pass_tree;
-use scope_displaced_closure;
-use scope_variants;
 use el_ex_substitute;
 use el_ex_slot;
 use el_ex_text_return;
@@ -73,6 +71,7 @@ use el_ex_report;
 use el_ex_tuple;
 use el_held_args;
 use scope_ask;
+use scope_inline_returns;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -1526,7 +1525,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   // roots (`view_root_slots`) — the target is unknowable there and its fn type cannot say what
   // it hands back, so the answer is not taken as minted (`@FR-O-Opaque`).  A RECORD or a VECTOR
   // answer is the exception: every function made a value answers it in a store of the caller's
-  // (`scope_variants::value_call_answers_owned`), so the caller owns it (loft#2922, loft#3362);
+  // (`scope_inline_returns::value_call_answers_owned`), so the caller owns it (loft#2922, loft#3362);
   // a place return (`-> &…`) and a keyed collection still borrow.
   {
     ds: vector<integer> = [];
@@ -1543,7 +1542,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
         }
       }
     }
-    if len(ds) == 0 && vars.vars[v].argument && el_ex_assign::dbref_type(el_types::base(rt)) && !scope_variants::value_call_answers_owned(ft) {
+    if len(ds) == 0 && vars.vars[v].argument && el_ex_assign::dbref_type(el_types::base(rt)) && !scope_inline_returns::value_call_answers_owned(ft) {
       for g in given {
         if el_ex_assign::dbref_type(el_types::base(g.tp)) {
           match el_ir::unspan(g.code) {
@@ -3915,7 +3914,7 @@ pub fn closure_bound_once(e: el::El, vars: el_vars::Vars, statement: ir::Node) -
 pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
   through = scope_fn::value_call(call);
   if through >= 0 {
-    return !scope_fn::given_answer_refusal_off() && through < len(vars.vars) && scope_displaced_closure::answers_a_function(el_vars::tp(vars, through));
+    return !scope_fn::given_answer_refusal_off() && through < len(vars.vars) && scope_inline_returns::answers_a_function(el_vars::tp(vars, through));
   }
   match el_ir::unspan(call) {
     NdCall { def_nr, args } => {
@@ -3929,14 +3928,14 @@ pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> bo
   }
 }
 
-// `scope_displaced_closure::value_may_carry`, read of a body still being built.
+// `scope_inline_returns::value_may_carry`, read of a body still being built.
 fn may_carry_fn(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   here = match n {
-    NdVar { n: x } => scope_displaced_closure::may_carry(e.b, el_vars::tp(vars, x), []),
-    NdCall { def_nr } => scope_displaced_closure::may_carry(e.b, el::def(e, def_nr).returned[0] ?? ir::TyVoid, []),
+    NdVar { n: x } => scope_inline_returns::may_carry(e.b, el_vars::tp(vars, x), []),
+    NdCall { def_nr } => scope_inline_returns::may_carry(e.b, el::def(e, def_nr).returned[0] ?? ir::TyVoid, []),
     NdFnRef { var } => var != scope_fn::NONE,
     NdCallRef { var } => match el_types::base(el_vars::tp(vars, var)) {
-      TyFunction { result } => scope_displaced_closure::may_carry(e.b, result, []),
+      TyFunction { result } => scope_inline_returns::may_carry(e.b, result, []),
       _ => true
     },
     _ => false

@@ -33,7 +33,6 @@ use scope_handles;
 use scope_backings;
 use scope_call_writes;
 use scope_closure_keep;
-use scope_capture_adoption;
 use ir_pass_tree;
 use scope_state;
 use scope_capture_life;
@@ -540,7 +539,7 @@ pub fn hand_over_each_pass(b: ir::Bundle, ops: scope_state::Ops, code: ir::Node,
   w.stays = staying(w.uses, f);
   // A closure that ends with its pass, or in a struct that stays in this frame, borrows: it is no
   // holder here.
-  borrowing = scope_capture_adoption::handed_host_records(ops, b, f, code) + scope_closure_keep::pass_confined_records(b, f, code);
+  borrowing = scope_closure_keep::handed_host_records(ops, b, f, code) + scope_closure_keep::pass_confined_records(b, f, code);
   held = [for c in w.captures if holds(f, borrowing, c.record) && len(backings_of(w.backings, c.local)) > 0 { c }];
   m = Moves { given: [], names: names(b), loops: 0 };
   for made in groups(w, held) {

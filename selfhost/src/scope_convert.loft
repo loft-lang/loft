@@ -14,7 +14,6 @@ use opt_names;
 use own;
 use scope_join_rewrite;
 use scope_tuple_members;
-use scope_scan;
 use scope_branches;
 use scope_free_vars;
 use scope_drops;
@@ -155,7 +154,7 @@ pub fn convert(s: scope_state::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Func
     s.place_operand = is_place && i + 1 == len(ops);
     around = [for m in s.tuple_returned { m }];
     s.tuple_returned += returned_members(b, v);
-    sv = scope_scan::scan(s, b, v, f);
+    sv = s.up(s, b, v, f);
     s.tuple_returned = around;
     s.pending_fkeep = outer_fkeep;
     s.keep_build_target = outer_target;

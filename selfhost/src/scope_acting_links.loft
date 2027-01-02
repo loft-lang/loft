@@ -24,7 +24,6 @@ use opt_vr_fnvalue;
 use written_params;
 use scope_fn;
 use scope_held_places;
-use scope_link_keep;
 use scope_pure;
 use scope_reshape_refusals;
 use scope_view_walk;
@@ -173,7 +172,7 @@ pub fn link_under_id(b: ir::Bundle, t: Tree, id0: integer) -> LinkAt {
   match t.nodes[id]! {
     NdCall { def_nr: d, args } => {
       if b.data.definitions[d]!.returned_ref {
-        h = scope_link_keep::holder(b, d, args);
+        h = scope_held_places::holder(b, d, args);
         return if h >= 0 { LinkAt { link: id, holder: h } } else { LinkAt { link: -1, holder: -1 } };
       }
       if scope_held_places::names_a_place(b, d) && len(t.kids[id]!.ids) > 0 {
@@ -410,7 +409,7 @@ fn mover(b: ir::Bundle, t: Tree, sub_root: integer, at: Beside, walker: scope_vi
           cargs = args;
           name = binds::original_name(b.data.definitions[d]!);
         } else {
-          if scope_link_keep::moves_the_room(b.data.definitions[d]!.name) && len(args) > 0 {
+          if scope_held_places::moves_the_room(b.data.definitions[d]!.name) && len(args) > 0 {
             pl = opt_vr_disturb::call_arg_place(b, args[0]!);
             if pl.v == at.holder && (pl.depth == 0 || inner_moves) && answers_from(b, t, at.link, pl.v, pl.f) {
               return Mover { written: true, called: "" };
@@ -468,7 +467,7 @@ fn mover(b: ir::Bundle, t: Tree, sub_root: integer, at: Beside, walker: scope_vi
     if !moves {
       for a in cargs {
         pl = opt_vr_disturb::call_arg_place(b, a);
-        if pl.v == at.holder && scope_link_keep::moves_through_a_name(b, callee, a#index, record, []) {
+        if pl.v == at.holder && scope_held_places::moves_through_a_name(b, callee, a#index, record, []) {
           moves = true;
         }
       }
@@ -593,7 +592,7 @@ fn idle_link_def(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdCall { def_nr: d, args } => {
       if b.data.definitions[d]!.returned_ref {
-        return if scope_link_keep::holder(b, d, args) >= 0 { d } else { -1 };
+        return if scope_held_places::holder(b, d, args) >= 0 { d } else { -1 };
       }
       if scope_held_places::names_a_place(b, d) && len(args) > 0 {
         return idle_link_def(b, args[0]!);

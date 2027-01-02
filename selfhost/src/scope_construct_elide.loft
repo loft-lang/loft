@@ -14,7 +14,6 @@
 use ir;
 use scope_fn;
 use ir_pass_tree;
-use scope_move_elide;
 use scope_alias_partition;
 use scope_move_reach;
 use scope_move_seen;
@@ -264,12 +263,12 @@ fn get_field_base(e: ir::Node, co: ConstructOps) -> integer {
 // times than the append it replaces (`@FR-O-NoDiverge`; a binding's ownership lives at the loop
 // depth its assignment was taken at, `@FR-O-Latest`), and never into a container bound after
 // the backing exists (`@FR-R-MoveLast`).
-pub fn construct_move_rewrite(b: ir::Bundle, f: ir::Function, code: ir::Node, con: vector<integer>, co: ConstructOps, mo: scope_move_elide::MoveOps, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>, moved_src: vector<integer>, moved_into: vector<integer>) -> ir::Node {
+pub fn construct_move_rewrite(b: ir::Bundle, f: ir::Function, code: ir::Node, con: vector<integer>, co: ConstructOps, mo: scope_move_seen::MoveOps, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>, moved_src: vector<integer>, moved_into: vector<integer>) -> ir::Node {
   sc = Scan { db_v: [], db_order: [], db_path: [], src: [], dest: [], dest_path: [], container: [], ambiguous: [], vdb_s: [], vdb_v: [], bind_v: [], bind_at: [], idx: 0, next_region: 0, path: [] };
   prescan(code, co, con, sc);
-  dest = scope_move_elide::Dest { src: sc.src, slot: sc.dest };
+  dest = scope_move_seen::Dest { src: sc.src, slot: sc.dest };
   disturbed: vector<integer> = [];
-  scope_move_elide::collect_move_disturbed(code, mo, co.op_append, 1, dest, disturbed);
+  scope_move_seen::collect_move_disturbed(code, mo, co.op_append, 1, dest, disturbed);
   names = scope_alias_partition::partition_but([code], f, b, co.op_append);
   disturbed += scope_move_reach::not_built_in_place(b, [code], con, append_store(co), scope_move_seen::places(names, b, f, dest));
   ready: vector<integer> = [];
@@ -328,7 +327,7 @@ pub fn construct_move_rewrite(b: ir::Bundle, f: ir::Function, code: ir::Node, co
   out
 }
 
-fn rewrite_ops(n: ir::Node, ready: vector<integer>, vdbs: vector<integer>, dest: scope_move_elide::Dest, co: ConstructOps) -> ir::Node {
+fn rewrite_ops(n: ir::Node, ready: vector<integer>, vdbs: vector<integer>, dest: scope_move_seen::Dest, co: ConstructOps) -> ir::Node {
   match n {
     NdBlock { block } => {
       bl = block[0]!;
@@ -342,7 +341,7 @@ fn rewrite_ops(n: ir::Node, ready: vector<integer>, vdbs: vector<integer>, dest:
     NdCall { def_nr: d, args } => if d != co.op_database && d != co.op_prealloc && d != co.op_append && d != co.op_free && d != co.op_set_int4 {
       s = var_at(args, 0);
       if s >= 0 && scope_fn::has(ready, s) {
-        dst = scope_move_elide::dest_of(dest, s);
+        dst = scope_move_seen::dest_of(dest, s);
         if dst != null {
           m = with_first(n, dst!);
         }
@@ -679,7 +678,7 @@ fn fresh_retarget(n: ir::Node, src: integer, dest: ir::Node, co: ConstructOps) -
 // ── store viewers and touches_store ──
 
 fn refs_var(n: ir::Node, v: integer) -> boolean {
-  scope_move_elide::mentions_var(n, v)
+  scope_move_seen::mentions_var(n, v)
 }
 
 fn binds_var(n: ir::Node, v: integer) -> boolean {

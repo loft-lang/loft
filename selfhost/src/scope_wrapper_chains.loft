@@ -17,10 +17,7 @@
 use ir;
 use scope_fn;
 use ir_pass_tree;
-use scope_wrapped_builds;
 use scope_value_names;
-use scope_mixed_names;
-use scope_kept_closure;
 use scope_closure_copy;
 use own;
 use scope_ask;
@@ -48,7 +45,7 @@ fn made_over(b: ir::Bundle, value: ir::Node) -> vector<integer> {
     return out;
   }
   match scope_fn::unspan(value) {
-    NdCall { def_nr, args } => for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
+    NdCall { def_nr, args } => for p in scope_value_names::wrapped_params(b, def_nr) {
       match scope_fn::unspan(args[p] ?? ir::NdNull) {
         NdVar { n: x } => { out += [x]; },
         _ => {}
@@ -101,25 +98,6 @@ fn note_over(b: ir::Bundle, n: ir::Node, looped: boolean, out: vector<Pair>) {
   }
 }
 
-// The records built in a loop pass for a closure a call makes another over, which a name from
-// outside the pass keeps or the function answers, where what they captured does not stay with the
-// frame (`scope_mixed_names::frame_builds`): as one kept itself, each owns a copy of what the pass
-// did not make.
-pub fn kept_under_a_wrapper(b: ir::Bundle, body: scope_kept_closure::Body, code: ir::Node, f: ir::Function) -> vector<integer> {
-  out: vector<integer> = [];
-  borrows = scope_mixed_names::frame_builds(b, f, code);
-  for s in body.sets {
-    if len(s.loops) == 0 {
-      continue;
-    }
-    record = scope_wrapped_builds::build_record(b, s.rhs);
-    if record >= 0 && !scope_fn::has(borrows, record) && kept(b, body, s.var, s.loops, f).keeper >= 0 {
-      scope_state::set_add(out, record);
-    }
-  }
-  out
-}
-
 // The arguments of a call its closure is not made over; `ok` where it is made over one.
 pub struct Beside { pub ok: boolean, pub args: vector<ir::Node> }
 
@@ -130,7 +108,7 @@ pub fn beside_what_it_wraps(b: ir::Bundle, value: ir::Node) -> Beside {
   }
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {
-      wrapped = scope_wrapped_builds::wrapped_params(b, def_nr);
+      wrapped = scope_value_names::wrapped_params(b, def_nr);
       for a in args {
         if !(scope_fn::has(wrapped, a#index) && scope_fn::is_var(a)) {
           out.args += [a];
@@ -276,7 +254,7 @@ fn over_a_place(b: ir::Bundle, n: ir::Node, f: ir::Function) -> integer {
           break;
         }
       }
-      if at < 0 || !scope_fn::has(scope_wrapped_builds::wrapped_params(b, def_nr), at) {
+      if at < 0 || !scope_fn::has(scope_value_names::wrapped_params(b, def_nr), at) {
         return -1;
       }
       for x in made_over(b, args[at]!) {
@@ -453,7 +431,7 @@ fn read_first(b: ir::Bundle, n: ir::Node, looped: boolean, of: vector<integer>) 
     return n;
   }
   inside = looped || n is NdLoop;
-  wrapped = match n { NdCall { def_nr } => if looped { scope_wrapped_builds::wrapped_params(b, def_nr) } else { [] }, _ => [] };
+  wrapped = match n { NdCall { def_nr } => if looped { scope_value_names::wrapped_params(b, def_nr) } else { [] }, _ => [] };
   out: vector<ir::Node> = [];
   for c in kids {
     first = if scope_fn::has(wrapped, c#index) { match scope_fn::unspan(c) { NdVar { n: x } => target_of(of, x), _ => -1 } } else { -1 };
@@ -660,7 +638,7 @@ pub struct Rebound { keeper: integer, name: integer, line: integer }
 fn made_over_inside(b: ir::Bundle, value: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   match scope_fn::unspan(value) {
-    NdCall { def_nr, args } => for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
+    NdCall { def_nr, args } => for p in scope_value_names::wrapped_params(b, def_nr) {
       if p < len(args) {
         out += made_over(b, args[p]!);
         out += made_over_inside(b, args[p]!);
@@ -672,14 +650,14 @@ fn made_over_inside(b: ir::Bundle, value: ir::Node) -> vector<integer> {
 }
 
 // The chains of `body` that no name shows whole at the end of the value they begin with.
-pub fn crossed(b: ir::Bundle, body: scope_kept_closure::Body, f: ir::Function) -> vector<Crossed> {
+pub fn crossed(b: ir::Bundle, body: Body, f: ir::Function) -> vector<Crossed> {
   out: vector<Crossed> = [];
   for s in body.sets {
     plain = made_over(b, s.rhs);
     all = [for x in plain { x }];
     all += made_over_inside(b, s.rhs);
     for x in all {
-      home = scope_kept_closure::first_bind(body, x, f);
+      home = first_bind(body, x, f);
       if home < 0 || scope_fn::is_argument(f, x) {
         continue;
       }
@@ -702,11 +680,11 @@ pub fn crossed(b: ir::Bundle, body: scope_kept_closure::Body, f: ir::Function) -
 }
 
 // The names of `body`, the walk of `code`, that such a bind leaves open.
-pub fn rebound(b: ir::Bundle, code: ir::Node, body: scope_kept_closure::Body, f: ir::Function) -> vector<Rebound> {
+pub fn rebound(b: ir::Bundle, code: ir::Node, body: Body, f: ir::Function) -> vector<Rebound> {
   out: vector<Rebound> = [];
   for s in body.sets {
     for x in made_over(b, s.rhs) {
-      home = scope_kept_closure::first_bind(body, x, f);
+      home = first_bind(body, x, f);
       if home < 0 || x == s.var || scope_fn::is_argument(f, x) || len([for r in out if r.name == s.var { 1 }]) > 0 {
         continue;
       }
@@ -769,11 +747,11 @@ fn starts_with(loops: vector<integer>, pass: vector<integer>) -> boolean {
 }
 
 // Is `t` from outside the loops `pass`?
-fn outside(body: scope_kept_closure::Body, t: integer, pass: vector<integer>, f: ir::Function) -> boolean {
+fn outside(body: Body, t: integer, pass: vector<integer>, f: ir::Function) -> boolean {
   if scope_fn::is_argument(f, t) {
     return true;
   }
-  first = scope_kept_closure::first_bind(body, t, f);
+  first = first_bind(body, t, f);
   first >= 0 && !starts_with(body.sets[first]!.loops, pass)
 }
 
@@ -781,7 +759,7 @@ struct Kept { keeper: integer, line: integer }
 
 // The name from outside the loops `pass` that takes a closure made over the one in `v`, directly or
 // by another of them, and the line; -1 for none.
-fn kept(b: ir::Bundle, body: scope_kept_closure::Body, v: integer, pass: vector<integer>, f: ir::Function) -> Kept {
+pub fn kept(b: ir::Bundle, body: Body, v: integer, pass: vector<integer>, f: ir::Function) -> Kept {
   chain = [v];
   next = 0;
   #ends "a name joins the chain once, and `next` steps through it"
@@ -800,4 +778,47 @@ fn kept(b: ir::Bundle, body: scope_kept_closure::Body, v: integer, pass: vector<
     }
   }
   Kept { keeper: -1 }
+}
+
+// An assignment, a captured closure or a return, with the loops around it (outermost first) and its
+// source line.
+pub struct Bind { pub var: integer, pub rhs: ir::Node, pub loops: vector<integer>, pub line: integer, pub in_arm: boolean }
+
+// A branch, and its source line.
+pub struct Choice { pub then: ir::Node, pub other: ir::Node, pub line: integer }
+
+// `after` counts the assignments the text writes ahead of the capture.
+pub struct Capture { pub record: integer, pub x: integer, pub loops: vector<integer>, pub after: integer, pub line: integer = 0 }
+
+pub struct Leave { pub value: ir::Node, pub loops: vector<integer>, pub line: integer }
+
+pub struct Body {
+  pub set_op: integer,
+  pub closure_op: integer,
+  pub copy_op: integer,
+  // `(from, to)` in pairs: the struct in `from` is copied into a place of `to`.
+  pub copies: vector<integer>,
+  pub sets: vector<Bind>,
+  pub captures: vector<Capture>,
+  pub returns: vector<Leave>,
+  pub choices: vector<Choice> = [],
+  pub loops: integer
+}
+
+// Where `x` begins, as a place in `body.sets`: its first assignment, and for a local of the compiler's
+// own the first that gives it a value; -1 for none.
+pub fn first_bind(body: Body, x: integer, f: ir::Function) -> integer {
+  for s in body.sets {
+    if s.var == x && !(made_here(f, x) && scope_fn::is_null(s.rhs)) {
+      return s#index;
+    }
+  }
+  -1
+}
+
+// Is `v` a local of the compiler's own?  No program writes a name with a space in it (`arm closure
+// n___lambda_f_0`, which holds the closure an arm made).
+pub fn made_here(f: ir::Function, v: integer) -> boolean {
+  name = scope_fn::name(f, v);
+  name.starts_with("__") || name.contains(" ")
 }

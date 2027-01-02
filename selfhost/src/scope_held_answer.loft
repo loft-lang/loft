@@ -18,9 +18,9 @@ use ir;
 use scope_fn;
 use ir_pass_tree;
 use scope_capture_copy;
-use scope_displaced_closure;
 use scope_ask;
 use scope_capture_leave;
+use scope_inline_returns;
 
 // Write every held answer of the bodies from `from` on where it is given.
 pub fn answer_in_place(b: ir::Bundle, from: integer) {
@@ -399,7 +399,7 @@ pub fn hands_back(b: ir::Bundle, f: ir::Function, call: ir::Node) -> boolean {
 }
 
 fn lends(b: ir::Bundle, f: ir::Function, a: ir::Node) -> boolean {
-  scope_displaced_closure::value_may_carry(b, a, f) && reads_a_local(b, f, a)
+  scope_inline_returns::value_may_carry(b, a, f) && reads_a_local(b, f, a)
 }
 
 fn reads_a_local(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {

@@ -12,7 +12,6 @@
 use ir;
 use scope_fn;
 use scope_alias_partition;
-use scope_move_elide;
 
 // A step into a collection: which element is no fact of the code.
 ELEMENT = -1;
@@ -49,7 +48,7 @@ pub fn others(p: scope_alias_partition::Partition, f: ir::Function, root: intege
   out
 }
 
-pub fn places(p: scope_alias_partition::Partition, b: ir::Bundle, f: ir::Function, dest: scope_move_elide::Dest) -> vector<Place> {
+pub fn places(p: scope_alias_partition::Partition, b: ir::Bundle, f: ir::Function, dest: Dest) -> vector<Place> {
   out: vector<Place> = [];
   for i in 0..len(dest.src) {
     source = dest.src[i];
@@ -152,4 +151,185 @@ pub fn shows(at: Place, r: Read) -> boolean {
 // Does `n`, no place itself, show what the source of `at` builds?
 pub fn reaches(at: Place, n: ir::Node) -> boolean {
   names_here(n, at.others) || match n { NdSet { var: v } => v == at.root, _ => false }
+}
+
+pub struct MoveOps {
+  pub op_database: integer,
+  pub op_copy_record: integer,
+  pub op_free: integer,
+  pub op_new_record: integer,
+  pub op_get_field: integer,
+  pub op_get_vector: integer,
+  // A link to a local: `&r`, and a `&` argument.
+  pub op_create_stack: integer
+}
+
+// A source's destination: the source and the slot expression it is moved into.
+pub struct Dest {
+  pub src: vector<integer>,
+  pub slot: vector<ir::Node>
+}
+
+pub fn dest_of(d: Dest, s: integer) -> ir::Node? {
+  for i in 0..len(d.src) {
+    if d.src[i] == s {
+      return d.slot[i]!;
+    }
+  }
+  null
+}
+
+pub fn mentions_var(n: ir::Node, v: integer) -> boolean {
+  match n { NdSpan { inner } => { return mentions_var(inner, v); }, _ => {} }
+  match n {
+    NdVar { n: x } => if x == v { return true; },
+    _ => {}
+  }
+  match n {
+    NdCall { args: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if mentions_var(kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if mentions_var(kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdSet { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdReturn { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdDrop { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdYield { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if mentions_var(when, v) { return true; } if mentions_var(yes, v) { return true; } if mentions_var(no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if mentions_var(made, v) { return true; } if mentions_var(walked, v) { return true; } if mentions_var(start, v) { return true; } },
+    _ => {}
+  }
+  false
+}
+
+// The sources whose retarget would move the
+// destination's write across a statement that touches it: the place is the one the assignment
+// names when it runs, not the one at the source's build (`@FR-E-Left`), so every variable the
+// destination reads (its container, each index) is asked.
+pub fn collect_move_disturbed(n: ir::Node, mo: MoveOps, copy_op: integer, src_arg: integer, dest: Dest, out: vector<integer>) {
+  match n { NdSpan { inner } => { collect_move_disturbed(inner, mo, copy_op, src_arg, dest, out); return; }, _ => {} }
+  match n {
+    NdBlock { block } => disturbed_scan(block[0]!.operators, mo, copy_op, src_arg, dest, out),
+    NdInsert { items } => disturbed_scan(items, mo, copy_op, src_arg, dest, out),
+    _ => {}
+  }
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdInsert { items: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdTuple { items: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdSet { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdReturn { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdDrop { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdYield { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdTuplePut { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_move_disturbed(when, mo, copy_op, src_arg, dest, out); collect_move_disturbed(yes, mo, copy_op, src_arg, dest, out); collect_move_disturbed(no, mo, copy_op, src_arg, dest, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_move_disturbed(made, mo, copy_op, src_arg, dest, out); collect_move_disturbed(walked, mo, copy_op, src_arg, dest, out); collect_move_disturbed(start, mo, copy_op, src_arg, dest, out); },
+    _ => {}
+  }
+}
+
+// Peel `OpGetField` / `OpGetVector` to the leading var.
+pub fn base_var_of(e: ir::Node, mo: MoveOps) -> integer {
+  match scope_fn::unspan(e) {
+    NdVar { n: v } => v,
+    NdCall { def_nr: d, args } => if (d == mo.op_get_field || d == mo.op_get_vector) && len(args) > 0 { base_var_of(args[0]!, mo) } else { -1 },
+    _ => -1
+  }
+}
+
+pub fn first_var(args: vector<ir::Node>) -> integer {
+  if len(args) == 0 {
+    return -1;
+  }
+  match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 }
+}
+
+// The variables `n` reads, in order, each once.
+fn vars_of(n: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => if !scope_fn::has(out, x) { out += [x]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    vars_of(c, out);
+  }
+}
+
+// Reads `v` or assigns it.
+fn touches_var(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdSet { var: x } => if x == v { return true; },
+    _ => {}
+  }
+  if mentions_var(n, v) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if touches_var(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn disturbed_scan(ops: vector<ir::Node>, mo: MoveOps, copy_op: integer, src_arg: integer, dest: Dest, out: vector<integer>) {
+  for copy_idx in 0..len(ops) {
+    s = -1;
+    match scope_fn::unspan(ops[copy_idx]!) {
+      NdCall { def_nr: d, args } => if d == copy_op && src_arg < len(args) {
+        match scope_fn::unspan(args[src_arg]!) { NdVar { n: x } => { s = x; }, _ => {} }
+      },
+      _ => {}
+    }
+    if s < 0 {
+      continue;
+    }
+    slot = dest_of(dest, s);
+    if slot == null || base_var_of(slot!, mo) < 0 {
+      continue;
+    }
+    slot_vars: vector<integer> = [];
+    vars_of(slot!, slot_vars);
+    def_idx = 0;
+    for i in 0..len(ops) {
+      hit = match scope_fn::unspan(ops[i]!) {
+        NdSet { var: v } => v == s,
+        NdCall { def_nr: d2, args: a2 } => d2 == mo.op_database && first_var(a2) == s,
+        _ => false
+      };
+      if hit {
+        def_idx = i;
+        break;
+      }
+    }
+    if def_idx >= copy_idx {
+      continue;
+    }
+    for k in def_idx + 1..copy_idx {
+      between = ops[k]!;
+      writes_source = match scope_fn::unspan(between) { NdCall { args: a } => first_var(a) == s, _ => false };
+      if writes_source {
+        continue;
+      }
+      touched = false;
+      for v in slot_vars {
+        if touches_var(between, v) {
+          touched = true;
+        }
+      }
+      if touched {
+        if !scope_fn::has(out, s) {
+          out += [s];
+        }
+        break;
+      }
+    }
+  }
 }

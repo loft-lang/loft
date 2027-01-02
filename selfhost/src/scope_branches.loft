@@ -10,10 +10,8 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
 use scope_tuple_members;
 use scope_backings;
-use scope_phase;
 use binds;
 use type_hooks;
 use scope_ask;
@@ -33,7 +31,7 @@ fn leaves_as_value(val: ir::Node, v: integer, function: ir::Function) -> boolean
       if last is NdBlock && env_variable("LOFT_NO_COMP_SOURCE_SCOPE") == null {
         hands_out(last, v, function)
       } else {
-        scope_phase::mentions_of(last, v) > 0
+        scope_ask::mentions_of(last, v) > 0
       }
     },
     NdInsert { items } => {
@@ -58,7 +56,7 @@ fn hands_out(val: ir::Node, v: integer, function: ir::Function) -> boolean {
     },
     NdIf { t, f } => hands_out(t, v, function) || hands_out(f, v, function),
     _ => {
-      if scope_phase::mentions_of(val, v) > 0 {
+      if scope_ask::mentions_of(val, v) > 0 {
         return true;
       }
       // The locals whose types lead back to `v`, by their borrows.
@@ -67,7 +65,7 @@ fn hands_out(val: ir::Node, v: integer, function: ir::Function) -> boolean {
       while i < len(viewers) {
         for x in 0..scope_fn::count(function) {
           if scope_fn::has(scope_fn::deps(function, x), viewers[i]!) && !scope_fn::has(viewers, x) {
-            if scope_phase::mentions_of(val, x) > 0 {
+            if scope_ask::mentions_of(val, x) > 0 {
               return true;
             }
             viewers += [x];
@@ -82,7 +80,7 @@ fn hands_out(val: ir::Node, v: integer, function: ir::Function) -> boolean {
 
 fn returned_in(n: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(n) {
-    NdReturn { inner } => if scope_phase::mentions_of(inner, v) > 0 { return true; },
+    NdReturn { inner } => if scope_ask::mentions_of(inner, v) > 0 { return true; },
     _ => {}
   }
   for c in scope_fn::children(n) {
@@ -197,7 +195,7 @@ pub fn scan_if(s: scope_state::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir:
     scope_state::put_scope(s, v);
     s.var_order += [v];
   }
-  scanned_test = scope_scan::scan(s, b, test, f);
+  scanned_test = s.up(s, b, test, f);
   // loft#316 — ownership state is path-sensitive: scan each branch from the same pre-If state, then
   // keep only entries BOTH branches agree on (@FR-O-Complete).
   owned_before = scope_state::copy_ints(s.owned_refs);
@@ -209,7 +207,7 @@ pub fn scan_if(s: scope_state::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir:
   cond_before = s.cond_in_scope;
   s.cond_in_scope = true;
   s.place_operand = is_place;
-  scanned_true = scope_scan::scan(s, b, t_val, f);
+  scanned_true = s.up(s, b, t_val, f);
   owned_after_true = scope_state::copy_ints(s.owned_refs);
   backing_after_true = scope_state::vlist_copy(s.construction_backing);
   binds_after_true = scope_state::copy_ints(s.bind_backing);
@@ -225,7 +223,7 @@ pub fn scan_if(s: scope_state::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir:
   s.tuple_member_now.clear();
   s.tuple_member_now += now_before;
   s.place_operand = is_place;
-  scanned_false = scope_scan::scan(s, b, f_val, f);
+  scanned_false = s.up(s, b, f_val, f);
   s.cond_in_scope = cond_before;
   scope_state::retain_same(s.owned_refs, owned_after_true);
   scope_state::vlist_retain_same(s.construction_backing, backing_after_true);

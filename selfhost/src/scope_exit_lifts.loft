@@ -10,7 +10,6 @@
 use ir;
 use binds;
 use scope_fn;
-use scope_free_vars;
 use scope_get_free_vars;
 use ir_pass_tree;
 use scope_state;
@@ -40,7 +39,7 @@ pub fn release_lifts_on_exits(s: scope_state::Scopes, b: ir::Bundle, from: integ
     // The sweep of the scope the temp lives in, asked of this temp alone.
     s.var_order.clear();
     s.var_order += [lift];
-    frees = scope_get_free_vars::get_free_vars(s, b, f, s.scope, ir::TyVoid, scope_fn::NONE, scope_free_vars::no_delivery());
+    frees = scope_get_free_vars::get_free_vars(s, b, f, s.scope, ir::TyVoid, scope_fn::NONE, no_delivery());
     s.var_order.clear();
     s.var_order += order;
     if len(frees) == 0 {
@@ -113,4 +112,8 @@ fn ahead_of_exits(op: ir::Node, frees: vector<ir::Node>, depth: integer) -> ir::
     }
   }
   ir_pass_tree::with_children(op, out)
+}
+
+pub fn no_delivery() -> scope_get_free_vars::Delivered {
+  scope_get_free_vars::Delivered { sources: [], arm_dropped: [], moved_x: -1, moved_holders: [] }
 }

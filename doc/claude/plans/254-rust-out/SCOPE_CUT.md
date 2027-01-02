@@ -165,7 +165,7 @@ are changed last in each offer, after a merge.
 ## The two small groups beside it
 
 - `scope_construct_elide`, `scope_move_elide`, `scope_move_reach`, `scope_move_seen`: `Dest`, `MoveOps`, `dest_of`,
-  `base_var_of`, `mentions_var` and `collect_move_disturbed` go from `scope_move_elide` to `scope_move_seen`, the lowest.
+  `base_var_of`, `mentions_var`, `collect_move_disturbed` and `disturbed_scan` with its helpers go from `scope_move_elide` to `scope_move_seen`, the lowest.
 - `scope_text_append`, `scope_text_replace`: `owner_of` goes from `scope_text_replace` to `scope_text_append`.
 
 ## What is not known yet

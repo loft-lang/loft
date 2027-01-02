@@ -74,7 +74,7 @@ pub struct ClosureKeep {
   // record with the build (`builds_all_move`).
   pub moved_backings: vector<VarList>,
   // `@FR-G-Call` — the records whose closure a generator's frame takes, each with the literal
-  // backings its build captures (`scope_called_closures::given_builds`): they leave their locals
+  // backings its build captures (`scope_closure_keep::given_builds`): they leave their locals
   // at the build, whatever the rest of the frame does.
   pub given: vector<VarList>,
   pub records: vector<integer>,
@@ -335,6 +335,8 @@ pub struct ParUnreached {
 
 // The scope pass's state: the fields of Rust's `Scopes` this port carries.
 pub struct Scopes {
+  // The scan of an expression, which every file below it calls: `scope_phase::new_scopes` hands it down.
+  pub up: fn(Scopes, ir::Bundle, ir::Node, ir::Function) -> ir::Node,
   pub ops: Ops,
   // The definition number of the current analyzed function.
   pub d_nr: integer,

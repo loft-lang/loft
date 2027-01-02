@@ -107,19 +107,12 @@ struct ElideOps {
   evdb: vector<integer>
 }
 
-fn first_var(args: vector<ir::Node>) -> integer {
-  if len(args) == 0 {
-    return -1;
-  }
-  match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 }
-}
-
 // Is `s` a copy-idiom statement for an elided binding, to be dropped?
 fn idiom_drop(s: ir::Node, x: ElideOps) -> boolean {
   match scope_fn::unspan(s) {
     NdSet { var: v } => scope_fn::has(x.evdb, v),
     NdCall { def_nr: d, args } => {
-      t = first_var(args);
+      t = scope_move_seen::first_var(args);
       if d == x.op_database || d == x.op_set_int4 || d == x.op_set_int {
         t >= 0 && scope_fn::has(x.evdb, t)
       } else if d == x.op_append {
@@ -162,19 +155,8 @@ fn elide_rewrite(n: ir::Node, x: ElideOps) -> ir::Node {
 
 // ── move_elide ──
 
-pub struct MoveOps {
-  pub op_database: integer,
-  pub op_copy_record: integer,
-  pub op_free: integer,
-  pub op_new_record: integer,
-  pub op_get_field: integer,
-  pub op_get_vector: integer,
-  // A link to a local: `&r`, and a `&` argument.
-  pub op_create_stack: integer
-}
-
-pub fn move_ops(b: ir::Bundle) -> MoveOps {
-  MoveOps {
+pub fn move_ops(b: ir::Bundle) -> scope_move_seen::MoveOps {
+  scope_move_seen::MoveOps {
     op_database: scope_fn::def_nr(b, "OpDatabase"),
     op_copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
     op_free: scope_fn::def_nr(b, "OpFreeRef"),
@@ -183,21 +165,6 @@ pub fn move_ops(b: ir::Bundle) -> MoveOps {
     op_get_vector: scope_fn::def_nr(b, "OpGetVector"),
     op_create_stack: scope_fn::def_nr(b, "OpCreateStack")
   }
-}
-
-// A source's destination: the source and the slot expression it is moved into.
-pub struct Dest {
-  pub src: vector<integer>,
-  pub slot: vector<ir::Node>
-}
-
-pub fn dest_of(d: Dest, s: integer) -> ir::Node? {
-  for i in 0..len(d.src) {
-    if d.src[i] == s {
-      return d.slot[i]!;
-    }
-  }
-  null
 }
 
 // Move elision for one function: "" when laid out as the Rust pass lays it out,
@@ -238,11 +205,11 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
     }
   }
   if len(rec_sources) > 0 {
-    dest = Dest { src: [], slot: [] };
+    dest = scope_move_seen::Dest { src: [], slot: [] };
     ambiguous: vector<integer> = [];
     collect_move_dest(code, mo, f, rec_sources, bad, order_v, order_i, dest, ambiguous);
     disturbed: vector<integer> = [];
-    collect_move_disturbed(code, mo, mo.op_copy_record, 0, dest, disturbed);
+    scope_move_seen::collect_move_disturbed(code, mo, mo.op_copy_record, 0, dest, disturbed);
     names = scope_alias_partition::partition_but([code], f, b, co.op_append);
     stored = scope_move_reach::Store { mint: mo.op_database, op: mo.op_copy_record, src_arg: 0 };
     disturbed += scope_move_reach::not_built_in_place(b, [code], rec_sources, stored, scope_move_seen::places(names, b, f, dest));
@@ -318,15 +285,15 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
 
 // Pass 1: map each move source to the `OpCopyRecord` destination it copies into; a source seen with
 // a second destination is marked ambiguous and skipped.
-fn collect_move_dest(n: ir::Node, mo: MoveOps, f: ir::Function, sources: vector<integer>, bad: vector<integer>, order_v: vector<integer>, order_i: vector<integer>, dest: Dest, ambiguous: vector<integer>) {
+fn collect_move_dest(n: ir::Node, mo: scope_move_seen::MoveOps, f: ir::Function, sources: vector<integer>, bad: vector<integer>, order_v: vector<integer>, order_i: vector<integer>, dest: scope_move_seen::Dest, ambiguous: vector<integer>) {
   match scope_fn::unspan(n) {
     NdCall { def_nr: d, args } => if d == mo.op_copy_record && len(args) >= 2 {
-      s = first_var(args);
+      s = scope_move_seen::first_var(args);
       if s >= 0 && scope_fn::has(sources, s) {
         unstable = match scope_fn::unspan(args[1]!) {
           NdVar => true,
           _ => {
-            base = base_var_of(args[1]!, mo);
+            base = scope_move_seen::base_var_of(args[1]!, mo);
             if base < 0 {
               true
             } else {
@@ -336,7 +303,7 @@ fn collect_move_dest(n: ir::Node, mo: MoveOps, f: ir::Function, sources: vector<
             }
           }
         };
-        if unstable || dest_of(dest, s) != null {
+        if unstable || scope_move_seen::dest_of(dest, s) != null {
           if !scope_fn::has(ambiguous, s) {
             ambiguous += [s];
           }
@@ -362,147 +329,8 @@ fn order_of(order_v: vector<integer>, order_i: vector<integer>, v: integer) -> i
   -1
 }
 
-// The variables `n` reads, in order, each once.
-fn vars_of(n: ir::Node, out: vector<integer>) {
-  match scope_fn::unspan(n) {
-    NdVar { n: x } => if !scope_fn::has(out, x) { out += [x]; },
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    vars_of(c, out);
-  }
-}
-
-pub fn mentions_var(n: ir::Node, v: integer) -> boolean {
-  match n { NdSpan { inner } => { return mentions_var(inner, v); }, _ => {} }
-  match n {
-    NdVar { n: x } => if x == v { return true; },
-    _ => {}
-  }
-  match n {
-    NdCall { args: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
-    NdCallRef { args: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { if mentions_var(kid, v) { return true; } },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { if mentions_var(kid, v) { return true; } },
-    NdInsert { items: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
-    NdTuple { items: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
-    NdParallel { arms: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
-    NdSet { inner: sub } => { if mentions_var(sub, v) { return true; } },
-    NdReturn { inner: sub } => { if mentions_var(sub, v) { return true; } },
-    NdDrop { inner: sub } => { if mentions_var(sub, v) { return true; } },
-    NdYield { inner: sub } => { if mentions_var(sub, v) { return true; } },
-    NdTuplePut { inner: sub } => { if mentions_var(sub, v) { return true; } },
-    NdIf { cond: when, t: yes, f: no } => { if mentions_var(when, v) { return true; } if mentions_var(yes, v) { return true; } if mentions_var(no, v) { return true; } },
-    NdIter { create: made, next: walked, init: start } => { if mentions_var(made, v) { return true; } if mentions_var(walked, v) { return true; } if mentions_var(start, v) { return true; } },
-    _ => {}
-  }
-  false
-}
-
-// Reads `v` or assigns it.
-fn touches_var(n: ir::Node, v: integer) -> boolean {
-  match scope_fn::unspan(n) {
-    NdSet { var: x } => if x == v { return true; },
-    _ => {}
-  }
-  if mentions_var(n, v) {
-    return true;
-  }
-  for c in scope_fn::children(n) {
-    if touches_var(c, v) {
-      return true;
-    }
-  }
-  false
-}
-
-// The sources whose retarget would move the
-// destination's write across a statement that touches it: the place is the one the assignment
-// names when it runs, not the one at the source's build (`@FR-E-Left`), so every variable the
-// destination reads (its container, each index) is asked.
-pub fn collect_move_disturbed(n: ir::Node, mo: MoveOps, copy_op: integer, src_arg: integer, dest: Dest, out: vector<integer>) {
-  match n { NdSpan { inner } => { collect_move_disturbed(inner, mo, copy_op, src_arg, dest, out); return; }, _ => {} }
-  match n {
-    NdBlock { block } => disturbed_scan(block[0]!.operators, mo, copy_op, src_arg, dest, out),
-    NdInsert { items } => disturbed_scan(items, mo, copy_op, src_arg, dest, out),
-    _ => {}
-  }
-  match n {
-    NdCall { args: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
-    NdCallRef { args: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
-    NdInsert { items: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
-    NdTuple { items: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
-    NdParallel { arms: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
-    NdSet { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
-    NdReturn { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
-    NdDrop { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
-    NdYield { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
-    NdTuplePut { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
-    NdIf { cond: when, t: yes, f: no } => { collect_move_disturbed(when, mo, copy_op, src_arg, dest, out); collect_move_disturbed(yes, mo, copy_op, src_arg, dest, out); collect_move_disturbed(no, mo, copy_op, src_arg, dest, out); },
-    NdIter { create: made, next: walked, init: start } => { collect_move_disturbed(made, mo, copy_op, src_arg, dest, out); collect_move_disturbed(walked, mo, copy_op, src_arg, dest, out); collect_move_disturbed(start, mo, copy_op, src_arg, dest, out); },
-    _ => {}
-  }
-}
-
-fn disturbed_scan(ops: vector<ir::Node>, mo: MoveOps, copy_op: integer, src_arg: integer, dest: Dest, out: vector<integer>) {
-  for copy_idx in 0..len(ops) {
-    s = -1;
-    match scope_fn::unspan(ops[copy_idx]!) {
-      NdCall { def_nr: d, args } => if d == copy_op && src_arg < len(args) {
-        match scope_fn::unspan(args[src_arg]!) { NdVar { n: x } => { s = x; }, _ => {} }
-      },
-      _ => {}
-    }
-    if s < 0 {
-      continue;
-    }
-    slot = dest_of(dest, s);
-    if slot == null || base_var_of(slot!, mo) < 0 {
-      continue;
-    }
-    slot_vars: vector<integer> = [];
-    vars_of(slot!, slot_vars);
-    def_idx = 0;
-    for i in 0..len(ops) {
-      hit = match scope_fn::unspan(ops[i]!) {
-        NdSet { var: v } => v == s,
-        NdCall { def_nr: d2, args: a2 } => d2 == mo.op_database && first_var(a2) == s,
-        _ => false
-      };
-      if hit {
-        def_idx = i;
-        break;
-      }
-    }
-    if def_idx >= copy_idx {
-      continue;
-    }
-    for k in def_idx + 1..copy_idx {
-      between = ops[k]!;
-      writes_source = match scope_fn::unspan(between) { NdCall { args: a } => first_var(a) == s, _ => false };
-      if writes_source {
-        continue;
-      }
-      touched = false;
-      for v in slot_vars {
-        if touches_var(between, v) {
-          touched = true;
-        }
-      }
-      if touched {
-        if !scope_fn::has(out, s) {
-          out += [s];
-        }
-        break;
-      }
-    }
-  }
-}
-
 // The `_elm_N = OpNewRecord(…)` slots.
-fn collect_element_vars(n: ir::Node, mo: MoveOps, out: vector<integer>) {
+fn collect_element_vars(n: ir::Node, mo: scope_move_seen::MoveOps, out: vector<integer>) {
   match n { NdSpan { inner } => { collect_element_vars(inner, mo, out); return; }, _ => {} }
   match n {
     NdSet { var: v, inner } => if ir_pass_tree::is_call(inner, mo.op_new_record) && !scope_fn::has(out, v) { out += [v]; },
@@ -529,11 +357,11 @@ fn collect_element_vars(n: ir::Node, mo: MoveOps, out: vector<integer>) {
 
 // Vars `OpDatabase`d more than once (a spanned
 // mint is met twice, as Rust's walk meets it).
-fn collect_multi_database(n: ir::Node, mo: MoveOps, seen: vector<integer>, multi: vector<integer>) {
+fn collect_multi_database(n: ir::Node, mo: scope_move_seen::MoveOps, seen: vector<integer>, multi: vector<integer>) {
   match n { NdSpan { inner } => { collect_multi_database(inner, mo, seen, multi); return; }, _ => {} }
   match n {
     NdCall { def_nr: d, args } => if d == mo.op_database {
-      v = first_var(args);
+      v = scope_move_seen::first_var(args);
       if v >= 0 {
         if scope_fn::has(seen, v) {
           if !scope_fn::has(multi, v) {
@@ -567,10 +395,10 @@ fn collect_multi_database(n: ir::Node, mo: MoveOps, seen: vector<integer>, multi
 
 // The first-definition encounter order per var
 // (every node visited counts, a spanned one twice, as Rust's walk counts it).
-fn collect_def_order(n: ir::Node, mo: MoveOps, idx: vector<integer>, order_v: vector<integer>, order_i: vector<integer>) {
+fn collect_def_order(n: ir::Node, mo: scope_move_seen::MoveOps, idx: vector<integer>, order_v: vector<integer>, order_i: vector<integer>) {
   v = match scope_fn::unspan(n) {
     NdSet { var } => var,
-    NdCall { def_nr: d, args } => if d == mo.op_database { first_var(args) } else { -1 },
+    NdCall { def_nr: d, args } => if d == mo.op_database { scope_move_seen::first_var(args) } else { -1 },
     _ => -1
   };
   if v >= 0 && order_of(order_v, order_i, v) < 0 {
@@ -598,21 +426,12 @@ fn collect_def_order(n: ir::Node, mo: MoveOps, idx: vector<integer>, order_v: ve
   }
 }
 
-// Peel `OpGetField` / `OpGetVector` to the leading var.
-pub fn base_var_of(e: ir::Node, mo: MoveOps) -> integer {
-  match scope_fn::unspan(e) {
-    NdVar { n: v } => v,
-    NdCall { def_nr: d, args } => if (d == mo.op_get_field || d == mo.op_get_vector) && len(args) > 0 { base_var_of(args[0]!, mo) } else { -1 },
-    _ => -1
-  }
-}
-
 // Collects each ready move source whose `OpCopyRecord` type operand carries no flag bit, with
 // its record type, into `reset_src` and `reset_kt` (`@FR-R-InPlaceLiteral`, loft#2832).
-fn copy_types(n: ir::Node, ready: vector<integer>, mo: MoveOps, reset_src: vector<integer>, reset_kt: vector<integer>) {
+fn copy_types(n: ir::Node, ready: vector<integer>, mo: scope_move_seen::MoveOps, reset_src: vector<integer>, reset_kt: vector<integer>) {
   match scope_fn::unspan(n) {
     NdCall { def_nr: d, args } => if d == mo.op_copy_record && len(args) >= 3 {
-      s = first_var(args);
+      s = scope_move_seen::first_var(args);
       if s >= 0 && scope_fn::has(ready, s) {
         match scope_fn::unspan(args[2]!) {
           NdInt { n: tp } => if (tp & 16384) == 0 {
@@ -641,7 +460,7 @@ fn reset_kt_of(reset_src: vector<integer>, reset_kt: vector<integer>, s: integer
 
 // The statements of one block with each dropped op of a ready move source gone, and a source's mint
 // replaced by its destination's reset where it has one.
-fn drop_or_reset(b: ir::Bundle, ops: vector<ir::Node>, ready: vector<integer>, dest: Dest, reset_src: vector<integer>, reset_kt: vector<integer>, mo: MoveOps) -> vector<ir::Node> {
+fn drop_or_reset(b: ir::Bundle, ops: vector<ir::Node>, ready: vector<integer>, dest: scope_move_seen::Dest, reset_src: vector<integer>, reset_kt: vector<integer>, mo: scope_move_seen::MoveOps) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for op in ops {
     if !move_drop(op, ready, mo) {
@@ -650,9 +469,9 @@ fn drop_or_reset(b: ir::Bundle, ops: vector<ir::Node>, ready: vector<integer>, d
     }
     match scope_fn::unspan(op) {
       NdCall { def_nr: d, args } => if d == mo.op_database {
-        s = first_var(args);
+        s = scope_move_seen::first_var(args);
         kt = if s >= 0 { reset_kt_of(reset_src, reset_kt, s) } else { -1 };
-        dst = if kt >= 0 { dest_of(dest, s) } else { null };
+        dst = if kt >= 0 { scope_move_seen::dest_of(dest, s) } else { null };
         if dst != null {
           out += own::enum_place_reset(b, dst!, kt);
         }
@@ -665,7 +484,7 @@ fn drop_or_reset(b: ir::Bundle, ops: vector<ir::Node>, ready: vector<integer>, d
 
 // Pass 2: drop a ready source's mint, copy and free, and retarget every remaining write into the
 // source onto its destination.
-fn move_rewrite(b: ir::Bundle, n: ir::Node, ready: vector<integer>, dest: Dest, reset_src: vector<integer>, reset_kt: vector<integer>, mo: MoveOps) -> ir::Node {
+fn move_rewrite(b: ir::Bundle, n: ir::Node, ready: vector<integer>, dest: scope_move_seen::Dest, reset_src: vector<integer>, reset_kt: vector<integer>, mo: scope_move_seen::MoveOps) -> ir::Node {
   u = scope_fn::unspan(n);
   match u {
     NdBlock { block } => {
@@ -678,9 +497,9 @@ fn move_rewrite(b: ir::Bundle, n: ir::Node, ready: vector<integer>, dest: Dest, 
   m = n;
   match n {
     NdCall { def_nr: d, args } => if d != mo.op_copy_record && d != mo.op_database && d != mo.op_free {
-      s = first_var(args);
+      s = scope_move_seen::first_var(args);
       if s >= 0 && scope_fn::has(ready, s) {
-        dst = dest_of(dest, s);
+        dst = scope_move_seen::dest_of(dest, s);
         if dst != null {
           na: vector<ir::Node> = [dst!];
           for i in 1..len(args) {
@@ -711,7 +530,7 @@ pub fn respan(n: ir::Node, with: ir::Node) -> ir::Node {
 // Is `src` read where `move_rewrite` does not follow?  It re-points a call's FIRST argument; a bind
 // (`s = src`, a link, an arm of an `if`) and any other argument keep naming the local, which nothing
 // builds any more, and a link takes the address of the local's own slot.
-fn record_escapes(n: ir::Node, src: integer, mo: MoveOps) -> boolean {
+fn record_escapes(n: ir::Node, src: integer, mo: scope_move_seen::MoveOps) -> boolean {
   u = scope_fn::unspan(n);
   match u { NdVar { n: v } => if v == src { return true; }, _ => {} }
   followed = match u { NdCall { def_nr: d, args } => d != mo.op_create_stack && len(args) > 0 && match scope_fn::unspan(args[0]!) { NdVar { n: v } => v == src, _ => false }, _ => false };
@@ -723,9 +542,9 @@ fn record_escapes(n: ir::Node, src: integer, mo: MoveOps) -> boolean {
   false
 }
 
-fn move_drop(s: ir::Node, ready: vector<integer>, mo: MoveOps) -> boolean {
+fn move_drop(s: ir::Node, ready: vector<integer>, mo: scope_move_seen::MoveOps) -> boolean {
   match scope_fn::unspan(s) {
-    NdCall { def_nr: d, args } => (d == mo.op_database || d == mo.op_copy_record || d == mo.op_free) && first_var(args) >= 0 && scope_fn::has(ready, first_var(args)),
+    NdCall { def_nr: d, args } => (d == mo.op_database || d == mo.op_copy_record || d == mo.op_free) && scope_move_seen::first_var(args) >= 0 && scope_fn::has(ready, scope_move_seen::first_var(args)),
     _ => false
   }
 }

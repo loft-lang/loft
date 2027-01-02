@@ -12,7 +12,6 @@ use own;
 use scope_fn;
 use scope_backings;
 use scope_closure_keep;
-use scope_capture_adoption;
 use scope_branch_shared;
 use scope_handles;
 use ir_pass_tree;
@@ -1080,9 +1079,9 @@ pub fn capture_build_backings(s: scope_state::Scopes, b: ir::Bundle, set_dbref: 
   captures_built_in_a_loop(code, set_dbref, fn_closure, false, out);
   captures_rebound_in_a_loop(code, set_dbref, fn_closure, out.rebound_in_loop);
   out.pass_confined = scope_closure_keep::pass_confined_records(b, f, code);
-  out.handed_host = scope_capture_adoption::handed_host_records(s.ops, b, f, code);
+  out.handed_host = scope_closure_keep::handed_host_records(s.ops, b, f, code);
   if builds_records {
-    out.never_built = scope_capture_adoption::never_built_records(s.ops, b, f, code);
+    out.never_built = never_built_records(s.ops, b, f, code);
   }
   captures_built_conditionally(code, set_dbref, fn_closure, false, out.built_conditionally);
   captures_of_displaced_records(f, code, set_dbref, out.built_conditionally);
@@ -1091,7 +1090,7 @@ pub fn capture_build_backings(s: scope_state::Scopes, b: ir::Bundle, set_dbref: 
   out.pass_hosts = scope_capture_life::pass_hosts(s.ops, b, f, code);
   if builds_records {
     out.branch_shared = scope_branch_shared::branch_shared_captures(b, f, set_dbref, code);
-    for p in scope_capture_adoption::borrowed_beside_its_own(s.ops, b, f, code, out.handed_host) {
+    for p in borrowed_beside_its_own(s.ops, b, f, code, out.handed_host) {
       scope_state::set_add(out.branch_shared, p);
     }
   }
@@ -2213,4 +2212,59 @@ fn plain(v: vector<integer>) -> text {
     r += "{x}";
   }
   r + "]"
+}
+
+// The closure-record locals `built_records` leaves out (`CaptureBuilds.never_built`).
+pub fn never_built_records(o: scope_state::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  made = scope_capture_life::built_records(o, b, f, code);
+  [for w in 0..scope_fn::count(f) if scope_capture_life::is_record_local(f, w) && !scope_fn::has(made, w) { w }]
+}
+
+// `@FR-L-CapOwn` — `record type * 65536 + captured local`: a closure in a struct that stays in this frame
+// reads the local beside a value of its own pass, and the frame names the local for as long as the struct
+// lives.  The record releases what its pass made and borrows this one.  `whole` are the types that borrow
+// every capture.
+pub fn borrowed_beside_its_own(o: scope_state::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node, whole: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  if !scope_capture_life::frame_host_borrows() || env_variable("LOFT_NO_STAYING_BORROWS_BESIDE_OWN") != null {
+    return out;
+  }
+  builds = scope_capture_life::handed_host_builds(o, b, f, code);
+  made = scope_capture_life::built_records(o, b, f, code);
+  for hb in builds {
+    r = scope_closure_keep::record_type(f, hb.record_local);
+    if hb.leaves || r < 0 || scope_fn::has(whole, r) {
+      continue;
+    }
+    for c in hb.outlived_by {
+      if is_a_store(b, f, c) && type_borrows(f, builds, made, r, c) {
+        scope_state::set_add(out, r * 65536 + c);
+      }
+    }
+  }
+  out
+}
+
+// Is `c` a struct, an enum with fields or a vector of the program's, and no cell?
+fn is_a_store(b: ir::Bundle, f: ir::Function, c: integer) -> boolean {
+  match scope_fn::base(scope_fn::tp(f, c)) {
+    TyVector => true,
+    TyReference { n } => !(ir::def_label(b.data.definitions[n]!).starts_with("__cell_")),
+    TyEnum { is_ref } => is_ref,
+    _ => false
+  }
+}
+
+// The type's answer again: does every closure of type `r` that captured `c` lie in a struct that stays
+// and that `c` outlives?
+fn type_borrows(f: ir::Function, builds: vector<scope_capture_life::HandedBuild>, made: vector<integer>, r: integer, c: integer) -> boolean {
+  for w in made {
+    if scope_closure_keep::record_type(f, w) != r {
+      continue;
+    }
+    if len([for hb in builds if hb.record_local == w && !hb.leaves && (scope_fn::has(hb.outlived_by, c) || !scope_fn::has(hb.captured, c)) { 1 }]) == 0 {
+      return false;
+    }
+  }
+  true
 }

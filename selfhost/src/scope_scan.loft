@@ -31,15 +31,14 @@ use scope_handoff;
 use scope_closure_keep;
 use scope_capture_adoption;
 use scope_capture_keep;
-use scope_handles;
 use scope_store_flow;
 use scope_place_turn;
 use loop_shape;
 use scope_read_holder;
 use scope_ask;
 use scope_state;
-use scope_capture_life;
 use scope_capture_names;
+use scope_exit_lifts;
 
 // What the scan of function `d_nr` settled for the verdicts read after the pass.
 pub struct FrameFact {
@@ -90,55 +89,6 @@ fn drop_span_peel(scanned: ir::Node) -> ir::Node {
     },
     _ => scanned
   }
-}
-
-// A lifted `??` whose default is a literal accumulator frees against
-// it; a lifted loft call that adopts its callee's minted store pairs the buffers it hands over.
-pub fn lift_set(s: scope_state::Scopes, b: ir::Bundle, tmp: integer, value: ir::Node, f: ir::Function) -> ir::Node {
-  unspanned = scope_fn::unspan(value);
-  // The stores the lift's leaves are, each a variable nothing rebinds before
-  // the lift ends: assigned once, or written only inside this value and the prologue.
-  sl = scope_ask::lift_store_leaves(b, unspanned, [], []);
-  bodies = b.data.bodies[s.d_nr]!.code;
-  if sl.v == 1 && len(bodies) > 0 {
-    body = bodies[0]!;
-    stable = true;
-    for x in sl.items {
-      if scope_fn::has(s.multi_assigned, x) && writes_of(b, unspanned, x) != writes_of(b, body, x) - prologue_reservations(body, x) {
-        stable = false;
-      }
-    }
-    if stable {
-      scope_state::put(s.lift_leaves_known, tmp, 1);
-      for x in sl.items {
-        scope_state::list_add(s.lift_store_leaves, tmp, x);
-      }
-    }
-  }
-  match unspanned {
-    NdBlock { block } => if block[0].name == "ncc" && scope_state::get(s.lift_join_witness, tmp) < 0 && len(env_variable("LOFT_NO_NCC_LITERAL_WITNESS")) == 0 {
-      accs = scope_inline_returns::ncc_fallback_holders(block[0].operators);
-      if len(accs) == 1 {
-        scope_state::put(s.lift_join_witness, tmp, accs[0]!);
-      }
-    },
-    _ => {}
-  }
-  fn_nr = match unspanned { NdCall { def_nr } => def_nr, _ => -1 };
-  if fn_nr >= 0 && fn_nr < len(b.data.definitions) {
-    d = b.data.definitions[fn_nr]!;
-    if binds::loft_defined(b, fn_nr) && !binds::return_adopts_fresh_store(d) {
-      scope_state::oracle_guard(s, unspanned);
-      if binds::adopts_minted_at_bind(b, s.own_ops, f, tmp, unspanned, fn_nr) {
-        f.variables[tmp].deferred_first_bind = true;
-        if scope_fn::has(s.drop_transferred, tmp) || scope_fn::has(s.free_transferred, tmp) {
-          return scope_fn::v_set(tmp, value);
-        }
-        scope_scan_set::pair_call_buffers(s, f, tmp, unspanned, false, true, false, false);
-      }
-    }
-  }
-  scope_fn::v_set(tmp, value)
 }
 
 // Is `d` a function written in loft, with a body the compiler lowered itself, rather than a native
@@ -402,7 +352,7 @@ pub fn scan_inner(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node, f: ir::F
     },
     NdIf { cond, t, f: fv } => scope_branches::scan_if(s, b, cond, t, fv, f, is_place),
     NdBreak { n: lv } => {
-      ls = scope_get_free_vars::get_free_vars(s, b, f, s.loops[len(s.loops) - lv - 1] ?? 0, ir::TyVoid, scope_fn::NONE, scope_free_vars::no_delivery());
+      ls = scope_get_free_vars::get_free_vars(s, b, f, s.loops[len(s.loops) - lv - 1] ?? 0, ir::TyVoid, scope_fn::NONE, scope_exit_lifts::no_delivery());
       if len(ls) == 0 {
         return ir::NdBreak { n: lv };
       }
@@ -411,7 +361,7 @@ pub fn scan_inner(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node, f: ir::F
       ir::NdInsert { items: ls }
     },
     NdContinue { n: lv } => {
-      ls = scope_get_free_vars::get_free_vars(s, b, f, s.loops[len(s.loops) - lv - 1] ?? 0, ir::TyVoid, scope_fn::NONE, scope_free_vars::no_delivery());
+      ls = scope_get_free_vars::get_free_vars(s, b, f, s.loops[len(s.loops) - lv - 1] ?? 0, ir::TyVoid, scope_fn::NONE, scope_exit_lifts::no_delivery());
       if len(ls) == 0 {
         return ir::NdContinue { n: lv };
       }
@@ -485,7 +435,7 @@ pub fn scan_inner(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node, f: ir::F
           tmp = scope_state::new_lift_var(s, f, tp!);
           last = items[k - 1]!;
           ops: vector<ir::Node> = [for x in items[0..k - 1] { x }];
-          ops += [lift_set(s, b, tmp, last, f)];
+          ops += [scope_args::lift_set(s, b, tmp, last, f)];
           ir::NdInsert { items: ops }
         },
         _ => {
@@ -494,7 +444,7 @@ pub fn scan_inner(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node, f: ir::F
             return ir::NdDrop { inner: scanned };
           }
           tmp = scope_state::new_lift_var(s, f, tp!);
-          lift_set(s, b, tmp, scanned, f)
+          scope_args::lift_set(s, b, tmp, scanned, f)
         }
       }
     },
@@ -927,7 +877,7 @@ fn scan_call(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<
     rec = var_node(args[0]!);
     c = var_node(args[2]!);
     if rec >= 0 && c >= 0 {
-      oh = owner_slot_handoff(s, b, f, rec, c);
+      oh = scope_closure_keep::owner_slot_handoff(s, b, f, rec, c);
       if oh != null {
         ops: vector<ir::Node> = [];
         ls: vector<ir::Node> = [];
@@ -981,7 +931,7 @@ fn scan_call(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<
         rec = var_node(ga[0]!);
         at = match scope_fn::unspan(ga[1]!) { NdInt { n } => n, _ => -1 };
         if rec >= 0 && at >= 0 && scope_capture_names::record_slot_pos(s, b, f, rec, scope_state::mapped(s, c), "") == at {
-          oh = owner_slot_handoff(s, b, f, rec, c);
+          oh = scope_closure_keep::owner_slot_handoff(s, b, f, rec, c);
           if oh != null {
             rec_v = scope_state::mapped(s, rec);
             if scope_fn::has(s.prefix_released, rec_v) {
@@ -1077,7 +1027,7 @@ fn scan_call(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<
     } else {
       scope_state::new_lift_var(s, f, ret)
     };
-    ops += [lift_set(s, b, rtmp, call, f)];
+    ops += [scope_args::lift_set(s, b, rtmp, call, f)];
     ops += postamble;
     ops += [ir::NdVar { n: rtmp }];
   }
@@ -1435,123 +1385,6 @@ fn bound_ncc_temps(b: ir::Bundle, val: ir::Node, out: vector<integer>) {
   }
 }
 
-// A rebind's `??` owners take the local's place in the sweep, so they release in its turn
-// (`@FR-H-Drop`, loft#2743).
-fn ncc_in_rebind_turn(s: scope_state::Scopes, v: integer, owners0: vector<integer>) {
-  if len(env_variable("LOFT_NO_NCC_REBIND_TURN")) > 0 {
-    return;
-  }
-  home = scope_state::get(s.var_scope, v);
-  if home < 0 || !scope_fn::has(s.var_order, v) {
-    return;
-  }
-  owners: vector<integer> = [for o in owners0 if scope_fn::has(s.var_order, o) && scope_state::get(s.var_scope, o) == home { o }];
-  if len(owners) == 0 {
-    return;
-  }
-  for o in owners {
-    scope_state::set_remove(s.var_order, o);
-  }
-  pos = scope_state::position(s.var_order, v);
-  if pos < 0 {
-    return;
-  }
-  rebuilt: vector<integer> = [];
-  for y in s.var_order {
-    if y#index == pos {
-      k = len(owners) - 1;
-      while k >= 0 {
-        rebuilt += [owners[k]!];
-        k -= 1;
-      }
-    }
-    rebuilt += [y];
-  }
-  s.var_order.clear();
-  s.var_order += rebuilt;
-}
-
-fn ncc_turn_block(bl: ir::Block, f: ir::Function, out: vector<integer>) {
-  if len(bl.operators) == 0 {
-    return;
-  }
-  t = match scope_fn::unspan(bl.operators[0]!) { NdSet { var } => var, _ => return };
-  if scope_fn::is_skip_free(f, t) {
-    return;
-  }
-  out += [t];
-  for h in scope_inline_returns::ncc_fallback_holders(bl.operators) {
-    if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
-      out += [h];
-    }
-  }
-  arms: vector<ir::Node> = [];
-  scope_inline_returns::ncc_tail_arms(bl.operators[len(bl.operators) - 1]!, arms);
-  for a in arms {
-    match scope_fn::unspan(a) {
-      NdBlock { block } => if block[0]!.name == "ncc" {
-        ncc_turn_block(block[0]!, f, out);
-      },
-      _ => {}
-    }
-  }
-}
-
-fn ncc_tail_blocks(val: ir::Node, out: vector<ir::Block>) {
-  match scope_fn::unspan(val) {
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name == "ncc" {
-        out += [bl];
-      } else if len(bl.operators) > 0 {
-        ncc_tail_blocks(bl.operators[len(bl.operators) - 1]!, out);
-      }
-    },
-    NdIf { t, f } => {
-      ncc_tail_blocks(t, out);
-      ncc_tail_blocks(f, out);
-    },
-    NdInsert { items } => if len(items) > 0 {
-      ncc_tail_blocks(items[len(items) - 1]!, out);
-    },
-    _ => {}
-  }
-}
-
-// The `??` owners of `v`'s value release in `v`'s turn in the sweep, at its first bind or its
-// rebind.
-pub fn ncc_in_binding_turn(s: scope_state::Scopes, v: integer, value: ir::Node, f: ir::Function, first: boolean) {
-  if len(env_variable("LOFT_NO_NCC_BINDING_TURN")) > 0 {
-    return;
-  }
-  blocks: vector<ir::Block> = [];
-  ncc_tail_blocks(value, blocks);
-  owners: vector<integer> = [];
-  for bl in blocks {
-    ncc_turn_block(bl, f, owners);
-  }
-  if !first {
-    ncc_in_rebind_turn(s, v, owners);
-    return;
-  }
-  k = len(s.var_order);
-  if len(owners) == 0 || k == 0 || s.var_order[k - 1]! != v {
-    return;
-  }
-  scope_state::remove_at(s.var_order, k - 1);
-  oi = len(owners) - 1;
-  while oi >= 0 {
-    o = owners[oi]!;
-    pos = scope_state::position(s.var_order, o);
-    if pos >= 0 {
-      scope_state::remove_at(s.var_order, pos);
-      s.var_order += [o];
-    }
-    oi -= 1;
-  }
-  s.var_order += [v];
-}
-
 // Homes the text local a value block hands out at the function's body scope, its init at the root.
 fn home_text_tail(s: scope_state::Scopes, ret_v: integer, f: ir::Function) {
   if !scope_state::in_scope(s, ret_v) && !scope_fn::is_argument(f, ret_v) && !scope_fn::is_skip_free(f, ret_v) && scope_fn::is_text(scope_fn::tp(f, ret_v)) && !scope_fn::has(s.lift_texts, ret_v) {
@@ -1632,137 +1465,6 @@ fn var_node(n: ir::Node) -> integer {
     NdVar { n: x } => x,
     _ => -1
   }
-}
-
-// The frame's holders of a capture's store an owner-slot hand-off takes: the owner witness, or
-// the join arms' and the adopted literal buffers' temps.
-pub struct OwnerHolders {
-  pub own: integer,
-  pub witness: integer,
-  pub temps: vector<integer>
-}
-
-// loft#2131: where the build of closure record local
-// `rec` hands capture `c` to its OWNER slot, the slot's position and the frame's holders.
-pub fn owner_slot_handoff(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c0: integer) -> OwnerHolders? {
-  rec_v = scope_state::mapped(s, rec);
-  c = scope_state::mapped(s, c0);
-  if !scope_fn::fn_label(f, rec_v).starts_with("___clos_") {
-    return null;
-  }
-  record = match scope_fn::base(scope_fn::tp(f, rec_v)) {
-    TyReference { n } => n,
-    _ => -1
-  };
-  if record < 0 {
-    return null;
-  }
-  if !scope_capture_life::owner_slot_takes(b, f, s.capture_build_backing, record, c) {
-    return null;
-  }
-  own_pos = scope_capture_names::record_slot_pos(s, b, f, rec, c, "__own");
-  if own_pos < 0 {
-    return null;
-  }
-  temps = scope_capture_life::join_arm_holders(f, s.capture_build_backing, c);
-  // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
-  // pass, so the builds read ahead of it name none.
-  for t in scope_state::list_of(s.join_holders, c) {
-    if scope_fn::fn_label(f, t).starts_with("__lift_") && !scope_fn::has(temps, t) {
-      temps += [t];
-    }
-  }
-  for t in scope_capture_adoption::viewed_temp_holders(b, f, c, scope_state::list_of(s.lift_viewers, c)) {
-    if !scope_fn::has(temps, t) {
-      temps += [t];
-    }
-  }
-  buffers: vector<integer> = [];
-  for e in s.capture_build_backing.buffer_adopted {
-    hit = false;
-    for pr in e.items {
-      if scope_state::mapped(s, pr / 65536) == rec_v && scope_state::mapped(s, pr % 65536) == c {
-        hit = true;
-      }
-    }
-    bm = scope_state::mapped(s, e.v);
-    if hit && !scope_fn::has(temps, bm) {
-      buffers += [bm];
-    }
-  }
-  for x in scope_handles::sorted(buffers) {
-    temps += [x];
-  }
-  w = scope_state::get(s.owner_witness, c);
-  if w < 0 && len(temps) == 0 {
-    return null;
-  }
-  OwnerHolders { own: own_pos, witness: w, temps: temps }
-}
-
-// `@FR-L-CapKeep`, loft#2131: the statement that gives
-// the OWNER slot of record `rec` for capture `c` back to the frame's holder where the capture
-// still names the store it holds; run before every release of a live record that could have
-// adopted `c` through its owner slot.  `null` where the record has no owner slot for `c`.
-pub fn owner_slot_give_back(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c: integer) -> ir::Node? {
-  oh = owner_slot_handoff(s, b, f, rec, c);
-  if oh == null {
-    return null;
-  }
-  c_v = scope_state::mapped(s, c);
-  held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }] };
-  live = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: rec }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: rec }] } };
-  sentinel = ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] };
-  clear_own = ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }, sentinel] };
-  back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
-  give_back = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] }, t: ir::NdNull, f: ir::NdInsert { items: [
-    scope_fn::v_set(back, held),
-    clear_own
-  ] } };
-  ir::NdIf { cond: live, t: give_back, f: ir::NdNull }
-}
-
-// The `Set`s of `x` and the stores minted into its slot.
-fn writes_of(b: ir::Bundle, n: ir::Node, x: integer) -> integer {
-  c = 0;
-  u = scope_fn::unspan(n);
-  if u is NdSet && binds::var_named_here(u) == x {
-    c += 1;
-  }
-  dn = match u { NdCall { def_nr } => def_nr, _ => -1 };
-  if dn >= 0 && b.data.definitions[dn]!.name == "OpDatabase" {
-    a = binds::children(u)[0];
-    if a != null && scope_fn::is_var(a!) && binds::var_named_here(scope_fn::unspan(a!)) == x {
-      c += 1;
-    }
-  }
-  for k in binds::children(n) {
-    c += writes_of(b, k, x);
-  }
-  c
-}
-
-// The null `Set`s of `x` in the leading run of null
-// `Set`s that opens a function body.
-fn prologue_reservations(body: ir::Node, x: integer) -> integer {
-  u = scope_fn::unspan(body);
-  if !(u is NdBlock) {
-    return 0;
-  }
-  c = 0;
-  for op in binds::children(u) {
-    o = scope_fn::unspan(op);
-    if o is NdLine {
-      continue;
-    }
-    if !(o is NdSet) || !(scope_fn::is_null(binds::children(o)[0]!)) {
-      return c;
-    }
-    if binds::var_named_here(o) == x {
-      c += 1;
-    }
-  }
-  c
 }
 
 // `@FR-H-Move`, `@FR-O-Complete` — a moved `??` whose default arm runs leaves its subject temp

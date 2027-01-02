@@ -21,15 +21,11 @@ use program_fills;
 use type_hooks;
 use scope_fn;
 use opt_names;
-use own;
-use scope_capture_builds;
-use scope_phase;
 use ir_pass_tree;
 use scope_backings;
 use scope_handles;
 use scope_closure_keep;
 use scope_pass_handover;
-use scope_mixed_names;
 use binds;
 use scope_state;
 use scope_capture_leave;
@@ -240,7 +236,7 @@ fn drop_calls(n: ir::Node, pruned: vector<boolean>) -> ir::Node {
 }
 
 // A closure-record local of this frame: `___clos_N` of a `__closure_` record type, -1 for none.
-fn closure_record_of(b: ir::Bundle, f: ir::Function, w: integer) -> integer {
+pub fn closure_record_of(b: ir::Bundle, f: ir::Function, w: integer) -> integer {
   if !scope_capture_life::is_record_local(f, w) {
     return -1;
   }
@@ -250,87 +246,11 @@ fn closure_record_of(b: ir::Bundle, f: ir::Function, w: integer) -> integer {
   }
 }
 
-// The verdict half: which closure-record
-// captures a record BORROWS, decided on the settled body of each frame that builds a record —
-// the attributes a record adopts nothing through, a join-bound capture reassigned after the build
-// whose record stays, a loop-rebound call-buffer capture, and every record but the owner of one
-// adopted store.  Each verdict marks the attribute borrowed (`Data::mark_capture_borrowed`) and
-// scrubs the record's cascade walk over that slot (`strip_borrowed_capture_walk`), and every
-// settled body's displaced-record releases of a borrowed slot go
-// (`strip_borrowed_displaced_releases`).  A record type a REFUSED frame builds has no verdict:
-// the settled bodies those strips would read it in are returned, to be refused.
-// What `mark_borrowed_captures` could not decide: the settled bodies to refuse, and the record
-// types a refused frame builds (no verdict).
-pub struct Undecided {
-  pub refuse: vector<integer>,
-  pub records: vector<integer>
-}
-
-pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_state::Ops, settled: vector<boolean>) -> Undecided {
-  borrowed: vector<integer> = [];
-  owned_by_takeover: vector<integer> = [];
-  unknown: vector<integer> = [];
-  for d in b.data.definitions {
-    d_body = &b.data.bodies[d#index]!;
-    if d.def_type != 1 || len(d_body.code) == 0 {
-      continue;
-    }
-    f = d_body.variables;
-    recs: vector<integer> = [];
-    for w in 0..scope_fn::count(f) {
-      r = closure_record_of(b, f, w);
-      if r >= 0 && !scope_fn::has(recs, r) {
-        recs += [r];
-      }
-    }
-    if len(recs) == 0 {
-      continue;
-    }
-    if !(settled[d#index] ?? false) {
-      for r in recs {
-        scope_state::set_add(unknown, r);
-      }
-      continue;
-    }
-    frame_verdicts(b, ops, d#index, borrowed, owned_by_takeover);
-  }
-  placed_borrowed_slots(b, borrowed, owned_by_takeover);
-  for p in borrowed {
-    record = p / 65536;
-    a = p % 65536;
-    at = b.data.definitions[record]!.attributes[a]!;
-    match at.typedef[0] ?? ir::TyVoid {
-      TyReference { n } => b.data.definitions[record].attributes[a].typedef = [ir::TyReference { n: n, dep: [scope_fn::NONE, scope_fn::NONE] }],
-      _ => {}
-    }
-    own_nm = if scope_fn::has(owned_by_takeover, p) { "{at.name}__own" } else { "" };
-    strip_borrowed_capture_walk(b, ops, record, a, own_nm);
-  }
-  refuse: vector<integer> = [];
-  if env_variable("LOFT_NO_BORROWED_DISPLACED_STRIP") == null && len(borrowed) > 0 {
-    for d in b.data.definitions {
-      d_body = &b.data.bodies[d#index]!;
-      if d.def_type == 1 && len(d_body.code) > 0 && (settled[d#index] ?? false) {
-        nc = strip_displaced(b, ops, d_body.code[0]!, d_body.variables, borrowed);
-        b.data.bodies[d#index].code = [nc];
-      }
-    }
-  }
-  // A settled body holding a displaced-record release of a record type no verdict reaches.
-  for d in b.data.definitions {
-    d_body = &b.data.bodies[d#index]!;
-    if d.def_type == 1 && len(d_body.code) > 0 && (settled[d#index] ?? false) && len(unknown) > 0 && displaced_of_unknown(b, ops, d_body.code[0]!, d_body.variables, unknown) {
-      refuse += [d#index];
-    }
-  }
-  Undecided { refuse: refuse, records: unknown }
-}
-
 // `@FR-L-CapOwn` — the slots a placed file's closures only borrow in a record closures of several files share,
 // added to `borrowed`: that file's scope pass decided it, its header says it of the closure's own record
 // (`el_field_fills`), and this pass writes the release of the whole record.  One with an owner slot beside it is
 // released through that slot.
-fn placed_borrowed_slots(b: ir::Bundle, borrowed: vector<integer>, owned_by_takeover: vector<integer>) {
+pub fn placed_borrowed_slots(b: ir::Bundle, borrowed: vector<integer>, owned_by_takeover: vector<integer>) {
   for d in b.data.definitions {
     if !per_file::is_program_record(b, d#index) {
       continue;
@@ -353,7 +273,7 @@ fn placed_borrowed_slots(b: ir::Bundle, borrowed: vector<integer>, owned_by_take
 // `capture_store_adopters` asks about a union record's slot only where the build captured a
 // LOCAL into it, so it gives these no verdict.  `LOFT_NO_RELAY_CAPTURE_BORROW=1` leaves them to
 // the record.
-fn relayed_union_slots(b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, borrowed: vector<integer>) {
+pub fn relayed_union_slots(b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, borrowed: vector<integer>) {
   if env_variable("LOFT_NO_RELAY_CAPTURE_BORROW") != null {
     return;
   }
@@ -369,105 +289,6 @@ fn relayed_union_slots(b: ir::Bundle, f: ir::Function, builds: scope_state::Capt
       pos = scope_handles::position(b, b.data.definitions[record]!.known_type, b.data.definitions[record]!.attributes[a]!.name);
       if pos == rp % 65536 && scope_capture_leave::capture_attr_is_cascade_relevant(b, record, a) {
         borrowed += [record * 65536 + a];
-      }
-    }
-  }
-}
-
-// The verdicts of one settled frame, appended to `borrowed`.
-fn frame_verdicts(b: ir::Bundle, ops: scope_state::Ops, d_nr: integer, borrowed: vector<integer>, owned_by_takeover: vector<integer>) {
-  d = &b.data.bodies[d_nr]!;
-  f = d.variables;
-  code = d.code[0]!;
-  // The views the scope pass copied, as it settled them: the walk over the settled body would count
-  // the releases it holds by now as disturbances too.
-  mat = [for v in f.variables { if v.materialised { v#index } else { -1 } }];
-  s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
-  builds = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, f, code, mat);
-  // The body has its releases by now; which record borrows was settled before them.
-  for fr in ops.frames {
-    if fr.d_nr == d_nr {
-      builds.stays_beside_a_leaver = fr.stays_beside;
-      for r in fr.borrowing {
-        scope_state::set_add(builds.handed_host, r);
-      }
-    }
-  }
-  s.capture_build_backing = builds;
-  sets = scope_capture_leave::capture_store_adopters(b, f, builds);
-  for np in sets.never {
-    if vector_param_with_owner_slot(b, f, np / 65536, np % 65536) {
-      scope_state::set_add(owned_by_takeover, np);
-    }
-  }
-  borrowed += sets.never;
-  relayed_union_slots(b, f, builds, borrowed);
-  groups = sets.groups;
-  // `@FR-L-CapOwn`, `@FR-H-FreeTwice` — a JOIN-bound capture reassigned after its build whose
-  // record STAYS borrows (loft#1725's `r2`); so does a capture the loop reassigns from a call's
-  // buffer the frame keeps releasing.  `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1`.
-  if env_variable("LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS") == null {
-    delivered = scope_capture_leave::claimed_into_delivered(s, b, f);
-    for g in groups {
-      kl: vector<integer> = [];
-      kr: vector<integer> = [];
-      ka: vector<integer> = [];
-      for i in 0..len(g.locals) {
-        local = g.locals[i]!;
-        record = g.records[i]!;
-        a = g.attrs[i]!;
-        c = scope_capture_life::captured_local(b, f, builds, local, record, a);
-        stays = !scope_capture_leave::record_store_leaves_frame(s, b, f, local) && !scope_fn::has(delivered, local);
-        borrows = c >= 0 && scope_fn::has(builds.reassigned_after_build, c)
-          && scope_fn::has(builds.join_bound_builds, local * 65536 + c)
-          && frame_releases_a_join_arm(f, builds, c) && stays;
-        if !borrows && env_variable("LOFT_NO_LOOP_BUFFER_CAPTURE_BORROWS") == null && c >= 0 && stays {
-          bk = scope_state::get(builds.backing, c);
-          borrows = (env_variable("LOFT_NO_CALL_BUFFER_REBIND_DETACH") != null || rotated_through_buffers(code, ops, c))
-            && scope_fn::has(builds.rebound_in_loop, c)
-            && assigned_from_call_buffer(code, f, c)
-            && bk >= 0 && (scope_fn::fn_label(f, bk).starts_with("__ref_") || scope_fn::fn_label(f, bk).starts_with("__vdb_"))
-            && !scope_capture_builds::capture_adoption_owns_free(b, f, builds, bk);
-        }
-        if borrows {
-          borrowed += [record * 65536 + a];
-        } else {
-          kl += [local];
-          kr += [record];
-          ka += [a];
-        }
-      }
-      groups[g#index].locals = kl;
-      groups[g#index].records = kr;
-      groups[g#index].attrs = ka;
-    }
-  }
-  // `@FR-L-CapOwn` — one STORE, one owner: among the records that adopted one store, the one
-  // that leaves keeps it (else the first), the rest borrow — unless they cannot coexist
-  // (`@FR-L-CapOne`), every one leaves, or which leaves is a fact of the run.
-  held = scope_capture_leave::held_closures(s, b, f, groups);
-  for g in groups {
-    if len(g.locals) < 2 {
-      continue;
-    }
-    every_leaves = true;
-    for local in g.locals {
-      if !scope_capture_leave::record_store_leaves_frame(s, b, f, local) {
-        every_leaves = false;
-      }
-    }
-    if scope_capture_life::group_is_pairwise_exclusive(b, f, builds, code, g) || every_leaves || scope_capture_leave::group_leaver_is_per_run(s, b, f, builds, g) {
-      continue;
-    }
-    owners = scope_capture_leave::adoption_owners(s, b, f, g, held);
-    // loft#2764 — the borrow marker is the record TYPE's, so a member sharing the owner's type
-    // and slot (a fn field's union record) cannot be demoted alone: the owner would stop
-    // releasing too.  Every member borrows, and the frame keeps its own release
-    // (`shared_slot_keeps_frame_release`).
-    shared = scope_capture_leave::shared_owner_slot(g, owners[0]!);
-    for i in 0..len(g.locals) {
-      if shared || !scope_fn::has(owners, i) {
-        borrowed += [g.records[i]! * 65536 + g.attrs[i]!];
       }
     }
   }
@@ -514,7 +335,7 @@ pub fn rotated_through_buffers(code: ir::Node, ops: scope_state::Ops, c: integer
 
 // Is local `c` assigned anywhere from a
 // call handed a hidden buffer?
-fn assigned_from_call_buffer(code: ir::Node, f: ir::Function, c: integer) -> boolean {
+pub fn assigned_from_call_buffer(code: ir::Node, f: ir::Function, c: integer) -> boolean {
   u = scope_fn::unspan(code);
   match u {
     NdSet { var: v, inner } => if v == c && scope_backings::call_buffer_of(inner, f) >= 0 {
@@ -533,7 +354,7 @@ fn assigned_from_call_buffer(code: ir::Node, f: ir::Function, c: integer) -> boo
 // Every walk the record's cascade
 // guards on the borrowed slot's `OpGetDbRef(self, offset)` is removed, or (`@C180`, when `own`
 // names the capture's owner slot) placed under `OpConvBoolFromRef(OpGetDbRef(self, own_off))`.
-fn strip_borrowed_capture_walk(b: ir::Bundle, ops: scope_state::Ops, record: integer, a: integer, own: text) {
+pub fn strip_borrowed_capture_walk(b: ir::Bundle, ops: scope_state::Ops, record: integer, a: integer, own: text) {
   kt = b.data.definitions[record]!.known_type;
   off = scope_handles::position(b, kt, b.data.definitions[record]!.attributes[a]!.name);
   if off == 65535 {
@@ -555,7 +376,7 @@ fn strip_borrowed_capture_walk(b: ir::Bundle, ops: scope_state::Ops, record: int
   }
 }
 
-fn vector_param_with_owner_slot(b: ir::Bundle, f: ir::Function, record: integer, a: integer) -> boolean {
+pub fn vector_param_with_owner_slot(b: ir::Bundle, f: ir::Function, record: integer, a: integer) -> boolean {
   nm = b.data.definitions[record]!.attributes[a]!.name;
   own_nm = "{nm}__own";
   has_own = false;
@@ -644,7 +465,7 @@ fn reads_slot(n: ir::Node, get_dbref: integer, off: integer) -> boolean {
 // borrows: in a `fn_ref_with_closure`
 // block, the displaced-record release of a borrowed slot (`if … { OpFreeRefIfDistinct(
 // OpGetDbRef(w, off), …) }`) goes.
-fn strip_displaced(b: ir::Bundle, ops: scope_state::Ops, n: ir::Node, f: ir::Function, borrowed: vector<integer>) -> ir::Node {
+pub fn strip_displaced(b: ir::Bundle, ops: scope_state::Ops, n: ir::Node, f: ir::Function, borrowed: vector<integer>) -> ir::Node {
   out = n;
   match scope_fn::unspan(n) {
     NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
@@ -776,7 +597,7 @@ fn releases_slot(ops: scope_state::Ops, op: ir::Node, slots: vector<integer>) ->
 
 // Does a build block in `n` end in a record of a type in `unknown`, with a displaced-record
 // release in it?
-fn displaced_of_unknown(b: ir::Bundle, ops: scope_state::Ops, n: ir::Node, f: ir::Function, unknown: vector<integer>) -> boolean {
+pub fn displaced_of_unknown(b: ir::Bundle, ops: scope_state::Ops, n: ir::Node, f: ir::Function, unknown: vector<integer>) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" && len(block[0]!.operators) > 0 {
@@ -1397,120 +1218,6 @@ pub fn closure_record_leaves_frame(s: scope_state::Scopes, b: ir::Bundle, f: ir:
   closure && (scope_capture_leave::record_store_leaves_frame(s, b, f, v) || record_held_by_a_leaving_record(s, b, f, v))
 }
 
-// loft#2885: the closure record TYPES built
-// in a fn field of a local struct (`W = OpChildRec(OpGetField(h, …), …)`) that stays in the frame
-// (loft#2961), or that the frame passes to a function.  A host that leaves is left out; a nested
-// literal's temporary copied into a struct (`OpCopyRecord({…; tmp}, o.h, _)`) is handed, or
-// leaves, with it.
-pub fn handed_host_records(o: scope_state::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
-  builds = scope_capture_life::handed_host_builds(o, b, f, code);
-  made = scope_capture_life::built_records(o, b, f, code);
-  for hb in builds {
-    if hb.leaves || !(hb.handed || (scope_capture_life::frame_host_borrows() && type_stays(f, builds, made, hb.record_local))) {
-      continue;
-    }
-    match scope_fn::base(scope_fn::tp(f, hb.record_local)) {
-      TyReference { n: r } => if !scope_fn::has(out, r) { out += [r]; },
-      _ => {}
-    }
-  }
-  for w in scope_mixed_names::frame_builds(b, f, code) {
-    scope_state::set_add(out, record_type(f, w));
-  }
-  out
-}
-
-// The closure record types whose records borrow because their struct stays in the frame.
-pub fn staying_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
-  if !scope_capture_life::frame_host_borrows() {
-    return [];
-  }
-  handed_host_records(scope_state::ops_of(b), b, f, code)
-}
-
-fn record_type(f: ir::Function, w: integer) -> integer {
-  match scope_fn::base(scope_fn::tp(f, w)) { TyReference { n: r } => r, _ => -1 }
-}
-
-// The closure-record locals `built_records` leaves out (`CaptureBuilds.never_built`).
-pub fn never_built_records(o: scope_state::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
-  made = scope_capture_life::built_records(o, b, f, code);
-  [for w in 0..scope_fn::count(f) if scope_capture_life::is_record_local(f, w) && !scope_fn::has(made, w) { w }]
-}
-
-// One type may serve several closures of one text, and the answer is the type's: does every closure
-// of the type of `w` lie in a struct that stays, and capture only what the frame names for as long
-// as the struct lives?
-fn type_stays(f: ir::Function, builds: vector<scope_capture_life::HandedBuild>, made: vector<integer>, w: integer) -> boolean {
-  r = record_type(f, w);
-  for w2 in made {
-    if record_type(f, w2) != r {
-      continue;
-    }
-    if len([for hb in builds if hb.record_local == w2 && !hb.leaves && hb.outlived { 1 }]) == 0 {
-      return false;
-    }
-  }
-  true
-}
-
-// `@FR-L-CapOwn` — `record type * 65536 + captured local`: a closure in a struct that stays in this frame
-// reads the local beside a value of its own pass, and the frame names the local for as long as the struct
-// lives.  The record releases what its pass made and borrows this one.  `whole` are the types that borrow
-// every capture.
-pub fn borrowed_beside_its_own(o: scope_state::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node, whole: vector<integer>) -> vector<integer> {
-  out: vector<integer> = [];
-  if !scope_capture_life::frame_host_borrows() || env_variable("LOFT_NO_STAYING_BORROWS_BESIDE_OWN") != null {
-    return out;
-  }
-  builds = scope_capture_life::handed_host_builds(o, b, f, code);
-  made = scope_capture_life::built_records(o, b, f, code);
-  for hb in builds {
-    r = record_type(f, hb.record_local);
-    if hb.leaves || r < 0 || scope_fn::has(whole, r) {
-      continue;
-    }
-    for c in hb.outlived_by {
-      if is_a_store(b, f, c) && type_borrows(f, builds, made, r, c) {
-        scope_state::set_add(out, r * 65536 + c);
-      }
-    }
-  }
-  out
-}
-
-// Is `c` a struct, an enum with fields or a vector of the program's, and no cell?
-fn is_a_store(b: ir::Bundle, f: ir::Function, c: integer) -> boolean {
-  match scope_fn::base(scope_fn::tp(f, c)) {
-    TyVector => true,
-    TyReference { n } => !(ir::def_label(b.data.definitions[n]!).starts_with("__cell_")),
-    TyEnum { is_ref } => is_ref,
-    _ => false
-  }
-}
-
-// The type's answer again: does every closure of type `r` that captured `c` lie in a struct that stays
-// and that `c` outlives?
-fn type_borrows(f: ir::Function, builds: vector<scope_capture_life::HandedBuild>, made: vector<integer>, r: integer, c: integer) -> boolean {
-  for w in made {
-    if record_type(f, w) != r {
-      continue;
-    }
-    if len([for hb in builds if hb.record_local == w && !hb.leaves && (scope_fn::has(hb.outlived_by, c) || !scope_fn::has(hb.captured, c)) { 1 }]) == 0 {
-      return false;
-    }
-  }
-  true
-}
-
-// Does every local `record` captured keep its value while one of `holders` lives?  The blocks that
-// made it enclose the holders', and nothing gives it another value from the capture on, or anywhere
-// in a loop inside the holders' block that captures it again.
-pub fn outlive(l: scope_capture_life::Lifetimes, record: integer, holders: vector<integer>) -> boolean {
-  len(scope_capture_life::outlived_captures(l, record, holders)) == len(scope_capture_life::captured_by(l, record))
-}
-
 // `@FR-L-CapOwn` — the records among `records` (those whose build takes `v`'s release over)
 // that are LEFT BEHIND for `v`: each is built in a fn field of a struct that stays in this
 // frame, and that host's own release leads back to `v`'s — it IS `v`, or it waits in the same
@@ -1570,7 +1277,7 @@ fn host_release_reaches(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, 
 // `join_arm_holders` names, or a name of the vector's own type: the BUFFER a call delivered it in,
 // the `_vec_N` a literal default is released by (loft#3118).  Neither hands anything to an owner
 // slot, but its release stands.
-fn frame_releases_a_join_arm(f: ir::Function, builds: scope_state::CaptureBuilds, c: integer) -> boolean {
+pub fn frame_releases_a_join_arm(f: ir::Function, builds: scope_state::CaptureBuilds, c: integer) -> boolean {
   if len(scope_capture_life::join_arm_holders(f, builds, c)) > 0 {
     return true;
   }
@@ -1581,21 +1288,4 @@ fn frame_releases_a_join_arm(f: ir::Function, builds: scope_state::CaptureBuilds
     }
   }
   false
-}
-
-// `@FR-L-CapOwn`: the compiler temps capture `c` only VIEWS after a second bind through `!` or
-// `??`: the `__lift_N` that holds the copy of a place (`k = b.o!`, `lifts`), the buffer of a call
-// the place is read out of (`k = mk().o!`) and a `??` subject (`k = mk() ?? d`), which `c`'s deps
-// name.  The frame releases each at its end, under a record that leaves.  Not a temp whose value
-// owns a droppable: its hook runs where the temp is released.
-pub fn viewed_temp_holders(b: ir::Bundle, f: ir::Function, c: integer, lifts: vector<integer>) -> vector<integer> {
-  out = [for t in lifts if scope_fn::fn_label(f, t).starts_with("__lift_") { t }];
-  for t in scope_fn::deps(f, c) {
-    if t != c && t < scope_fn::count(f) && (scope_fn::fn_label(f, t).starts_with("__ref_") || scope_fn::fn_label(f, t).starts_with("__ncc_"))
-      && !scope_fn::is_argument(f, t) && !scope_fn::is_skip_free(f, t)
-      && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, t))) != null && len(scope_fn::deps(f, t)) == 0 {
-      out += [t];
-    }
-  }
-  [for t in out if !type_hooks::owns_droppable(b, scope_fn::tp(f, t)) { t }]
 }

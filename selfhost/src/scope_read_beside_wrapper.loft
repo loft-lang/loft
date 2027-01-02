@@ -18,9 +18,9 @@
 
 use ir;
 use scope_fn;
-use scope_wrapped_builds;
 use ir_pass_tree;
 use scope_ask;
+use scope_value_names;
 
 pub fn name_later_reads(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_READ_BESIDE_WRAPPER") != null {
@@ -99,7 +99,7 @@ fn wrapped_in(b: ir::Bundle, n: ir::Node, looped: boolean, names: vector<integer
   }
   match n {
     NdCall { def_nr, args } => if looped {
-      for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
+      for p in scope_value_names::wrapped_params(b, def_nr) {
         if p < len(args) {
           match scope_fn::unspan(args[p]!) {
             NdVar { n: f } => { names += [f]; },

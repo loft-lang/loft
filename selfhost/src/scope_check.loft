@@ -103,6 +103,7 @@ use call_groups;
 use frame;
 use scope_state;
 use scope_capture_life;
+use scope_by_value;
 
 // Every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
@@ -132,7 +133,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   scope_variants::fill_value_bodies(b, from);
   // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
   scope_answer_copies::copy_before_releases(b, from);
-  scope_variants::rewrite_program(b, from);
+  scope_by_value::rewrite_program(b, from);
   // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
   scope_tuple_binds::bind_members(b, from);
   // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block,
@@ -437,6 +438,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       code = pr.code;
       // `@FR-R-ExitVector` (after `place_result`), then its record clause.
+      d_body = &b.data.bodies[d_nr]!;
       code = scope_exit_vector::rewrite(b, d, d_body, code, ph.function);
       code = scope_exit_record::rewrite(b, d, d_body, code, ph.function);
       // `@FR-R-ForwardResult` — a returned local bound from a call is built in the return buffer.
@@ -558,7 +560,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // (`mark_borrowed_captures`): the attributes marked borrowed, the cascades' walks over them and
   // the displaced-record releases stripped.  A body whose strip reads a record type a refused
   // frame builds is refused.
-  mb = scope_capture_adoption::mark_borrowed_captures(b, ops, settled);
+  mb = scope_phase::mark_borrowed_captures(b, ops, settled);
   for i in mb.refuse {
     d = b.data.definitions[i]!;
     if i >= from {

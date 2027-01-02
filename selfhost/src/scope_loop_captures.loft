@@ -24,7 +24,6 @@ use walk_view;
 use lower;
 use scope_fn;
 use scope_call_writes;
-use scope_capture_adoption;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_kept_closure;
@@ -185,10 +184,10 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   rebound: vector<integer> = [];
   scope_capture_builds::captures_rebound_in_a_loop(code, scope_fn::def_nr(b, "OpSetDbRef"), scope_fn::def_nr(b, "OpFnRefClosure"), rebound);
   lifted = copied_loop_vars(b, code, f, vw, d_nr, w);
-  wrapped = scope_wrapper_chains::kept_under_a_wrapper(b, body, code, f);
+  wrapped = scope_kept_closure::kept_under_a_wrapper(b, body, code, f);
   // A struct that stays borrows what the frame names for as long as it lives.
   ops = scope_state::ops_of(b);
-  borrowed = scope_capture_adoption::borrowed_beside_its_own(ops, b, f, code, scope_capture_adoption::handed_host_records(ops, b, f, code));
+  borrowed = scope_capture_builds::borrowed_beside_its_own(ops, b, f, code, scope_closure_keep::handed_host_records(ops, b, f, code));
   for m in w.builds {
     record = match scope_fn::base(scope_fn::tp(f, m.record)) { TyReference { n } => n, _ => -1 };
     if record < 0 {
@@ -265,7 +264,7 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
 // Another closure of the pass of build `m` captured the value of `x` too: which of the two is read last is a
 // fact of the run, so the one that outlives the pass cannot own the one value.  A value from outside the
 // loop is the frame's to release where the function answers neither closure.
-fn twin(w: Walked, body: scope_kept_closure::Body, m: Build, x: integer, own: boolean, code: ir::Node, f: ir::Function) -> boolean {
+fn twin(w: Walked, body: scope_wrapper_chains::Body, m: Build, x: integer, own: boolean, code: ir::Node, f: ir::Function) -> boolean {
   others = sharers(w, m, x, f);
   if len(others) == 0 {
     return false;
@@ -448,7 +447,7 @@ fn own_of_pass(w: Walked, m: Build, x: integer, f: ir::Function, lifted: vector<
 
 // Does the pass that builds `m` give `x` its value?  A closure under another one that is kept has the
 // pass's values to itself.
-fn set_in_pass(body: scope_kept_closure::Body, m: Build, x: integer) -> boolean {
+fn set_in_pass(body: scope_wrapper_chains::Body, m: Build, x: integer) -> boolean {
   len([for s in body.sets if s.var == x && len(m.loops) > 0 && scope_fn::has(s.loops, m.loops[-1]!) { 1 }]) > 0
 }
 

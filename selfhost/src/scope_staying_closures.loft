@@ -9,7 +9,6 @@
 use ir;
 use scope_fn;
 use scope_const_fn;
-use scope_unnamed_vectors;
 use type_hooks;
 use scope_state;
 use scope_capture_life;
@@ -192,7 +191,7 @@ fn call_flows(b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, goes: intege
   answer = d.returned[0] ?? ir::TyVoid;
   if is_release_name(d.name) || type_hooks::is_drop_function(d) {
     // A release keeps nothing.
-  } else if scope_unnamed_vectors::answers_a_place(d.name) {
+  } else if answers_a_place(d.name) {
     first = goes;
   } else if d.name.starts_with("Op") {
     // An operator keeps an operand in the place it writes, or answers it.
@@ -235,4 +234,12 @@ fn closure_flows_in(b: ir::Bundle, ops: vector<ir::Node>, goes: integer, flows: 
   for i in 0..len(ops) {
     closure_flows(b, ops[i]!, if i == len(ops) - 1 { goes } else { NOWHERE }, flows);
   }
+}
+
+// The operators that answer a place inside their first argument.
+const PROJECTIONS = ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef", "OpWalkVec"];
+
+// `projection_ops`: does operator `name` answer a place inside its first argument?
+pub fn answers_a_place(name: text) -> boolean {
+  len([for p in PROJECTIONS if p == name { p }]) > 0
 }

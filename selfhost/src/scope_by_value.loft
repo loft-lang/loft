@@ -24,19 +24,13 @@ use per_file;
 use scope_fn;
 use ir_pass_tree;
 use ir_value_record;
-use scope_witness;
 use scope_variants;
 use scope_closure_copy;
 use scope_displaced_closure;
 use scope_wrapped_builds;
 use scope_ask;
-
-const MAX_BIT = 62;
-const NONE = 65535;
-
-pub fn off() -> boolean {
-  env_variable("LOFT_NO_VALUE_HAND_OVER") != null
-}
+use scope_phase;
+use scope_wrapper_chains;
 
 fn tp(f: ir::Function, v: integer) -> ir::TypeT {
   if v < 0 || v >= scope_fn::count(f) { ir::TyVoid } else { scope_fn::tp(f, v) }
@@ -44,10 +38,6 @@ fn tp(f: ir::Function, v: integer) -> ir::TypeT {
 
 fn is_fn(t: ir::TypeT) -> boolean {
   scope_fn::base(t) is TyFunction
-}
-
-fn bit(i: integer) -> integer {
-  1 << i
 }
 
 // ---- What a call says ------------------------------------------------------------------------
@@ -207,7 +197,7 @@ fn mixes(b: ir::Bundle, w: Walk, f: ir::Function, code: ir::Node, v: integer) ->
     return false;
   }
   if !w.mixed_read {
-    w.mixed = scope_witness::witnessed_mix_locals(b, w.caller, code, f);
+    w.mixed = scope_phase::witnessed_mix_locals(b, w.caller, code, f);
     w.mixed_read = true;
   }
   scope_fn::has(w.mixed, v)
@@ -264,7 +254,7 @@ fn hand_call(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::N
   out: vector<ir::Node> = [];
   for a in args {
     i = a#index;
-    if i > MAX_BIT || (taken & bit(i)) == 0 {
+    if i > scope_variants::MAX_BIT || (taken & scope_variants::bit(i)) == 0 {
       out += [a];
       continue;
     }
@@ -286,7 +276,7 @@ fn hand_call(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::N
       },
       // A function that captures nothing has no closure to hand.
       NdInt => { lent = true; },
-      NdFnRef { var: held } => if held == NONE { lent = true; } else { hand.ok = false; },
+      NdFnRef { var: held } => if held == scope_variants::NONE { lent = true; } else { hand.ok = false; },
       NdCallRef { var: inner } => if binds::taken_through(f, inner) != 0 {
         given = hand_call(b, ops, w, f, code, pass, site, whole, a, hand);
       } else if !scope_displaced_closure::released_here(b, given, f) {
@@ -305,51 +295,13 @@ fn hand_call(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::N
       continue;
     }
     hand.any = true;
-    mask += bit(i);
-    out += [ir::NdBlock { block: [ir_pass_tree::block(binds::HANDED, [given], ir_pass_tree::without_deps(params[i] ?? ir::TyVoid), NONE)] }];
+    mask += scope_variants::bit(i);
+    out += [ir::NdBlock { block: [ir_pass_tree::block(binds::HANDED, [given], ir_pass_tree::without_deps(params[i] ?? ir::TyVoid), scope_variants::NONE)] }];
   }
   if mask != 0 {
     hand.masks += [mask];
   }
   ir::NdCallRef { var: value, args: out }
-}
-
-// Would the call `n` through a value, an exit of a function of locals `f`, hand over the parameters
-// `given`?
-pub fn hands_on(b: ir::Bundle, ops: own::Ops, from: integer, d: integer, f: ir::Function, n: ir::Node, given: vector<integer>) -> boolean {
-  if off() {
-    return false;
-  }
-  match scope_fn::unspan(n) {
-    NdCallRef { var, args } => {
-      taken = binds::taken_through(f, var);
-      let_go: vector<integer> = [];
-      for a in args {
-        if a#index > MAX_BIT || (taken & bit(a#index)) == 0 {
-          continue;
-        }
-        fine = match scope_fn::unspan(a) {
-          NdVar { n: t } => if scope_fn::has(given, t) {
-            free = t != var && !scope_fn::has(let_go, t);
-            let_go += [t];
-            free
-          } else {
-            scope_fn::is_argument(f, t)
-          },
-          NdInt => true,
-          NdFnRef { var: held } => held == NONE,
-          NdCallRef { var: inner } => if binds::taken_through(f, inner) != 0 { hands_on(b, ops, from, d, f, a, given) } else { scope_displaced_closure::released_here(b, a, f) },
-          NdCall => scope_displaced_closure::released_here(b, a, f) || scope_variants::moved_closures(b, ops, from, d, f, a, [], []) >= 0,
-          _ => false
-        };
-        if !fine {
-          return false;
-        }
-      }
-      taken != 0
-    },
-    _ => false
-  }
 }
 
 fn note(w: Walk, hand: Hand) {
@@ -450,7 +402,7 @@ fn walk(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::Node, 
     out += [new];
     if listed && is_set(c) && len(w.gone) > 0 {
       sets: vector<ir::Node> = [for t in w.gone { scope_fn::v_set(t, ir::NdNull) }];
-      out += [ir::NdBlock { block: [ir_pass_tree::block(scope_fn::LET_GO, sets, ir::TyVoid, NONE)] }];
+      out += [ir::NdBlock { block: [ir_pass_tree::block(scope_fn::LET_GO, sets, ir::TyVoid, scope_variants::NONE)] }];
     }
     w.gone = [];
   }
@@ -570,7 +522,7 @@ fn calls_a_value(n: ir::Node) -> boolean {
 // Hand over what `caller`'s calls through a value may; each mask handed goes to `masks`.  The
 // functions made for it, which copy a closure, go to `queue`.
 pub fn hand_over(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, masks: vector<integer>, queue: vector<integer>) {
-  if off() || !calls_a_value(b.data.bodies[caller]!.code[0]!) {
+  if scope_variants::off() || !calls_a_value(b.data.bodies[caller]!.code[0]!) {
     return;
   }
   f = b.data.bodies[caller]!.variables;
@@ -617,7 +569,7 @@ fn owned_callee(b: ir::Bundle, from: integer, d: integer) -> boolean {
   }
   def = b.data.definitions[d]!;
   def_body = b.data.bodies[d]!;
-  def.name.starts_with("n___lambda") && def.closure_record >= 0 && def.closure_record < NONE && d >= from && ir_pass_tree::has_body(def, def_body) && len(def.type_params) == 0 && !def.returned_ref
+  def.name.starts_with("n___lambda") && def.closure_record >= 0 && def.closure_record < scope_variants::NONE && d >= from && ir_pass_tree::has_body(def, def_body) && len(def.type_params) == 0 && !def.returned_ref
 }
 
 // Build the owning version of each function of this compilation that takes and answers closures,
@@ -639,8 +591,8 @@ pub fn owning_versions(b: ir::Bundle, ops: own::Ops, from: integer, masks: vecto
       }
       open = [scope_variants::Built { callee: d, mask: mask, copy: false, def: -1 }];
       why = "";
-      for i in 0..MAX_BIT + 1 {
-        if why == "" && (mask & bit(i)) != 0 {
+      for i in 0..scope_variants::MAX_BIT + 1 {
+        if why == "" && (mask & scope_variants::bit(i)) != 0 {
           why = scope_variants::param_leaves_whole(b, ops, d, i, mask, true, from, open, true);
         }
       }
@@ -654,5 +606,94 @@ pub fn owning_versions(b: ir::Bundle, ops: own::Ops, from: integer, masks: vecto
       built += [scope_variants::Built { callee: d, mask: mask, copy: false, def: v }];
       queue += [v];
     }
+  }
+}
+
+// Retarget every site of the functions from `from` on
+// (and of the variants this builds, closed under their own calls) where the move or the copy
+// cannot be observed.
+pub fn rewrite_program(b: ir::Bundle, from: integer) {
+  if scope_variants::moved_variant_off() {
+    return;
+  }
+  ops = own::ops_of(b);
+  built: vector<scope_variants::Built> = [];
+  queue: vector<integer> = [];
+  handed: vector<integer> = if b.per_file { masks_taken(b, from) } else { [] };
+  for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
+    if d#index >= from && d.def_type == 1 && len(d_body.code) > 0 {
+      queue += [d#index];
+    }
+  }
+  at = 0;
+  #ends "each (callee, mask, copy) variant is built and queued once (built remembers it), and at steps through queue"
+  while at < len(queue) || len(handed) > 0 {
+    // The first call that hands a closure over through a value asks for the owning versions,
+    // and each of those is a caller of its own.
+    if at == len(queue) {
+      owning_versions(b, ops, from, handed, built, queue);
+      handed.clear();
+      continue;
+    }
+    caller = queue[at]!;
+    at += 1;
+    scope_variants::settle_exits(b, caller);
+    scope_wrapper_chains::call_by_name(b, caller);
+    scope_wrapper_chains::name_inner_calls(b, caller);
+    scope_wrapped_builds::name_built_arguments(b, caller);
+    scope_variants::lend_kept_deep(b, ops, from, caller, queue);
+    scope_variants::lend_copies(b, ops, from, caller, queue);
+    scope_variants::hand_over_closures(b, ops, from, caller, built, queue);
+    hand_over(b, ops, from, caller, handed, queue);
+    f = b.data.bodies[caller]!.variables;
+    body = b.data.bodies[caller]!.code[0]!;
+    cx = scope_variants::Cx { caller: caller, kept: scope_variants::loop_kept(b, caller, from), out: [], setk: 0, defs: own::function_defs(b, caller, ops), mixed: [], mixed_read: false };
+    own::share(ops, caller);
+    scope_variants::sites(b, ops, from, cx, f, body);
+    own::unshare(ops);
+    any = false;
+    for dd in cx.out {
+      if dd.why == "" {
+        any = true;
+      }
+    }
+    if !any {
+      continue;
+    }
+    targets: vector<integer> = [];
+    let_go: vector<vector<integer>> = [];
+    after = [for dd in cx.out { dd.after }];
+    for dd in cx.out {
+      if dd.why != "" {
+        targets += [-1];
+        let_go += [[]];
+        continue;
+      }
+      v = -1;
+      for bt in built {
+        if bt.callee == dd.callee && bt.mask == dd.mask && bt.copy == dd.copy {
+          v = bt.def;
+        }
+      }
+      if v < 0 {
+        v = if dd.copy { scope_variants::copy_variant(b, ops, dd.callee, dd.mask) } else { scope_variants::variant(b, dd.callee, dd.mask) };
+        built += [scope_variants::Built { callee: dd.callee, mask: dd.mask, copy: dd.copy, def: v }];
+        queue += [v];
+      }
+      targets += [v];
+      let_go += [dd.let_go];
+    }
+    rt = scope_variants::Retarget { k: 0, owners: [], after: after };
+    code = scope_variants::retarget(b, body, targets, let_go, rt);
+    // The local's dep on itself was the shared callee's borrowed answer; the moved one answers a
+    // store the local owns, as the shared bind's join leaves it once placed.
+    for w in rt.owners {
+      t = b.data.bodies[caller]!.variables.variables[w]!.type_def[0] ?? ir::TyVoid;
+      b.data.bodies[caller].variables.variables[w].type_def = [ir_pass_tree::without_deps(t)];
+    }
+    // Where the walks disagree, a decision lands on another call: stop rather than miscompile.
+    assert(rt.k == len(targets), "the variant pass's two walks met another number of sites in {b.data.definitions[caller]!.name}");
+    b.data.bodies[caller].code = [code];
   }
 }

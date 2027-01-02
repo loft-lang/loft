@@ -267,7 +267,7 @@ fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_stat
   rb.backings.sort_by(fn(x: CapBackings) -> integer { x.c });
   // loft#2961 — a record in a struct that stays ends with the struct and borrows as well: its slot
   // lies in the struct's store, which may be gone where the let-go point asks.
-  confined_types = scope_closure_keep::pass_confined_records(b, f, code) + scope_capture_adoption::staying_records(b, f, code);
+  confined_types = scope_closure_keep::pass_confined_records(b, f, code) + scope_closure_keep::staying_records(b, f, code);
   // loft#3079 — and one that ends with the call it is an argument of is gone before any rebind.
   ended = scope_closure_keep::records_ended_by_call(b, f, code);
   frame_locals = assigned_outside_loops(code);

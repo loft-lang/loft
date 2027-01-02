@@ -22,7 +22,6 @@ use el_ir;
 use ir_pass_tree;
 use scope_fn;
 use scope_held_places;
-use scope_link_keep;
 use scope_tuple_slots;
 use scope_state;
 
@@ -133,7 +132,7 @@ fn moves_a_list(b: ir::Bundle, v: ir::Node, f: ir::Function, disturbs: vector<bo
   }
   match v {
     NdCall { def_nr: d, args } => for a in args {
-      if scope_link_keep::moves_through_a_name(b, d, a#index, -1, []) {
+      if scope_held_places::moves_through_a_name(b, d, a#index, -1, []) {
         return true;
       }
     },

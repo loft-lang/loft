@@ -14,10 +14,9 @@ use own;
 use binds;
 use held;
 use scope_fn;
-use scope_variants;
-use scope_displaced_closure;
 use scope_ask;
 use scope_state;
+use ir_pass_tree;
 
 // `u16::MAX`: no witness.
 const MAX = 65535;
@@ -409,7 +408,7 @@ fn monomorph_fnref_return_is_fresh(s: scope_state::Scopes, b: ir::Bundle, val: i
       // An unresolved target (a fn-typed parameter, a slot two lambdas share, a function written
       // in the call) answers what every function made a value answers (`@FR-O-Opaque`): a store
       // its caller owns — unless the slot's type is a place return (`-> &T`).
-      if !scope_variants::value_call_answers_owned(scope_fn::tp(d_body.variables, slot)) {
+      if !value_call_answers_owned(scope_fn::tp(d_body.variables, slot)) {
         return false;
       }
       continue;
@@ -473,7 +472,7 @@ fn lift_deps(base_witness: integer) -> vector<integer> {
 pub fn callref_owned_return(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function, outer_call: integer) -> ir::TypeT? {
   v_nr = match scope_fn::unspan(val) { NdCallRef { var } => var, _ => return null };
   // `@FR-L-CapOwn` — a function value answers a closure of its own, which is the caller's.
-  if scope_displaced_closure::answers_own_closure(b, val, f) {
+  if answers_own_closure(b, val, f) {
     answer = match scope_fn::base(scope_fn::tp(f, v_nr)) { TyFunction { result } => result, _ => return null };
     s.pending_join_witness = MAX;
     return reopt(answer is TyOptional, scope_state::with_deps(scope_fn::peeled(answer), []));
@@ -1446,4 +1445,116 @@ fn discharges_a_view(b: ir::Bundle, name: text, ops: vector<ir::Node>) -> boolea
     },
     _ => false
   }
+}
+
+// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `t` answer a
+// store its caller owns, whichever function the value holds?  A record or a vector answer of a
+// non-place, non-keyed function type does: every function made a value answers one
+// (`fill_value_bodies`: its copy body, or its own body where no exit borrows).  Off with
+// `LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH=1`, or with the value bodies it rests on.
+pub fn value_call_answers_owned(t: ir::TypeT) -> boolean {
+  if !(scope_fn::base(t) is TyFunction) {
+    return false;
+  }
+  fr = match scope_fn::base(t) { TyFunction { result } => result, _ => ir::TyVoid };
+  fc = match scope_fn::base(t) { TyFunction { consts } => consts, _ => 0 };
+  if (fc / 4294967296) % 2 == 1 || env_variable("LOFT_NO_VALUE_BODY") != null || env_variable("LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH") != null {
+    return false;
+  }
+  answer = match fr { TyOptional { inner } => inner, _ => fr };
+  !scope_fn::is_keyed(answer) && own::answers_a_store(scope_fn::base(answer))
+}
+
+// `@FR-L-CapOwn` — is `call` a call of a function that answers a function value, handed no argument
+// that can carry one but at a parameter it owns (a moved variant's)?  Then the closure it answers, if
+// any, is the caller's: it was made in the callee or below, or handed over to it, and no other name
+// for it outlives the call.
+// A call through a function value answers no closure the value was handed or holds: such a function
+// is refused as a value (`el_given_answers`).
+pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(call) {
+    NdCallRef { var } => !scope_fn::given_answer_refusal_off() && var >= 0 && var < scope_fn::count(f) && answers_a_function(scope_fn::tp(f, var)),
+    NdCall { def_nr, args } => {
+      d = b.data.definitions[def_nr]!;
+      if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
+        return false;
+      }
+      for a in args {
+        if !scope_ask::takes_closure(b, def_nr, a#index) && value_may_carry(b, a, f) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// Is `t` a function type whose answer is a function value?
+pub fn answers_a_function(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) { TyFunction { result } => scope_fn::base(result) is TyFunction, _ => false }
+}
+
+// Can `n` hold a function value somewhere inside it?  Read from its type, and from the variables
+// and calls it reads.  A lambda written in place is a fn-ref whose closure record is a variable, and a
+// call through a fn-ref names that fn-ref the same way; both carry one.
+pub fn value_may_carry(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
+  here = match n {
+    NdVar { n: x } => x < scope_fn::count(f) && may_carry(b, scope_fn::tp(f, x), []),
+    NdCall { def_nr } => may_carry(b, b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid, []),
+    NdFnRef { var } => var != scope_fn::NONE,
+    NdCallRef { var } => var < scope_fn::count(f) && match scope_fn::base(scope_fn::tp(f, var)) { TyFunction { result } => may_carry(b, result, []), _ => true },
+    _ => false
+  };
+  if here {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if value_may_carry(b, c, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// Can a value of type `t` hold a function value?  Scalars and text cannot; a record, an enum or a
+// collection can where a member's type can.  A type this does not know answers yes.
+pub fn may_carry(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean {
+  match scope_fn::base(t) {
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    TyInteger => false,
+    TyBoolean => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyText => false,
+    TyKeys => false,
+    TyVector { inner } => may_carry(b, inner, seen),
+    TyReference { n } => members_may(b, n, seen),
+    TyEnum { n } => members_may(b, n, seen),
+    TySorted { n } => members_may(b, n, seen),
+    TyIndex { n } => members_may(b, n, seen),
+    TyRadix { n } => members_may(b, n, seen),
+    TyTrie { n } => members_may(b, n, seen),
+    TyHash { n } => members_may(b, n, seen),
+    _ => true
+  }
+}
+
+fn members_may(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  now = seen + [d];
+  for a in b.data.definitions[d]!.attributes {
+    if may_carry(b, a.typedef[0] ?? ir::TyVoid, now) {
+      return true;
+    }
+  }
+  false
 }

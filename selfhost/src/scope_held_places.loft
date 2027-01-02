@@ -23,7 +23,6 @@ use scope_fn;
 use scope_pure;
 use scope_pure_reuse;
 use opt_vr_disturb;
-use scope_link_keep;
 use scope_link_reaim;
 use scope_ask;
 use scope_state;
@@ -152,7 +151,7 @@ fn may_move_here(b: ir::Bundle, n: ir::Node, disturbs: vector<boolean>) -> boole
 
 fn moves_an_argument(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> boolean {
   for a in args {
-    if opt_vr_disturb::call_arg_place(b, a).v >= 0 && scope_link_keep::moves_through_a_name(b, d, a#index, -1, []) {
+    if opt_vr_disturb::call_arg_place(b, a).v >= 0 && moves_through_a_name(b, d, a#index, -1, []) {
       return true;
     }
   }
@@ -459,7 +458,7 @@ fn moved_before_its_last_use(b: ir::Bundle, ops: vector<ir::Node>, at: integer, 
       any_may_move = true;
     }
   }
-  if scope_link_keep::link_holder(b, path) >= 0 && any_may_move {
+  if link_holder(b, path) >= 0 && any_may_move {
     return true;
   }
   places = place_lists_of(b, [path]);
@@ -1082,4 +1081,166 @@ pub fn is_literal(n: ir::Node) -> boolean {
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
+}
+
+// Is `t` a value held by its place: no number, truth value or text?
+pub fn by_place(t: ir::TypeT) -> boolean {
+  bt = scope_fn::base(t);
+  !own::is_scalar(t) && !(bt is TyText) && !(bt is TyNull) && !(bt is TyVoid)
+}
+
+// The variable the place a `-> &T` call answers lives in, through further such calls; -1 for none.
+pub fn holder(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> integer {
+  def = &b.data.definitions[d]!;
+  at = -1;
+  for a in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
+    if a < len(def.attributes) && !def.attributes[a]!.hidden {
+      if at >= 0 {
+        return -1;
+      }
+      at = a;
+    }
+  }
+  if at < 0 || at >= len(args) { -1 } else { root(b, args[at]!) }
+}
+
+fn root(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => v,
+    NdCall { def_nr: d, args } => {
+      if b.data.definitions[d]!.returned_ref {
+        return holder(b, d, args);
+      }
+      if len(args) == 0 || !(b.data.definitions[d]!.name == "OpCreateStack" || names_a_place(b, d)) {
+        return -1;
+      }
+      root(b, args[0]!)
+    },
+    NdBlock { block } => {
+      bl = &block[0]!;
+      if len(bl.operators) == 0 || bl.name != "ncr" && bl.name != "ncc" {
+        return -1;
+      }
+      match scope_fn::unspan(bl.operators[0]!) { NdSet { inner } => root(b, inner), _ => -1 }
+    },
+    _ => -1
+  }
+}
+
+pub fn moves_the_room(nm: text) -> boolean {
+  binds::moves_the_room(nm)
+}
+
+// Does function `d` move a list that may hold a record of `target`, reached from its parameter `slot`
+// through a name of its own?
+pub fn moves_through_a_name(b: ir::Bundle, d: integer, slot: integer, target: integer, seen: vector<integer>) -> boolean {
+  key = d * 65536 + slot;
+  if seen.contains(key) || d < 0 || d >= len(b.data.definitions) || !binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!) {
+    return false;
+  }
+  next_seen = seen + [key];
+  // A callee placed from its header answers from the lists its body grows.
+  fact = own::placed_fact(b, d, "walk_effects");
+  if fact != null {
+    grows = "g{slot}=";
+    return len([for w in fact!.split(' ') if w.starts_with(grows) { 1 }]) > 0;
+  }
+  def = &b.data.bodies[d]!;
+  moves_through_in(b, def.code[0]!, def.variables, slot, target, next_seen)
+}
+
+fn moves_through_in(b: ir::Bundle, n: ir::Node, f: ir::Function, slot: integer, target: integer, seen: vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr: c, args } => {
+      if binds::loft_defined(b, c) {
+        for a in args {
+          if parameters_of(a, f).contains(slot) && moves_through_a_name(b, c, a#index, target, seen) {
+            return true;
+          }
+        }
+      } else if moves_the_room(b.data.definitions[c]!.name) && len(args) > 0 {
+        pl = opt_vr_disturb::call_arg_place(b, args[0]!);
+        if pl.v >= 0 && !scope_fn::is_argument(f, pl.v) && parameters_of(args[0]!, f).contains(slot) && (target < 0 || may_hold(b, scope_fn::tp(f, pl.v), target)) {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for k in scope_fn::children(n) {
+    if moves_through_in(b, k, f, slot, target, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+fn may_hold(b: ir::Bundle, tp: ir::TypeT, target: integer) -> boolean {
+  match scope_fn::base(tp) {
+    TyReference { n: rd } => if rd == target {
+      for a in b.data.definitions[rd]!.attributes {
+        if own::type_reaches(b, a.typedef[0] ?? ir::TyVoid, target, []) {
+          return true;
+        }
+      }
+      false
+    } else {
+      own::type_reaches(b, tp, target, [])
+    },
+    _ => own::type_reaches(b, tp, target, [])
+  }
+}
+
+// The parameters held by their place that `n` names, or views through locals.
+pub fn parameters_of(n: ir::Node, f: ir::Function) -> vector<integer> {
+  queue: vector<integer> = [];
+  variables_of(n, queue);
+  found: vector<integer> = [];
+  at = 0;
+  #ends "a variable enters the queue once, and at passes one per turn"
+  while at < len(queue) {
+    v = queue[at]!;
+    at += 1;
+    t = scope_fn::tp(f, v);
+    if !by_place(t) {
+      continue;
+    }
+    if scope_fn::is_argument(f, v) {
+      found += [v];
+    }
+    for x in scope_fn::depend(t) {
+      if !queue.contains(x) { queue += [x]; }
+    }
+  }
+  found
+}
+
+fn variables_of(n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdVar { n: v } => if !out.contains(v) { out += [v]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    variables_of(c, out);
+  }
+}
+
+// The holder of the link call the path `n` starts at, -1 for none.
+pub fn link_holder(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr: d, args } => {
+      if b.data.definitions[d]!.returned_ref {
+        return holder(b, d, args);
+      }
+      if len(args) == 0 || !names_a_place(b, d) { -1 } else { link_holder(b, args[0]!) }
+    },
+    NdBlock { block } => {
+      bl = &block[0]!;
+      if len(bl.operators) == 0 || bl.name != "ncr" && bl.name != "ncc" {
+        return -1;
+      }
+      match scope_fn::unspan(bl.operators[0]!) { NdSet { inner } => link_holder(b, inner), _ => -1 }
+    },
+    _ => -1
+  }
 }
