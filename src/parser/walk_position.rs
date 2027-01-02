@@ -269,11 +269,12 @@ impl Parser {
             self.build_vector_effect_maps(op_ids, &fn_values, None);
         let shared_at_calls = self.param_pairs_shared_at_calls();
         let opaque_callers = Self::opaque_callers(&fn_values);
-        if crate::per_file::write_dir().is_some()
-            || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
-        {
-            self.take_walk_effects(op_ids, &fn_values, &opaque_callers);
+        // What one file asks another's functions is answered from these, also where no header is written.
+        if self.data.per_file {
+            self.data.walk_effects = self.effect_texts(op_ids, &fn_values, &opaque_callers);
         }
+        self.follow_walks_from_here();
+        self.declare_asked_forms();
         let walk_tp = self.data.def(op_ids.begin).returned.clone();
 
         let def_count = self.data.definitions();
@@ -289,6 +290,7 @@ impl Parser {
                 continue;
             }
             crate::data::checkpoint_def("parse/moved-vector-walks", &self.data, d_nr);
+            self.follow_for(d_nr);
             // Stdlib `sort` and `sort_by` copy keys / elements into temporary vectors and write
             // `self` only after those walks complete; `inject_stdlib_sort_reorder_guards` already
             // guards `self` at entry.
@@ -369,8 +371,13 @@ impl Parser {
             self.context = saved_ctx;
             all_diags.extend(env.diagnostics);
         }
-        self.make_list_forms();
+        self.make_shared_link_forms();
         self.follow_marked_calls();
+        if !self.follow_writes_from_here() {
+            // What is refused is known when the other files have answered: this one is built
+            // again then.
+            return;
+        }
 
         for (file, line, msg) in all_diags {
             let pos = crate::lexer::Position { file, line, pos: 1 };
@@ -879,6 +886,15 @@ impl Parser {
         shared
     }
 
+    /// Has function `d` a parameter that holds a function?
+    fn takes_fn_value(&self, d: u32) -> bool {
+        self.data
+            .def(d)
+            .attributes
+            .iter()
+            .any(|a| matches!(a.typedef.peel_link().base(), Type::Function(..)))
+    }
+
     /// `@FR-I-Position` — what each function does with function values (`FnValueCalls`):
     /// the parameter slots whose function it calls, itself or by handing it to a function that
     /// calls that slot, and whether it calls a value no bind resolves and no parameter holds.
@@ -908,9 +924,15 @@ impl Parser {
             let mut opaque = false;
             let mut calls = Vec::new();
             def_body.code.walk(&mut |n| match n {
+                // Only an argument in a slot its callee calls is ever asked about, and such a slot
+                // holds a function.
                 Value::Call(d, args) => calls.push((
                     *d,
-                    args.iter().map(|a| fn_arg(a, &targets, &slot_of)).collect(),
+                    if self.takes_fn_value(*d) {
+                        args.iter().map(|a| fn_arg(a, &targets, &slot_of)).collect()
+                    } else {
+                        Vec::new()
+                    },
                 )),
                 Value::CallRef(fv, args) => match (targets.get(fv), slot_of(*fv)) {
                     (Some(t), _) if !t.is_empty() => {
@@ -1064,12 +1086,12 @@ impl Parser {
     /// calls, `p<slot>=<arguments>` for each such call of its own, every argument the
     /// parameter position and steps of the place it hands (`-`: none), and `o` when it may
     /// call a function value whose moves no map holds ([`Self::opaque_callers`]).
-    fn take_walk_effects(
-        &mut self,
+    fn effect_texts(
+        &self,
         op_ids: WalkOpIds,
         fn_values: &FnValueCalls,
         opaque_callers: &std::collections::HashSet<u32>,
-    ) {
+    ) -> std::collections::HashMap<u32, String> {
         let maps = self.build_vector_effect_maps(op_ids, fn_values, Some(FACT_STEPS));
         let mut texts: HashMap<u32, Vec<String>> = HashMap::default();
         for (d, slots) in &fn_values.calls_param {
@@ -1112,19 +1134,19 @@ impl Parser {
                 }
             }
         }
-        self.data.walk_effects = texts
+        texts
             .into_iter()
             .map(|(d, mut ts)| {
                 ts.sort_unstable();
                 (d, ts.join(" "))
             })
-            .collect();
+            .collect()
     }
 
     /// A place's steps as a header writes them: `|`-separated, a field by its offset and the
     /// name of the struct type it sits in, an open field by its number and its instance's
     /// name.  A name a token cannot hold ends the place there.
-    fn steps_text(&self, steps: &[PlaceStep]) -> String {
+    pub(super) fn steps_text(&self, steps: &[PlaceStep]) -> String {
         let fits = |n: &str| !n.is_empty() && !n.contains([' ', '|', '=', ',']);
         let mut out: Vec<String> = Vec::new();
         for st in steps {

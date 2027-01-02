@@ -82,6 +82,9 @@ pub(super) fn tail_has_tuple_leaf(value: &Value, vars: &crate::variables::Functi
         // both need boxing; recognising only the literal left the two arms disagreeing at
         // the join — a DbRef on one side, three floats on the other.
         Value::Var(v) => matches!(vars.tp(*v).base(), Type::Tuple(_)),
+        // `@FR-T-Proj` — a tuple that is a member of another one (`t.0`) is on the stack too.
+        Value::TupleGet(v, i) => matches!(vars.tp(*v).base(), Type::Tuple(members)
+            if members.get(*i as usize).is_some_and(|m| matches!(m.base(), Type::Tuple(_)))),
         Value::If(_, then_branch, else_branch) => {
             tail_has_tuple_leaf(then_branch, vars) || tail_has_tuple_leaf(else_branch, vars)
         }
@@ -570,10 +573,12 @@ impl Parser {
     /// own release runs at the statement's end on every shape.  It is marked as a name the user
     /// wrote, so it is `{ _q = value; }` to the passes after this one: a compiler temp is homed at
     /// the function's scope inside an `if` arm and its vector is never released there.  Only a
-    /// type that owns a droppable: a store's free has no observable moment.  Answers whether it
+    /// type that owns a droppable: a store's free has no observable moment.  And a closure
+    /// (`@FR-L-CapOwn`): lifted in a block that answers a value, what it captured was released at
+    /// the block's end and again at the function's (`a = { mk(1); 6 }`).  Answers whether it
     /// was bound.  `LOFT_NO_DISCARD_SCOPE=1` binds none.
     pub(super) fn held_discard(&mut self, n: &mut Value, t: &Type) -> bool {
-        if !self.data.type_owns_droppable_anywhere(t)
+        if !(self.data.type_owns_droppable_anywhere(t) || matches!(t.base(), Type::Function(..)))
             || !discards_a_fresh_value(n, &self.data)
             || crate::env_once!(std::env::var_os("LOFT_NO_DISCARD_SCOPE").is_some())
         {
@@ -591,6 +596,23 @@ impl Parser {
         let value = std::mem::replace(n, Value::Null);
         *n = v_block(vec![v_set(held, value)], Type::Void, "discard");
         true
+    }
+
+    /// The statement `n`, whose value of type `t` nothing takes, onto the statements `l`.
+    pub(super) fn push_discarded(&mut self, l: &mut Vec<Value>, mut n: Value, t: &Type) {
+        if let Value::Iter(_, bounds, ..) = n.unspan() {
+            // A slice nothing reads makes no list: its place and its bounds run, once,
+            // and no element is read.
+            match bounds.as_ref().clone() {
+                Value::Insert(ls) => Self::move_insert_elements(l, ls),
+                Value::Null => {}
+                once => l.push(once),
+            }
+        } else if self.held_discard(&mut n, t) {
+            l.push(n);
+        } else {
+            l.push(Value::Drop(Box::new(n)));
+        }
     }
 
     /// Is what stands behind the `:` a declared type with a value (`T =`), not a field's value?
@@ -1219,19 +1241,7 @@ impl Parser {
                         self.warn_dropped_result(&callee, &stmt_start);
                     }
                 }
-                if let Value::Iter(_, bounds, ..) = n.unspan() {
-                    // A slice nothing reads makes no list: its place and its bounds run, once,
-                    // and no element is read.
-                    match bounds.as_ref().clone() {
-                        Value::Insert(ls) => Self::move_insert_elements(&mut l, ls),
-                        Value::Null => {}
-                        once => l.push(once),
-                    }
-                } else if self.held_discard(&mut n, &t) {
-                    l.push(n);
-                } else {
-                    l.push(Value::Drop(Box::new(n)));
-                }
+                self.push_discarded(&mut l, n, &t);
                 // A DROPPED value is not the block's value.  Every statement but the LAST
                 // reaches the `t = Type::Void` at the foot of this loop, so only a tail
                 // could keep a type here — and a tail is dropped exactly when the enclosing
@@ -1265,6 +1275,8 @@ impl Parser {
                 if context == "return from block" && !self.def_infers_its_return() {
                     t = Type::Void;
                 }
+            } else if let Some(bound) = self.closure_bound_once(&n) {
+                l.extend(bound);
             } else {
                 l.push(n);
             }
@@ -2003,6 +2015,9 @@ impl Parser {
                 };
             }
             in_type.clone()
+        } else if matches!(in_type.base(), Type::Never) {
+            // What is walked was refused where it stands, which is the one error.
+            Type::Never
         } else if !self.first_pass {
             diagnostic!(
                 self.lexer,

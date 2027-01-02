@@ -2,3 +2,4 @@ uncarried	0
 port	lib/loft_cgen/src/cgen_fn.loft
 port	lib/loft_cgen/src/cgen_scalar.loft
 port	selfhost/src/el_store_text.loft
+port	lib/loft_cgen/src/cgen_ask.loft

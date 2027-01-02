@@ -827,7 +827,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
             // exist only gate-on.
             if matches!(data.def_type(d_nr), DefType::Struct) {
                 let syn_name = format!("__nullable<{}>", data.def(d_nr).name());
-                let syn = data.def_nr(&syn_name);
+                let syn = data.def_nr_seen_by(d_nr, &syn_name);
                 if syn != u32::MAX && data.def(syn).known_type != u16::MAX {
                     for variant in ["Null", "Some"] {
                         let v = data.variant_of(syn, variant);

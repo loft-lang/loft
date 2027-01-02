@@ -5,6 +5,7 @@
 //! slice elements read by position, the rest of a slice, and literal-value matches.
 //! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`).
 
+use super::is_fields::IsSubject;
 use super::match_arms::{SliceGroupKind, max_lookahead};
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
@@ -1448,12 +1449,17 @@ impl Parser {
             return Type::Boolean;
         };
         let mut arms: Vec<IsVariantArm> = Vec::new();
+        let mut subject = IsSubject {
+            place: code.clone(),
+            tp: raw_subject.clone(),
+            held: Vec::new(),
+        };
         let Some(mut cur_name) = self.resolve_is_variant_ref(first_variant, e_nr) else {
             self.skip_remaining_is_arms();
             return Type::Boolean;
         };
         loop {
-            let Some(arm) = self.parse_is_arm(e_nr, is_struct, &cur_name) else {
+            let Some(arm) = self.parse_is_arm(e_nr, is_struct, &cur_name, &mut subject) else {
                 return Type::Boolean;
             };
             arms.push(arm);
@@ -1477,20 +1483,14 @@ impl Parser {
             cur_name = next_name;
         }
         let any_capture = arms.iter().any(|a| a.has_capture);
-        let subject_clone = code.clone();
-        let mut condition: Vec<Value> = Vec::new();
-        let stable_subject = if (arms.len() > 1 || any_capture)
-            && !Self::is_repeatable_place(&self.data, &subject_clone)
-        {
-            let tmp = self.create_unique("is_subj", raw_subject);
-            if tmp != u16::MAX {
-                self.vars.defined(tmp);
-                condition.push(v_set(tmp, subject_clone));
-            }
-            Value::Var(tmp)
-        } else {
-            subject_clone
-        };
+        if arms.len() > 1 || any_capture {
+            self.hold_is_subject(&mut subject);
+        }
+        let IsSubject {
+            place: stable_subject,
+            held: mut condition,
+            ..
+        } = subject;
         if any_capture {
             if negated && self.is_neg_capture_pos.is_none() {
                 self.is_neg_capture_pos = arms.iter().find_map(|a| a.capture_pos);
@@ -1708,6 +1708,10 @@ impl Parser {
     }
 
     fn scan_forward_capture_names(&mut self, in_is_test: bool) -> Option<Vec<String>> {
+        if in_is_test && let Some(alone) = self.peek_tested_fields() {
+            self.skip_braced_block();
+            return Some(alone);
+        }
         if !self.lexer.peek_token("{") {
             return None;
         }
@@ -1745,7 +1749,13 @@ impl Parser {
         Some(binds)
     }
 
-    fn parse_is_arm(&mut self, e_nr: u32, is_struct: bool, vname: &str) -> Option<IsVariantArm> {
+    fn parse_is_arm(
+        &mut self,
+        e_nr: u32,
+        is_struct: bool,
+        vname: &str,
+        subject: &mut IsSubject,
+    ) -> Option<IsVariantArm> {
         let variant_def_nr = self.data.variant_of(e_nr, vname);
         if variant_def_nr != u32::MAX && self.data.def_type(variant_def_nr) == DefType::EnumValue {
             self.check_visibility("variant", variant_def_nr, usize::MAX);
@@ -1765,26 +1775,31 @@ impl Parser {
         }
         let disc = self.variant_disc(e_nr, is_struct, variant_def_nr, vname);
         let has_fields = is_struct && self.data.def(variant_def_nr).attributes().len() > 1;
-        let is_field_capture = has_fields && self.lexer.peek_token("{") && {
-            let link = self.lexer.link();
-            self.lexer.token("{");
-            let first = self.lexer.has_identifier();
-            let is_cap = first.is_some()
-                && (self.lexer.peek_token(",")
-                    || self.lexer.peek_token("}")
-                    || self.is_capture_rename_attempt(variant_def_nr, first.as_deref()));
-            self.lexer.revert(link);
-            is_cap
-        };
+        let tested = has_fields && self.peek_tested_fields().is_some();
+        let listed = tested
+            || has_fields && self.lexer.peek_token("{") && {
+                let link = self.lexer.link();
+                self.lexer.token("{");
+                let first = self.lexer.has_identifier();
+                let is_cap = first.is_some()
+                    && (self.lexer.peek_token(",")
+                        || self.lexer.peek_token("}")
+                        || self.is_capture_rename_attempt(variant_def_nr, first.as_deref()));
+                self.lexer.revert(link);
+                is_cap
+            };
         let mut fields: Vec<(String, Option<String>)> = Vec::new();
         let mut capture_pos = None;
-        if is_field_capture {
+        let mut tests: Vec<Value> = Vec::new();
+        if listed {
             capture_pos = Some(*self.lexer.peek_pos());
             self.lexer.token("{");
             let mut seen: HashSet<String> = HashSet::new();
             while let Some(field_name) = self.lexer.has_identifier() {
-                if let Some((attr, _)) = self.find_variant_attr(variant_def_nr, &field_name) {
+                let attr = self.find_variant_attr(variant_def_nr, &field_name);
+                if let Some((attr, _)) = attr {
                     self.check_visibility("pattern-field", variant_def_nr, attr);
+                    self.sandbox_read_member(variant_def_nr, &field_name, &subject.place);
                 }
                 if !self.first_pass && seen.contains(&field_name) {
                     diagnostic!(
@@ -1794,8 +1809,18 @@ impl Parser {
                         field_name
                     );
                 }
-                let rename = self.consume_is_capture_rename(variant_def_nr, &field_name);
-                if seen.insert(field_name.clone()) {
+                let asked = self.lexer.has_token(":");
+                let rename = self.consume_is_capture_rename(asked, variant_def_nr, &field_name);
+                if asked && rename.is_none() {
+                    seen.insert(field_name.clone());
+                    if let Some((attr, _)) = attr {
+                        let test = self.is_field_test(variant_def_nr, attr, &field_name, subject);
+                        tests.extend(test);
+                    } else {
+                        self.report_missing_variant_field(variant_def_nr, &field_name);
+                        self.lexer.recover_to(&[",", "}"]);
+                    }
+                } else if seen.insert(field_name.clone()) {
                     fields.push((field_name, rename));
                 }
                 if !self.lexer.has_token(",") {
@@ -1807,21 +1832,25 @@ impl Parser {
         Some(IsVariantArm {
             def_nr: variant_def_nr,
             disc,
-            has_capture: is_field_capture,
+            has_capture: !fields.is_empty(),
             capture_pos,
             fields,
+            test: tests
+                .into_iter()
+                .reduce(|a, b| v_if(a, b, Value::Boolean(false))),
         })
     }
 
     fn consume_is_capture_rename(
         &mut self,
+        asked: bool,
         variant_def_nr: u32,
         field_name: &str,
     ) -> Option<String> {
-        if !self.lexer.has_token(":") {
+        if !asked {
             return None;
         }
-        let alias = self.lexer.has_identifier().unwrap_or_default();
+        let alias = self.field_pattern_rename()?;
         if !self.first_pass {
             let vn = self.data.def(variant_def_nr).name().to_string();
             diagnostic!(
@@ -2003,13 +2032,15 @@ impl Parser {
     /// The filter of a loop, `for x in c if t { … }`, or null where there is none — in the
     /// statement, a comprehension and a formatted text alike.  It is a CONDITION, read as `if` and
     /// `while` read theirs (@C130): a store is refused, a heap handle is present or absent.  The
-    /// fields an `is V { f }` in it binds are the body's ([`Self::take_is_captures`]).
-    pub(crate) fn loop_filter(&mut self) -> Value {
+    /// fields an `is V { f }` in it binds are the body's ([`Self::take_is_captures`]).  The loop
+    /// variable is one here as it is in the body, so no link is made of it (`@FR-B-Ref-Source`).
+    pub(crate) fn loop_filter(&mut self, for_var: u16) -> Value {
         if !self.lexer.has_token("if") {
             return Value::Null;
         }
         let mut test = Value::Null;
         let at = self.lexer.peek().position;
+        self.vars.set_filter_var(for_var);
         let tp = self.expression(&mut test);
         self.convert_condition_at(&mut test, &tp, "the filter of a loop", Some(&at));
         self.refuse_negated_captures();
@@ -2173,7 +2204,11 @@ impl Parser {
             if nr > 0 {
                 super::report_once::silence_all(&this.data, &mut disc_expr);
             }
-            this.cl("OpEqInt", &[disc_expr, Value::Int(disc)])
+            let eq = this.cl("OpEqInt", &[disc_expr, Value::Int(disc)]);
+            match &arms[nr].test {
+                Some(test) => v_if(eq, test.clone(), Value::Boolean(false)),
+                None => eq,
+            }
         };
         let mut pos_check = eq_for(self, arms.len() - 1);
         for nr in (0..arms.len() - 1).rev() {
@@ -2201,4 +2236,6 @@ struct IsVariantArm {
     has_capture: bool,
     capture_pos: Option<crate::lexer::Position>,
     fields: Vec<(String, Option<String>)>,
+    /// The tests its fields add (`V { f: p }`), where any can say no.
+    test: Option<Value>,
 }

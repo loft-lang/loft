@@ -57,7 +57,7 @@ SRC = ROOT / "src"
 LAYERS: list[tuple[str, list[str]]] = [
     ("core", [
         "api_diff", "api_surface", "arena", "base64", "bound_append", "btree", "build_phase",
-        "byte_copy", "c_libs", "c_shim", "c_signature", "cache", "cache_gc", "calc",
+        "byte_copy", "c_libs", "c_shim", "c_signature", "cache", "cache_gc", "calc", "const_off",
         "call_frames", "call_graph", "cargo_layout", "compact", "components", "const_eval",
         "coroutine_host", "coroutine_layout", "crash_report", "cs_census", "data", "data_ref",
         "data_store", "database", "debug_token", "develop", "diagnostic_render", "diagnostics",
@@ -65,7 +65,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "exit_code", "exit_record", "exit_vector", "fault_log", "ffi_deliver", "file_access",
         "fixpoint", "fnref", "forward_result", "frame_calls", "fs_ops", "fxhash", "git_query",
         "hash", "host_abi", "host_imports", "host_print", "html_embed", "html_fonts", "install",
-        "integrity", "ir_schema", "ir_schema_gen", "ir_shape", "json", "keys", "layout_schema",
+        "integrity", "ir_schema", "ir_schema_gen", "ir_shape", "json", "keys", "layout_schema", "library_origin",
         "ledger", "lexer", "lib", "lib_ids", "libscan", "limits", "literal_append",
         "live_control", "live_rebuild", "lockfile", "log_config", "logger", "loop_kernels",
         "loop_shape", "manifest", "manifest_names", "migrate_long", "mmap_file", "narrow", "native", "native_bind",
@@ -75,7 +75,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "radix_db", "radix_tree", "registry", "registry_advisories",
         "registry_cache", "registry_index", "registry_keys", "registry_signing", "repeat_run",
         "repl_doc", "resolution", "resolution_inputs", "resolution_scope", "return_field", "rewrite_census", "rows",
-        "runtime_error", "rust_spelling", "sandbox", "schema_sidecar", "self_update",
+        "runtime_error", "rust_spelling", "sandbox", "sandbox_library", "schema_sidecar", "self_update",
         "ship_tier", "siphash", "slice_text", "slot_alias", "source_name", "source_scan",
         "spatial", "stack_census", "stack_verify", "stdlib_ops", "stdlib_sources", "store",
         "store_budget", "store_census", "store_guard", "store_trace", "take_local", "text_calls",
@@ -90,9 +90,9 @@ LAYERS: list[tuple[str, list[str]]] = [
         "enum_place", "forward_walk", "gen_facts", "gen_inline", "headers", "host_result", "host_store",
         "in_range", "ir_node", "ir_read", "ir_store", "leaf_shape", "lease", "lent_answer", "lent_parts", "lifetime_check",
         "literal_host", "live_buffer", "loop_kernel_rewrite", "ownership_cfg", "par_facts",
-        "parser", "place_result", "program_layouts", "pure_reuse", "rebind_place", "same_read", "scope_check", "scopes",
+        "parser", "place_result", "program_asks", "program_fills", "program_layouts", "pure_reuse", "rebind_place", "same_read", "scope_check", "scopes",
         "shared_call",
-        "single_use", "slice_into", "spent", "store_records", "tail_frame", "typedef",
+        "single_use", "slice_into", "spent", "store_records", "tail_frame", "tells_copy", "typedef",
         "unseen_code", "use_analysis", "lost_parameter", "variants", "answer_copies", "closure_copy", "closure_depth",
     ]),
     ("opt", [
@@ -147,7 +147,7 @@ BUDGET: dict[tuple[str, str], int] = {
 # ratchet that only falls.  A module leaves the set only when nothing in the set names it.
 RUNTIME: list[str] = [
     "arena", "base64", "btree", "c_libs", "cache", "calc", "call_frames", "cargo_layout",
-    "coroutine_host", "crash_report", "database", "debug_token", "diagnostic_render",
+    "const_off", "coroutine_host", "crash_report", "database", "debug_token", "diagnostic_render",
     "diagnostics", "engine_host", "exit_code", "fault_log", "file_access", "fxhash", "git_query",
     "hash", "host_abi", "host_print", "integrity", "json", "keys", "ledger", "lexer", "limits",
     "live_control", "live_rebuild", "lockfile", "log_config", "logger", "loop_kernels",

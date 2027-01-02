@@ -71,6 +71,7 @@ class Broken(unittest.TestCase):
             "script-hazards": ("scripts/weekly.py", add("p.read" + "_text()")),
             "script-smoke": ("scripts/windows_smoke.tsv", add("scripts/no_such.py\t--help")),
             "library-files": ("lib/loft_ir/src/loft_ir.loft", lambda text: text.replace("use ir_c_names;\n", "")),
+            "bare-bash": ("selfhost/tests/fmt_test.loft", add('c.argv = ["bash", "-c", "true"];')),
             "ci-windows": (".github/workflows/ci.yml", add("\njobs:\n  extra:\n    runs-on: ubuntu-latest")),
         }
         self.assertEqual(set(cases), set(s.RULES), "a rule without a case that breaks it")

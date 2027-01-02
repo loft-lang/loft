@@ -242,6 +242,16 @@ fn picks_out_of(pick: ir::Node, v: integer) -> boolean {
 fn peel_bang_place(e: el::El, p: Ex) -> Ex {
   code = p.code;
   tp = p.tp;
+  // (A tuple is written member by member at the element itself, not at the copy a `!` read makes.)
+  match el_ir::unspan(code) {
+    NdBlock { block: tub } => if tub[0].name == "tuple_unbox" && len(tub[0].operators) == 2 {
+      match el_ir::unspan(tub[0].operators[0]!) {
+        NdSet { inner: tus } => { code = tus; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
   match el_ir::unspan(code) {
     NdBlock { block: ncrb } => if (ncrb[0].name == "ncr" || ncrb[0].name == "ncc") && len(ncrb[0].operators) > 0 {
       match el_ir::unspan(ncrb[0].operators[0]!) {
@@ -921,11 +931,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if op == "=" && keyed_kind(p.tp) && !(p.tp is TyOptional) && el_ex_place_literal::vec_lit_len(e, rhs) > 0 && calls(e, el_ir::unspan(p.code), "OpGetField") {
     kfa = el_ex_append::field_append(e, vars, p, rhs, replaces: true);
     // (A literal built apart is cleared for as it is filed.)
-    if e.first_pass || vars.keyed_stage_len < 0 {
+    if e.first_pass || vars.staging.keyed < 0 {
       return kfa;
     }
     kclears = el_group::group_clear(e, vars, el_ir::unspan(p.code));
-    if vars.keyed_stage_len > 0 {
+    if vars.staging.keyed > 0 {
       match kfa.code {
         NdInsert { items: kfi } => { return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, kclears, kfi) }, ir::TyVoid); },
         _ => {}
@@ -1048,6 +1058,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     if el_types::struct_enum_def(el_types::base(x.tp)) == syn {
       if e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
+      }
+      // (`@FR-H-Removed`: a tagged value into a slot whose payload has a home of its own is written as
+      // its payload, in place over a present one, so a stored reference to it reads the new value.)
+      if el_schema::payload_has_home(e, pay_sd) {
+        rx_s = el_ex_slot::read_through_tag(e, vars, x);
+        if rx_s != null {
+          return ex(el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, place, rx_s!.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
+        }
       }
       kt_syn = el::def(e, syn).known_type;
       src_syn = el_ex_place_record::staged_place_source(e, vars, place, x.code, syn, kt_syn);
@@ -1223,13 +1241,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if !e.first_pass && op == "=" && e.p.nodes[rhs] is SStructLit && el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) {
     vars.lit_root = place_root(e, el_ir::unspan(p.code));
   }
+  stores_ref = op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") && amp_operand != null;
   // (`@FR-I-Comp` into a keyed field: built in a vector of its own, then filed by key.)
   keyed_comp = e.p.nodes[rhs] is SComprehension && keyed_kind(el_types::base(p.tp)) && !(el_types::base(p.tp) is TyVector) && calls(e, el_ir::unspan(p.code), "OpGetField");
   x = if keyed_comp {
     kc_root = place_root(e, el_ir::unspan(p.code));
     el_ex_loop::comprehension_apart(e, vars, rhs, ir::TyReference { n: el_types::keyed_elem(el_types::base(p.tp)), dep: [] }, deps: if kc_root >= 0 { [kc_root] } else { [] })
   } else {
-    el_ex_assign::expression(e, vars, if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") && amp_operand != null { amp_operand! } else { rhs })
+    el_ex_assign::expression(e, vars, if stores_ref { amp_operand! } else { rhs })
   };
   vars.lit_root = outer_call_root;
   vars.wide_lit_ok = prev_pa_wlo;
@@ -1245,6 +1264,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   vars.self_read = outer_self;
   vars.self_stage = outer_stage;
   pt = p.tp;
+  if !e.first_pass && stores_ref && !el_ex_link::names_place(e, vars, amp_operand!, x.code) {
+    el_ex_link::refuse_no_place(e);
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   // A DENSE record place is no slot of `S?`: a tagged value stored there is the pointer, as a
   // local's is (`@FR-L-Null-Which`), and the store below reports it (`@FR-N-Store`, @C163).
   if op == "=" {
@@ -1370,7 +1393,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           if !e.first_pass && el_types::holds_generator(e, pt, []) {
             frel = el_ex_frame_release::element_frame_release(e, vars, el_types::base(pt), gr) ?? ir::NdNull;
             if !(frel is NdNull) {
-              return ex(ir::NdInsert { items: [frel, rem] }, ir::TyVoid);
+              // (Both name the record by its lookup, which the scope pass runs once, `@FR-E-Once`.)
+              return ex(if calls(e, rem, "OpHashRemove") { el_ir::v_block([frel, rem], ir::TyVoid, "keyed_removal") } else { ir::NdInsert { items: [frel, rem] } }, ir::TyVoid);
             }
           }
           return ex(rem, ir::TyVoid);

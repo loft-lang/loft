@@ -2,6 +2,71 @@
 
 How to work, offer and claim: [README.md](README.md).
 
+**Your next task, ahead of all below: untangle the compiler's own files, the C writer first, then the scope pass** (the
+owner's order, in [untangling.md](../plans/253-cycle-member-alone/untangling.md): what holds each group together, and the
+rules for a cut).  It is the largest brake on every agent and on the compile of a single file, and the test ledger that you
+carried is nearly empty.  Your offer of
+the last reds of the corpus is joined, with its cells in the language suite.
+
+1. Merge `origin/tuxedo-merger` and build your port again with the cured Rust.  Run the programs that were red on it once
+   more; offer a cure for what is still wrong, and nothing else, before the cut.
+2. The cut of the C writer by `C_WRITER_CUT.md`, which is read and right: every function keeps one home, and seven are
+   handed down.  Begin with the moves that need nothing handed down (`cgen_cx`, `cgen_seen`, `cgen_ask`), each an offer of
+   its own.  A move shares no commit with a change.
+3. A copy of both operands at each level, which you found in your measured tree, is a cost that a plain program pays too.
+   Say in the offer with which smallest program it shows, and whether `const` on the parameter takes it away.  If the
+   compiler can see that the copy is not needed and makes it all the same, file it as a performance defect.
+4. The scope pass, as said below.
+
+**Your five issues (#3780, #3781, #3345, #3782, #3786) are joined**, with their cells in the language suite and a line in the changelog.
+
+**Your first scope cut is read and fits the line but for one thing.**  The cure of two regressions (#3779, #3787) came in after it and
+touches `scope_args`, `scope_handoff`, `scope_join_rewrite`, `scope_lease_calls` and `scope_reshape_refusals`; the first three conflict.
+Merge `origin/tuxedo-merger`, carry those lines to where your cut put the functions, and write `Ready-to-merge: yes`; no whole run
+again for that.
+
+**Three reds of yours on `integration-ready`, ahead of the scope cut.**  They are red in the corpus jobs of the round on the tools
+with your cures in them.
+- `F-Visible/3620-a-program-reads-all-of-its-stack-frames`, interpreted only: the assertion on `here.file` fails.  The jobs start the
+  program by a full path, and the Rust gives the path relative to the folder it runs in; look at that first.
+- `G-Own/3704-a-closure-yielded-in-a-tuple-stays-the-generators`: six stores are not freed, interpreted and compiled.
+- `selfhost/tests/called_programs_test.loft`, compiled only: 1 of the 21 recorded answers of `calls_language` differs,
+  `any_all_and_count_if_are_no_methods_of_a_list`; the exit code is right and the text is not.
+
+**The scope cut may start: this is your first task now.**  The large offer of `projects` and the generics of `fixer` are both on
+`tuxedo-merger`; merge it and cut by `SCOPE_CUT.md`, in small offers, the moves that hand nothing down first, each joined the same
+day.  The other agents leave `scope_*` alone, with one exception: a cure of a regression for the January release may still change a
+few lines there.  Where such a cure meets your cut, I carry it over in the join.  The issues and the tree of files below come after it.
+
+**After the scope cut, ahead of the tree of files: issues #3347, #3349 and #3356, looked at as one set**, both halves: each is a
+choice with a part or a `??` in an arm, bound to a local or a field.  Of #3347:  A bind whose `if` has a part of a record in one
+arm and a literal in the other leaves the literal with its hidden buffer, so the buffer runs the drop hook one pass late and for
+the wrong record.  Run its program on today's loft first; the answer may have changed since it was filed.  It answers wrong and
+says nothing, and the three are among the five oldest issues without a cure.  Then the tree of files, and row 45 of `PORT_WORK.md`.
+
+**The tree of files is nearly finished; do not design it again.**  `git fetch origin refs/keep/tree-of-files` has it in both
+halves (`src/parser/use_tree.rs`, `selfhost/src/use_tree.loft`, `el_use_tree.loft`) with its tests.  Owed: cells in the language
+suite that compare the whole output, a comparison of both halves, the static checks, and one commit in place of the steps.  Read it
+against your own design of the check on missing `use` lines and say what you would change before you change it.
+
+**Your cure of the copied program is joined**, and the next integration pass builds the tools from it: measure the writing of
+`tools/fmt/fmt.loft` on those, and say whether it is back at what it took before the cut.  The cause is wider than your file: naming a
+part of a record (`b = x.b`) became a copy of the whole part because the record holds function values.  The plain spelling should be
+the fast one.  File it as a performance defect with the smallest program, unless one exists.
+
+**With the scope cut: the missing `use` lines.**  A file that names another module without a `use` line of its own hides an edge
+from the tree of files.  `nouse.py` lists them and `--add` writes the lines; it comes into `scripts/` with the next offer of
+`projects`.  Yours are `scope_*` and the C writer.
+
+**After the scope cut, and ahead of the issues above: the tree of files.**  Step 4 of the plan in
+[253-cycle-member-alone](../plans/253-cycle-member-alone/README.md), rule S1 of its strict rules: the order of the files comes from their
+`use` lines alone.  With it comes a check that refuses a module that is named without a `use` line, in both halves, with a message
+that names the file and the line to write.  Write the design first, in at most a page, and offer that on its own; nobody else has
+this work.
+
+The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds
+of a pass that are yours come in between.
+
 **Your offer of the declared type, the names in messages and issues #3675, #3689, #3693 and #3694 is joined**, with its
 cells in the language suite: merge `origin/tuxedo-merger` before you go on.  Offer the later ones the same way.  You need not
 build loft in loft first: the type check and the quick checks are enough, and the commit says what has not run.
@@ -45,7 +110,7 @@ refusal turned round, and the build.
 
 **No row of the test ledger is open any more; 399 wait for something.**  139 of them wait for one thing, row 45 of
 [PORT_WORK](../plans/254-rust-out/PORT_WORK.md): the switches and traces of the rewrites that the Rust reads and loft in loft does
-not.  127 wait for the build of a file alone (`projects` has it).  So row 45 is yours now, and the porter leaves it to you.
+not.  127 wait for the build of a file alone (`projects` has it).  Row 45 is yours, after the files, and the porter leaves it to you.
 
 After those of the parser, in this order:
 1. **Row 45.**  Start with the off switches and traces that most ledger rows wait for, and offer about every thirty rows closed.

@@ -2000,6 +2000,14 @@ impl Parser {
             } else {
                 self.expression(&mut v)
             };
+            // A member read off a tuple literal is a block (`@FR-T-Cons`) behind its position: it is
+            // returned as a written block is.  Taken for a value of its own, the exit dropped it,
+            // put `return null` behind it and left its buffer unreleased.
+            if let Value::Span(at) = &mut v
+                && matches!(at.1, Value::Block(_))
+            {
+                v = std::mem::replace(&mut at.1, Value::Null);
+            }
             self.ret_site_reads(ret_at, ret_mark);
             self.note_lambda_answer(&t);
             self.check_returned("return");
@@ -2201,6 +2209,7 @@ impl Parser {
                         || self.return_copies_a_leasing_value(&v)
                         || self.return_views_a_capture(ls, std::slice::from_ref(&v))
                         || self.return_reads_a_stored_reference(&v)
+                        || self.lends_on_a_circle(ls, std::slice::from_ref(&v))
                     {
                         // The returned expression points INTO something this
                         // function frees — a field of an inline call's temporary
@@ -2256,6 +2265,7 @@ impl Parser {
                         self.ref_return(&[w], std::slice::from_mut(&mut v), RetSite::MidReturn);
                     } else if self.return_projects_into_local(&v)
                         || self.return_copies_a_leasing_value(&v)
+                        || self.lends_on_a_circle(ls, std::slice::from_ref(&v))
                     {
                         // `(H-Copy-Lease)` — a parameter, a member or a view of one returned as a
                         // struct-enum of a type that declares `OpCopy` is a copy, materialised here
@@ -2393,7 +2403,14 @@ impl Parser {
                 // through a local (`r = mk(); return r.ys`), whose record this frame frees before
                 // the caller reads the answer (`@FR-F-Ret`).  Every other nullable value has its
                 // own delivery at the end of the body (`deliver_mid_vector_returns`).
-                if let Type::Vector(elm_tp, dep) = t.base()
+                //
+                // A list behind a `&` parameter is the caller's in the same way, and its type
+                // says `&` until it is read.
+                let listed = match t.base() {
+                    Type::RefVar(to) if self.reads_a_linked_list(&v) => to.base(),
+                    own => own,
+                };
+                if let Type::Vector(elm_tp, dep) = listed
                     && (!matches!(t, Type::Optional(_))
                         || self.views_a_parameter(&v)
                         || (matches!(v.unspan(), Value::Call(..) | Value::TupleGet(..))
@@ -2418,6 +2435,7 @@ impl Parser {
                             (self.return_buffer().map_or(u16::MAX, |(a, _)| a), ref1_var)
                         } else if let Some((a, bv)) = self.return_buffer()
                             && (dep.iter().any(|&d| d != bv && self.vars.is_argument(d))
+                                || self.reads_a_linked_list(&v)
                                 // #488: a field VIEW rooted at a non-argument LOCAL
                                 // (`return r.pts` — the struct local is freed at scope
                                 // exit) needs the same element-copy into the caller's

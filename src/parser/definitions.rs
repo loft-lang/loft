@@ -8,6 +8,7 @@ use super::{
     is_op, is_upper, rename, v_block, v_if,
 };
 use crate::data::AliasFact;
+use crate::data::STAND_IN;
 use crate::variables::VarName;
 
 /// What a synthesised dispatcher (@F20) hands to the arm it calls.
@@ -446,7 +447,8 @@ impl Parser {
             // beside two on `Circle`) stayed a lone method outside it, so the set's
             // dispatcher named that variant's pairs uncovered and listed the rest as all
             // that was declared (`@FR-Disp-Dynamic`).
-            if !(at_variant && (at_enum || self.data.dispatches_past_receiver(&name, e_nr))) {
+            let set = self.data.overload_routines(&name);
+            if !(at_variant && (at_enum || self.data.dispatches_past_receiver(&set, e_nr))) {
                 continue;
             }
             let main = self.data.def_nr(&name);
@@ -760,11 +762,13 @@ impl Parser {
         let mut members: Vec<(u32, String)> = Vec::new();
         for (d_nr, d) in self.data.definitions.iter().enumerate() {
             // `@FR-F-Recv` — a function the program named: what the compiler made (a
-            // lambda, the function of a default) implements no method.
+            // lambda, the function of a default, the release of a variant that a placed
+            // file's header brings) implements no method.
             if d.def_type != DefType::Function
                 || d.attributes.is_empty()
                 || d.made
                 || d.is_compiler_written_fn()
+                || self.data.is_synthesized_cascade(d_nr as u32)
             {
                 continue;
             }
@@ -796,17 +800,13 @@ impl Parser {
                 // method, so the enum still carries its NAME — membership, which is what
                 // brings `x.m(…)` to `select_method_def` and so to the set's own dispatcher
                 // (@FR-F-Recv: both spellings resolve alike).
-                if self
-                    .data
-                    .overload_set_owns_dispatch(&d.original_name(), *e_nr)
-                {
-                    let name = d.original_name().clone();
-                    if self.data.dispatches_past_receiver(&name, *e_nr)
-                        && !self
-                            .data
-                            .overload_routines(&name)
-                            .iter()
-                            .any(|r| self.data.def(*r).name.starts_with("f_"))
+                // (The scan runs over every file's definitions: the set is the one `d`'s own file
+                // names, as the enum's attribute above is asked of the enum.)
+                let name = d.original_name().clone();
+                let set = self.data.overload_routines_seen_by(d_nr as u32, &name);
+                if self.data.overload_set_owns_dispatch(&set, *e_nr) {
+                    if self.data.dispatches_past_receiver(&set, *e_nr)
+                        && !set.iter().any(|r| self.data.def(*r).name.starts_with("f_"))
                         && !members.contains(&(*e_nr, name.clone()))
                     {
                         members.push((*e_nr, name));
@@ -1126,7 +1126,7 @@ impl Parser {
                     // @PLN187 (C140) — a variant field is private to its file, as a struct's is.
                     let is_pub = self.lexer.has_token("pub");
                     // @PLN40 — a variant field may also be `const` (write-once).
-                    let is_const = self.lexer.has_keyword("const");
+                    let is_const = self.has_const();
                     let field_pos = *self.lexer.peek_pos();
                     let Some(a_name) = self.lexer.has_identifier() else {
                         diagnostic!(self.lexer, Level::Error, "Expect attribute");
@@ -3866,25 +3866,7 @@ impl Parser {
                 );
             }
         }
-        // @PLN86 step 1.2 — record the sandbox profile for a host-designated
-        // function so the admission walk (and the nesting guard, 0.1) know this
-        // def is restricted.  Designation is host-controlled — `fn:<name>`, or a
-        // path selector matching this def's source file (#631) — never from the
-        // source, so a script cannot mark itself.  Re-derived on every pass
-        // (def_sandbox is cleared at parse start).
-        let src_file = self.data.def(self.context).position().file;
-        if let Some(profile) = self
-            .sandbox
-            .designation_for(&fn_name, src_file.as_str())
-            .map(str::to_string)
-        {
-            self.def_sandbox.insert(self.context, profile);
-            // @PLN86 step 0.1 — enter restricted parsing for this def's body: the
-            // nesting guard activates and its depth state starts fresh.
-            self.in_sandbox = true;
-        } else {
-            self.in_sandbox = false;
-        }
+        self.designate(&fn_name);
         // Every def's nesting is counted from its own body (`crate::limits::LIMIT`).
         self.parse_depth = 0;
         self.depth_overflowed = false;
@@ -5167,7 +5149,7 @@ impl Parser {
                 }
                 // Will be the correct def_nr on the second pass
                 let at_const = *self.lexer.peek_pos();
-                if self.lexer.has_keyword("const") {
+                if self.has_const() {
                     constant = true;
                     const_pos = (at_const.line, at_const.pos);
                 }
@@ -5616,7 +5598,7 @@ impl Parser {
             let is_ref = self.lexer.has_token("&");
             // `@FR-Const-Value` — `fn(const T)`: a parameter the function behind the reference may not
             // write, so a value-const value can be handed through it (C124, D-bind-45).
-            let is_const = self.lexer.has_keyword("const");
+            let is_const = self.has_const();
             if is_const && args.len() >= crate::data::ConstParams::LIMIT {
                 diagnostic!(
                     self.lexer,
@@ -5765,7 +5747,7 @@ impl Parser {
             .filter_map(|&sup| {
                 let a_nr = self
                     .data
-                    .def_nr(&format!("{}.{name}", self.data.def(sup).name()));
+                    .def_nr_seen_by(sup, &format!("{}.{name}", self.data.def(sup).name()));
                 (a_nr != u32::MAX).then_some((sup, a_nr))
             })
             .collect();
@@ -5814,7 +5796,7 @@ impl Parser {
             .filter_map(|&iface| {
                 let a_nr = self
                     .data
-                    .def_nr(&format!("{}.{name}", self.data.def(iface).name()));
+                    .def_nr_seen_by(iface, &format!("{}.{name}", self.data.def(iface).name()));
                 (a_nr != u32::MAX).then_some((iface, a_nr))
             })
             .collect();
@@ -6325,14 +6307,20 @@ impl Parser {
         }
     }
 
+    /// Reads a `const`, and answers whether it counts: not in a file `LOFT_NO_CONST` lists
+    /// ([`crate::const_off`]).
+    pub(crate) fn has_const(&mut self) -> bool {
+        self.lexer.has_keyword("const") && !crate::const_off::skipped(&self.lexer.pos().file)
+    }
+
     /// `@FR-B-RefType-Return` — parse a `-> ...` return type, accepting `-> &T`, `-> const &T`,
     /// `-> &const T`, `-> const T`, or `-> T` (`@FR-Const-Foreign`, @C139 when `const`).
     /// Returns `(tp, returned_ref, returned_const, returned_not_null)`.
     pub(crate) fn parse_return_type(&mut self, on_d: u32) -> (Type, bool, bool, bool) {
-        let mut returned_const = self.lexer.has_keyword("const");
+        let mut returned_const = self.has_const();
         let returned_ref = !self.lexer.peek_token("&&") && self.lexer.has_token("&");
         if returned_ref && !returned_const {
-            returned_const = self.lexer.has_keyword("const");
+            returned_const = self.has_const();
         }
         let mut returned_not_null = false;
         let Some(mut tp) = self.parse_type_full(on_d, true) else {
@@ -7574,7 +7562,7 @@ impl Parser {
             // @PLN40 — a `const` field is write-once at construction.  Consume the
             // keyword (if present) and mark the field once it has parsed; see
             // doc/claude/plans/40-const-fields/.
-            let is_const = self.lexer.has_keyword("const");
+            let is_const = self.has_const();
             // The field name is the current token, so this is its START.
             let field_pos = *self.lexer.peek_pos();
             let Some(a_name) = self.lexer.has_identifier() else {
@@ -9055,6 +9043,7 @@ impl Parser {
             std::mem::replace(&mut self.cur_type_vars, vec![("Self".to_string(), holder)]);
         let saved_fn_has_body = self.fn_has_body;
         self.context = tmpl_nr;
+        self.designate(method_name);
         self.fn_has_body = true;
         self.parse_depth = 0;
         self.depth_overflowed = false;
@@ -9193,6 +9182,7 @@ impl Parser {
         self.data.bodies[tmpl_nr as usize]
             .variables
             .append(&mut self.vars);
+        self.in_sandbox = false;
         self.vars = saved_vars;
         self.cur_type_vars = saved_type_vars;
         self.fn_has_body = saved_fn_has_body;
@@ -9548,7 +9538,7 @@ impl Parser {
             // Runs on BOTH passes so the lexer position stays aligned; the flag is
             // recorded onto the attribute below.  Was previously a parse error
             // ("Undefined type const"), so this is purely additive.
-            if self.lexer.has_keyword("const") {
+            if self.has_const() {
                 value_const = true;
             }
             // @PLN25 F2 — `not null` is RETIRED but still ACCEPTED as a no-op (a scalar field
@@ -12122,6 +12112,11 @@ impl Parser {
             let Some((fd, read_tp)) = self.cascade_field_target(&a.typedef) else {
                 continue;
             };
+            // What another file's closure captured is released by the record's own release, which
+            // the process that reads every file writes.
+            if self.data.def(fd).label().starts_with(STAND_IN) {
+                continue;
+            }
             // A shared VECTOR capture wears its element's `Reference` spelling; it is walked by
             // `cascade_shared_vectors`, never released as one record.
             if self
@@ -12774,6 +12769,9 @@ impl Parser {
                     .or_else(|| name.strip_suffix("__own"))
                 && let a = self.data.attr(t, base)
                 && a != usize::MAX
+                // A function another file's closure captured is a plain number where that file
+                // is not read (`field_fills`): the program's own file writes its release.
+                && matches!(self.data.attr_type(t, a).base(), Type::Function(..))
                 && let dnr_off = self.database.position(kt, base)
                 && dnr_off != u16::MAX
                 && self.data.any_closure_drop()

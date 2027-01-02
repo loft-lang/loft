@@ -503,6 +503,20 @@ fn holds_fn(t: ir::TypeT) -> boolean {
 // its variable names?  The field's type carries the share marker in its deps.  An unresolved
 // or opaque type answers true.
 pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
+  refs: vector<ir::TypeT> = [];
+  walk_stored_refs(b, from, true, refs)
+}
+
+// The types of the stored references inside a value of type `from`.
+pub fn stored_refs_in(b: ir::Bundle, from: ir::TypeT) -> vector<ir::TypeT> {
+  refs: vector<ir::TypeT> = [];
+  _ = walk_stored_refs(b, from, false, refs);
+  refs
+}
+
+// Collects the stored references in `from`.  With `any` the first one, or a type that says nothing
+// about what it holds, ends the walk with true.
+fn walk_stored_refs(b: ir::Bundle, from: ir::TypeT, any: boolean, refs: &vector<ir::TypeT>) -> boolean {
   seen: vector<integer> = [];
   // A queue read by a cursor, not a stack cut down at every step: the answer is whether ANY
   // reachable type holds one, which the order of the visit does not change, and a cut copies
@@ -523,7 +537,10 @@ pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
     match t {
       TyReference { n, dep } => {
         if dep.contains(MAX) {
-          return true;
+          if any {
+            return true;
+          }
+          refs += [t];
         }
         d = n;
       },
@@ -535,9 +552,9 @@ pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
       TyHash { n } => { d = n; },
       TyRadix { n } => { d = n; },
       TyTrie { n } => { d = n; },
-      TyUnknown { n: _ } => return true,
-      TyFunction { args: _ } => return true,
-      TyIterator { step: _ } => return true,
+      TyUnknown { n: _ } => if any { return true; },
+      TyFunction { args: _ } => if any { return true; },
+      TyIterator { step: _ } => if any { return true; },
       _ => {}
     }
     if d >= 0 && d < len(b.data.definitions) && !seen.contains(d) {
@@ -1595,6 +1612,15 @@ pub struct St {
   // Where the answers are shared: those that hang on nothing but the program, to be kept.
   pub fresh_d: vector<integer>,
   pub fresh_own: vector<Own>,
+  // The circle of calls `owns_beside` asks about: a call by name of one of them answers a record of its own.  And
+  // whether a call was met whose answer nothing is known of, which a join with an owned arm hides.
+  pub partners: vector<integer>,
+  pub doubt: boolean,
+}
+
+// The functions of one circle of calls.
+pub struct Circle {
+  pub members: vector<integer>
 }
 
 // A function and its class.
@@ -1611,7 +1637,7 @@ const ASKER = -1;
 
 // A classifier with nothing memoised.
 pub fn new_state(ops: Ops) -> St {
-  St { ops: ops, memo: [], cut: [], min_cut: NO_CUT, visiting: [], visiting_vars: [], frame_d: [], frame_own: [], fresh_d: [], fresh_own: [] }
+  St { ops: ops, memo: [], cut: [], min_cut: NO_CUT, visiting: [], visiting_vars: [], frame_d: [], frame_own: [], fresh_d: [], fresh_own: [], partners: [], doubt: false }
 }
 
 // The answers this classifier worked out go to the next one, where they are shared.
@@ -1902,7 +1928,7 @@ fn pins_classes() -> boolean {
 // where it was compiled.  The scope pass walks callees first, so every other callee is done when its
 // caller asks; a partner on the circle is part rewritten, and answers by how far the pass got, which
 // a file built alone cannot reproduce.
-pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>) {
+pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>, rings: vector<Circle>) {
   if !pins_classes() {
     return;
   }
@@ -1915,7 +1941,9 @@ pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>
     }
   }
   b.return_classes = [for h in held { h }];
-  parsed = [for p in classes_from(b, from, circles) { if p > 0 { delivered_class(b, p#index, p) } else { 0 } }];
+  owned = circles_that_own(b, from, rings);
+  asked = [for c in circles { c && owned[c#index]! == 0 }];
+  parsed = [for p in classes_from(b, from, asked) { if p > 0 { delivered_class(b, p#index, p) } else { owned[p#index]! } }];
   for p in parsed {
     if p > 0 {
       held[p#index] = p;
@@ -1923,6 +1951,85 @@ pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>
   }
   b.return_classes = held;
   b.parsed_classes = parsed;
+}
+
+// `@FR-O-Owner`, `@FR-F-Ret` — by definition number: the class of the functions on a circle of calls that answers records
+// of its own, packed; 0 for any other.  Each member was read once (`owns_beside`), and one that says no leaves its whole
+// circle as it was.  A member placed from its header answers by the class that stands there.
+// `LOFT_NO_CIRCLE_OWNS=1` finds none.
+fn circles_that_own(b: ir::Bundle, from: integer, rings: vector<Circle>) -> vector<integer> {
+  out: vector<integer> = [for _ in b.data.definitions { 0 }];
+  if env_variable("LOFT_NO_CIRCLE_OWNS") != null {
+    return out;
+  }
+  st = new_state(ops_of(b));
+  for r in rings {
+    if len([for d in r.members if d >= from { 1 }]) == 0 {
+      continue;
+    }
+    owns = true;
+    for d in r.members {
+      code = b.data.bodies[d]!.code;
+      if len(code) == 0 || code[0]! is NdNull {
+        held = b.return_classes[d] ?? 0;
+        owns = owns && (!answers_a_store(b, d) || (held > 0 && unpack_class(held) == Owned));
+      } else {
+        owns = owns && owns_beside(b, st, d, r.members);
+      }
+    }
+    if owns {
+      for d in r.members {
+        if d >= from && answers_a_store(b, d) { out[d] = pack_class(Owned); }
+      }
+    }
+  }
+  out
+}
+
+fn answers_a_store(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  t = def.returned[0] ?? ir::TyVoid;
+  def.returned_ref || match if t is TyOptional { inner } { inner } else { t } {
+    TyVoid => false,
+    TyNever => false,
+    TyNull => false,
+    TyInteger => false,
+    TyBoolean => false,
+    TyCharacter => false,
+    TyFloat => false,
+    TySingle => false,
+    TyText => false,
+    TyEnum { is_ref } => is_ref,
+    _ => true
+  }
+}
+
+// Is what `d` answers a record or a list of its own on every exit, if its partners in `circle` answer theirs?  A fact of
+// its own body, which a header can hold.  A call through a function value names no partner, and an answer of another kind
+// that holds a store (a tuple, a closure, a generator, a link) is not followed: both say no.
+fn owns_beside(b: ir::Bundle, st: St, d: integer, circle: vector<integer>) -> boolean {
+  if !answers_a_store(b, d) {
+    return true;
+  }
+  def = b.data.definitions[d]!;
+  t = def.returned[0] ?? ir::TyVoid;
+  record = match if t is TyOptional { inner } { inner } else { t } {
+    TyVector => true,
+    TyReference => true,
+    TyEnum => true,
+    _ => false
+  };
+  if !record || def.returned_ref {
+    return false;
+  }
+  ask_anew(st);
+  st.partners = [for c in circle { c }];
+  st.doubt = false;
+  defs = new_defs();
+  collect_defs(b, b.data.bodies[d]!.code, st.ops, defs);
+  class = return_ownership_round(b, st, d, Owned, defs, early_return_values(b, st, d));
+  st.partners = [];
+  class == Owned && !st.doubt
 }
 
 // The packed class a CALLER of `d_nr` is given for `class`, read off the body as parsed.  A local's
@@ -2385,6 +2492,11 @@ fn is_tuple(t: ir::TypeT) -> boolean {
 
 // The `Value::CallRef` arm of `classify`.
 fn classify_call_ref(b: ir::Bundle, st: St, fn_var: integer, args: vector<ir::Node>, func: ir::Function, defs: Defs) -> Own {
+  // `owns_beside`: in the body it asks about, a call by value names no partner.
+  if len(st.partners) > 0 && len(st.frame_d) == 1 {
+    st.doubt = true;
+    return Unknown;
+  }
   // `let Some(d) = … .filter(|d| *d != u32::MAX) else { return Own::Unknown }`: two guards, so
   // each proves its fact (`@FR-N-Guard`).
   d = fnref_target(defs, fn_var);
@@ -2414,6 +2526,9 @@ fn classify_call_ref(b: ir::Bundle, st: St, fn_var: integer, args: vector<ir::No
 
 // The class of a call's value, from the callee's return class.
 fn call_ownership(b: ir::Bundle, st: St, callee_d: integer, caller_args: vector<ir::Node>, func: ir::Function, defs: Defs) -> Own {
+  if has(st.partners, callee_d) {
+    return Owned;
+  }
   callee_own = return_ownership(b, st, callee_d);
   if callee_own == not_yet() {
     return not_yet();
@@ -2422,6 +2537,7 @@ fn call_ownership(b: ir::Bundle, st: St, callee_d: integer, caller_args: vector<
     return Owned;
   }
   if callee_own == Unknown {
+    st.doubt = st.doubt || len(st.frame_d) == 1;
     return Unknown;
   }
   callee_base = base_of(callee_own)!;
@@ -2820,11 +2936,15 @@ fn any_return(b: ir::Bundle, f: ir::Function, l: vector<ir::Node>) -> boolean {
   false
 }
 
-// The heap slots holding an OWNED store a later
-// `Borrowed`/`Join` reassignment displaces (`reassign_sites_of`, prior Owned or Unknown), read
-// off the pre-scope `code`; a parameter slot is the witness mechanism's.  `rhss` collects every
-// reassigned slot's right-hand sides, which the caller asks the stale-callee guard of.
-pub fn displaced_owned_slots(b: ir::Bundle, code: ir::Node, func: ir::Function, rhss: vector<ir::Node>) -> vector<integer> {
+// A heap slot `v` that is assigned again: the class of what it held before its last assignment, and of what it takes there.
+pub struct ReassignSite {
+  pub v: integer,
+  pub prior: Own,
+  pub rhs: Own
+}
+
+// `reassign_sites_of`, in the order of the variables.  `rhss` collects every reassigned slot's right-hand sides.
+fn reassign_sites_of(b: ir::Bundle, code: ir::Node, func: ir::Function, rhss: vector<ir::Node>) -> vector<ReassignSite> {
   ops = ops_of(b);
   defs = new_defs();
   collect_defs(b, [code], ops, defs);
@@ -2835,7 +2955,7 @@ pub fn displaced_owned_slots(b: ir::Bundle, code: ir::Node, func: ir::Function, 
     }
   }
   vars.sort();
-  out: vector<integer> = [];
+  out: vector<ReassignSite> = [];
   st = new_state(ops);
   for v in vars {
     mine = [for k in 0..len(defs.rhs_var) if defs.rhs_var[k]! == v { defs.rhs[k]! }];
@@ -2849,14 +2969,126 @@ pub fn displaced_owned_slots(b: ir::Bundle, code: ir::Node, func: ir::Function, 
     for k in 1..n - 1 {
       prior = join(prior, classify(b, st, mine[k]!, func, defs));
     }
-    rhs = classify(b, st, mine[n - 1]!, func, defs);
-    prior_owned = match prior { Owned => true, Unknown => true, _ => false };
-    rhs_borrow = match rhs { Borrowed => true, Join => true, _ => false };
-    if prior_owned && rhs_borrow && !x!.argument {
-      out += [v];
+    out += [ReassignSite { v: v, prior: prior, rhs: classify(b, st, mine[n - 1]!, func, defs) }];
+  }
+  out
+}
+
+// The heap slots that hold an OWNED store a later `Borrowed`/`Join` reassignment displaces (prior Owned or Unknown), read
+// off the pre-scope `code`; a parameter slot is the witness mechanism's.  The caller asks the stale-callee guard of `rhss`.
+pub fn displaced_owned_slots(b: ir::Bundle, code: ir::Node, func: ir::Function, rhss: vector<ir::Node>) -> vector<integer> {
+  out: vector<integer> = [];
+  for s in reassign_sites_of(b, code, func, rhss) {
+    prior_owned = match s.prior { Owned => true, Unknown => true, _ => false };
+    rhs_borrow = match s.rhs { Borrowed => true, Join => true, _ => false };
+    if prior_owned && rhs_borrow && !is_argument(func, s.v) {
+      out += [s.v];
     }
   }
   out
+}
+
+// The places of a body where a value's store is given away: what an element copy frees after it (`src`, the `0x8000` bit
+// of `OpCopyRecord`), and what a parameter that carries the answer is set to.
+struct FreeCandidates {
+  appended: vector<ir::Node>,
+  slots: vector<integer>,
+  given: vector<ir::Node>
+}
+
+fn collect_free_candidates(n: ir::Node, op_copy: integer, func: ir::Function, out: FreeCandidates) {
+  match n {
+    NdCall { def_nr, args } => if def_nr == op_copy && len(args) >= 3 {
+      if (int_of(binds::unspan_node(args[2]!)) & 32768) != 0 {
+        out.appended += [binds::unspan_node(args[0]!)];
+      }
+    },
+    NdSet { var: v, inner } => {
+      given = binds::unspan_node(inner);
+      if is_argument(func, v) && has_heap_dep(func.variables[v]!.type_def[0] ?? ir::TyVoid) && !(given is NdNull) {
+        out.slots += [v];
+        out.given += [given];
+      }
+    },
+    _ => {}
+  }
+  for c in binds::children(n) {
+    collect_free_candidates(c, op_copy, func, out);
+  }
+}
+
+// The lines `LOFT_MATERIALIZE_DUMP` writes of who owns what in function `d_nr` of `ops`' program: its answer, each heap
+// slot that is assigned again, and each place that gives away a store it may only borrow.
+pub fn ownership_lines(b: ir::Bundle, ops: Ops, d_nr: integer) -> vector<text> {
+  def_body = b.data.bodies[d_nr]!;
+  func = def_body.variables;
+  at = "OWN fn={b.data.definitions[d_nr]!.name}";
+  out = ["{at} return={fmt_own(return_ownership_of(b, ops, d_nr), func)}"];
+  if len(def_body.code) == 0 {
+    return out;
+  }
+  code = def_body.code[0]!;
+  rhss: vector<ir::Node> = [];
+  for s in reassign_sites_of(b, code, func, rhss) {
+    out += ["{at} reassign v={s.v}({var_name(func, s.v)}) prior={fmt_own(s.prior, func)} rhs={fmt_own(s.rhs, func)}"];
+  }
+  found = FreeCandidates { appended: [], slots: [], given: [] };
+  collect_free_candidates(code, def_nr(b, "OpCopyRecord"), func, found);
+  for src in found.appended {
+    own = ownership_of(b, ops, d_nr, src);
+    if is_borrowed(own) || is_join(own) {
+      slot = var_of(src) ?? MAX;
+      out += ["{at} free kind=AppendSource slot={slot}({if slot == MAX { "" } else { var_name(func, slot) }}) class={own_kind(own)} base={named_base(own, func)}"];
+    }
+  }
+  for given in found.given {
+    own = ownership_of(b, ops, d_nr, given);
+    // (A call that delivers into the buffer makes a copy there; only a direct borrow names its base.)
+    if (is_borrowed(own) || is_join(own)) && named_base(own, func) != "-" {
+      slot = found.slots[given#index]!;
+      out += ["{at} free kind=ParamDeliver slot={slot}({var_name(func, slot)}) class={own_kind(own)} base={named_base(own, func)}"];
+    }
+  }
+  out
+}
+
+// The oracle's verdict on local `v` and what it rests on (`ownership_evidence_with`), as the traces
+// write the two.
+pub fn evidence_shown(b: ir::Bundle, d_nr: integer, defs: Defs, v: integer) -> text {
+  func = b.data.bodies[d_nr]!.variables;
+  has_def = false;
+  for k in 0..len(defs.rhs_var) {
+    if defs.rhs_var[k]! == v && !holds_no_store(b, defs.rhs[k]!) {
+      has_def = true;
+    }
+  }
+  by = if has_def {
+    "Derived"
+  } else if has(defs.db_vars, v) {
+    "Minted"
+  } else if func.variables[v]!.argument {
+    "Parameter"
+  } else if is_synth_buffer(var_label(func, v)) {
+    "SynthBuffer"
+  } else {
+    "Fallback"
+  };
+  class = match ownership_of_with(b, ops_of(b), d_nr, ir::NdVar { n: v }, defs) {
+    Owned => "Owned",
+    Unknown => "Unknown",
+    Borrowed { base } => "Borrowed {{ base: {base} }}",
+    Join { base } => "Join {{ base: {base} }}"
+  };
+  "{class} by {by}"
+}
+
+fn own_kind(own: Own) -> text {
+  match own { Owned => "Owned", Unknown => "Unknown", Borrowed => "Borrowed", Join => "Join" }
+}
+
+fn named_base(own: Own, func: ir::Function) -> text {
+  base = base_of(own) ?? MAX;
+  if base == MAX { "-" } else { var_name(func, base) }
 }
 
 // The class of `value` in function `d_nr`.

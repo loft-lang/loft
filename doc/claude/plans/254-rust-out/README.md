@@ -27,7 +27,7 @@ nothing else.  Work that serves no line of it goes to another hand.
 
 | # | What | Who | Done when |
 |---|---|---|---|
-| L1 | Each file compiles on its own, in any order | `tuxedo-loft2`, @PLN253 | that plan is closed |
+| L1 | Each file compiles on its own, in any order the tree of files allows | four lines side by side, [the order of the work](../253-cycle-member-alone/README.md#the-order-of-the-work): `tuxedo-loft2` (circles and headers), the merger's `tools` (the tree), `cloud-no-rust` (the compiler's own files), `tuxedo-porter` (one parse, no C read again) | that plan is closed, and [the strict rules](../253-cycle-member-alone/strict-rules.md) hold: L2 needs S3 and S7, L3 needs S3, S6 and S7 for its memory |
 | L2 | Loft in loft is fast enough | the speed work; circles of calls after L1 | every program of the corpus is reached within the job's time, and S6 below holds |
 | L3 | Loft in loft compiles itself | `tuxedo-porter` | P1 below: its own sources give the C it was built from |
 | L4 | One `loft` program, no script around the stages | `tuxedo-porter`, after L3 | P2 below |
@@ -45,6 +45,11 @@ or in the work on one function?
 not compile per function.  The sources as they stand are the check: right code that is refused is a gap in the
 compiler, and is closed there: a rewrite here would leave the same burden to every programmer who writes such code.
 After that a change needs a reason of its own.
+
+**One change has that reason now (owner):** files that `use` each other.  They came from cutting files by their size and
+not along their hierarchy, and no program of the libraries does it.  So they are cut again before the single-file
+compile is finished ([@PLN253](../253-cycle-member-alone/README.md) § The order of the work), and nothing is built to
+carry a circle between files.
 
 The same answers and the same C (S2, S3) belong to each line: a program that answers wrong goes before speed.
 
@@ -77,7 +82,7 @@ runs on the same programs; where the two differ the rule decides, not the Rust.
 
 | # | What must hold first | The check | Now |
 |---|---|---|---|
-| S1 | **Each file compiles on its own**, in any order, a `use` cycle included, by default | @PLN253: a file alone gives the bytes of the whole build, for `lil_elab`, `lil_middle`, `lil_vm` and `cgen` | Rust built each of 79 elaborator files alone; with two switches on 71 are equal, 6 differ in a number in a comment, 2 in a body.  The loft twin equals Rust on a cycle of three files; its whole build of the elaborator is not measured to the end |
+| S1 | **Each file compiles on its own**, in any order the tree of files allows, by default | @PLN253: a file alone gives the bytes of the whole build, for `lil_elab`, `lil_middle`, `lil_vm` and `cgen` | Rust built each of 79 elaborator files alone; with two switches on 71 are equal, 6 differ in a number in a comment, 2 in a body.  The loft twin equals Rust on a cycle of three files; its whole build of the elaborator is not measured to the end |
 | S2 | **The emitted C is equal, byte for byte** (R12): Rust and loft in loft, whole and per file | `scripts/emit_compare.py` over the corpus: 0 functions differ, nothing normalised away | The form `--emit-c` writes: 6 of 7 programs of `tests/docs` the same bytes on `7cac6b8cb6`, one differs in 4 functions; the corpus is not measured.  The forms of a run and of `--ship`: [below](#the-three-forms-of-the-c) |
 | S2b | **A whole program is equal in each build** (R15): development (`--native`), `--production` and `--ship` | `routing` (no library, number kernels), then `crawler` (the largest, with its libraries): the C of both compilers the same bytes in the three builds, and the program built from loft in loft's C passes the program's own tests | Not measured |
 | S3 | **Answers are compared in full**: printed text, stores left, diagnostics, for every program | `lil_check.py` over the corpus, with those three in its verdict | The exit is compared everywhere, the text not for 339 programs that print; a store left by a compiled program is a warning; diagnostics only where an annotation asks.  For 1,394 plain programs with a `main` the compiled half runs `cgen` on the image of the Rust front end, so its `pass` says nothing of `lil_elab` and `lil_middle` |
@@ -480,8 +485,9 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   beside the loft sources, the suite and the docs it agreed with.
 
 - **R11 — the single-file compile comes first (owner, 2026-12-25).**  Every loft file compiles on
-  its own, a file of a `use` cycle included, before this plan continues.  The compiler takes
-  files in any order (`@FR-F-Order`): no code is moved and no `use` line cut to break a cycle.
+  its own before this plan continues.  No code is moved to get past a refusal of the compiler.  Files that
+  `use` each other are cut again along their hierarchy, as that is a fault of the cut itself (rule S11 of
+  [the strict rules](../253-cycle-member-alone/strict-rules.md)).
 - **R12 — the emitted C is fully equal (owner, 2026-12-25).**  Between Rust and loft in loft, and
   between a file alone and the whole build.  Equality needs no judgement, so a difference in a
   comment or a number counts.
@@ -569,7 +575,9 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 
 ## Open design questions
 
-The smaller ones, each with what is worked to meanwhile, are in [QUESTIONS.md](QUESTIONS.md).
+The smaller ones, each with what is worked to meanwhile, are in [QUESTIONS.md](QUESTIONS.md).  How the C writer is cut
+apart, which is the next piece of work here: [C_WRITER_CUT.md](C_WRITER_CUT.md).
+The list for the scope pass after it: [SCOPE_CUT.md](SCOPE_CUT.md).
 
 1. ~~Its name and home.~~  Ruled: R22, `loft-lang/loft-rust`, read-only.
 2. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or

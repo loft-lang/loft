@@ -289,6 +289,16 @@ fn report_age(
     }
 }
 
+/// An installed copy without its archive gets it when the user installs the package.
+fn complete_copy(index: &registry_index::RegistryIndex, r: &ResolvedPackage, may_fetch: bool) {
+    if may_fetch
+        && let Err(why) =
+            crate::library_origin::fetch_missing_archive(index, &r.name, &r.version.semver)
+    {
+        eprintln!("[registry] {why}");
+    }
+}
+
 /// [`install_one`], saying whether the packages `package_name` pulls in keep their lock pins
 /// ([`resolve_named`]'s `keep_locked`).
 fn install_resolved(
@@ -325,6 +335,7 @@ fn install_resolved(
     for r in &graph {
         let dir = registry_index::extract_dir(&r.name, &r.version.semver);
         if crate::file_access::exists(dir.join("loft.toml")) {
+            complete_copy(&index, r, !keep_locked && !opts.offline);
             report
                 .skipped_cached
                 .push((r.name.clone(), r.version.semver.clone()));

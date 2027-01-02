@@ -169,7 +169,7 @@ impl FnWriter<'_> {
         self.yields += 1;
         let k = self.yields;
         self.line(ind, &format!("fr->state = {k};"));
-        self.line(ind, &format!("LOFT_SAVE{};", self.d));
+        self.line(ind, &format!("LOFT_SAVE{};", self.frame_name()));
         self.line(ind, "return;");
         self.line(0, &format!("loft_y{k}:;"));
         Ok(())
@@ -470,7 +470,7 @@ impl FnWriter<'_> {
 
     /// The generator: its creator's body, the frame, the resume and the release.
     pub(crate) fn write_gen(mut self) -> Result<(String, GenParts), String> {
-        let d = self.d;
+        let d = self.frame_name();
         // A frame saves and restores every local as a struct copy — a move, the texts a tuple
         // holds included: the local and its field never both own them.
         let code = self.code;
@@ -605,8 +605,18 @@ impl FnWriter<'_> {
             .collect()
     }
 
+    /// What the names of the generator's frame and routines end with: its number, and in a unit of
+    /// a split build its name, since a function's number differs from process to process.
+    fn frame_name(&self) -> String {
+        if self.cx.split_units.get() {
+            format!("_{}", crate::c::c_name(self.cx.data, self.d))
+        } else {
+            self.d.to_string()
+        }
+    }
+
     fn write_release(&self, bodies: &mut String, fields: &[(String, String, CType, bool)]) {
-        let d = self.d;
+        let d = self.frame_name();
         let _ = writeln!(
             bodies,
             "static void loft_genfree{d}(loft_cx *cx, void *frp) {{\n    loft_gen{d} *fr = (loft_gen{d} *) frp;\n    if (!fr->done) {{"
@@ -686,7 +696,7 @@ impl FnWriter<'_> {
     /// The creator: the frame, its arguments — a text copied, since the generator outlives the
     /// caller's view — and every other field at its initial value.
     fn write_creator(&self, fields: &[(String, String, CType, bool)]) -> String {
-        let d = self.d;
+        let d = self.frame_name();
         let mut creator = format!(
             "    loft_gen{d} *fr = (loft_gen{d} *) calloc(1, sizeof *fr);\n    if (!fr) {{ fputs(\"loft: out of memory\\n\", stderr); abort(); }}\n"
         );

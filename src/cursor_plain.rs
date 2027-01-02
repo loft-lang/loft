@@ -36,7 +36,7 @@ fn plain_twin(data: &Data, d: u32) -> Option<u32> {
     {
         return None;
     }
-    let twin = data.def_nr(&format!("{name}_plain"));
+    let twin = data.def_nr_seen_by(d, &format!("{name}_plain"));
     (twin != u32::MAX).then_some(twin)
 }
 

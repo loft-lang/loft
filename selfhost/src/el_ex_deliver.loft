@@ -29,6 +29,7 @@ use el_ex_deliver_exit;
 use el_ex_slot;
 use el_ex_deliver_syntax;
 use el_ex_deliver_arms;
+use el_walk;
 
 // A `vector<T>?` local's type.
 pub fn nullable_vector(t: ir::TypeT) -> boolean {
@@ -115,7 +116,7 @@ fn ncr_local_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
 // -1.
 fn param_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> integer {
   match tail {
-    NdVar { n } => if vars.vars[n].argument && !hidden_param(e, vars, n) && (el_types::base(el_vars::tp(vars, n)) is TyVector) { n } else { -1 },
+    NdVar { n } => if vars.vars[n].argument && !hidden_param(e, vars, n) && stands_for_a_list(e, vars, n) { n } else { -1 },
     _ => -1
   }
 }
@@ -167,14 +168,19 @@ fn renamed_branch_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   if vb >= 0 && el_ex_deliver_arms::literal_in_buffer(rtail, vb) {
     return null;
   }
+  // (A closure's `{ r = f(3); r }` is no branch: the block answers the buffer, which the call filled
+  // (`named_list_calls`).)
+  if rb < 0 && vb >= 0 && rtail is NdBlock && el_ex_deliver_exit::ends_in(rbl, vb) {
+    return null;
+  }
   if vb >= 0 && rrec >= 0 && el_ex_deliver_arms::built_arm(e, vars, rtail) && el_ex_deliver_arms::deliverable_arms(e, vars, rtail) && (!ropt || rtail is NdIf) {
     if bound_from_call(code, vb) {
       rcoll = el_ex_deliver_exit::fill_from_calls(e, vars, rbl, vb);
-      if rcoll == null {
+      if rcoll == null && !el_ex_deliver_arms::views_as_written() {
         el::refuse(e, "a vector local that takes the return buffer, bound from a call");
         return code;
       }
-      rbl = rcoll!;
+      rbl = rcoll ?? rbl;
     }
     rborrowed = [if rb >= 0 { rb } else { vb }];
     for rbp in el_ex_deliver_arms::arm_params(rtail, []) + el_ex_deliver_arms::projection_params(e, vars, rtail, []) {
@@ -733,7 +739,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           // A local renamed onto `__retbuf` that was re-pointed at a fresh `__vdb` store (e.g.
           // `v = a; v = v + [7]` in a plain function) is copied into `__retbuf` below, not refused.
           has_ren_vdb = len([for rvd0 in el_types::deps(el_vars::tp(vars, renamed)) if rvd0 >= 0 && rvd0 < len(vars.vars) && starts_with(el_vars::label(vars, rvd0), "__vdb_") { 1 }]) > 0;
-          if !has_ren_vdb {
+          if !has_ren_vdb && !el_ex_deliver_arms::views_as_written() {
             el::refuse(e, "a vector local that takes the return buffer, bound from a call");
             return code;
           }
@@ -855,11 +861,11 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       all_self = all_arms_var(atail, al);
       if bound_from_call(code, al) {
         acoll = el_ex_deliver_exit::fill_from_calls(e, vars, abl, al);
-        if acoll == null {
+        if acoll == null && !el_ex_deliver_arms::views_as_written() {
           el::refuse(e, "a vector local that takes the return buffer, bound from a call");
           return code;
         }
-        abl = acoll!;
+        abl = acoll ?? abl;
       }
       adeliv = el_ex_deliver_arms::deliver_arms(e, vars, atail, al, arec);
       if el_ex_copy::returns_in([adeliv]) > 0 {

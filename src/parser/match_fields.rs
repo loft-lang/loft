@@ -2207,6 +2207,21 @@ impl Parser {
         self.refuse_stored_reference_homes();
     }
 
+    /// Marks the locals a stored reference names, and among them the homes: those that hold a copy of
+    /// a place (`@FR-H-RefSet`).  A body the scope pass has done is left alone.
+    fn mark_named(&mut self, named: &[(u32, u16)], copies: &[(u32, u16)]) {
+        for &(d, v) in named {
+            if !self.data.body(d).variables.done {
+                self.data.bodies[d as usize].variables.mark_ref_named(v);
+            }
+        }
+        for &(d, v) in copies {
+            if !self.data.body(d).variables.done {
+                self.data.bodies[d as usize].variables.mark_ref_home(v);
+            }
+        }
+    }
+
     /// `@FR-H-RefHome` — a stored reference whose holder outlives the record it names.  Asked
     /// once every body is parsed, for the same reason as the reshape refusals: a callee's half
     /// (which arguments it links) is only complete then.  A home that can move out to the
@@ -2277,11 +2292,7 @@ impl Parser {
                 );
             }
         }
-        for &(d, v) in &found.named {
-            if !self.data.body(d).variables.done {
-                self.data.bodies[d as usize].variables.mark_ref_named(v);
-            }
-        }
+        self.mark_named(&found.named, &found.copies);
         for e in &found.evacuations {
             if self.data.body(e.d_nr).variables.done {
                 continue;

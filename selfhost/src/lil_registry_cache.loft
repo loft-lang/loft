@@ -751,7 +751,8 @@ pub struct Placed {
 
 // Unpack a package's archive to `<dir>/<name>-<version>` in one step: a directory of its own first,
 // then the finished package renamed, so a reader never finds it half filled.  An archive packed in
-// any other shape is refused, since it could land on another package or on the index.
+// any other shape is refused, since it could land on another package or on the index.  The archive stays
+// beside the directory: it is what a later run holds the files against (`library_origin`).
 pub fn place_package(dir: text, name: text, version: text, archive: const vector<u8>) -> Placed {
   if !is_plain_name(name) || !is_plain_name(version) {
     return Placed { problem: "`{name}-{version}` is no name for a package directory", was_there: false };
@@ -786,5 +787,7 @@ pub fn place_package(dir: text, name: text, version: text, archive: const vector
     }
   }
   scratch::remove_tree(staging);
+  // A package is installed without its archive too: the copy is then judged where a sandbox asks.
+  if out.problem == "" && !replace_file("{dest}.tar.gz", archive) { eprintln("[registry] writing {dest}.tar.gz failed"); }
   out
 }

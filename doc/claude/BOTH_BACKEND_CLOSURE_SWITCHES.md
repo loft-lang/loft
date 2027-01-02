@@ -69,6 +69,12 @@ call that takes one.  Guards, in `L-CapOwn/`:
 `2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`,
 `2929u-a-closure-nothing-names-is-its-callees-to-answer-or-release.loft`.
 
+**`LOFT_NO_FRAME_FILE=1`** (`@FR-L-CapOwn`, in the scope pass, BOTH backends) looks the function a
+body belongs to up by its name from the program's own file.  With it off (`Data::fn_def_nr`), it is
+found in the file that declares it.  The bisect step for a capture released twice, or never, by a
+function of a file that is used under its own name.  Guard: `L-CapOwn/`
+`2749b-a-fn-field-two-files-write-frees-each-capture-once.loft`.
+
 **`LOFT_NO_ONE_CAPTURE_SLOT=1`** (`@FR-L-CapOne`, after the scope pass, BOTH backends) lets every
 slot of one closure record release the store it names, so a closure that captures a value beside a
 view of it (`q = o.i; fn() { q.a + o.k }`) frees it twice.  With it off (`keep_one_slot`,
@@ -259,6 +265,10 @@ after the frame's releases, where a bare closure is computed ahead of them (`ret
 **`LOFT_NO_LENT_MEMBER=1`** (`@FR-L-CapOwn`, `@FR-G-Own`, both backends) takes a tuple local to own each closure it
 is given (`scopes/tuple_fn_mirror.rs`, `lenders_of`).  A closure of a parameter (`t = (f, 4)`) is then released by the
 function and by its caller, and one in a tuple that a generator keeps by the consumer and by the generator.
+
+**`LOFT_NO_MADE_OWNER=1`** (`@FR-L-CapOwn`, both backends) gives a closure that is made for a name which may hold the
+caller's no owner of its own (`scopes/made_closures.rs`).  `n = f; if c { n = made(2); }` then releases the caller's
+closure, or leaves the made one allocated.
 
 **`LOFT_NO_STOP_REBOUND_FN=1`** (`@FR-G-Hold`, run time and the C writer, both backends) leaves allocated, in a
 generator stopped early, a closure local whose rebind compares the closure it displaces with the new one

@@ -93,7 +93,7 @@ subject_patterns() {
     (runtime)   echo '~wrap ~issues ~thread ~par_ ~parallel ~parity ~coroutine ~runtime ~dispatch ~code_base ~fast_table ~frame_headroom ~panic ~exit_codes ~crash ~error_path ~soft_halt ~log ~math ~format_width ~profiling ~sandbox ~script_mode ~self_append ~timeout ~json_corpus =json_ref_read ~test ~env_ ~fs_ ~frame_readers ~ledger' ;;
     (store)     echo '=keyed_same_name ~store ~database ~data_ ~paged ~lazy ~field_without ~layout ~watermark ~binary_io ~heap_free ~clear_release ~reset_capacity ~poison_claim ~value_record ~foreign_store ~locked_writes ~constant_writes ~dropped_writes ~prefill_image ~pooled_buffer ~keyed_fast ~siphash ~data_structures ~btree =concurrent_warm_start =vector_capacity' ;;
     (wasm)      echo '~wasm ~html ~deliver ~browser ~gl_ ~android' ;;
-    (packages)  echo '~registry =look_only ~package =imports =pub_visibility ~api_ ~compat ~manifest ~extract ~resolution ~cache ~self_update ~install ~lib_ ~library ~module_name ~path_flag ~placement ~stdlib_target ~undeclared ~dep_ ~transitive =tls_trust =builder_trigger =selfhost =crt_bodies =loft_develop ~thirdparty' ;;
+    (packages)  echo '~registry =look_only ~package =use_lookup =imports =pub_visibility ~api_ ~compat ~manifest ~extract ~resolution ~cache ~self_update ~install ~lib_ ~library ~module_name ~path_flag ~placement ~stdlib_target ~undeclared ~dep_ ~transitive =tls_trust =builder_trigger =selfhost =crt_bodies =loft_develop ~thirdparty' ;;
     (lsp)       echo '~lsp ~dap ~debugger ~repl' ;;
     (sql)       echo '~lazy_sql ~sql' ;;
     (docs)      echo '~compiled_stdlib ~doc ~features ~index_hygiene ~comment ~viewer ~check_line ~expectation ~function_coverage ~typst' ;;
@@ -103,10 +103,10 @@ subject_patterns() {
     (winrules)  echo '=windows_rules =fs_symlink =binary_io_matrix =scalar_file_read =lib_process =process_tree =windows_probe =sweep_ignored =sweep_scratch =path_inside' ;;
     # @PLN203 C8 — the C backend's own guards.  Its corpus reading is `scripts/c_sweep.py`
     # (`make c-sweep`), which no test binary runs.
-    (c)         echo '=c_emit =c_alloc_order =store_diff =hosted_unit =hosted_coverage =c_split =per_file_build =per_file_layouts =per_file_place =per_file_carried =bind_census =c_tail =c_https =c_runtime_edges =web_natives =server_natives =ssh_natives =crt_bodies' ;;
+    (c)         echo '=c_emit =c_alloc_order =store_diff =hosted_unit =hosted_coverage =c_split =per_file_build =per_file_layouts =per_file_place =per_file_carried =per_file_asks =bind_census =c_tail =c_https =c_runtime_edges =web_natives =server_natives =ssh_natives =crt_bodies' ;;
     # A used file placed from its header: the per-file build, and the image form a header is
     # written in with the list of fields it renumbers.
-    (headers)   echo '=per_file_build =per_file_layouts =per_file_place =per_file_carried =ir_schema_roundtrip' ;;
+    (headers)   echo '=per_file_build =per_file_layouts =per_file_place =per_file_carried =per_file_asks =ir_schema_roundtrip' ;;
     # The binaries that run a program's tests (`loft test`, `--tests`): discovery, the
     # annotations, verdicts and exit codes, on both backends.
     (testrun)   echo '=wrap =native =testing =c_emit =test_base_equivalence =test_command_targets =test_discovery_rule =expectation_credit =exit_codes =dep_test_walk =diagnostic_reach =function_coverage =post_scope_lints_under_tests =native_ext =native_loader =ffi_c_library =own_package_resolution =path_dependency_resolution =registry_e2e =leak =ledger =log_config =store_memory_limit =timeout_breadcrumb =suggestions =profiling =windows_rules =no_main_test_runner' ;;

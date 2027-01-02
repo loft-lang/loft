@@ -376,16 +376,16 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
     }
   }
   match t.parts[0]! {
-    PtStruct { fields } => show_fields(c, ts, fields, at, fmt, ind, complex, out),
+    PtStruct { fields } => show_fields(c, ts, fields, at, fmt, ind, complex, ir::is_tuple_record(t), out),
     PtEnumValue { value: _, fields } => {
       if fmt & 2 != 0 {
         tx(out, "{{\"{t.name}\":");
-        show_fields(c, ts, fields, at, fmt, ind, complex, out);
+        show_fields(c, ts, fields, at, fmt, ind, complex, false, out);
         tx(out, "}}");
       } else {
         // `@FR-F-Render` — a variant held as itself is named as its enum names it, `V {…}`.
         tx(out, "{t.name} ");
-        show_fields(c, ts, fields, at, fmt, ind, complex, out);
+        show_fields(c, ts, fields, at, fmt, ind, complex, false, out);
       }
     }
     PtEnum { values: _ } => show_enum(c, ts, t, at, fmt, ind, o, out),
@@ -438,7 +438,10 @@ fn stored_function(at: crt::Pos) -> integer {
 // `write_struct` over `fields` (`loft_showf{tp}`): the fields the C writer keeps — not the enum tag,
 // not a hidden `#` field, not a link — framed as `loft_show_open`, `_sep`, `_name` and `_close`
 // frame them.  `complex` is the rendered type's.
-fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: crt::Pos, fmt: integer, ind: integer, complex: boolean, out: vector<Job>) {
+//
+// `@FR-F-Render` — a tuple (`is_tuple`) is written `(a,b)`, its members by their place, where it is
+// not JSON: no names, and a function without one stays as `null`.
+fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: crt::Pos, fmt: integer, ind: integer, complex: boolean, is_tuple: boolean, out: vector<Job>) {
   // The shown fields are read where they lie: a list of them would copy each record.
   any = false;
   for f in fields {
@@ -449,14 +452,16 @@ fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: 
   pretty = fmt & 1 != 0;
   json = fmt & 2 != 0;
   lines = pretty && (json || complex);
-  tx(out, if lines && json && any { "{{{nl_text(ind + 1)}" } else if pretty { "{{ " } else { "{{" });
+  tuple = is_tuple && !json;
+  open = if tuple { "(" } else { "{{" };
+  tx(out, if lines && json && any { "{open}{nl_text(ind + 1)}" } else if pretty { "{open} " } else { open });
   first = true;
   for f in fields {
     if !types::shown_field(fields, f#index) {
       continue;
     }
     // A field holding a function without a name is left out (`@FR-D-Function`).
-    if ir::is_function_slot(ts[f.content]!) {
+    if !tuple && ir::is_function_slot(ts[f.content]!) {
       nr = stored_function(crt::moved(at, f.position));
       if nr != 0 && ptypes::function_name(ts[f.content]!, nr) == null {
         continue;
@@ -467,8 +472,9 @@ fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: 
       lead = if lines { ",{nl_text(ind + 1)}" } else if pretty { ", " } else { "," };
     }
     first = false;
-    name = if json { "\"{f.name}\":" } else { "{f.name}:" };
-    tx(out, if pretty { "{lead}{name} " } else { "{lead}{name}" });
+    gap = if pretty { " " } else { "" };
+    name = if tuple { "" } else if json { "\"{f.name}\":{gap}" } else { "{f.name}:{gap}" };
+    tx(out, "{lead}{name}");
     // The field's name is its segment of the path; a reference field is a marker.
     is_ref = c.on && (match ts[f.content]?.parts[0] {
       PtDbRef => true,
@@ -482,7 +488,7 @@ fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: 
   } else if pretty && !lines {
     closing = " ";
   }
-  tx(out, "{closing}}}");
+  tx(out, if tuple { "{closing})" } else { "{closing}}}" });
 }
 
 // An enum `t` by its tag byte: the variant's name, and a struct variant's fields after it; JSON
@@ -548,14 +554,14 @@ fn show_enum(c: Ctx, ts: vector<ir::DbType>, t: ir::DbType, at: crt::Pos, fmt: i
   if fmt & 2 != 0 {
     if payload {
       tx(out, "{{\"{vt.name}\":");
-      show_fields(c, ts, fields, at, fmt, ind, complex, out);
+      show_fields(c, ts, fields, at, fmt, ind, complex, false, out);
       tx(out, "}}");
     } else {
       o += "{{\"{vt.name}\":{{}}}}";
     }
   } else if payload {
     tx(out, "{vt.name} ");
-    show_fields(c, ts, fields, at, fmt, ind, complex, out);
+    show_fields(c, ts, fields, at, fmt, ind, complex, false, out);
   } else {
     o += vt.name;
   }

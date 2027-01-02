@@ -7,9 +7,6 @@
 // (`twin_inputs`), and its ranged variant's seeds (`twin_seeds`, `scalar_inputs_ranged`).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
-use cgen_fn;
 use cgen_hoist;
 use cgen_types;
 use loop_shape;
@@ -20,6 +17,8 @@ use opt_apart_vector;
 use opt_push;
 use opt_range;
 use opt_ranged_call;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `twin_scalar_shape`: the shape an `__inv` twin takes a scalar input in — the getter's result,
 // for the kinds a loop holds a record scalar in; "" for any other, which the twin reads from its
@@ -145,7 +144,7 @@ pub fn twin_inputs(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer
     };
     kept = w.pending;
     w.pending = [];
-    e = cgen_fn::expr(x, w, over, ind);
+    e = x.up.expr(x, w, over, ind);
     inner = w.pending;
     w.pending = kept;
     for t in inner {

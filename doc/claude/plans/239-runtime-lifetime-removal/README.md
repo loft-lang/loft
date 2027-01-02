@@ -7,6 +7,14 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
+**The rest of this plan comes after [@PLN254](../254-rust-out/README.md) (owner).**  Its design stands; what is
+left is the planning of its phases.  They are then built once, in loft alone.  Until then a defect of this kind is
+cured by itself, and no new run-time decider is added for it.
+
+**Two names for one record is another problem, and has its own design:**
+[two-names-one-record.md](two-names-one-record.md).  It is about where a write lands, not about who releases,
+and its answer is a comparison of what is there, which is no decider.
+
 Active (2026-12-10): P0, P1, P1c and P2 done (P2's last step moved to P4 S9).  P3 in progress:
 S1–S3 built, S4 folded into S5, A2 decided for the mixed local; S5 and S6 left.  P4 in progress:
 S1–S6f and S5c built; S7–S10 left, and the loft-in-loft port holds five of its

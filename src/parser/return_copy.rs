@@ -884,7 +884,7 @@ impl Parser {
     pub(super) fn materialize_view_return(&mut self, td: u32, tail: &mut Value) -> u16 {
         let td = self.return_copy_type(td);
         let ref_tp = Type::Reference(td, Deps::none());
-        let w = self.vars.work_refs(&ref_tp, &mut self.lexer);
+        let w = self.vars.delivery_work_ref(&ref_tp, &mut self.lexer);
         // A join whose arms copy a type that declares `OpCopy` is copied per arm as well: a fresh
         // arm copied WHOLE into `w` would be a second structure the rules never asked for, and the
         // lease would run on a value nothing copied (`(H-Copy-Lease)`).
@@ -2285,6 +2285,35 @@ impl Parser {
             return false;
         }
         ls.iter().any(|&v| self.var_views_an_argument(v))
+    }
+
+    /// Is every value `tail` may yield the answer of a function on a circle of calls?
+    fn only_partners_answer(&self, tail: &Value) -> bool {
+        let tail = match tail.unspan() {
+            Value::Return(inner) => inner,
+            _ => tail,
+        };
+        let mut arms = Vec::new();
+        crate::closure_copy::arms(tail, &mut arms);
+        arms.iter()
+            .all(|a| matches!(a, Value::Call(d, _) if self.answering_circles.contains(d)))
+    }
+
+    /// Does this exit of a function on a circle of calls ([`Parser::answering_circles`]) answer a
+    /// place of a parameter?  A call of a partner does not: the partner answers its own.
+    pub(super) fn lends_on_a_circle(&self, ls: &[u16], l: &[Value]) -> bool {
+        self.answering_circles.contains(&self.context)
+            && l.last()
+                .is_some_and(|tail| !self.only_partners_answer(tail))
+            && ls.iter().any(|&v| {
+                let visible = self
+                    .data
+                    .def(self.context)
+                    .attributes()
+                    .get(v as usize)
+                    .is_some_and(|a| !a.hidden);
+                (visible && self.vars.is_argument(v)) || self.var_views_an_argument(v)
+            })
     }
 
     /// Every local the body passes as the hidden buffer of a call to a function the body

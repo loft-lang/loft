@@ -477,7 +477,8 @@ impl Parser {
                 Delivery::AsIs
             }
         } else if !self.first_pass
-            && ls.iter().any(|&d| self.vars.is_argument(d))
+            && (ls.iter().any(|&d| self.vars.is_argument(d))
+                || self.reads_a_linked_list(Self::written_tail(l.last().unwrap_or(&Value::Null))))
             && (self.tail_is_struct_field_read(l)
                 // The whole-arg copy (a2) fires ONLY at the function-body tail: an
                 // `if`/`match` ARM block also reaches block_result (context "if"/
@@ -793,6 +794,10 @@ impl Parser {
                 .is_some_and(|v| !self.vars.is_argument(v) && self.var_bound_to_unnamed_part(l, v))
         {
             // #306: the tail borrows a LOCAL's store — copy it before it escapes.
+            RefDelivery::MaterializeView
+        } else if self.lends_on_a_circle(ls, l) {
+            // `@FR-F-Ret`, `@FR-O-Owner` — no caller on the circle can know whether the record is
+            // the parameter's, as its class hangs on this answer: the copy is made here.
             RefDelivery::MaterializeView
         } else if !self.first_pass
             && self.return_buffer().is_none()

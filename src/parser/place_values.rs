@@ -22,9 +22,9 @@ impl Parser {
     /// = OpRefFromChildRec(rkid(t))` — and every function value of the type returns the record.
     ///
     /// A function that borrows a parameter for its answer is given its VALUE BODY instead
-    /// ([`Self::value_body`]).  Answers `d_nr` itself for every other function, in the first
-    /// pass, and for a function with a `&` parameter (the twin's call would hand it on
-    /// unlowered).
+    /// ([`Self::value_body`]).  Answers `d_nr` itself for every other function and in the first
+    /// pass.  A place return with a `&` parameter gets no twin: its call would hand the link on
+    /// unlowered.
     pub(crate) fn fn_value_def(&mut self, d_nr: u32) -> u32 {
         self.note_function_value(d_nr);
         let place = self.place_value_twin(d_nr);
@@ -72,12 +72,12 @@ impl Parser {
     ///
     /// The parser names it as a body that calls `d_nr`, whose final body may not be parsed
     /// yet; [`crate::variants::fill_value_bodies`] gives it `d_nr`'s body, its borrowing exits
-    /// copying, before the scope pass.  Answers `d_nr` itself for a lambda (its body is only
-    /// ever called through a value), for a function another load already compiled, for one
-    /// with a `&` parameter, and under `LOFT_NO_VALUE_BODY=1`.
+    /// copying, before the scope pass — or, where another load compiled `d_nr`, a body that calls
+    /// it and copies.  Answers `d_nr` itself for a lambda (its body is only ever called through a
+    /// value) and under `LOFT_NO_VALUE_BODY=1`; `LOFT_NO_LINK_VALUE_BODY=1` leaves out one with
+    /// a `&` parameter.
     fn value_body(&mut self, d_nr: u32) -> u32 {
         let def = self.data.def(d_nr);
-        let def_body = self.data.body(d_nr);
         // A vector answer's value body forwards (`variants::vector_forwarder`): it calls `d_nr`
         // and copies the answer, so it needs no body of `d_nr`'s own.
         let vector = matches!(def.returned().base(), Type::Vector(..));
@@ -93,16 +93,17 @@ impl Parser {
                         .get(usize::from(d))
                         .is_some_and(|a| !a.hidden)
             });
+        let links = def
+            .attributes
+            .iter()
+            .any(|a| !a.hidden && matches!(a.typedef.base(), Type::RefVar(_)));
+        let links_off = crate::env_once!(std::env::var_os("LOFT_NO_LINK_VALUE_BODY").is_some());
         if self.first_pass
             || !borrows
-            || def_body.variables.done && !vector
             || def.name.starts_with("n___lambda")
             || def.closure_record() != u32::MAX
             || def.returned_ref
-            || def
-                .attributes
-                .iter()
-                .any(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+            || links && links_off
             || crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
         {
             return d_nr;

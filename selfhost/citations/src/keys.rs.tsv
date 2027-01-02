@@ -1,6 +1,7 @@
 uncarried	0
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/ir.loft
+port	selfhost/src/el_late_borrows.loft
 port	selfhost/src/el_yield_fn.loft
 port	selfhost/src/scope_arm_binds.loft
 port	selfhost/src/scope_held_places.loft
@@ -205,3 +206,6 @@ registered	loft#3341	Cited on a `LOFT_*` switch's function, which the port does 
 registered	loft#3379	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-LentAnswer	The port keeps the rule in this file.	selfhost/src/scope_lent_answer.loft
 port	selfhost/src/scope_branches.loft
+registered	loft#3324	Cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch where the releases are added (`scope_exit_lifts`).
+registered	loft#3328	Cited on a `LOFT_*` switch's function, which the port does not have: its one writer of a captured list marks the null in the list's own word (`plain_capture_write`).
+registered	@FR-L-CapWrite	Cited on a `LOFT_*` switch's function, which the port does not have: its one writer of a captured list marks the null in the list's own word (`plain_capture_write`).

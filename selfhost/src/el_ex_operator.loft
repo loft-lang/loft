@@ -402,10 +402,37 @@ fn inline_slot(e: el::El, t: ir::TypeT) -> boolean {
 // way to it are silent (`@FR-E-Report`).
 pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled: text = "") -> Ex {
   r = operator_read(e, vars, op, a, b, spelled);
-  if e.first_pass || !(op == "==" || op == "!=") || !(a.tp is TyNull || b.tp is TyNull) {
+  if e.first_pass || !(op == "==" || op == "!=") {
+    return r;
+  }
+  if !(a.tp is TyNull || b.tp is TyNull) {
+    trace_identity(e, op, r.code, a.tp, b.tp);
     return r;
   }
   ex(el_ex_report::silence_null_test(e, r.code), r.tp)
+}
+
+// `LOFT_TRACE_EQ_IDENTITY=1`: each `==` / `!=` that fell back to identity, where `@FR-E-Eq` owes the
+// content (`scripts/eq_census.sh` collects the lines).
+fn trace_identity(e: el::El, op: text, code: ir::Node, l: ir::TypeT, r: ir::TypeT) {
+  if env_variable("LOFT_TRACE_EQ_IDENTITY") == null { return; }
+  called = match code { NdCall { def_nr } => el::def(e, def_nr).name, _ => "" };
+  if called != "OpEqRef" && called != "OpNeRef" { return; }
+  kind = match el_types::peel_link(l) {
+    TyReference { n } => {
+      d = el::def(e, n);
+      if d.def_type == el::DT_ENUM || d.def_type == el::DT_ENUM_VALUE { "struct-enum" } else if d.value_struct { "value-struct" } else { "struct" }
+    },
+    TyVector => "vector",
+    TyHash => "collection",
+    TySorted => "collection",
+    TyIndex => "collection",
+    TyRadix => "collection",
+    TyTrie => "collection",
+    _ => "other"
+  };
+  at = el::pos_at(e, max(e.at, 0));
+  eprintln("[eq-identity] {at.file}:{at.line}  {kind}  {display_type_name(e, l)} {op} {display_type_name(e, r)}");
 }
 
 #long "inherited"
@@ -787,6 +814,9 @@ fn compare_or_call(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::No
     if el_types::is_unknown(t) {
       return call_op(e, vars, op, list, types, spelled: spelled);
     }
+  }
+  if op == "==" || op == "!=" {
+    for t in types { el_vars::note_whole_read(e, vars, list[t#index]!, t); }
   }
   tc = el_compare::tuple_compare(e, vars, op, list, types);
   tc ?? call_op(e, vars, op, list, types, spelled: spelled)

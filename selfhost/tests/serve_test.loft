@@ -8,14 +8,9 @@
 // holds is sent as it reads.
 //
 // The test stops at its first line where there is no bash.
-// @ARGS: --lib lib/process/src
-use lil_bash;
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
-
-fn shell() -> boolean {
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["exec 3<>/dev/null"])}";
-  c.run().ok
-}
+use shell;
 
 // The loft beside this program, or the one that is installed.
 fn beside() -> text {
@@ -50,7 +45,7 @@ fn asked(d: text, source: text, script: text) -> text {
   _ = file("{d}/p.loft").write(source);
   port = 20000 + (ticks() % 20000);
   start = "P={port}\n\"$2\" --lib \"$1/src\" debug p.loft --serve --port $P 2> err &\nS=$!\nfor k in $(seq 600); do grep -q 'open http' err && break; kill -0 $S 2>/dev/null || break; sleep 0.1; done\n";
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["{KNOWS}{start}{script}\nkill $S; cat err", "sh", d, beside()])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args(["{KNOWS}{start}{script}\nkill $S; cat err", "sh", d, beside()])}";
   r = c.run(timeout: 250000);
   assert(!r.timed_out, "{r.stdout}{r.stderr}");
   "{r.stdout}{r.stderr}"
@@ -73,7 +68,6 @@ const LEAVE = "say '{{\"id\":99,\"req\":\"disconnect\"}}'\n";
 // answered.
 #test
 fn test_who_is_answered() {
-  if !shell() { return; }
   d = scratch();
   got = asked(d, "fn main() {{\n  println(\"</textarea> & __FILE_JS__\");\n}}\n",
     "echo A; get \"/?t=$T\" \"127.0.0.1:$P\"; echo B; get / \"127.0.0.1:$P\"; echo C; get \"/?t=$T\" \"evil.example:$P\"; echo D; get \"/x?t=$T\" localhost\necho E; get \"/ws?t=$T\" localhost $'Upgrade: websocket\\r\\nSec-WebSocket-Key: x\\r\\nOrigin: http://evil.example\\r\\n'; echo F; get \"/?t=${{T}}0\" localhost; echo G; get \"/?u=1&t=$T\" '[::1]' | head -1\nopen; say '{{\"id\":1,\"req\":\"disconnect\"}}'; hear");
@@ -97,7 +91,6 @@ fn test_who_is_answered() {
 // What the page asks for is answered as `--rpc` answers it, and the file it shows is the one it may write.
 #test
 fn test_a_page_runs_and_saves_its_program() {
-  if !shell() { return; }
   d = scratch();
   _ = file("{d}/other.loft").write("untouched");
   run = ask(1, "launch", "\"file\":\"p.loft\"");
@@ -118,7 +111,6 @@ fn test_a_page_runs_and_saves_its_program() {
 // The tests of the package that holds the file, told by file.
 #test
 fn test_the_tests_of_its_package() {
-  if !shell() { return; }
   d = scratch();
   _ = mkdir_all("{d}/src");
   _ = file("{d}/src/calc.loft").write("pub fn dbl(n: integer) -> integer {{ n * 2 }}\n");
@@ -141,7 +133,6 @@ fn once(name: text) -> text { "for k in $(seq 900); do [ -e {name} ] && break; s
 // a time, and stopping it ends it.
 #test
 fn test_a_program_beside_the_session() {
-  if !shell() { return; }
   d = scratch();
   ends = "fn main() {{\n  for i in 0..400 {{ println(\"line {{i}}\"); }}\n  eprintln(\"last {{env_variable(\"LOFT_DEBUG_CONTROL\") ?? \"\"}}\");\n  _ = file(\"ended\").write(\"1\");\n  exit(3);\n}}\n";
   stays = "fn main() {{\n  println(\"here\");\n  _ = file(\"stands\").write(\"1\");\n  k = 0;\n  for i in 0..1000000000000 {{ k = i; }}\n  println(\"{{k}}\");\n}}\n";

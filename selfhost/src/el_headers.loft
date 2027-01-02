@@ -89,6 +89,15 @@ pub struct SharedLine {
   pub tp: ir::TypeT,
 }
 
+// `@fills <closure> <its record> <its function>\t<host>\t<field>` (`per_file::FieldFill`), by place; -1 for none.
+pub struct FillsLine {
+  pub lambda: integer,
+  pub own: integer,
+  pub frame: integer,
+  pub host: text,
+  pub field: text,
+}
+
 pub struct ClosureParamsLine {
   pub idx: integer,
   pub bits: text,
@@ -114,6 +123,7 @@ pub struct LoadedHeader {
   // The closure records' attributes that share a captured vector, and the vector and keyed types
   // the file's bodies hold: no declaration of the file names these.
   pub shared: vector<SharedLine>,
+  pub fills: vector<FillsLine>,
   // `@mentions` and `@declared` (`PlacedState::marks`, `PlacedState::declared`); `d` a place here.
   pub mentions: vector<el::PlacedMark>,
   pub declared: vector<DeclaredLine>,
@@ -190,6 +200,7 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     value_structs: [],
     closure_params: [],
     shared: [],
+    fills: [],
     mentions: [],
     declared: [],
     vectors: [],
@@ -267,6 +278,12 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
       place = ((cols[0] ?? "") as integer?) ?? -1;
       if place >= 0 && len(cols) >= 3 {
         h.shared += [SharedLine { idx: place, name: cols[1]!, tp: type_json::from_text(cols[2]!) }];
+      }
+    } else if line.starts_with("@fills ") {
+      cols = line[7..line.size()].split('\t');
+      at = [for k in 0..3 { ((cols[k] ?? "") as integer?) ?? -1 }];
+      if len(cols) == 5 && at[0]! >= 0 && at[1]! >= 0 {
+        h.fills += [FillsLine { lambda: at[0]!, own: at[1]!, frame: at[2]!, host: cols[3]!, field: cols[4]! }];
       }
     } else if line.starts_with("@vector ") {
       h.vectors += [type_json::from_text(line[8..line.size()])];
@@ -540,8 +557,10 @@ fn unfit(e: el::El, hdir: text, hp: text, f: text, lone: boolean, seen: &vector<
   if build != (env_variable("LOFT_BUILD_SIG") ?? "selfhost-v1") {
     return "{hp}: written by another build";
   }
-  raw = file(f).content();
-  if raw == null || source != "{raw!.size()} {per_file::content_hash(raw!)}" {
+  stamp = source.split(' ');
+  slen = (stamp[0]! as integer?) ?? -1;
+  shash = if len(stamp) > 1 { stamp[1]! } else { "" };
+  if !per_file::source_unchanged(hp, el::absolute(f), slen, shash) {
     return "{hp}: older than {f}";
   }
   for u in uses {
@@ -768,6 +787,9 @@ fn placed_declaration(
   decl.returned = [for rt in decl.returned { map_placed_type_t(rt, hdr.own, placed_own, stub_map) }];
   decl.attributes = [for a in decl.attributes {
     na = a;
+    if a.assigned_lambda_d_nr >= 0 && a.assigned_lambda_d_nr != el::NONE {
+      na.assigned_lambda_d_nr = map_placed_def(a.assigned_lambda_d_nr, hdr.own, placed_own, stub_map);
+    }
     na.typedef = [for at in a.typedef { map_placed_type_t(at, hdr.own, placed_own, stub_map) }];
     na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map, names, nums) }];
     na
@@ -859,6 +881,7 @@ pub fn try_place_library(
   // Already placed on an earlier `use` or pass: bind `id` / `alias` immediately without recursing.
   for sf in e.source_files {
     if el::place(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
+      per_file::note_placed(e.placed, f);
       rebind_placed(e, sf.source, canon, load_dep);
       el::use_alias(e, id, sf.source);
       if alias != "" {
@@ -887,9 +910,8 @@ pub fn try_place_library(
     return parsed_for(id, "no header {hp}");
   }
   hdr = h!;
-  // Freshness check (`@source <len> <content hash>`).
-  src_raw = file(f).content();
-  if src_raw == null || src_raw!.size() != hdr.source_len || per_file::content_hash(src_raw!) != hdr.source_hash {
+  // Freshness check (`@source <len> <content hash>`) when not already verified by `unfit`.
+  if len(e.placing_files) > 0 && !per_file::source_unchanged(hp, el::absolute(f), hdr.source_len, hdr.source_hash) {
     return parsed_for(id, "{hp}: older than {f}");
   }
   // Unless `LOFT_LONE_MEMBER=1`, a header that uses a file this run parses cannot be placed:
@@ -1006,6 +1028,7 @@ pub fn try_place_library(
   el::key_source(e, placed_src, eff_label);
   per_file::set_source_label(e.placed, placed_src, eff_label);
   per_file::set_source_path(e.placed, placed_src, canon);
+  per_file::note_placed(e.placed, f);
   el_def_package::register_package_c_libraries(e, canon);
   if !e.placed.placed_sources.contains(placed_src) {
     e.placed.placed_sources += [placed_src];
@@ -1096,6 +1119,12 @@ pub fn try_place_library(
   for sl in hdr.shared {
     if sl.idx >= 0 && sl.idx < len(placed_own) {
       e.shared_vecs += [el::SharedVec { rec: placed_own[sl.idx]!, name: sl.name, tp: map_placed_type_t(sl.tp, hdr.own, placed_own, stub_map) }];
+    }
+  }
+  for fl in hdr.fills {
+    if fl.lambda < len(placed_own) && fl.own < len(placed_own) {
+      fr = if fl.frame >= 0 { placed_own[fl.frame] ?? -1 } else { -1 };
+      e.placed.placed_fills += [per_file::FieldFill { host: fl.host, field: fl.field, lambda: placed_own[fl.lambda]!, own: placed_own[fl.own]!, record: -1, frame: fr, slots: [] }];
     }
   }
   for kt in hdr.keyed {

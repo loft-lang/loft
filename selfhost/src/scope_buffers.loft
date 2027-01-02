@@ -151,7 +151,8 @@ fn hands_over(c: ir::Node, t: integer) -> boolean {
 // rebind keeps what it displaces; one handed to a `&` parameter whose write-back can rebind it
 // (`@FR-B-Ref-Write`); and a witnessed one, whose witness releases by identity, never against
 // the buffer (`@FR-O-Witness`).  A buffer refilled releases what the previous call left in it
-// first (`@FR-H-ClearRelease`).
+// first (`@FR-H-ClearRelease`).  One whose record a stored reference names is copied out to the
+// holder, once in the life of its store (`@FR-H-RefHome`).
 #long "inherited"
 pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   ops: vector<ir::Node> = [];
@@ -190,11 +191,19 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   frees = free_ops(b);
   amp_rebound = amp_rebound_locals(b, s.ops.create_stack, ops);
   captured = captured_with_its_sources(ops, f);
+  evacuations = b.data.definitions[s.d_nr]!.ref_evacuations;
   lazy_av: vector<integer> = [];
   lazy_guard: vector<ir::Node> = [];
+  lazy = env_variable("LOFT_NO_LAZY_BUFFER") == null;
+  reuses_adopted = env_variable("LOFT_NO_ADOPT_BUFFER_REUSE") == null;
   for av in guarded {
     x = f.variables[av];
     if x == null || !x!.caller_hidden_buf || len(scope_fn::deps(f, av)) > 0 {
+      continue;
+    }
+    // A buffer whose callee mints the store its result adopts is paired for the guarded release alone
+    // where `LOFT_NO_ADOPT_BUFFER_REUSE=1` says so (@PLN164 B1).
+    if !reuses_adopted && scope_fn::has(s.minted_pairs, av) {
       continue;
     }
     td = own::heap_def_nr(scope_fn::tp(f, av));
@@ -218,6 +227,16 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
       }
     }
     skip = false;
+    // `@FR-H-RefHome` — a record copied out to the holder that names it is copied once in the
+    // life of its store: the next call's record in the same store would be taken for it.
+    for ev in evacuations {
+      if ev#index % 4 == 2 && (ev == av || scope_fn::has(fed, ev)) {
+        skip = true;
+      }
+    }
+    if skip {
+      continue;
+    }
     for v in fed {
       y = f.variables[v];
       if scope_fn::has(reassigned, v) && !(y != null && y!.buffer_witnessed) {
@@ -274,6 +293,16 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     } else {
       ir::NdNull
     };
+    if !lazy {
+      // (At the entry, behind the buffer's null.  Every call releases what the buffer held, the
+      // first one a record just made; those go in ahead of the mint, which names the buffer too.)
+      if !(release is NdNull) {
+        insert_before_uses(ops, av, release, frees);
+      }
+      at = null_init_at(ops, av);
+      ops = ops[0..at + 1] + [mint] + ops[at + 1..];
+      continue;
+    }
     f.variables[av].lazy_buffer = true;
     lazy_av += [av];
     lazy_guard += [ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpRefIsNull"), args: [ir::NdVar { n: av }] }, t: ir::NdInsert { items: [mint] }, f: release }];
@@ -740,23 +769,31 @@ fn place_arm(n: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) 
 // return buffer (`__ref_N`) is minted in front of the statements that hand it to a callee, behind
 // `OpRefIsNull`, instead of at function entry.  Declined for a body that suspends or forks, a
 // buffer with a second assignment, a `vector<T>?` buffer, and the buffer a `for` iterates.
+// `LOFT_NO_LAZY_BUFFER=1` leaves every mint at the entry.
 pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_LAZY_BUFFER") != null {
+    return code;
+  }
   ops: vector<ir::Node> = [];
   match code {
     NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: lazy_buffer_mints(s, b, inner, f) }; },
     NdBlock { block } => { ops = block[0].operators; },
     // `body_block_mut`'s `hoisted_ref` arm: `Insert([Set(w, null), Block])`.
     NdInsert { items } => {
-      if len(items) == 2 && hoisted_init(items[0]!) && items[1]! is NdBlock && !suspends_or_forks(code) {
+      if len(items) == 2 && hoisted_init(items[0]!) && items[1]! is NdBlock && !forks(code) {
         return ir::NdInsert { items: [items[0]!, lazy_buffer_mints(s, b, items[1]!, f)] };
       }
       return code;
     },
     _ => { return code; }
   }
-  if suspends_or_forks(code) {
+  if forks(code) {
     return code;
   }
+  // In a generator, the buffers in a yielded value alone: the yield hands the store over
+  // (`@FR-G-Own`), so the next pass of a loop finds the sentinel and needs a store again (loft#3705).
+  yields: vector<integer> = [];
+  suspends = yielded_names(code, yields);
   frees = free_ops(b);
   // One walk for every buffer: how often each is set, and which a loop walks a call's answer in.
   // A guard written below sets its own buffer alone, and can only hide a walk from the second.
@@ -777,9 +814,10 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
     order = [for v in o.vars if v < len(f.variables) { v }];
     order += [for p in first if p < 0 { p#index }];
   }
+  makes_work_buffers = env_variable("LOFT_WORK_BUFFER_NULL") == null;
   for av in order {
     x = f.variables[av]!;
-    if !x.caller_hidden_buf || x.argument || scope_fn::has(f.inline_refs, av) || x.skip_free || !own::label_of(x).starts_with("__ref_") {
+    if !x.caller_hidden_buf || x.argument || scope_fn::has(f.inline_refs, av) || x.skip_free || !own::label_of(x).starts_with("__ref_") || (suspends && !scope_fn::has(yields, av)) {
       continue;
     }
     t = scope_fn::tp(f, av);
@@ -801,6 +839,10 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
       continue;
     }
     f.variables[av].lazy_buffer = true;
+    // (The positive control of `@FR-R-WorkBuffer`: a work buffer left unmade takes the callee's null road.)
+    if !makes_work_buffers && fills_a_work_buffer(b, ops, av) {
+      continue;
+    }
     guard = ir::NdIf {
       cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: av }] },
       t: ir::NdInsert { items: [scope_fn::v_set(av, ir::NdNull)] },
@@ -817,6 +859,28 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
   }
 }
 
+// Is buffer `av` handed to a call for a work buffer of the function it reaches (`@FR-R-WorkBuffer`)?
+fn fills_a_work_buffer(b: ir::Bundle, ops: vector<ir::Node>, av: integer) -> boolean {
+  for op in ops {
+    u = scope_fn::unspan(op);
+    filled = match u {
+      NdCall { def_nr, args } => {
+        takes = false;
+        for a in args {
+          at = b.data.definitions[def_nr]!.attributes[a#index];
+          if scope_fn::unspan(a) == ir::NdVar { n: av } && at != null && at!.work_buffer { takes = true; }
+        }
+        takes
+      },
+      _ => false
+    };
+    if filled || fills_a_work_buffer(b, scope_fn::children(u), av) {
+      return true;
+    }
+  }
+  false
+}
+
 // A bare `Set(_, Null)` (`[Value::Set(_, init), …] if matches!(**init, Value::Null)`).
 pub fn hoisted_init(n: ir::Node) -> boolean {
   match n {
@@ -825,30 +889,47 @@ pub fn hoisted_init(n: ir::Node) -> boolean {
   }
 }
 
-// `code.any_node(|v| matches!(v, Value::Yield(..) | Value::Parallel(..)))`
-fn suspends_or_forks(n: ir::Node) -> boolean {
-  if n is NdYield || n is NdParallel {
+// Does `n` hold a `par` block?
+fn forks(n: ir::Node) -> boolean {
+  if n is NdParallel {
     return true;
   }
-  match n {
-    NdSpan { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdCall { args: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdCallRef { args: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { if suspends_or_forks(kid) { return true; } },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { if suspends_or_forks(kid) { return true; } },
-    NdInsert { items: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdTuple { items: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdParallel { arms: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdSet { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdReturn { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdDrop { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdYield { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdTuplePut { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdIf { cond: when, t: yes, f: no } => { if suspends_or_forks(when) { return true; } if suspends_or_forks(yes) { return true; } if suspends_or_forks(no) { return true; } },
-    NdIter { create: made, next: walked, init: start } => { if suspends_or_forks(made) { return true; } if suspends_or_forks(walked) { return true; } if suspends_or_forks(start) { return true; } },
-    _ => {}
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    if forks(c) {
+      return true;
+    }
   }
   false
+}
+
+// The variables named in the yielded values of `n`, into `out`.  Answers whether `n` yields at all.
+fn yielded_names(n: ir::Node, out: vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  found = false;
+  match u {
+    NdYield { inner } => {
+      names_in(inner, out);
+      found = true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if yielded_names(c, out) {
+      found = true;
+    }
+  }
+  found
+}
+
+fn names_in(n: ir::Node, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: v } => if !scope_fn::has(out, v) { out += [v]; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    names_in(c, out);
+  }
 }
 
 // For each variable, how often `n` sets it, added to `sets_at`, and whether a loop in `n` walks the

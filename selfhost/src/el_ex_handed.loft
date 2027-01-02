@@ -46,8 +46,9 @@ fn holds_a_list(t: ir::TypeT) -> boolean {
 pub fn own_handed_values(e: el::El, d: integer) {
   code = el::body(e, d).code[0] ?? ir::NdNull;
   vars = el_vars::load(el::body(e, d).variables);
+  el_vars::number_on(vars);
   lists = len([for v in vars.vars if holds_a_list(v.type_def[0] ?? ir::TyVoid) { 1 }]) > 0;
-  if !(lists || may_lend(e, code)) || env_variable("LOFT_NO_HANDED_COPY") != null {
+  if !(lists || may_lend(e, vars, code)) || env_variable("LOFT_NO_HANDED_COPY") != null {
     return;
   }
   ctx = e.context;
@@ -55,7 +56,13 @@ pub fn own_handed_values(e: el::El, d: integer) {
   e.context = d;
   e.first_pass = false;
   hd = Handed { again: rewritten_names(e, vars, code, true) };
+  refs_before = len(vars.work_refs);
   code = own_members_in(e, vars, code, hd);
+  for w in vars.work_refs[refs_before..len(vars.work_refs)] {
+    if takes_preamble(vars, w) && !hd.backings.contains(w) {
+      hd.backings += [w];
+    }
+  }
   name_member_owners(vars, code);
   name_handed_parts(vars, code, hd.backings);
   hd.rebound = rewritten_names(e, vars, code, false);
@@ -87,10 +94,156 @@ pub fn own_handed_values(e: el::El, d: integer) {
   e.b.data.bodies[d].variables = el_vars::stored(vars);
 }
 
+// `work_ref_takes_preamble`: one that borrows is set where it is bound, not at the head.
+fn takes_preamble(vars: el_vars::Vars, w: integer) -> boolean {
+  !vars.vars[w]!.argument && !vars.vars[w]!.skip_free && !vars.inline_refs.contains(w) && (len(el_types::deps(el_vars::tp(vars, w))) == 0 || vars.vars[w]!.caller_hidden_buf)
+}
+
+// `Parser::whole_tuple_value`: the tuple local a bind `name = x` takes whole, where a member is more
+// than a number; -1 for any other.  A name the compiler made (`_tuphold_1 = m`) only reads what it
+// holds.
+fn whole_tuple_value(vars: el_vars::Vars, name: integer, value: ir::Node) -> integer {
+  src = match el_ir::unspan(value) { NdVar { n } => n, _ => -1 };
+  if src < 0 || src >= len(vars.vars) || el_vars::made(vars, name) {
+    return -1;
+  }
+  match el_types::base(el_vars::tp(vars, src)) {
+    TyTuple { elems } => if len([for t in elems if !is_scalar(el_types::base(t)) { 1 }]) > 0 { src } else { -1 },
+    _ => -1
+  }
+}
+
+// `Parser::own_unboxed_binds` (`@FR-B-Copy`, `@FR-G-Mono`): a name bound to an element (`x = v[1]`,
+// `x = v[1]!`) holds copies of the members where the instance reads the element as a tuple, as a
+// named function's bind does.  A loop's item and a pattern's capture are views of the element.
+// `tmpl` is the template's own variables.
+pub fn own_unboxed_binds(e: el::El, vars: el_vars::Vars, tmpl: ir::Function, n: ir::Node) -> ir::Node {
+  at = n;
+  match n {
+    NdSet { var, inner } => {
+      if may_bind_an_element(e, vars, tmpl, var, inner) {
+        c = own_tuple_tails(e, vars, inner);
+        if c != null {
+          el_vars::set_var_type(vars, var, if el_vars::tp(vars, var) is TyOptional { ir::TyOptional { inner: c!.tp } } else { c!.tp });
+          at = ir::NdSet { var: var, inner: c!.code };
+        }
+      }
+    },
+    _ => {}
+  }
+  ir_pass_tree::with_children(at, [for c in el_ir::children(at) { own_unboxed_binds(e, vars, tmpl, c) }])
+}
+
+fn may_bind_an_element(e: el::El, vars: el_vars::Vars, tmpl: ir::Function, var: integer, value: ir::Node) -> boolean {
+  if var < 0 || var >= len(tmpl.variables) || el_vars::made(vars, var) || el_vars::was_loop_var(vars, var) || tmpl.variables[var]!.pattern_capture {
+    return false;
+  }
+  written = el_types::base(tmpl.variables[var]!.type_def[0] ?? ir::TyVoid);
+  // (`y = x` is copied once the nested calls are known: `own_handed_values`.)
+  (written is TyReference) && el_types::type_var(e, written) >= 0 && !(el_ir::unspan(value) is NdVar)
+}
+
+// `Parser::own_tuple_tails`: `n` with the members copied of each tuple it can end in that is a
+// place's own — an element read, or a name that holds one (`v[1]!`, `v[1] ?? d`, an arm) — typed as
+// the last one.  Null where nothing was copied: what a call answers is a value of its own already.
+fn own_tuple_tails(e: el::El, vars: el_vars::Vars, n: ir::Node) -> Ex? {
+  match n {
+    NdSpan { pos, inner } => {
+      c = own_tuple_tails(e, vars, inner);
+      if c == null { null } else { ex(ir::NdSpan { pos: pos, inner: c!.code }, c!.tp) }
+    },
+    NdIf { cond, t, f } => {
+      tc = own_tuple_tails(e, vars, t);
+      fc = own_tuple_tails(e, vars, f);
+      if tc == null && fc == null {
+        return null;
+      }
+      tp = if fc != null { fc!.tp } else { tc!.tp };
+      ex(ir::NdIf { cond: cond, t: if tc == null { t } else { tc!.code }, f: if fc == null { f } else { fc!.code } }, tp)
+    },
+    NdInsert { items } => {
+      if len(items) == 0 {
+        return null;
+      }
+      c = own_tuple_tails(e, vars, el_ir::last(items));
+      if c == null { null } else { ex(ir::NdInsert { items: items[0..len(items) - 1] + [c!.code] }, c!.tp) }
+    },
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) == 0 {
+        return null;
+      }
+      if block[0].name == "tuple_unbox" {
+        place = match el_ir::unspan(ops[0]!) {
+          NdSet { inner } => match el_ir::unspan(inner) { NdCall { def_nr } => el::def(e, def_nr).name.starts_with("OpGet"), _ => false },
+          _ => false
+        };
+        if !place {
+          return null;
+        }
+        had = el_types::base(el_types::without_deps(block[0].result[0] ?? ir::TyVoid));
+        copied = el_ex_tuple::copy_unboxed_members(e, vars, ex(n, maybe_absent(had)));
+        return ex(copied.code, kept_members(had, copied.tp));
+      }
+      c = own_tuple_tails(e, vars, el_ir::last(ops));
+      if c == null {
+        return null;
+      }
+      bl = ir_pass_tree::with_operators(block[0]!, ops[0..len(ops) - 1] + [c!.code]);
+      bl.result = [c!.tp];
+      ex(ir::NdBlock { block: [bl] }, c!.tp)
+    },
+    NdVar { n: held } => own_held_members(e, vars, held),
+    _ => null
+  }
+}
+
+// The members of the tuple the local `held` keeps, each heap member copied; null where it is no tuple
+// or holds numbers only.
+fn own_held_members(e: el::El, vars: el_vars::Vars, held: integer) -> Ex? {
+  elems: vector<ir::TypeT> = match el_types::base(el_vars::tp(vars, held)) { TyTuple { elems } => elems, _ => return null };
+  if len([for t in elems if !is_scalar(el_types::base(t)) { 1 }]) == 0 {
+    return null;
+  }
+  items: vector<ir::Node> = [];
+  tps: vector<ir::TypeT> = [];
+  for t in elems {
+    c = el_ex_tuple::member_owned_copy(e, vars, held, ir::NdTupleGet { var: held, idx: t#index }, maybe_absent(t));
+    if c == null {
+      return null;
+    }
+    items += [c!.code];
+    tps += [kept_members(t, c!.tp)];
+  }
+  ex(ir::NdTuple { items: items }, ir::TyTuple { elems: tps })
+}
+
+// `@FR-L-Null` — the type `t` of a tuple's member with each record and list in it as one that may be
+// absent, as the members of `v[i]` are past the end: none of them comes back from its copy as a
+// record or a list where there was no tuple.
+fn maybe_absent(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { maybe_absent(m) }] },
+    TyOptional { inner } => if inner is TyTuple { maybe_absent(inner) } else { t },
+    TyReference { n: _, dep: _ } => ir::TyOptional { inner: t },
+    _ => if el_types::is_collection(t) || el_types::struct_enum_def(t) >= 0 { ir::TyOptional { inner: t } } else { t }
+  }
+}
+
+// The deps of the copies `of`, on the types the members `had`.
+fn kept_members(had: ir::TypeT, of: ir::TypeT) -> ir::TypeT {
+  parts: vector<ir::TypeT> = match el_types::base(of) { TyTuple { elems } => elems, _ => [] };
+  match had {
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { if m#index < len(parts) { kept_members(m, parts[m#index]!) } else { m } }] },
+    TyOptional { inner } => if inner is TyTuple { ir::TyOptional { inner: kept_members(inner, of) } } else { el_types::with_deps(had, el_types::deps(of)) },
+    _ => el_types::with_deps(had, el_types::deps(of))
+  }
+}
+
 // Does `n` hold a call that lends its answer, a name taken out of a tuple, or a member's copy?
-fn may_lend(e: el::El, n: ir::Node) -> boolean {
+fn may_lend(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   here = match n {
-    NdSet { inner } => el_ir::unspan(inner) is NdTupleGet,
+    NdSet { var, inner } => (el_ir::unspan(inner) is NdTupleGet) || whole_tuple_value(vars, var, inner) >= 0,
     NdBlock { block } => block[0].name == "tuple_member_copy",
     _ => lends_its_answer(e, n)
   };
@@ -98,7 +251,7 @@ fn may_lend(e: el::El, n: ir::Node) -> boolean {
     return true;
   }
   for c in el_ir::children(n) {
-    if may_lend(e, c) {
+    if may_lend(e, vars, c) {
       return true;
     }
   }
@@ -132,8 +285,15 @@ fn own_members_in(e: el::El, vars: el_vars::Vars, n: ir::Node, hd: Handed) -> ir
   match n {
     NdSet { var, inner } => {
       tp = el_vars::tp(vars, var);
-      if tp is TyTuple {
-        at = ir::NdSet { var: var, inner: own_handed_members(e, vars, inner, tp, hd) };
+      // `y = x` of a whole tuple: the template bound one record, here each member of its own is
+      // copied (loft#3750).
+      src = whole_tuple_value(vars, var, inner);
+      whole = if src < 0 { null } else { own_held_members(e, vars, src) };
+      if whole != null {
+        return ir::NdSet { var: var, inner: whole!.code };
+      }
+      if el_types::base(tp) is TyTuple {
+        at = ir::NdSet { var: var, inner: own_handed_members(e, vars, inner, el_types::base(tp), hd) };
       }
     },
     NdBlock { block } => {
@@ -177,7 +337,7 @@ fn own_handed_members(e: el::El, vars: el_vars::Vars, n: ir::Node, tp: ir::TypeT
     },
     NdBlock { block } => {
       ops = block[0].operators;
-      if len(ops) == 0 {
+      if len(ops) == 0 || block[0].name == "tuple_unbox" {
         return n;
       }
       ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, ops[0..len(ops) - 1] + [own_handed_members(e, vars, el_ir::last(ops), tp, hd)])] }
@@ -198,7 +358,14 @@ fn own_handed_members(e: el::El, vars: el_vars::Vars, n: ir::Node, tp: ir::TypeT
 
 fn own_member(e: el::El, vars: el_vars::Vars, m: ir::Node, mt: ir::TypeT, hd: Handed) -> ir::Node {
   if mt is TyTuple {
-    return own_handed_members(e, vars, m, mt, hd);
+    handed = own_handed_members(e, vars, m, mt, hd);
+    made = match el_ir::unspan(handed) { NdVar { n } => el_vars::made(vars, n), NdTuple { items: _ } => true, _ => false };
+    if made {
+      return handed;
+    }
+    // A tuple read off a place is that place's own (`t = (v[0], 1)`).
+    copied = own_tuple_tails(e, vars, handed);
+    return if copied == null { handed } else { copied!.code };
   }
   owner = member_copy_owner(m);
   if owner >= 0 {
@@ -217,7 +384,7 @@ fn own_member(e: el::El, vars: el_vars::Vars, m: ir::Node, mt: ir::TypeT, hd: Ha
   }
   x = match el_ir::unspan(m) { NdVar { n } => n, _ => -1 };
   written = x >= 0 && hd.again.contains(x) && (el_types::base(mt) is TyText || holds_a_list(mt));
-  if !written && !lends_its_answer(e, m) {
+  if !written && !lends_its_answer(e, m) && !reads_a_list_place(e, m, mt) {
     return m;
   }
   owned = el_types::without_deps(mt);
@@ -228,6 +395,37 @@ fn own_member(e: el::El, vars: el_vars::Vars, m: ir::Node, mt: ir::TypeT, hd: Ha
   el_ir::v_block([fill, ir::NdVar { n: w }], el_types::with_deps(owned, [w]), "tuple_member_copy")
 }
 
+// `Parser::reads_a_list_place`: is `m` a list read off a place (`v[0]`, `v[0]!`)?  The template copied
+// the member as a record, and that copy went where the instance binds a list.
+fn reads_a_list_place(e: el::El, m: ir::Node, tp: ir::TypeT) -> boolean {
+  if !el_types::is_collection(el_types::base(tp)) {
+    return false;
+  }
+  match el_ir::unspan(m) {
+    NdCall { def_nr } => el::def(e, def_nr).name.starts_with("OpGet"),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) == 0 {
+        return false;
+      }
+      tail = el_ir::unspan(el_ir::last(ops));
+      x = match tail { NdVar { n } => n, _ => -1 };
+      if x < 0 {
+        return reads_a_list_place(e, tail, tp);
+      }
+      for o in ops {
+        reads = match el_ir::unspan(o) { NdSet { var, inner } => var == x && reads_a_list_place(e, inner, tp), _ => false };
+        if reads {
+          return true;
+        }
+      }
+      false
+    },
+    NdIf { cond: _, t, f } => reads_a_list_place(e, t, tp) || reads_a_list_place(e, f, tp),
+    _ => false
+  }
+}
+
 // `part_copy`: the copy of the list `rhs` answers into the store of the name `v`.
 fn part_copy(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::Node) -> ir::Node? {
   el_ex_generic::collection_copy(e, v, rhs, el_types::base(el_types::without_deps(el_vars::tp(vars, v))))
@@ -236,7 +434,7 @@ fn part_copy(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::Node) -> ir::N
 // The backing a tuple's member is copied into, where it is a copy; -1 otherwise.
 fn member_copy_owner(m: ir::Node) -> integer {
   match el_ir::unspan(m) {
-    NdBlock { block } => if block[0].name == "tuple_member_copy" {
+    NdBlock { block } => if block[0].name == "tuple_member_copy" || block[0].name == "tuple_member_move" {
       match el_ir::unspan(el_ir::last(block[0].operators)) { NdVar { n } => n, _ => -1 }
     } else {
       -1
@@ -276,7 +474,7 @@ fn name_member_owners(vars: el_vars::Vars, code: ir::Node) {
   sets = sets_of(code);
   named: vector<integer> = [];
   for s in sets {
-    if named.contains(s.v) || !(el_vars::tp(vars, s.v) is TyTuple) {
+    if named.contains(s.v) || !(el_types::base(el_vars::tp(vars, s.v)) is TyTuple) {
       continue;
     }
     named += [s.v];
@@ -294,7 +492,11 @@ fn name_member_owners(vars: el_vars::Vars, code: ir::Node) {
 // `take_member_owners`: the tuple `tp` with each member depending on the backings of its copies in the
 // tuples `written`, in place of the owners it names where every tuple it can hold is `whole`ly known.
 fn with_member_owners(tp: ir::TypeT, written: vector<Written>, whole: boolean) -> ir::TypeT {
-  types: vector<ir::TypeT> = match tp { TyTuple { elems } => elems, _ => return tp };
+  types: vector<ir::TypeT> = match tp {
+    TyTuple { elems } => elems,
+    TyOptional { inner } => return ir::TyOptional { inner: with_member_owners(inner, written, whole) },
+    _ => return tp
+  };
   out: vector<ir::TypeT> = [];
   for mt in types {
     i = mt#index;
@@ -316,7 +518,16 @@ fn with_member_owners(tp: ir::TypeT, written: vector<Written>, whole: boolean) -
       continue;
     }
     kept = if whole && len(owners) == len(written) { el_types::without_deps(mt) } else { mt };
-    out += [el_types::with_deps(kept, [owners[-1]])];
+    // Beside the owners it keeps: `acc = init; acc = f(acc, x)` holds the copy at the first bind and
+    // lies in the call's buffer after it, and the buffer's rebind frees what the call still reads
+    // unless `acc` names it (`@FR-O-Detach`).  `LOFT_NO_KEPT_MEMBER_OWNERS=1` names the last copy alone.
+    all: vector<integer> = if env_variable("LOFT_NO_KEPT_MEMBER_OWNERS") == null { el_types::deps(kept) } else { [] };
+    for w in owners {
+      if !all.contains(w) {
+        all += [w];
+      }
+    }
+    out += [el_types::with_deps(kept, all)];
   }
   ir::TyTuple { elems: out }
 }
@@ -560,6 +771,14 @@ fn own_bind(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer, rhs: ir::No
         view_lent_arm_owners(e, vars, rhs);
         return el_ex_generic::owning_bind(vars, v, replace!, first);
       }
+    }
+  }
+  // A name that owns its store takes a copy of the element an unwrap answers (`x = v[1]!; …; x = d`):
+  // bound to the element itself it wrote into the list and released it.
+  if hd.rebound.contains(v) && len(el_types::deps(el_vars::tp(vars, v))) == 0 && (el_ir::unspan(rhs) is NdBlock) && reads_a_list_place(e, rhs, el_vars::tp(vars, v)) {
+    replace = part_copy(e, vars, v, rhs);
+    if replace != null {
+      return el_ex_generic::owning_bind(vars, v, replace!, first);
     }
   }
   if !lends_its_answer(e, rhs) {

@@ -11,17 +11,16 @@
 // remainder that grows a store proved apart (`LOFT_NO_DISTINCT_GROWTH`).
 
 use cgen_vr;
-use cgen_transient;
 use ir;
-use cgen::(Cx);
 use loop_shape;
 use opt_view;
-use cgen_fn;
 use cgen_apart;
 use cgen_hoist;
 use cgen_names;
+use cgen_ask;
+use cgen_arg;
+use cgen_cx::*;
 use cgen_w::*;
-use cgen_scalar;
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_RECORD_PTR") ?? "0") == "0"
@@ -46,7 +45,7 @@ fn no_elem() -> HeldElem {
 fn element_read(x: Cx, w: W, node: ir::Node) -> HeldElem {
   match loop_shape::unspan(node) {
     NdCall { def_nr, args } => {
-      name = cgen_fn::def_name(x.b, def_nr);
+      name = cgen_ask::def_name(x.b, def_nr);
       if len(args) != 3 || !(name == "OpGetVector" || name == "OpGetVectorNullable") {
         return no_elem();
       }
@@ -91,8 +90,8 @@ fn halts_on_null(x: Cx, stmt: ir::Node, ncr: integer) -> boolean {
   match loop_shape::unspan(stmt) {
     NdIf { cond, t, f } => {
       tests_null = match loop_shape::unspan(cond) {
-        NdCall { def_nr: not_nr, args: a } => len(a) == 1 && cgen_fn::def_name(x.b, not_nr) == "OpNot" && match loop_shape::unspan(a[0]) {
-          NdCall { def_nr: conv_nr, args: b } => len(b) == 1 && cgen_fn::def_name(x.b, conv_nr) == "OpConvBoolFromRef" && loop_shape::unspan(b[0]) == NdVar { n: ncr },
+        NdCall { def_nr: not_nr, args: a } => len(a) == 1 && cgen_ask::def_name(x.b, not_nr) == "OpNot" && match loop_shape::unspan(a[0]) {
+          NdCall { def_nr: conv_nr, args: b } => len(b) == 1 && cgen_ask::def_name(x.b, conv_nr) == "OpConvBoolFromRef" && loop_shape::unspan(b[0]) == NdVar { n: ncr },
           _ => false,
         },
         _ => false,
@@ -198,7 +197,7 @@ fn held_element_bind(x: Cx, w: W, op: ir::Node) -> HeldElem {
   match loop_shape::unspan(ops[1]) {
     NdIf { cond, t, f: _ } => {
       tests = match loop_shape::unspan(cond) {
-        NdCall { def_nr, args } => len(args) == 1 && cgen_fn::def_name(x.b, def_nr) == "OpConvBoolFromRef" && loop_shape::unspan(args[0]) == NdVar { n: ncc },
+        NdCall { def_nr, args } => len(args) == 1 && cgen_ask::def_name(x.b, def_nr) == "OpConvBoolFromRef" && loop_shape::unspan(args[0]) == NdVar { n: ncc },
         _ => false,
       };
       arm = arm_value(t);
@@ -251,7 +250,7 @@ fn bind(x: Cx, w: W, r: integer, ops: vector<ir::Node>, from: integer, ind: inte
 // `bind_param_ptrs`: a plain-record parameter read or written at least twice takes its
 // address at entry.
 pub fn bind_param_ptrs(x: Cx, w: W, code: ir::Node) {
-  if !enabled() || cgen_transient::lean(w) {
+  if !enabled() || cgen_ask::lean(w) {
     return;
   }
   stmts = match loop_shape::unspan(code) {
@@ -273,7 +272,7 @@ pub fn bind_param_ptrs(x: Cx, w: W, code: ir::Node) {
 // `bind_record_ptr`: after statement `at` of `ops` binds a plain record view, take its
 // address where the statements up to its last field use allow it.
 pub fn bind_record_ptr(x: Cx, w: W, ops: vector<ir::Node>, at: integer, ind: integer) {
-  if w.gen_elem != "" || cgen_transient::lean(w) || !enabled() || len(w.nk_skip) > 0 {
+  if w.gen_elem != "" || cgen_ask::lean(w) || !enabled() || len(w.nk_skip) > 0 {
     return;
   }
   r = opt_view::view_bound(x.b, ops[at]!);
@@ -332,7 +331,7 @@ pub fn rec_ptr_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: inte
       return none();
     }
     done = true;
-    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
+    fld = cgen_ask::literal(w, args[1], "field") ?? return none();
     read = "loft_pa_text(cx, {w.rec_ptrs[held].pa}, {fld}, {w.names[root_var]!}.store_nr)";
     view = w.field_view;
     w.field_view = false;
@@ -382,15 +381,15 @@ pub fn rec_ptr_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: inte
       f = if name == "OpGetInt4" { "loft_pa_int4" } else if name == "OpGetInt4Raw" { "loft_pa_int4_raw" } else { "loft_pa_int4_full" };
       return E { code: "{f}(cx, {pa}, {off})", kind: K_INT };
     }
-    min = cgen_scalar::literal(w, args[2], "minimum") ?? return none();
+    min = cgen_ask::literal(w, args[2], "minimum") ?? return none();
     g = if name == "OpGetByte" { "loft_pa_byte" } else if name == "OpGetByteNullable" { "loft_pa_byte_nullable" } else if name == "OpGetShort" { "loft_pa_short" } else { "loft_pa_short_raw" };
     return E { code: "{g}(cx, {pa}, {off}, {c_long(min)})", kind: K_INT };
   }
-  val = cgen_fn::expr(x, w, args[2], ind);
+  val = x.up.expr(x, w, args[2], ind);
   shape = if name == "OpSetInt" { "int" } else if name == "OpSetFloat" { "float" } else if name == "OpSetSingle" { "single" } else { "enum" };
   ty = held(shape);
   code = if name == "OpSetInt" { as_int(w, val) } else if name == "OpSetFloat" { as_float(w, val) } else if name == "OpSetSingle" { as_single(w, val) } else { as_enum(w, val) };
   t = temp(w, shape);
   line(w, ind, "{t} = ({ty}) ({code});");
-  E { code: "loft_pa_set_at(cx, {pa}, {w.rec_ptrs[at].pl}, {off}, &{t}, sizeof({ty}), {w.names[root]!}, {cgen_fn::site(w)})", kind: K_VOID }
+  E { code: "loft_pa_set_at(cx, {pa}, {w.rec_ptrs[at].pl}, {off}, &{t}, sizeof({ty}), {w.names[root]!}, {cgen_arg::site(w)})", kind: K_VOID }
 }

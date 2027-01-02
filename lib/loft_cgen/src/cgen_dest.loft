@@ -6,15 +6,15 @@
 // (`destination_site`, `destination_level`, `destination_names`) and the `__d` twin's half
 // (`destination`, `ds_decls`, `dest_scalar_set`, `dest_return`).
 
-use cgen_transient;
 use ir;
-use cgen;
-use cgen::(Cx);
-use cgen_w::*;
-use cgen_fn;
 use cgen_tables;
 use loop_shape;
 use opt_destination;
+use cgen_seen;
+use cgen_ask;
+use cgen_arg;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `destination`: a `__d` twin's return buffer is the caller's fresh element; a write to one of
 // its scalar fields is the local the twin answers (`loft_ds<k>`), and the result never adopts
@@ -48,7 +48,7 @@ pub fn scalar_set(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer,
   }
   done = true;
   shape = w.ds.scalars[k]!.shape;
-  e = cgen_fn::expr(x, w, args[2]!, ind);
+  e = x.up.expr(x, w, args[2]!, ind);
   v = if shape == "float" { as_float(w, e) } else if shape == "single" { as_single(w, e) } else if shape == "bool" { as_bool(w, e) } else { as_int(w, e) };
   E { code: "loft_ds{k} = {v}", kind: K_VOID }
 }
@@ -66,7 +66,7 @@ pub fn dest_return(w: W, ind: integer) {
   r = temp(w, w.ret);
   parts: vector<text> = [for s in w.ds.scalars { "loft_ds{s#index}" }];
   line(w, ind, "{r} = ({tuple_placeholder(w.ret)}){{ {parts.join(", ")} }};");
-  cgen_fn::ret_held(w, r, ind);
+  cgen_arg::ret_held(w, r, ind);
 }
 
 // `destination_names`: the chain's `__ds#m#.k` placeholders as the C tuples already named.
@@ -125,7 +125,7 @@ fn names_block(w: W, bl: ir::Block, names: vector<text>, shapes: vector<text>) -
 // mint comes before the first call and the element is finished only where the plain form moved: an
 // element minted and not finished is no member (`@FR-R-PushRec`).
 pub fn destination_site(x: Cx, w: W, ops: vector<ir::Node>, i: integer, ind: integer) -> integer {
-  if !opt_destination::enabled() || w.gen_elem != "" || cgen_transient::lean(w) {
+  if !opt_destination::enabled() || w.gen_elem != "" || cgen_ask::lean(w) {
     return -1;
   }
   site = opt_destination::site(x.b, ops, i, w.index, x.dest_memo);
@@ -134,12 +134,12 @@ pub fn destination_site(x: Cx, w: W, ops: vector<ir::Node>, i: integer, ind: int
   }
   // Every level's callee answers through its `__d` twin, which reads its body.
   for lv in site.levels {
-    if !cgen::body_seen(x, w.index, lv.callee) {
+    if !cgen_seen::body_seen(x, w.index, lv.callee) {
       return -1;
     }
   }
   for m in site.mint {
-    cgen_fn::stmt(x, w, m, ind);
+    x.up.stmt(x, w, m, ind);
   }
   names: vector<text> = [];
   shapes: vector<text> = [];
@@ -157,13 +157,13 @@ fn level(x: Cx, w: W, levels: vector<opt_destination::Level>, at: integer, names
   // The rewritten call and the arms' statements are copies of the IR: no decision keyed by a
   // node of it (an invariant's memo, a guarded chain) admits them, as in the Rust writer.
   w.no_memo += 1;
-  e = cgen_fn::expr(x, w, ir::NdCall { def_nr: lv.callee, args: args }, ind);
+  e = x.up.expr(x, w, ir::NdCall { def_nr: lv.callee, args: args }, ind);
   w.no_memo -= 1;
   if w.why != "" {
     return;
   }
   if w.ds_site >= 0 {
-    refuse(w, "@FR-R-Destination: the rewritten call of {cgen_fn::def_name(x.b, lv.callee)} was written without its twin");
+    refuse(w, "@FR-R-Destination: the rewritten call of {cgen_ask::def_name(x.b, lv.callee)} was written without its twin");
     return;
   }
   shape = opt_destination::tuple_shape(lv.shape);
@@ -179,7 +179,7 @@ fn level(x: Cx, w: W, levels: vector<opt_destination::Level>, at: integer, names
       continue;
     }
     w.no_memo += 1;
-    cgen_fn::stmt(x, w, names_in(w, op, names, shapes), ind + 1);
+    x.up.stmt(x, w, names_in(w, op, names, shapes), ind + 1);
     w.no_memo -= 1;
   }
   if at + 1 < len(levels) {
@@ -193,7 +193,7 @@ fn level(x: Cx, w: W, levels: vector<opt_destination::Level>, at: integer, names
       continue;
     }
     w.no_memo += 1;
-    cgen_fn::stmt(x, w, names_in(w, op, own_names, own_shapes), ind + 1);
+    x.up.stmt(x, w, names_in(w, op, own_names, own_shapes), ind + 1);
     w.no_memo -= 1;
   }
   line(w, ind, "}} else {{");
@@ -201,10 +201,10 @@ fn level(x: Cx, w: W, levels: vector<opt_destination::Level>, at: integer, names
     vt = filled_tp[k]!;
     cgen_tables::copy_type(x, vt);
     w.no_memo += 1;
-    r = cgen_fn::expr(x, w, filled[k]!, ind + 1);
+    r = x.up.expr(x, w, filled[k]!, ind + 1);
     w.no_memo -= 1;
-    line(w, ind + 1, "loft_remove_claims(cx, loft_types, {cgen::type_number(x, vt)}, {as_ref(w, r)});");
+    line(w, ind + 1, "loft_remove_claims(cx, loft_types, {type_number(x, vt)}, {as_ref(w, r)});");
   }
-  cgen_fn::stmt(x, w, lv.else_v, ind + 1);
+  x.up.stmt(x, w, lv.else_v, ind + 1);
   line(w, ind, "}}");
 }

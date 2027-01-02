@@ -1125,6 +1125,9 @@ impl Parser {
                             "is iterable",
                             "zero iterations",
                         );
+                    } else if matches!(is_type.base(), Type::Never) {
+                        // Refused where it stands, which is the one error.
+                        self.source_refused = true;
                     } else {
                         diagnostic!(
                             self.lexer,
@@ -1237,8 +1240,15 @@ impl Parser {
         if self.data.type_holds_generator(f_type)
             && let Some(release) = self.element_frame_release(f_type, &rec)
         {
+            let looked_up = matches!(rec.unspan(), Value::Call(..));
             let remove = self.cl("OpHashRemove", &[coll.clone(), rec, Value::Int(db_tp)]);
-            return Value::Insert(vec![release, remove]);
+            let steps = vec![release, remove];
+            // Both name the record by its lookup, which the scope pass runs once (`@FR-E-Once`).
+            return if looked_up {
+                crate::data::v_block(steps, Type::Void, crate::scopes::KEYED_REMOVAL)
+            } else {
+                Value::Insert(steps)
+            };
         }
         self.cl("OpHashRemove", &[coll.clone(), rec, Value::Int(db_tp)])
     }
@@ -2540,7 +2550,8 @@ impl Parser {
             // arithmetic that costs nothing to repeat.
             let (dest, mut ops) = self.hoist_index_arg(dest);
             ops.extend(self.tuple_place_write(&dest, 0, &elems, val.clone()));
-            return v_block(ops, Type::Void, "tuple_elem_index_set");
+            let name = self.tuple_write_name(val, "tuple_elem_index_set");
+            return v_block(ops, Type::Void, name);
         }
         // `@FR-L-Escape` — `h.f = inc` on a fn-typed struct FIELD, and `v[0] = inc` on a
         // fn-typed vector ELEMENT.
@@ -3140,9 +3151,12 @@ impl Parser {
     /// `@FR-Cap-Write` — `x#remove` changes the collection behind `place`.  No right names a
     /// removal, so a sandboxed function may make one in its own data alone (`@FR-Cap-Own`).
     fn judge_removal(&mut self, place: &Value) {
-        if self.in_sandbox && !self.first_pass && self.place_is_the_hosts(place) {
-            let pos = *self.lexer.peek_pos();
-            self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+        if !self.in_sandbox || self.first_pass {
+            return;
+        }
+        self.note_item_write(place);
+        if self.place_is_the_hosts(place) {
+            self.note_raw_write(false);
         }
     }
 
@@ -3989,7 +4003,7 @@ use #count instead"
     /// A call of the text-returning function `d_nr` with its visible arguments, the hidden
     /// `&text` result buffer each such function takes supplied from the caller-buffer pool, as
     /// an ordinary call's is (`try_bound_to_text_call`).
-    fn text_fn_call(&mut self, d_nr: u32, visible: Vec<Value>) -> Value {
+    pub(super) fn text_fn_call(&mut self, d_nr: u32, visible: Vec<Value>) -> Value {
         let mut visible = visible.into_iter();
         let mut args = Vec::new();
         for a in 0..self.data.attributes(d_nr) {
@@ -4383,6 +4397,8 @@ use #count instead"
     /// `check_vector` — that registers `vector<integer>`'s own row, which a narrow element
     /// does not own and must not overwrite.
     pub(crate) fn format_vector_row(&mut self, cont: &Type) -> u16 {
+        // (A list of tuples a generic call answers can be the first place its tuple is named.)
+        self.data.ensure_tuple_defs(&mut self.lexer, cont);
         if let Some(narrow) = self.data.narrow_vector_content(cont, &mut self.database) {
             return self.database.vector(narrow);
         }
@@ -4398,6 +4414,9 @@ use #count instead"
             self.database.db_type(shape, &self.data)
         } else {
             let d_nr = self.data.type_def_nr(cont);
+            if !self.first_pass && self.data.is_tuple_def(d_nr) {
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, d_nr);
+            }
             self.data.def(d_nr).known_type()
         };
         if db_tp == u16::MAX {
@@ -4409,36 +4428,72 @@ use #count instead"
         v
     }
 
-    /// The TUPLE a rendering of `tp` would reach, if any — a vector's element, a struct's
-    /// field, or one of those nested — with the type itself excluded, since a bare tuple is
-    /// refused by `append_data`'s own `_` arm and has its own pinned message.
-    ///
-    /// A record type may name itself (a linked node), so the walk carries what it has seen.
-    fn rendered_tuple_within(&self, tp: &Type) -> Option<Type> {
-        fn walk(
-            data: &crate::data::Data,
-            tp: &Type,
-            seen: &mut Vec<u32>,
-            top: bool,
-        ) -> Option<Type> {
-            match tp.base() {
-                Type::Tuple(_) if !top => Some(tp.base().clone()),
-                Type::Tuple(elems) => elems.iter().find_map(|e| walk(data, e, seen, false)),
-                Type::Vector(elm, _) => walk(data, elm, seen, false),
-                Type::Reference(d_nr, _) | Type::Enum(d_nr, _, _) => {
-                    if seen.contains(d_nr) {
-                        return None;
-                    }
-                    seen.push(*d_nr);
-                    data.def(*d_nr)
-                        .attributes
-                        .iter()
-                        .find_map(|a| walk(data, &a.typedef, seen, false))
-                }
-                _ => None,
-            }
+    /// `@FR-F-Render` — a tuple renders as the record it is stored as, so a list and a field of a
+    /// record write it the same way: the value to format and its type, with what has to be done
+    /// first in `list`.  An element of a list is that record already, and absent (`@FR-N-Index`)
+    /// it renders as an absent record does.  Any other tuple is put in a record of its own, which
+    /// stays absent where the tuple `may_miss` and does (`@FR-T-Absent`).  `None` while a member
+    /// has no type yet, and for a tuple with a `drop` hook below it, whose copy would release it
+    /// once more.
+    fn tuple_to_render(
+        &mut self,
+        elems: &[Type],
+        value: &Value,
+        may_miss: bool,
+        list: &mut Vec<Value>,
+    ) -> Option<(Value, Type)> {
+        let d = self.data.tuple_def(&mut self.lexer, elems);
+        if d == u32::MAX {
+            return None;
         }
-        walk(&self.data, tp, &mut Vec::new(), true)
+        let record = Type::Reference(d, crate::data::Deps::none());
+        if let Some(element) = self.tuple_element_ref(value)
+            && !self.data.is_open_instance(d)
+        {
+            if !self.first_pass {
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, d);
+            }
+            return Some((element, record));
+        }
+        if !self.first_pass {
+            if self.data.type_owns_droppable_anywhere(&record) {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Cannot format type {} here — a member has an `operator drop`, and a tuple is \
+                     formatted as a copy; format the members you want (`.0`, `.1`) or give the \
+                     tuple a named struct",
+                    Type::Tuple(elems.to_vec()).source_name(&self.data)
+                );
+                return None;
+            }
+            crate::typedef::lay_out_late(&mut self.data, &mut self.database, d);
+        }
+        let w = self.vars.work_refs(&record, &mut self.lexer);
+        let row = i32::from(self.data.def(d).known_type());
+        list.push(v_set(w, Value::Null));
+        let mut fill = vec![self.cl("OpDatabase", &[Value::Var(w), Value::Int(row)])];
+        if may_miss && !self.first_pass && !self.data.is_open_instance(d) {
+            let tuple = Type::Tuple(elems.to_vec());
+            let held = match value.unspan() {
+                Value::Var(v) => *v,
+                _ => self.bind_tuple_operand(value, &tuple, elems, "__shown", list),
+            };
+            let there = self.coalesce_not_null(&Value::Var(held), &tuple);
+            fill.extend(self.emit_tuple_set_ops(&Value::Var(w), 0, elems, Value::Var(held)));
+            // (In a loop the record of an earlier round is still there.)
+            let ended = self.cl("OpFreeRef", &[Value::Var(w)]);
+            let none = v_set(w, self.cl("OpNullRefSentinel", &[]));
+            list.push(v_if(
+                there,
+                v_block(fill, Type::Void, "shown_tuple"),
+                v_block(vec![ended, none], Type::Void, "shown_tuple_none"),
+            ));
+            return Some((Value::Var(w), record));
+        }
+        list.append(&mut fill);
+        list.extend(self.emit_tuple_set_ops(&Value::Var(w), 0, elems, value.clone()));
+        Some((Value::Var(w), record))
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -4455,6 +4510,7 @@ use #count instead"
         // `s: text?`) to its base, matching index/method dispatch which already
         // peel; inert gate-OFF (no `Optional` is ever constructed). A null-holding
         // value formats via its base-text/scalar sentinel exactly as gate-OFF.
+        let may_miss = tp.is_optional();
         let tp = match tp {
             Type::Optional(inner) => *inner,
             other => other,
@@ -4483,33 +4539,10 @@ use #count instead"
             (tp, format)
         };
         self.sandbox_read_whole(&tp, format);
-        // `@FR-F-Render` — a tuple has no rendering, and that answer holds wherever the walk
-        // REACHES one.  The refusal below is the `_` arm of the match on this type, so it
-        // caught `"{t}"` and nothing else: a vector of tuples, a tuple FIELD of a struct and a
-        // nested vector all took the record walker instead, which renders a record's members
-        // by name — and a tuple's members are the synthetic `__tuple`'s, so the reader got
-        // `[{_0:1,_1:"a"}]`, an internal spelling the language does not have.
-        //
-        // The JSON spec is the exception, and it is one the documentation MAKES: the JSON
-        // chapter states that *"a tuple is an object with `_0`, `_1` … keys, not a JSON
-        // array"*, with a page and a doc test (`tests/docs/24-json.loft`).  That is a
-        // serialisation, where `_0` is a key rather than a name shown to a reader, so it
-        // stays as documented — and the tension with `(T-Absent)`'s *"a tuple has no faithful
-        // document form anyway"* is recorded in INCONSISTENCIES.md for the owner rather than
-        // settled here.
-        if !self.first_pass
-            && state.radix >= 0
-            && let Some(inner) = self.rendered_tuple_within(&tp)
-        {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "Cannot format type {} — it reaches the tuple {}, and a tuple has no \
-                 rendering; format the members you want (`.0`, `.1`) or give that tuple a \
-                 named struct",
-                tp.source_name(&self.data),
-                inner.source_name(&self.data),
-            );
+        if let Type::Tuple(elems) = tp.base() {
+            if let Some((record, rec_tp)) = self.tuple_to_render(elems, format, may_miss, list) {
+                self.append_data(rec_tp, list, append, append_value, &record, state);
+            }
             return;
         }
         let var = Value::Var(append);
@@ -4541,7 +4574,9 @@ use #count instead"
                     )),
                     Value::Int(Self::FORMAT_PENDING),
                     Value::Int(tv as i32),
-                    Value::Int(i32::from(append_value)),
+                    Value::Int(
+                        i32::from(append_value) | if may_miss { Self::FORMAT_MAY_MISS } else { 0 },
+                    ),
                     Value::Int(state.radix),
                     Value::Boolean(state.plus),
                     Value::Boolean(state.note),
@@ -4773,20 +4808,6 @@ use #count instead"
                     ],
                 ));
             }
-            // A record-backed `&(…)` names a `__tuple<…>` RECORD (`(T-Ref-Rep)`), and
-            // `@FR-B-Ref-Uniform` makes it formatted exactly as the tuple it stands for — which
-            // a format refuses.  Formatted as a record it printed the compiler's own `_0`/`_1`
-            // fields where the stack-backed twin refused.
-            Type::Reference(d_nr, _) if self.data.def(d_nr).name().starts_with("__tuple<") => {
-                if !self.first_pass {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "Cannot format type {}",
-                        Type::Reference(d_nr, crate::data::Deps::none()).source_name(&self.data)
-                    );
-                }
-            }
             Type::Reference(d_nr, _) => {
                 // P242 fix: when `d_nr` is the current generic
                 // function's type variable AND the bound supplies
@@ -4830,6 +4851,33 @@ use #count instead"
                     if !self.first_pass {
                         let name = crate::data::Data::type_var_spelling(self.data.def(d_nr).name())
                             .to_string();
+                        // `@FR-G-Companion` — a companion's bound stands in its interface, which
+                        // a program can not change where the standard library declares it.
+                        if let Some((iface, item)) = name.split_once('.') {
+                            let owner = self.data.def_nr(iface);
+                            if owner != u32::MAX
+                                && self.data.def(owner).source == crate::data::STD_SOURCE
+                            {
+                                diagnostic!(
+                                    self.lexer,
+                                    Level::Error,
+                                    "companion type {name} cannot be formatted — `{iface}` gives \
+                                     it no bound that renders it; take a function that writes it \
+                                     as a parameter: `write: fn(T.{item}) -> text`, `T` being the \
+                                     type bounded by `{iface}`"
+                                );
+                            } else {
+                                diagnostic!(
+                                    self.lexer,
+                                    Level::Error,
+                                    "companion type {name} cannot be formatted — `\"{{…}}\"` needs \
+                                     a bound that renders it; write `type {item}: Printable;` in \
+                                     `interface {iface}` (every built-in satisfies it, and a user \
+                                     type does by defining `operator to_text(self: …) -> text`)"
+                                );
+                            }
+                            return;
+                        }
                         diagnostic!(
                             self.lexer,
                             Level::Error,
@@ -4865,16 +4913,15 @@ use #count instead"
                 let fmt = format.clone();
                 let e_tp = self.data.def(d_nr).known_type();
                 if e_tp == u16::MAX || !is_ref {
-                    // A scalar enum is a byte, not a record, so it never reaches
-                    // the record walker below: it is cast to text HERE, before
-                    // the format spec is applied, which is why `:j` on a bare
-                    // scalar enum still renders the unquoted name (loft#768's
-                    // residual).  Carrying the JSON-ness into the cast is not
-                    // enough — `Str` is a borrowed view, and the quoted form has
-                    // nowhere to live now that the Str-lifetime scratch buffer
-                    // is retired.  The fix is a destination-passing op that
-                    // appends into the work buffer, as `OpFormatDatabase` does.
-                    let e_val = self.cl("OpCastTextFromEnum", &[fmt, Value::Int(i32::from(e_tp))]);
+                    // A scalar enum is a byte, not a record, so it never reaches the record
+                    // walker below: it is cast to text here, and `:j` puts its name in the
+                    // object that the walker writes for it inside a list (`@FR-F-Mode`).
+                    let mut e_val =
+                        self.cl("OpCastTextFromEnum", &[fmt, Value::Int(i32::from(e_tp))]);
+                    if state.radix < 0 && !self.first_pass {
+                        e_val =
+                            self.text_fn_call(self.data.def_nr("n___variant_as_json"), vec![e_val]);
+                    }
                     self.append_data_text(list, start, var, e_val, state);
                 } else {
                     list.push(self.cl(
@@ -5183,7 +5230,7 @@ use #count instead"
             Some(names) => self.destructure_binders(names, for_var, &var_tp),
             None => Vec::new(),
         };
-        let mut if_step = self.loop_filter();
+        let mut if_step = self.loop_filter(for_var);
         let mut create_iter = expr;
         let slice_spec = crate::parser::convert::slice_iter_ivar(&create_iter)
             .and_then(|iv| self.slice_cursors.remove(&(self.context, iv)));

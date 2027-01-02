@@ -13,13 +13,8 @@
 
 use ir;
 use loop_shape;
-use cgen;
-use cgen::(Cx);
-use cgen_w::*;
-use cgen_fn;
 use cgen_types;
 use cgen_tables;
-use cgen_ref;
 use types;
 use opt_push;
 use opt_view;
@@ -30,23 +25,27 @@ use opt_vr_sites;
 use opt_vr_facts;
 use opt_vr;
 use own;
+use cgen_ask;
+use cgen_arg;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   opt_vr_shape::def_name(b, d)
 }
 
 // `Cx::value_records`: the plan the C writes from, asked once.
-pub fn plan(x: Cx) -> opt_vr_layout::ValueRecords {
+pub fn ask_plan(x: Cx) {
   if !x.vr.asked {
     x.vr = opt_vr::c_plan(x.b, x.writes, x.ops);
     x.vr_marked = [for _ in x.b.data.definitions { false }];
   }
-  x.vr
 }
 
 // `Cx::vr_ctype`: the C shape of layout `key` — a tuple of its fields, the presence after them.
 pub fn ctype(x: Cx, key: integer) -> text {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   at = opt_vr_layout::type_at(vr, key);
   if at < 0 {
     return "";
@@ -63,13 +62,15 @@ pub fn ctype(x: Cx, key: integer) -> text {
 }
 
 fn layout(x: Cx, key: integer) -> opt_vr_layout::VTuple {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   vr.types[opt_vr_layout::type_at(vr, key)]!
 }
 
 // `d`'s code marked with the plan's node-keyed facts, once, before any body of it is written.
 pub fn mark(x: Cx, d: integer) {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   if !opt_vr_facts::has_any(vr) || x.vr_marked[d]! || len(x.b.data.bodies[d]!.code) == 0 {
     return;
   }
@@ -80,7 +81,8 @@ pub fn mark(x: Cx, d: integer) {
 
 // `FnWriter::new`'s `VrFn::of`: the facts of `d` for its writer.
 pub fn setup(x: Cx, w: W, d: integer) {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   if !opt_vr_facts::has_any(vr) {
     return;
   }
@@ -89,7 +91,8 @@ pub fn setup(x: Cx, w: W, d: integer) {
 
 // `value_local_shapes`: the struct shapes of `d`'s value locals and tuple parameters.
 pub fn local_shapes(x: Cx, d: integer, shapes: vector<text>) {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   if !opt_vr_facts::has_any(vr) {
     return;
   }
@@ -108,7 +111,8 @@ pub fn local_shapes(x: Cx, d: integer, shapes: vector<text>) {
 // drops (-1 none).
 pub fn callee(x: Cx, d: integer, dropped: &integer) -> integer {
   dropped = -1;
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   key = opt_vr_shape::at(vr.fns, d);
   if key >= 0 {
     dropped = opt_vr_shape::ret_buffer_attr(x.b.data.definitions[d]!);
@@ -118,7 +122,8 @@ pub fn callee(x: Cx, d: integer, dropped: &integer) -> integer {
 
 // The tuple parameters of `d` in argument order, as `[idx, key, …]`.
 pub fn tuple_params(x: Cx, d: integer) -> vector<integer> {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   idxs: vector<integer> = [];
   for p in vr.params {
     if p.d == d {
@@ -153,7 +158,8 @@ fn member(x: Cx, w: W, v: integer, off: integer, shape: &text, key: &integer) ->
   if key < 0 {
     return "";
   }
-  idx = opt_vr_layout::index_of(plan(x), key, off);
+  ask_plan(x);
+  idx = opt_vr_layout::index_of(x.vr, key, off);
   if idx < 0 {
     return "";
   }
@@ -196,7 +202,7 @@ pub fn vr_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
   }
   if name == "OpFreeRefIfDistinct" && storeless(w, var_arg(args, 1)) {
     done = true;
-    return cgen_fn::op_call(x, w, "OpFreeRef", [args[0]!], ind);
+    return x.up.op_call(x, w, "OpFreeRef", [args[0]!], ind);
   }
   if (name == "OpDatabase" || name == "OpDatabaseNP") && vr_dead(w, first) {
     done = true;
@@ -287,8 +293,8 @@ pub fn vr_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       return none();
     }
     done = true;
-    val = as_shape(w, cgen_fn::expr(x, w, args[2]!, ind), sh);
-    dropped = "loft_write_dropped(cx, loft_ref_null(cx), {cgen_fn::site(w)})";
+    val = as_shape(w, x.up.expr(x, w, args[2]!, ind), sh);
+    dropped = "loft_write_dropped(cx, loft_ref_null(cx), {cgen_arg::site(w)})";
     p = presence(x, key, w.names[v]!);
     if p != "" {
       return E { code: "(({p} == 1) ? (void) ({m} = {val}) : {dropped})", kind: K_VOID };
@@ -342,7 +348,7 @@ fn copy(x: Cx, w: W, args: vector<ir::Node>, ind: integer, done: &boolean) -> E 
   done = true;
   key = vr_local(w, root);
   held_at = held_ptr(x, w, args[1]!);
-  dst = as_ref(w, cgen_fn::expr(x, w, args[1]!, ind));
+  dst = as_ref(w, x.up.expr(x, w, args[1]!, ind));
   d = temp(w, "ref");
   line(w, ind, "{d} = {dst};");
   s = w.names[root]!;
@@ -350,7 +356,7 @@ fn copy(x: Cx, w: W, args: vector<ir::Node>, ind: integer, done: &boolean) -> E 
   pre = if p == "" { "" } else { "{p} == 1 && " };
   // `@FR-E-Report` — a copy into a null place is dropped and reported once; an absent source copies
   // nothing and says nothing.
-  line(w, ind, "if (LOFT_UNLIKELY({pre}{d}.store_nr == 0xFFFF)) loft_write_dropped(cx, {d}, {cgen_fn::site(w)});");
+  line(w, ind, "if (LOFT_UNLIKELY({pre}{d}.store_nr == 0xFFFF)) loft_write_dropped(cx, {d}, {cgen_arg::site(w)});");
   if p != "" {
     raw = match loop_shape::unspan(args[2]!) { NdInt { n } => n, _ => -1 };
     if raw < 0 || raw > 65535 {
@@ -365,7 +371,7 @@ fn copy(x: Cx, w: W, args: vector<ir::Node>, ind: integer, done: &boolean) -> E 
     line(w, ind, "}} else {{");
     null_arm = fresh_null_arm(x, args, d);
     if null_arm == "" {
-      null_arm = "loft_copy_record(cx, loft_types, {cgen::type_number(x, tp)}, loft_ref_null(cx), {d}, {flags});";
+      null_arm = "loft_copy_record(cx, loft_types, {type_number(x, tp)}, loft_ref_null(cx), {d}, {flags});";
     }
     line(w, ind + 1, null_arm);
     line(w, ind, "}}");
@@ -384,7 +390,7 @@ fn fresh_null_arm(x: Cx, args: vector<ir::Node>, dst: text) -> text {
   }
   tp = raw & 16383;
   is_struct = len(x.b.types[tp].parts) > 0 && (x.b.types[tp].parts[0]! is PtStruct);
-  if !is_struct || cgen_ref::default_is_zero_registered(x, tp) {
+  if !is_struct || cgen_ask::default_is_zero_registered(x, tp) {
     return "";
   }
   "loft_fill(cx, {dst}, {cgen_tables::default_name(x, tp)}, {x.b.types[tp].size});"
@@ -462,7 +468,7 @@ fn write_fields(x: Cx, w: W, key: integer, d: text, s: text, base: integer, end:
       cgen_tables::copy_type(x, elem);
       add = if x.b.types[elem].linked { "loft_vec_add_array" } else { "loft_vec_add" };
       line(w, ind, "loft_set_int4(cx, {d}, {a}, INT64_C(0));");
-      line(w, ind, "{add}(cx, loft_types, {cgen::type_number(x, elem)}, loft_field(cx, {d}, {a}), {s}.f{i});");
+      line(w, ind, "{add}(cx, loft_types, {type_number(x, elem)}, loft_field(cx, {d}, {a}), {s}.f{i});");
       continue;
     }
     line(w, ind, if rt == "f64" { "loft_set_float(cx, {d}, {a}, {s}.f{i});" } else if rt == "f32" { "loft_set_single(cx, {d}, {a}, {s}.f{i});" } else if rt == "bool" { "loft_set_byte(cx, {d}, {a}, {s}.f{i});" } else { "loft_set_int(cx, {d}, {a}, {s}.f{i});" });
@@ -506,7 +512,7 @@ pub fn set(x: Cx, w: W, var: integer, v: ir::Node, ind: integer) -> boolean {
     line(w, ind, "{target} = ({held(c)}) {initial(c)};");
     return true;
   }
-  cgen_fn::assign(x, w, v, target, c, ind);
+  x.up.assign(x, w, v, target, c, ind);
   flush(w, ind);
   true
 }
@@ -535,7 +541,7 @@ pub fn assign(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: integer)
     dense = opt_vr_layout::layout_record(wk);
     ds = ctype(x, dense);
     inner = temp(w, ds);
-    cgen_fn::assign(x, w, without_widen(v), inner, ds, ind);
+    x.up.assign(x, w, without_widen(v), inner, ds, ind);
     n = len(layout(x, dense).offs);
     parts: vector<text> = [for i in 0..n { "{inner}.f{i}" }];
     line(w, ind, "{target} = ({held(shape)}) {{ {parts.join(", ")}, 1 }};");
@@ -602,7 +608,7 @@ fn getters(x: Cx, w: W, key: integer, src: ir::Node, target: text, c: text, ind:
         refuse(w, "a view part read off a value local's sub-record");
         return;
       }
-      e = cgen_fn::expr(x, w, ir::NdCall { def_nr: getter_def(x.b, rt), args: [src, ir::NdInt { n: o }] }, ind);
+      e = x.up.expr(x, w, ir::NdCall { def_nr: getter_def(x.b, rt), args: [src, ir::NdInt { n: o }] }, ind);
       parts += [as_shape(w, e, if rt == "f64" { "float" } else if rt == "f32" { "single" } else if rt == "bool" { "bool" } else { "int" })];
     }
     if t.nullable {
@@ -612,7 +618,7 @@ fn getters(x: Cx, w: W, key: integer, src: ir::Node, target: text, c: text, ind:
     line(w, ind, "{target} = ({held(c)}) {{ {parts.join(", ")} }};");
     return;
   }
-  r = cgen_fn::expr(x, w, src, ind);
+  r = x.up.expr(x, w, src, ind);
   rt2 = temp(w, "ref");
   line(w, ind, "{rt2} = {as_ref(w, r)};");
   parts2: vector<text> = [];
@@ -676,7 +682,7 @@ fn object(x: Cx, w: W, bl: ir::Block, exit: integer, target: text, c: text, ind:
       break;
     }
     if loop_shape::unspan(op) is NdSet {
-      cgen_fn::stmt(x, w, op, ind);
+      x.up.stmt(x, w, op, ind);
       continue;
     }
     ws: vector<SlotWrite> = [];
@@ -686,14 +692,15 @@ fn object(x: Cx, w: W, bl: ir::Block, exit: integer, target: text, c: text, ind:
     for sw in ws {
       // Each field's value is a clone of the program's: written as a copy (`no_memo`).
       w.no_memo += 1;
-      e = cgen_fn::expr(x, w, sw.val, ind);
+      e = x.up.expr(x, w, sw.val, ind);
       w.no_memo -= 1;
       tv = temp(w, members[sw.idx]!);
       line(w, ind, "{tv} = {as_shape(w, e, members[sw.idx]!)};");
       parts[sw.idx] = tv;
     }
   }
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   for i in 0..n {
     if !opt_vr_layout::is_view_part(t.rts[i]!) {
       continue;
@@ -722,7 +729,7 @@ fn object(x: Cx, w: W, bl: ir::Block, exit: integer, target: text, c: text, ind:
   line(w, ind, "{target} = ({held(c)}) {{ {parts.join(", ")} }};");
   if opt_vr_shape::object_own_return(bl) >= 0 {
     object_releases(x, w, bl, split, ind);
-    cgen_fn::ret_held(w, target, ind);
+    cgen_arg::ret_held(w, target, ind);
   }
   true
 }
@@ -752,10 +759,10 @@ fn view_place(x: Cx, w: W, vv: opt_vr_layout::VView, ind: integer) -> text {
     return "loft_ref_null(cx)";
   }
   if vv.kind == 1 {
-    e = as_ref(w, cgen_fn::expr(x, w, ir::NdVar { n: vv.elem }, ind));
+    e = as_ref(w, x.up.expr(x, w, ir::NdVar { n: vv.elem }, ind));
     return "loft_field(cx, {e}, {vv.eoff})";
   }
-  r = as_ref(w, cgen_fn::expr(x, w, ir::NdVar { n: vv.root_v }, ind));
+  r = as_ref(w, x.up.expr(x, w, ir::NdVar { n: vv.root_v }, ind));
   container = if vv.root_f == 4294967295 { r } else { "loft_field(cx, {r}, {vv.root_f})" };
   "loft_field(cx, loft_vec_get(cx, {container}, {element_stride(x.b, vv.ptp, vv.fld)}, INT64_C(-1)), {vv.eoff})"
 }
@@ -808,7 +815,8 @@ struct SlotWrite {
 // calls a function writes none either, so the block is no leaf rather than calling it once per
 // field.  False after a refusal.
 fn slot_writes(x: Cx, w: W, op: ir::Node, key: integer, t: opt_vr_layout::VTuple, buf: integer, out: vector<SlotWrite>) -> boolean {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   u = loop_shape::unspan(op);
   d = match u { NdCall { def_nr, args: _ } => def_nr, _ => return true };
   args: vector<ir::Node> = match u { NdCall { def_nr: _, args } => args, _ => [] };
@@ -938,7 +946,7 @@ fn object_releases(x: Cx, w: W, bl: ir::Block, split: integer, ind: integer) {
     }
     u = loop_shape::unspan(op);
     if !((u is NdReturn) || (u is NdVar) || (u is NdLine)) {
-      cgen_fn::stmt(x, w, op, ind);
+      x.up.stmt(x, w, op, ind);
     }
   }
 }
@@ -947,7 +955,7 @@ fn object_releases(x: Cx, w: W, bl: ir::Block, split: integer, ind: integer) {
 // struct; the block's other statements run; the mint, the copy and the delivery go.
 fn mv_return(x: Cx, w: W, bl: ir::Block, target: text, c: text, ind: integer) {
   src = opt_vr_shape::mv_return_source(x.b, bl);
-  cgen_fn::assign(x, w, src, target, c, ind);
+  x.up.assign(x, w, src, target, c, ind);
   if len(bl.operators) == 0 {
     return;
   }
@@ -956,10 +964,10 @@ fn mv_return(x: Cx, w: W, bl: ir::Block, target: text, c: text, ind: integer) {
     if nm == "OpCopyRecord" || nm == "OpDatabase" {
       continue;
     }
-    cgen_fn::stmt(x, w, op, ind);
+    x.up.stmt(x, w, op, ind);
   }
   if loop_shape::unspan(bl.operators[len(bl.operators) - 1]!) is NdReturn {
-    cgen_fn::ret_held(w, target, ind);
+    cgen_arg::ret_held(w, target, ind);
   }
 }
 
@@ -1039,23 +1047,24 @@ pub fn arg(x: Cx, w: W, a: ir::Node, key: integer, ind: integer) -> text {
       t = temp(w, c);
       parts: vector<text> = [];
       for i in order {
-        parts += [cgen_fn::expr(x, w, ir::NdTupleGet { var: carrier, idx: i }, ind).code];
+        parts += [x.up.expr(x, w, ir::NdTupleGet { var: carrier, idx: i }, ind).code];
       }
       line(w, ind, "{t} = ({held(c)}) {{ {parts.join(", ")} }};");
       return t;
     }
   }
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   sctx = opt_vr_shape::Ctx { ops: x.ops, d: w.index, admitted: vr.fns, params: vr.params, locals: w.vr.locals, own: if opt_vr_shape::at(vr.fns, w.index) >= 0 { w.index } else { -1 }, sites: vr.sites, sp: vr.sp, binds: opt_vr_shape::binds_of_body(x.b, w.index) };
   form = opt_vr_sites::tuple_arg_form(x.b, sctx, a, key);
   t2 = temp(w, c);
   if form == 0 {
-    cgen_fn::assign(x, w, a, t2, c, ind);
+    x.up.assign(x, w, a, t2, c, ind);
   } else if form == 1 {
     dense = opt_vr_layout::layout_record(key);
     dc = ctype(x, dense);
     dt = temp(w, dc);
-    cgen_fn::assign(x, w, a, dt, dc, ind);
+    x.up.assign(x, w, a, dt, dc, ind);
     n = len(layout(x, dense).offs);
     parts2: vector<text> = [for i in 0..n { "{dt}.f{i}" }];
     line(w, ind, "{t2} = ({held(c)}) {{ {parts2.join(", ")}, 1 }};");
@@ -1126,9 +1135,9 @@ pub fn forward(x: Cx, w: W, call: text, key: integer, buf: integer, ind: integer
   line(w, ind, "{t} = {call};");
   b = w.names[buf]!;
   tp = opt_vr_layout::layout_record(key);
-  size = cgen_ref::enum_parent_size(x.b, tp);
+  size = cgen_ask::enum_parent_size(x.b, tp);
   cgen_tables::describe_type(x, tp);
-  line(w, ind, "if (!({b}.store_nr != 0xFFFF && {b}.rec != 0)) loft_database_typed(cx, &{b}, {size}, {cgen::type_number(x, tp)});");
+  line(w, ind, "if (!({b}.store_nr != 0xFFFF && {b}.rec != 0)) loft_database_typed(cx, &{b}, {size}, {type_number(x, tp)});");
   write_fields(x, w, key, b, t, 0, 9223372036854775807, "", ind);
   E { code: b, kind: K_REF }
 }

@@ -8,8 +8,9 @@
 // CHANNEL: what one consumer prints with its library placed in each of the three ways, and the refusal of each fault.
 // WITNESS: the way whose output is another; a run that is ended by the clock.
 // HOLDS: every value.  Beside `placement_test.loft`, which asks for the relayed fault and the unknown word.
-// @ARGS: --lib lib/process/src
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
+use shell;
 
 const LIBRARY = `
 use process;
@@ -152,7 +153,7 @@ fn test_a_library_answers_the_same_wherever_it_runs() {
   place(d, "process", LIBRARY);
   same("a process", call(d, "consumer.loft", []));
   // (Windows has no library behind a server.)
-  if (env_variable("OS") ?? "") == "Windows_NT" { away(d); return; }
+  if shell::left_out_on_windows("a library behind a server is a POSIX host's") { away(d); return; }
   place(d, "remote", LIBRARY);
   s = serve(d);
   r = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}"]);
@@ -168,7 +169,7 @@ fn refused(way: text, r: process::Run, words: vector<text>) {
 }
 
 fn test_a_library_that_dies_in_a_call_is_an_error() {
-  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  if shell::left_out_on_windows("a library behind a server is a POSIX host's") { return; }
   d = folder("dies");
   put("{d}/consumer.loft", DYING);
   place(d, "process", LIBRARY);
@@ -186,23 +187,28 @@ fn test_a_library_that_dies_in_a_call_is_an_error() {
 }
 
 fn test_a_library_that_does_not_fit_is_refused() {
-  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  if shell::left_out_on_windows("a library behind a server is a POSIX host's") { return; }
   d = folder("fits");
-  put("{d}/consumer.loft", "use svc::*;\nfn main() {{ println(\"after {{take(P {{ a: 1, b: 2 }})}}\"); }}\n");
-  one = "pub struct P {{ pub a: integer, pub b: u8 }}\npub fn take(p: P) -> integer {{ p.a * 10 + p.b }}\n";
-  place(d, "remote", "pub struct P {{ pub b: u8, pub c: u8, pub a: integer }}\npub fn take(p: P) -> integer {{ p.a * 10 + p.b }}\n");
+  put("{d}/consumer.loft", "use svc::*;\nfn main() {{ f = take; println(\"after {{take(P {{ a: 1, b: 2 }})}} {{f(P {{ a: 3, b: 4 }})}} {{upto(4)}}\"); }}\n");
+  one = "pub struct P {{ pub a: integer, pub b: u8 }}\npub fn take(p: P) -> integer {{ p.a * 10 + p.b }}\npub fn upto(n: integer) -> integer {{ t = 0; for i in 0..n {{ t += i; }} t }}\n";
+  // The server's own answers are others, so that each call tells which side gave it.
+  place(d, "remote", "pub struct P {{ pub b: u8, pub c: u8, pub a: integer }}\npub fn take(p: P) -> integer {{ p.a * 1000 + p.b }}\npub fn upto(n: integer) -> integer {{ t = 100; for i in 0..n {{ t += i; }} t }}\n");
   s = serve(d);
   place(d, "remote", one);
   r = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}"]);
+  // The second run may take the program from the cache.
+  again = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}"]);
   r0 = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}", "LOFT_REQUIRE_PLACEMENT=1"]);
   _ = s.run.stop();
   // The call runs beside the program, unless every call has to cross.
-  assert(r.ok && r.stdout == "after 12\n" && r.stderr.contains("'svc::take' is not placed"), "another layout: {r.code}\n{r.stdout}\n{r.stderr}");
+  for o in [r, again] {
+    assert(o.ok && o.stdout == "after 12 34 106\n" && o.stderr.contains("'svc::take' is not placed") && !o.stderr.contains("svc::upto"), "another layout: {o.code}\n{o.stdout}\n{o.stderr}");
+  }
   refused("another layout", r0, ["LOFT_REQUIRE_PLACEMENT", "'svc::take' is not placed"]);
   s2 = serve(d);
   r2 = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s2.address}"]);
   _ = s2.run.stop();
-  assert(r2.ok && r2.stdout == "after 12\n", "the same library: {r2.stdout}\n{r2.stderr}");
+  assert(r2.ok && r2.stdout == "after 12 34 6\n", "the same library: {r2.stdout}\n{r2.stderr}");
   // A library that does not parse is served by nobody, and the line at fault is told.
   place(d, "remote", "pub fn broken( -> integer {{\n");
   bad: process::Command = "{process::path(beside())} --lib-server 127.0.0.1:0 {process::path("{d}/libs/svc")}";

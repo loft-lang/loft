@@ -125,8 +125,8 @@ impl Scopes<'_> {
 /// Does this return expression's terminal value reduce to `null` — a bare `Value::Null`
 /// or the reference sentinel `null_nr` names?
 ///
-/// Descends `Block`/`Insert`/`Span` to the tail.  A nested `if` is NOT descended: an arm
-/// that IS null and a branch that merely CONTAINS one are different answers, and only the
+/// Descends `Block`/`Insert`/`Span` to the tail.  A nested `if` is null where BOTH its arms are:
+/// an arm that IS null and a branch that merely CONTAINS one are different answers, and only the
 /// first belongs to a terminal — `return_has_null_arm` is the walker that asks the second.
 ///
 /// A `Return`/`Drop` wrapper IS descended, because this is asked about a return
@@ -143,6 +143,9 @@ fn is_null_terminal(expr: &Value, null_nr: u32) -> bool {
             .last()
             .is_some_and(|o| is_null_terminal(o, null_nr)),
         Value::Insert(ops) => ops.last().is_some_and(|o| is_null_terminal(o, null_nr)),
+        // Null on both of its ways: the last variant of an exhaustive `match`, whose fallback no
+        // run reaches (loft#3748).
+        Value::If(_, t, f) => is_null_terminal(t, null_nr) && is_null_terminal(f, null_nr),
         Value::Return(inner) | Value::Drop(inner) => is_null_terminal(inner, null_nr),
         _ => false,
     }

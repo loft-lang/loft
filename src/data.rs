@@ -45,6 +45,7 @@ mod layout;
 mod lookup;
 mod names;
 mod operators;
+mod other_files;
 mod own_names;
 mod sources;
 mod types;
@@ -55,6 +56,7 @@ pub(crate) use def_index::DefIndex;
 pub use definition::*;
 pub use deps::*;
 pub use layout::*;
+pub use other_files::*;
 pub use types::*;
 pub use value::*;
 
@@ -598,10 +600,14 @@ pub struct Data {
     /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
     /// taken by the walk pass when a header is written.
     pub walk_effects: HashMap<u32, String>,
-    /// `@FR-E-Place` — the followed forms a file makes of its functions for the callers in other
-    /// files (`parser::place_follow::list_forms`), each with the fact its header gives of it
-    /// (`scopes::placed_facts::FACT_LIST_FORM`).
-    pub list_forms: HashMap<u32, String>,
+    /// `@FR-E-Place` — what the files of this process ask of other files' functions, and answer
+    /// of their own (`parser::place_follow::list_forms`).
+    pub asks: Asks,
+    /// `@FR-L-Escape` — in a per-file build, each closure a file read here writes into a function
+    /// field, by field and file, once the fields are settled (`Parser::settle_field_fills`).
+    pub field_fills: Vec<FieldFill>,
+    /// Those of the files placed from their headers, until then.
+    pub placed_fills: Vec<FieldFill>,
     /// @PLN249 B6 — the bodies that travel ([`Self::body_travels`]) as the parse left them,
     /// with their variable tables: what a header carries for them.
     pub parse_bodies: HashMap<u32, (Value, crate::variables::Function)>,
@@ -1253,7 +1259,9 @@ impl Data {
             settled_classes: HashMap::new(),
             parse_facts_taken: false,
             walk_effects: HashMap::new(),
-            list_forms: HashMap::new(),
+            asks: Asks::default(),
+            field_fills: Vec::new(),
+            placed_fills: Vec::new(),
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
             copied_callees: HashSet::new(),
@@ -1827,6 +1835,7 @@ impl Data {
         self.definitions.push(new_def);
         let mut body = Body::none(name, position.file.as_str());
         body.variables.made_def = self.minting_made;
+        body.variables.def_source = self.source;
         self.bodies.push(body);
         self.note_kind(rec);
         rec
@@ -1883,7 +1892,8 @@ impl Data {
     ) {
         let old = &self.definitions[into as usize];
         let (name, source, position, made) = (old.name.clone(), old.source, old.position, old.made);
-        let (mut def, body) = self.twin_image(of, &name, why);
+        let (mut def, mut body) = self.twin_image(of, &name, why);
+        body.variables.def_source = source;
         def.source = source;
         def.position = position;
         def.made = made;

@@ -2884,15 +2884,53 @@ impl Store {
         } else {
             PRIMARY
         };
+        // The positions ascend, so one walk over the blocks places them all: `[from, end)` is what
+        // is left of the free block in hand, and a piece between two positions is free again.
+        self.generation = self.generation.wrapping_add(1);
+        let (mut from, mut end) = (PRIMARY, PRIMARY);
         for &pos in kept {
             if pos < root_end || pos >= self.size {
                 continue;
             }
-            self.claim_at(pos, 1);
-            self.claims.remove(pos);
-            self.removed.insert(pos);
+            if pos >= end {
+                self.free_piece(from, end);
+                from = end;
+                end = self.block_end(from);
+                while pos >= end {
+                    from = end;
+                    end = self.block_end(from);
+                }
+                assert!(
+                    self.read::<i32>(from, 0) < 0,
+                    "entomb_kept: region at {pos} is not free (block {from} is claimed)"
+                );
+                self.fl_remove(from);
+            }
+            self.free_piece(from, pos);
+            self.write_block_meta::<i32>(pos, 0, 1);
             // The footer test of a later free behind this word reads its high half.
             self.write_block_meta::<i32>(pos, 4, 0);
+            self.removed.insert(pos);
+            from = pos + 1;
+        }
+        self.free_piece(from, end);
+        #[cfg(debug_assertions)]
+        self.fl_validate();
+    }
+
+    /// Where the block that starts at `pos` ends.
+    fn block_end(&self, pos: u32) -> u32 {
+        assert!(pos < self.size, "block at {pos} past end of store");
+        let words = self.read::<i32>(pos, 0).unsigned_abs();
+        assert!(words > 0, "zero-size block at {pos}");
+        pos + words
+    }
+
+    /// `[from, end)` is one free block; nothing where it is empty.
+    fn free_piece(&mut self, from: u32, end: u32) {
+        if from < end {
+            self.set_free_header(from, (end - from) as i32);
+            self.fl_insert(from);
         }
     }
 

@@ -373,6 +373,10 @@ impl Attribute {
 /// also the start of every closure record of a function called `u`.
 pub const UNION_RECORD: &str = "__closure_0u_";
 
+/// The name of a union record that closures of several files share starts so: the program's, no
+/// one file's (`Parser::settle_field_fills`).
+pub const PROGRAM_RECORD: &str = "__closure_0u_0p_";
+
 /// What follows a capture's name in the name of its EXIT slot, the hidden slot of a fn field's
 /// closure record by which that record takes the frame's store over (`@FR-L-CapOwn`).  A `#` is
 /// in no name a program writes, so no captured variable is taken for one.
@@ -932,6 +936,12 @@ impl Definition {
     #[must_use]
     pub fn is_union_record(&self) -> bool {
         self.label().starts_with(UNION_RECORD)
+    }
+
+    /// Is this a union record closures of several files share ([`PROGRAM_RECORD`])?
+    #[must_use]
+    pub fn is_program_record(&self) -> bool {
+        self.label().starts_with(PROGRAM_RECORD)
     }
 
     /// `#native "symbol"` extern symbol, or empty.
@@ -1791,16 +1801,27 @@ impl Definition {
     /// The name a reader knows definition key `key` by, as a trace, a frame and a symbol
     /// listing show it: a method's `Type.name` — an operator by its form (`@FR-Op-Name`), a
     /// receiver by the type it names, without the marks a key adds to tell two types apart
-    /// (`T#7#g2` is `T`) — and any other key as [`Self::source_name_of_key`] decodes it.
+    /// (`T#7#g2` is `T`) and the types of the other parameters (`D#text`) — and any other key as [`Self::source_name_of_key`] decodes it.
     #[must_use]
     pub fn reader_name_of_key(key: &str) -> String {
         let Some(k) = Data::split_key(key).filter(|k| k.kind == KeyKind::Method) else {
             return Self::source_name_of_key(key).to_string();
         };
         let mut ty = String::with_capacity(k.spelling.len());
-        let mut marks = false;
-        for c in k.spelling.chars() {
+        let (mut marks, mut depth, mut before) = (false, 0u32, ' ');
+        for (at, c) in k.spelling.char_indices() {
+            match c {
+                '<' => depth += 1,
+                '>' if before != '-' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            before = c;
             if c == '#' {
+                // The types of the other parameters follow the receiver's (`D#text`).
+                let mark = k.spelling[at + 1..].trim_start_matches('g');
+                if depth == 0 && !mark.starts_with(|m: char| m.is_ascii_digit()) {
+                    break;
+                }
                 marks = true;
             } else if !(marks && c.is_ascii_alphanumeric()) {
                 marks = false;
@@ -1901,6 +1922,13 @@ impl Definition {
     pub fn is_owning_version(&self) -> bool {
         let mask = self.moved_params();
         mask != 0 && self.name.matches('@').count() == 1 && mask & !self.closures_taken() == 0
+    }
+
+    /// Is this the body a function value of another function calls (`Parser::value_body`)?  The
+    /// file that takes the value makes it, whichever programs use that file: each finds it there.
+    #[must_use]
+    pub fn is_value_body(&self) -> bool {
+        self.name.starts_with("__vb_") && !self.name.contains('@')
     }
 
     /// Is this the place a `-> &T` function answers, written with those positions and keys as

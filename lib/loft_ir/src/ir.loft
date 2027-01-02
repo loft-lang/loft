@@ -562,6 +562,11 @@ pub fn declared_name(name: text) -> text {
   if at != null { name[at! + 2..] } else { name }
 }
 
+// `Type::is_tuple`: the record a tuple is stored as, its members named `_0`, `_1`, ….
+pub fn is_tuple_record(t: const DbType) -> boolean {
+  starts_with(declared_name(t.name), "__tuple<")
+}
+
 // The store root for a saved bundle: the IR plus its database type schema, and whether the
 // program declared `#cwd` — its relative paths resolve against the working directory, not its
 // own (`Stores::program_relative`), which a run from the image must know as a compiled one does.
@@ -991,7 +996,7 @@ pub fn source_name_of_key(key: text) -> text {
 // port: Definition::reader_name_of_key — the name a reader knows definition key `key`
 // by, as a trace and a frame show it: a method's `Type.name` — an operator by its form
 // (`@FR-Op-Name`), a receiver by the type it names, without the marks a key adds to tell two
-// types apart (`T#7#g2` is `T`) — and any other key as `source_name_of_key` decodes it.
+// types apart (`T#7#g2` is `T`) and the types of the other parameters (`D#text`) — and any other key as `source_name_of_key` decodes it.
 pub fn reader_name_of_key(key: text) -> text {
   if !key.starts_with("t_") {
     return source_name_of_key(key);
@@ -1013,8 +1018,16 @@ pub fn reader_name_of_key(key: text) -> text {
   }
   ty = "";
   marks = false;
+  depth = 0;
+  before = ' ';
   for c in spelling {
+    if c == '<' { depth += 1; } else if c == '>' && before != '-' { depth = max(depth - 1, 0); }
+    before = c;
     if c == '#' {
+      // The types of the other parameters follow the receiver's (`D#text`).
+      at = c#index + 1;
+      if spelling[at] == 'g' { at += 1; }
+      if depth == 0 && !(spelling[at] >= '0' && spelling[at] <= '9') { break; }
       marks = true;
     } else if !(marks && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')) {
       marks = false;

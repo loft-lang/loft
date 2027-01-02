@@ -1,2 +1,3 @@
 uncarried	0
 port	selfhost/src/el_closure_flow.loft
+port	selfhost/src/scope_closure_keeps.loft

@@ -214,6 +214,7 @@ pub(super) fn run_scan_phase(
         pre_lifts: HashMap::default(),
         ncc_lifts: Vec::new(),
         ncc_home: HashMap::default(),
+        ncc_holder_of: HashMap::default(),
         read_blocks: Vec::new(),
         ncc_bound: HashMap::default(),
         lift_texts: Vec::new(),
@@ -256,11 +257,7 @@ pub(super) fn run_scan_phase(
         mentions: var_mentions_in(orig_code),
         sunk: sunk.clone(),
         assigned: assigned_in(orig_code),
-        read_only_locals: crate::use_analysis::read_only_record_locals(
-            orig_code,
-            orig_vars.var_count(),
-            data,
-        ),
+        read_only_locals: read_and_never_told(orig_code, orig_vars, data),
         written_through: super::view_walk::frame_writes(orig_code, orig_vars, data),
         // Filled below, from the working copy that records which views are materialised.
         capture_build_backing: crate::variables::CaptureBuilds::default(),
@@ -295,6 +292,7 @@ pub(super) fn run_scan_phase(
         refilled_by_value: HashSet::default(),
         tuple_call_mint: HashMap::default(),
         tuple_moved: HashMap::default(),
+        tuple_returned: HashSet::default(),
         tuple_depth: HashMap::default(),
         tuple_member_now: HashMap::default(),
         fnref_bound: Vec::new(),
@@ -1709,4 +1707,15 @@ fn starts_unbuilt(function: &Function, buf: u16, code: &Value, data: &Data) -> b
         && data.release_cascade_nr(tp) != u32::MAX
         && may_be_unbuilt(code, buf, data)
         && !crate::env_once!(std::env::var_os("LOFT_NO_UNBUILT_LOCAL_NULL").is_some())
+}
+
+/// The record locals that are only read, and whose copy nothing tells from its place.
+fn read_and_never_told(code: &Value, vars: &Function, data: &Data) -> Vec<bool> {
+    let mut read = crate::use_analysis::read_only_record_locals(code, vars.var_count(), data);
+    for v in crate::use_analysis::told_locals(code, vars, data) {
+        if let Some(only) = read.get_mut(usize::from(v)) {
+            *only = false;
+        }
+    }
+    read
 }

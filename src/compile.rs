@@ -152,6 +152,12 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/tail_self");
     crate::opt::tail_self::rewrite_program(data);
     laps.lap("tail_self");
+    // `@FR-R-CtorLiteral` — a constructor's call is its literal, after the leaf inlining
+    // that leaves a constructor's scalar fields as operator expressions.  Before the buffer
+    // guards: the guard over the call's answer is the release the written record gets.
+    crate::timeout::checkpoint_phase("close/ctor_literal");
+    crate::ctor_literal::rewrite_program(data, database);
+    laps.lap("ctor_literal");
     // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one
     // answer; after the rewrites that inline a call or reshape a body.
     crate::timeout::checkpoint_phase("close/buffer_guards");
@@ -180,11 +186,6 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/exp_pow");
     crate::exp_pow::rewrite_program(data);
     laps.lap("exp_pow");
-    // `@FR-R-CtorLiteral` — a constructor's call is its literal, after the leaf inlining
-    // that leaves a constructor's scalar fields as operator expressions.
-    crate::timeout::checkpoint_phase("close/ctor_literal");
-    crate::ctor_literal::rewrite_program(data, database);
-    laps.lap("ctor_literal");
     // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at
     // the push.  Before the forward walk, which reshapes the walks it matches.
     crate::timeout::checkpoint_phase("close/stream");
@@ -1565,7 +1566,7 @@ pub fn reassemble_function(
 mod decode_tests {
     use crate::data::Data;
     use crate::database::Stores;
-    use crate::ir_read::read_data;
+    use crate::ir_read::read_image;
     use crate::state::State;
 
     /// The cache's contract (`Function::from_snapshot`): a program decoded from its image
@@ -1662,6 +1663,77 @@ mod decode_tests {
         }
     }
 
+    /// The first function of the parsed program `p` whose bytecode is another when the program is
+    /// read back from its image; `None` where the two are the same.
+    fn first_difference(mut p: crate::parser::Parser) -> Option<String> {
+        crate::scopes::check(&mut p.data, &mut p.database);
+        // As `main.rs` does before `save_program`: the image is the CLOSED program.
+        crate::compile::close_program(&mut p.data, &mut p.database);
+        let mut stores = Stores::new();
+        let root = stores.database(crate::data_store::BUNDLE_ROOT_WORDS);
+        crate::ir_store::materialize_bundle(
+            &mut stores,
+            root,
+            &p.data,
+            &p.database.types,
+            false,
+            &crate::ir_store::BundleFacts::default(),
+        );
+        let (_, mut loaded) = read_image(&stores, root);
+        loaded.program_closed = true;
+        let db = p.database.clone();
+        let mut cold = crate::state::State::new(p.database);
+        crate::compile::byte_code(&mut cold, &mut p.data);
+        let mut warm = crate::state::State::new(db);
+        crate::compile::byte_code(&mut warm, &mut loaded);
+        if cold.bytecode == warm.bytecode {
+            return None;
+        }
+        // Name the first function whose code differs.
+        let mut first = String::from("?");
+        let mut all = Vec::new();
+        for d in 0..p.data.definitions() {
+            let (a, b) = (p.data.def(d), loaded.def(d));
+            let (pa, pb) = (a.code_position as usize, b.code_position as usize);
+            let (la, lb) = (a.code_length as usize, b.code_length as usize);
+            if la == 0 && lb == 0 {
+                continue;
+            }
+            if la != lb || cold.bytecode.get(pa..pa + la) != warm.bytecode.get(pb..pb + lb) {
+                if first == "?" {
+                    first = a.name.clone();
+                    dump_both(d, (&mut cold, &p.data), (&mut warm, &loaded));
+                }
+                all.push(a.name.clone());
+            }
+        }
+        if std::env::var_os("LOFT_DECODE_TRACE").is_some() {
+            eprintln!("decode: {} differ: {}", all.len(), all.join(" "));
+        }
+        Some(first)
+    }
+
+    /// `@FR-R-TailSelf`, `@FR-O-Oracle` — a tail call beside a returned local record, and two
+    /// functions on a circle of calls that answer records: what the parsed program decides about
+    /// them is not read off the lowered body, so the image has to carry it.
+    #[test]
+    fn a_decoded_tail_call_and_a_circle_of_calls_compile_as_they_were_parsed() {
+        let source = "struct Big { xs: vector<integer>, tag: text }\n\
+            fn pick(n: integer, t: text) -> Big {\n  if n == 0 { b = Big { xs: [1], tag: t }; return b; }\n  \
+            pick(n - 1, t)\n}\n\
+            fn even(n: integer) -> Big {\n  if n == 0 { return Big { xs: [0], tag: \"e\" }; }\n  \
+            b = odd(n - 1);\n  b.xs += [n];\n  b\n}\n\
+            fn odd(n: integer) -> Big {\n  if n == 0 { return Big { xs: [0], tag: \"o\" }; }\n  \
+            b = even(n - 1);\n  b.xs += [n];\n  b\n}\n\
+            fn main() { println(\"{pick(3, \"t\").tag} {even(4).xs}\"); }\n";
+        let mut p = crate::parser::Parser::new();
+        p.parse_dir("default", true, false).expect("parse default/");
+        p.parse_input(source, "tail.loft");
+        let errors: Vec<_> = p.diagnostics.entries().iter().map(|e| &e.message).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(first_difference(p), None);
+    }
+
     fn decoded_programs_compile_alike(chunk: usize) {
         let files = decode_corpus_chunk(chunk);
         let filter = std::env::var("LOFT_DECODE_FILTER").unwrap_or_default();
@@ -1704,42 +1776,8 @@ mod decode_tests {
                 }
                 continue;
             }
-            crate::scopes::check(&mut p.data, &mut p.database);
-            // As `main.rs` does before `save_program`: the image is the CLOSED program.
-            crate::compile::close_program(&mut p.data, &mut p.database);
-            let mut stores = Stores::new();
-            let root = crate::ir_store::materialize_data(&mut stores, &p.data);
-            let mut loaded = read_data(&stores, root);
-            loaded.program_closed = true;
-            let db = p.database.clone();
-            let mut cold = crate::state::State::new(p.database);
-            crate::compile::byte_code(&mut cold, &mut p.data);
-            let mut warm = crate::state::State::new(db);
-            crate::compile::byte_code(&mut warm, &mut loaded);
             compared += 1;
-            if cold.bytecode != warm.bytecode {
-                // Name the first function whose code differs.
-                let mut first = String::from("?");
-                let mut all = Vec::new();
-                for d in 0..p.data.definitions() {
-                    let (a, b) = (p.data.def(d), loaded.def(d));
-                    let (pa, pb) = (a.code_position as usize, b.code_position as usize);
-                    let (la, lb) = (a.code_length as usize, b.code_length as usize);
-                    if la == 0 && lb == 0 {
-                        continue;
-                    }
-                    if la != lb || cold.bytecode.get(pa..pa + la) != warm.bytecode.get(pb..pb + lb)
-                    {
-                        if first == "?" {
-                            first = a.name.clone();
-                            dump_both(d, (&mut cold, &p.data), (&mut warm, &loaded));
-                        }
-                        all.push(a.name.clone());
-                    }
-                }
-                if std::env::var_os("LOFT_DECODE_TRACE").is_some() {
-                    eprintln!("decode: {} differ: {}", all.len(), all.join(" "));
-                }
+            if let Some(first) = first_difference(p) {
                 diverged.push(format!("{name}: first in {first}"));
             }
         }

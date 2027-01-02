@@ -9,6 +9,7 @@ use el_ex_base;
 use el_types;
 use ir;
 use syntax::*;
+use diagnostics;
 
 struct Member {
   attr: integer,

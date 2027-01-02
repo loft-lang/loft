@@ -1,0 +1,96 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The releases at each way out of a body: marked while it is written, filled in once it stands.
+// A part of the C generator in loft, `@I68`.
+
+use cgen_apart;
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
+
+// The root parameters a tested borrow's bind tests (`FnWriter::tested`); null for any other.
+fn tested_roots(w: W, v: integer) -> vector<integer>? {
+  for t in w.tested {
+    if t.var == v {
+      return t.roots;
+    }
+  }
+  null
+}
+
+// `held_texts`: the texts the function holds, each freed by its epilogue — its text locals,
+// then its text temporaries.  The locals stand in the order C declares them, so no variable
+// number shows through.
+fn held_texts(w: W) -> vector<text> {
+  texts: vector<text> = [];
+  order = cgen_ask::c_order(w.ranks);
+  for v in order {
+    if w.shapes[v] == "text" && !w.params[v]! && !w.links[v]! && !w.borrowed[v]! && !w.undeclared[v]! {
+      texts += [w.names[v]!];
+    }
+  }
+  // The text members of the tuple locals, then of the tuple temporaries after the texts.
+  for v in order {
+    s = w.shapes[v]!;
+    if is_tuple(s) && !w.params[v]! && !w.links[v]! {
+      tuple_text_leaves(w.names[v]!, s, texts);
+    }
+  }
+  for t in w.temps {
+    if t.shape == "text" {
+      texts += [t.name];
+    }
+  }
+  // A tested borrow's own text, which its copying path fills.
+  for t in order {
+    if tested_roots(w, t) != null {
+      texts += ["loft_own{t}"];
+    }
+  }
+  for t in w.temps {
+    if is_tuple(t.shape) {
+      tuple_text_leaves(t.name, t.shape, texts);
+    }
+  }
+  // The spills of the apart vectors (`@FR-R-Apart` instance 3).
+  cgen_apart::texts(w, texts);
+  texts
+}
+
+// `expand_epilogues`: the body with each epilogue marker replaced by the frees of every text
+// the function holds, at the marker's indentation.
+pub fn expand_epilogues(w: W) -> text {
+  expand_epilogues_in(w, w.lines.join(""))
+}
+
+// `expand_epilogues_in`: each epilogue mark of `body` replaced by the frees of the texts the
+// function holds.
+pub fn expand_epilogues_in(w: W, body: text) -> text {
+  if !body.contains(EPILOGUE_MARK) {
+    return body;
+  }
+  texts = held_texts(w);
+  out = "";
+  // A line marker before the epilogue's mark stands before each free, as before every line.
+  marker = "";
+  lines = body.split('\n');
+  for l in lines {
+    // The body ends in a newline: the piece after it is no line.
+    if l#index == len(lines) - 1 && l == "" {
+      continue;
+    }
+    if l.trim() == EPILOGUE_MARK {
+      indent = l[0..l.size() - EPILOGUE_MARK.size()];
+      for t in texts {
+        if t#index > 0 { out += marker; }
+        out += "{indent}loft_text_free(cx, &{t});\n";
+      }
+      continue;
+    }
+    marker = if l.starts_with("#line ") { "{l}\n" } else { "" };
+    out += "{l}\n";
+  }
+  out
+}

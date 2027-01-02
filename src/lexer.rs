@@ -923,8 +923,9 @@ impl LexConfig {
         // tokenises as `Ident "." Ident` rather than choking the lexer; the JSON
         // parser raw-scans the full dotted identifier and skips past these tokens.
         // (Fractional numbers like `1.5` are still read as a single number token
-        // before the `.` token rule applies.)
-        let tokens: HashSet<&'static str> = ["{", "}", "[", "]", ":", ",", "-", "."]
+        // before the `.` token rule applies.)  `(` and `)` hold a tuple as loft writes one,
+        // which only `Dialect::Lenient` reads.
+        let tokens: HashSet<&'static str> = ["{", "}", "[", "]", "(", ")", ":", ",", "-", "."]
             .into_iter()
             .collect();
         LexConfig {
@@ -3872,6 +3873,21 @@ impl Lexer {
                 depth -= 1;
             }
             self.cont();
+        }
+        self.revert(saved);
+        found
+    }
+
+    /// Does a `+` follow the closing `]` that comes next, past the parentheses the literal stands
+    /// in?  The lexer is restored.
+    pub fn peek_chain_of_lists(&mut self) -> bool {
+        let saved = self.link();
+        let mut found = false;
+        if self.has_token("]") {
+            while self.peek_token(")") {
+                self.cont();
+            }
+            found = self.peek_token("+");
         }
         self.revert(saved);
         found

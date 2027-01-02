@@ -107,6 +107,7 @@ rd-coal-right-present	read	E-Coalesce	cond	0	int	s = h.ws[1].n ?? <S>;
 rd-coal-coll-absent	read	E-Coalesce	cond	1	coll	for p in h.ws[9].items ?? <S> { s += p.k; }
 rd-coal-rec-left	read	E-Coalesce	once	1	nrec	s = (<S> ?? r).n;
 rd-coal-item-left	read	E-Coalesce	once	1	nitem	s = (<S> ?? P { k: 5, t: "d" }).k;
+rd-coal-list-kept	read	B-Copy	cond	0	vint	vv = [[4], [5]]; cv = vv[0] ?? <S>; vv[0] = [7]; s = cv[0] ?? 0;
 rd-len	read	Col-Len	once	1	coll	s = len(<S>);
 ca-arg-first	call	F-Args	once	1	int	s = add2(<S>, j);
 ca-arg-second	call	F-Args	once	1	int	s = add2(i, <S>);
@@ -183,12 +184,16 @@ cn-vector	construct	Col-Cons	once	1	int	q = [i, <S>, j]; s = len(q);
 cn-vector-rec	construct	Col-Cons	once	1	rec	h.ws += [<S>]; s = h.ws[2].n;
 cn-vector-null	construct	N-List	once	1	rec	qn = [<S>, null]; assert(qn[1] == null, "absent"); s = qn[0].n;
 cn-tuple	construct	T-Cons	once	1	int	tp = (j, <S>); s = tp.1;
+cn-tuple-nrec	construct	T-Cons	once	1	nrec	tp = (j, <S>); s = (tp.1 ?? r).n;
 cn-returned-tuple	construct	L-Null-Which	once	1	nrec	gt = give(<ARGS>); s = (gt.0 ?? r).n;	fn give(<ENV>) -> (W?, integer) { return (<S>, 4); }
+cn-returned-inner-tuple	construct	T-Proj	once	1	rec	gt = give(<ARGS>); s = gt.1.n;	fn give(<ENV>) -> (integer, W) { gt = ((1, <S>), 2); gt.0 }
 cn-format	construct	F-Interp	once	1	int	o = "{ <S> }";
 cn-format-text	construct	F-Interp	once	1	text	o = "<{ <S> }>";
 cn-format-spec	construct	F-Spec	once	1	int	o = "{ <S>:4}";
 cn-format-coll	construct	F-Render	once	1	coll@vector	o = "{ <S> }";
 cn-format-rec	construct	F-Render	once	1	rec	o = "{ <S> }";
+cn-format-tuple	construct	F-Render	once	1	text	o = "{(<S>, j)}";
+cn-format-tuple-rec	construct	F-Render	once	1	rec	o = "{(j, <S>)}";
 fl-add	operator	E-Left	once	1	float	sf = <S> + fl2;
 fl-mul	operator	E-Left	once	1	float	sf = fl2 * <S>;
 fl-sub	operator	E-Left	once	1	float	sf = fl2 - <S>;

@@ -531,6 +531,17 @@ impl Scopes<'_> {
                     if !crate::parser::vectors::is_collection(function.tp(v)) {
                         continue;
                     }
+                    // A list that is its own owner (the copy a generic's instance answers from,
+                    // loft#3750) is that backing itself.
+                    // @FR-O-Proxy asks free, with @FR-O-Override's veto (`is_skip_free`) beside it.
+                    if function.tp(v).depend().is_empty()
+                        && !function.is_skip_free(v)
+                        && !function.is_argument(v)
+                        && live_here.contains(&v)
+                        && !null_arm_record_sources.contains(&v)
+                    {
+                        null_arm_record_sources.push(v);
+                    }
                     for d in function.tp(v).depend() {
                         if d != v
                             && !function.is_argument(d)

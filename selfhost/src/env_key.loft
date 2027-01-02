@@ -1,6 +1,8 @@
 // Which `LOFT_*` variables a stored unit is named by (`cache::env_signature` for a unit,
 // `@FR-Art-Key`, `@FR-Art-Inert`).  Part of the startup cache (`@I86`).
 
+use const_off;
+
 // The variables that change no generated unit (`cache::INERT_ENV`, both of its keys).  An allow-list:
 // a switch it does not name counts, so a new one never lets a unit serve another setting.
 const INERT_ENV = [
@@ -80,8 +82,9 @@ const INERT_ENV = [
 ];
 
 // What a per-file build tells its own front end (`lil_per_file::prepare`).  A unit is stored before they are set and
-// looked up while they are, and no user sets them, so they count for no unit.
-pub const BUILD_ENV = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_C_UNITS", "LOFT_C_LINK_SEED", "LOFT_SOURCE_ROOTS", "LOFT_BUILD_SIG"];
+// looked up while they are, and no user sets them, so they count for no unit.  `LOFT_RUN_OWN` is the number of the
+// process: counted, no unit would ever be found again.
+pub const BUILD_ENV = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_C_UNITS", "LOFT_C_LINK_SEED", "LOFT_SOURCE_ROOTS", "LOFT_BUILD_SIG", "LOFT_RUN_OWN"];
 
 // Every `LOFT_*` variable set that counts for a unit, with its value, sorted by name.
 pub fn unit_signature() -> text {
@@ -95,5 +98,5 @@ pub fn unit_signature() -> text {
   for v in vars {
     sig += "{v.name}={v.value};";
   }
-  sig
+  sig + const_off::signature()
 }

@@ -75,6 +75,10 @@ too: `v.rows[i(v)]![j(v)] = made(v)`.  A tuple's members all read the temps of o
 the indices again.  A local the value writes is
 `fix_place_before_value`'s, which no switch turns off.
 
+**`LOFT_NO_REMOVAL_PATH_ONCE=1`** (`@FR-E-Once`) leaves the path of a removal by key written at each place that
+names it, `coll` and the lookup beside it: an index in it that runs a call runs twice, and once more for each
+release of a generator the record holds (`scopes::place_turn::turned_removal`).
+
 **`LOFT_NO_PLACE_HOLDER=1`** (`@FR-B-View`, parse time) types the name a write's place is bound to
 (`mk().y[1] = [9]`) without the temp that holds the call's answer.  The name views that
 temp (`Parser::held_answer`) otherwise; without it the scope pass releases the answer twice
@@ -127,6 +131,15 @@ struct argument a later argument rebinds is handed over as the new record
 With it off `args::copy_heap_operand` copies the operand into a store of its own first: for an
 operator wherever a later operand writes it, for a call only where it is rebound.  A call's
 argument written THROUGH its name stays shared (`@FR-F-ParamHeap`).
+
+**`LOFT_NO_EXIT_LIFT_RELEASE=1`** (`@FR-O-Complete`, scope pass) leaves such a copy behind where a later
+operand is left by a `return`, a `break` or a `continue`: `v == (if stop { return 7 } else { push(v) })`
+leaks the copy of `v`.  The copy is made after the operands were scanned, so the releases of an exit in one
+of them do not name it; with it off `exit_lifts::release_lifts_on_exits` adds its release to each.
+
+**`LOFT_NO_CAPTURED_LIST_NULL=1`** (`@FR-L-CapWrite`, parser) writes the mark of a `null` that a closure
+gives a captured `vector<T>?` into the closure's own record, over its pointer to the list: the function's
+list stays there, empty, and its store is never released.
 
 **`LOFT_NO_PLACE_FOLLOW=1`** (`@FR-E-Place`, before the scope pass, BOTH backends) leaves a written place at the
 position the program wrote, where the right side moves the elements of its list: `v[1]!.n = f(v)`, with `f`

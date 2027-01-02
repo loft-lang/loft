@@ -110,6 +110,11 @@ python3 selfhost/bench/lil_check.py --tools            # what must be built, and
 LOFT_BUILD_TIMES=1 python3 selfhost/bench/lil_check.py prog.loft
 ```
 
+**"The loft half type-checks" means `loft --check selfhost/front/loft.loft`**, which holds every file but
+`el_contract`. A check tool holds a part: `lil_elab` the whole elaborator, `lil_middle` most `el_*` files but none of
+the passes that run over the parsed program (`el_place_follow`, `el_place_fixup`, `el_walk_position`, `el_read_ahead`,
+`el_group_versions`, `el_chain_settle`), so a change there is checked with `lil_elab`.
+
 The check builds the tools your file is part of, and only those; the others are taken from this
 checkout or from GitHub.  After an edit of the compiler alone none is built: they are those of the
 loft you started from ([DEBUG_LOFT_IN_LOFT.md](DEBUG_LOFT_IN_LOFT.md#after-an-edit-of-the-compiler)).
@@ -325,7 +330,8 @@ A run of over a minute says every minute how many programs it has checked and wh
 for a minute or more, and prints a program that is not right when it finds it.  `--budget SECONDS`
 ends a run with the verdicts it has and prints `NOT REACHED` for the others, which is a failure.  Such a run
 takes the ordinary programs first and the compiler's own tests (`selfhost/`) after them, and its end
-counts the two apart.  A program over a minute is named with its time (`TIME`), the slowest first, and
+counts the two apart.  Where the own tests begin changes each day, so what one day does not reach another
+one does; the run prints the call that repeats its order (`--day N`).  A program over a minute is named with its time (`TIME`), the slowest first, and
 under a `FAIL` stand the first lines each half, and the Rust loft, said about the failure.  The CI
 jobs give it five minutes less than their own limit, past which GitHub stops a job without a result.
 The table of `--timings-tsv` grows while the run goes on.

@@ -19,6 +19,8 @@ use el_types;
 use ir;
 use own;
 use scope_closure_copy;
+use scope_closure_keeps;
+use scope_made_closures;
 use scope_fn;
 
 // How a message says whose closure is given, and the way out.
@@ -38,7 +40,7 @@ struct LineAt {
 
 // Function `d` is used as a value at `at`.
 pub fn note_function_value(e: el::El, d: integer, at: ir::Position) {
-  if !e.first_pass && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyFunction {
+  if !e.first_pass && (answers_a_function(e, d) || takes_a_function(e, d)) {
     e.value_fn += [d];
     e.value_at += [at];
   }
@@ -152,12 +154,71 @@ fn mixed_answer(e: el::El, d: integer, of: scope_closure_copy::Gives) -> text {
   "{who} answers {where_at}: its caller cannot tell which of them to release. Answer {g.way_out} in place of the given one"
 }
 
+fn answers_a_function(e: el::El, d: integer) -> boolean {
+  el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyFunction
+}
+
+fn takes_a_function(e: el::El, d: integer) -> boolean {
+  for a in el::def(e, d).attributes {
+    if !a.hidden && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction {
+      return true;
+    }
+  }
+  false
+}
+
+// port: kept_by_values — refuse each function in `values` that keeps a function it is given: a place in a store holds a
+// plain one, and a call through a value cannot tell whether the function it hands over captures.
+fn refuse_keepers(e: el::El, values: vector<integer>, ats: vector<ir::Position>) {
+  told: vector<integer> = [];
+  for d in values {
+    p = scope_closure_keeps::first_kept(e.b, d);
+    if p < 0 || told.contains(d) {
+      continue;
+    }
+    def = el::def(e, d);
+    a = def.attributes[p] ?? return;
+    calls = calls_it(e, a.name, a.typedef[0] ?? ir::TyVoid);
+    keeps = "keeps the function it is given (`{a.name}`) in a collection, a struct field or a stored tuple, which holds a plain function, and a call through a function value cannot tell whether that one captures";
+    if is_lambda(def.name) {
+      told += [d];
+      refuse(e, def.position, "this closure {keeps}. Store {calls} in a struct field instead");
+    } else {
+      refuse(e, ats[d#index]!, "`{el_dispatch::original_name(def.name)}` cannot be used as a value: it {keeps}. Call it by its name, or let it store {calls} in a struct field");
+    }
+  }
+}
+
 fn is_lambda(name: text) -> boolean {
   name.contains("__lambda")
 }
 
 fn refuse(e: el::El, at: ir::Position, message: text) {
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", message, at.file, at.line, at.pos);
+}
+
+// Refuse each function whose names hold on to a closure of the caller's or to one a loop makes, while the loop makes the
+// next: neither the text nor the type says when to release it.
+fn held_on_in_loops(e: el::El) {
+  for d in 0..len(e.b.data.definitions) {
+    def = el::def(e, d);
+    if def.def_type != el::DT_FUNCTION || def.source == el::STD_SOURCE {
+      continue;
+    }
+    def_body = el::body(e, d);
+    vars = def_body.variables;
+    held = scope_made_closures::held_on_in_a_loop(e.b, def_body.code[0] ?? ir::NdNull, vars);
+    if held == null {
+      continue;
+    }
+    names = [for v in held!.names { "`{vars.variables[v]!.name}`" }];
+    who = if len(names) == 0 { "a name" } else if len(names) == 1 { names[0]! } else { names[..len(names) - 1].join(", ") + " and " + names[-1]! };
+    verb = if len(names) > 1 { "hold" } else { "holds" };
+    made = if held!.line == 0 { "one this function makes" } else { "one that line {held!.line} makes" };
+    given = vars.variables[held!.given]!;
+    way_out = calls_it(e, given.name, given.type_def[0] ?? ir::TyVoid);
+    refuse(e, def.position, "{who} {verb} on to the closure in `{given.name}` or to {made}, while a loop gives them the next: no text says when to release it. In place of `{given.name}`, use what a function `own({given.name})` answers: {way_out}");
+  }
 }
 
 // Refuse each function whose answer does not say whose closure it is.
@@ -170,6 +231,9 @@ pub fn check_given_answers(e: el::El) {
   if scope_fn::given_answer_refusal_off() {
     return;
   }
+  lambdas = [for d in 0..len(e.b.data.definitions) if is_lambda(el::def(e, d).name) && takes_a_function(e, d) { d }];
+  refuse_keepers(e, values + lambdas, ats + [for d in lambdas { el::def(e, d).position }]);
+  held_on_in_loops(e);
   refused: vector<integer> = [];
   for d in 0..len(e.b.data.definitions) {
     def = el::def(e, d);
@@ -187,7 +251,7 @@ pub fn check_given_answers(e: el::El) {
     }
   }
   for d in values {
-    if refused.contains(d) {
+    if refused.contains(d) || !answers_a_function(e, d) {
       continue;
     }
     of = scope_closure_copy::gives(e.b, d, []);

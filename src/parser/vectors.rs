@@ -148,6 +148,9 @@ pub(super) fn nested_fn_key(at: &crate::lexer::Position) -> (String, u32, u32) {
     (at.file.as_str().to_string(), at.line, at.pos)
 }
 
+/// The most parts a literal may have for their answers to be held in temps of the frame.
+const STAGED_PARTS: usize = 32;
+
 impl Parser {
     /// The store op that writes one NARROW-integer vector element the concrete build sites
     /// emit — [`narrow_elm_write`] with the element in a local; see its doc for the contract.
@@ -1193,6 +1196,7 @@ impl Parser {
                 if facts_on {
                     facts.push(fact);
                 }
+                let mut written = vec![self.written_tuple.take()];
                 loop {
                     if self.lexer.peek_token(")") {
                         break;
@@ -1213,6 +1217,7 @@ impl Parser {
                     if facts_on {
                         facts.push(fact);
                     }
+                    written.push(self.written_tuple.take());
                     values.push(v);
                     types.push(t2.unrewritten());
                     if !self.lexer.has_token(",") {
@@ -1285,6 +1290,7 @@ impl Parser {
                     }
                 }
                 *val = Value::Tuple(values);
+                self.written_tuple = Some(super::block_result::WrittenTuple(written));
                 self.settle_tuple_literal(facts);
                 Type::Tuple(types)
             } else if self.lexer.has_token("..") {
@@ -1438,7 +1444,9 @@ impl Parser {
             // so `b: vector<u8> = [1, 2, 3][1..]` builds a `vector<u8>` — unseeded, the literal
             // inferred `vector<integer>` and the store was refused as a retype.
             use crate::lexer::LiteralSubscript as Ls;
-            let is_field = orig_lhs.is_none() && self.is_field(val);
+            // A list a closure captured is a place too, and has no rename either (loft#3327).
+            let is_field =
+                orig_lhs.is_none() && (self.is_field(val) || self.is_captured_dbref(val));
             let follow = if orig_lhs.is_some() || is_field {
                 self.lexer.peek_literal_subscript()
             } else {
@@ -4411,6 +4419,25 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         true
     }
 
+    /// Does another closure of `lambda`'s own file, read before this, go into the fn field that
+    /// `lambda` goes into?  Their record is a union, which a file built on its own makes only
+    /// between the passes (`settle_field_fills`).
+    fn fills_a_shared_field(&self, lambda: u32) -> bool {
+        if !self.data.per_file {
+            return false;
+        }
+        let fills = &self.deferred_lambda_fields;
+        let source = self.data.def(lambda).source;
+        fills
+            .iter()
+            .filter(|(.., l)| *l == lambda)
+            .any(|(d, f, _)| {
+                fills.iter().any(|(other, field, l)| {
+                    other == d && field == f && *l != lambda && self.data.def(*l).source == source
+                })
+            })
+    }
+
     /// `@FR-L-CapOwn`, `@FR-O-Witness` — give each record-typed capture
     /// of a LOCAL an OWNER slot beside it, `<name>__own`, hidden.
     ///
@@ -4440,7 +4467,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         for lam in lambdas {
             let rec = self.data.def(lam).closure_record();
-            if rec == u32::MAX || self.data.def(rec).is_union_record() {
+            if rec == u32::MAX
+                || self.data.def(rec).is_union_record()
+                || self.fills_a_shared_field(lam)
+            {
                 continue;
             }
             let mut slots: Vec<(String, u32)> = Vec::new();
@@ -5261,7 +5291,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             None => Vec::new(),
         };
         let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
-        let mut if_step = self.loop_filter();
+        let mut if_step = self.loop_filter(for_var);
         // Captured BEFORE `iterator` rewrites `create_iter`: the collection as written, so
         // the length-based break re-reads the SOURCE rather than the iterator state.
         // Mirrors the `for` statement's `orig_coll_expr`.
@@ -5903,28 +5933,37 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
-    /// The tuple local a comprehension's body is (`[for t in g() { t }]`), where its items own a
-    /// resource: the element takes its members themselves.  Evaluated into a slot first, the
-    /// members were copied out of a view while the local kept them, and the collection was
-    /// refused (`@FR-H-Move`).  `LOFT_NO_TUPLE_COLLECT_MOVE=1` answers none.
-    fn collected_tuple(&self, body: &Value, in_t: &Type) -> Option<u16> {
+    /// The tuple or list local a comprehension's body is (`[for t in g() { t }]`), where its items
+    /// own a resource: the element takes them out of the local itself.  Evaluated into a slot
+    /// first, the members were copied out of a view while the local kept them: the collection of a
+    /// tuple was refused, and a list's items were released twice (`@FR-H-Move`, loft#3705).  `LOFT_NO_TUPLE_COLLECT_MOVE=1` answers none.
+    /// Statements ahead of the item (`{ log(t); t }`) are handed back beside it, for a tail that
+    /// is the loop's own item `for_var`: a local of the body ends with the body.
+    fn collected_local(
+        &self,
+        body: &Value,
+        in_t: &Type,
+        for_var: u16,
+    ) -> Option<(Option<Value>, u16)> {
         let Value::Block(b) = body.unspan() else {
             return None;
         };
-        let mut ops = b
-            .operators
-            .iter()
-            .filter(|op| !matches!(op.unspan(), Value::Line(_)));
-        let (Some(Value::Var(t)), None) = (ops.next().map(Value::unspan), ops.next()) else {
+        let (Value::Var(t), ahead) = b.operators.split_last().map(|(l, r)| (l.unspan(), r))? else {
             return None;
         };
-        (!self.first_pass
-            && *t < self.vars.count()
-            && !self.vars.tp(*t).is_optional()
-            && matches!(self.vars.tp(*t).base(), Type::Tuple(_))
-            && self.data.type_owns_droppable_anywhere(in_t)
-            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_COLLECT_MOVE").is_some()))
-        .then_some(*t)
+        let bare = ahead.iter().all(|op| matches!(op.unspan(), Value::Line(_)));
+        if self.first_pass
+            || !(bare || *t == for_var)
+            || *t >= self.vars.count()
+            || self.vars.tp(*t).is_optional()
+            || !matches!(self.vars.tp(*t).base(), Type::Tuple(_) | Type::Vector(..))
+            || !self.data.type_owns_droppable_anywhere(in_t)
+            || super::members::tuple_collect_move_off()
+        {
+            return None;
+        }
+        let ahead = (!bare).then(|| v_block(ahead.to_vec(), Type::Void, b.name));
+        Some((ahead, *t))
     }
 
     /// The type of `_comp_N`, the slot a comprehension's body is evaluated into.
@@ -6324,7 +6363,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             _ => body,
         };
-        let handed = self.collected_tuple(&body, in_t);
+        let handed = self
+            .collected_local(&body, in_t, for_var)
+            .map(|(ahead, v)| {
+                lp.extend(ahead);
+                v
+            });
         let comp_var = handed.unwrap_or(comp_var);
         if handed.is_none() {
             lp.push(v_set(comp_var, body));
@@ -6422,14 +6466,6 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     Value::Var(comp_var),
                 )];
                 self.mark_copies_fresh(&mut write);
-                if handed.is_some() {
-                    // `@FR-H-Move` — the scope pass reads the move off the block's name.
-                    for w in &mut write {
-                        if let Value::Block(b) = w.unspan_mut() {
-                            b.name = "tuple_member_move";
-                        }
-                    }
-                }
                 lp.extend(write);
             }
             lp.push(self.cl(
@@ -6837,6 +6873,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // An element whose own field values make the calls that may change the list is staged:
         // the values are taken, in source order, before the first element is made.
         let named_elsewhere = !self.first_pass
+            && crate::keys::append_staging_enabled()
             && self.written_by_another_name(vec, val, is_var, is_field, &in_t, &res);
         self.stage_before_elements = named_elsewhere && !self.assign_replaces && {
             let root = if is_field {
@@ -6846,9 +6883,22 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             };
             self.staging_takes_every_call(elm, root, &res)
         };
+        // Where every part is a value of its own that a temp can hold, a part that may change the
+        // destination needs no list built apart: all are evaluated first, in source order, and
+        // the elements are made from the temps.
+        let staged_parts = !self.first_pass
+            && !self.stage_before_elements
+            && !keyed_dest
+            && self.parts_are_own_values(&in_t, &res);
         if !self.first_pass
             && !keyed_dest
             && ((is_field && self.chain_gives_to_a_call())
+                // `@FR-L-CapWrite`: at the head of a `+` chain the literal is not the value the
+                // captured list receives, and the chain is a value of its own (loft#3327).
+                || (!is_field
+                    && !is_var
+                    && self.is_captured_dbref(val)
+                    && self.lexer.peek_chain_of_lists())
                 || (is_field
                     && !crate::data::is_scalar(&in_t)
                     && !matches!(in_t.base(), Type::Text(_))
@@ -6867,6 +6917,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     && res.iter().any(|p| self.value_may_read_vector_place(vec, p)))
                 // (Staged, every such call runs before the first element is made.)
                 || (!self.stage_before_elements
+                    && !staged_parts
                     && (self.literal_part_may_write_destination(
                         vec,
                         val,
@@ -6878,7 +6929,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         &in_t,
                         &res.iter().collect::<Vec<_>>(),
                     )))
-                || (named_elsewhere && !self.stage_before_elements))
+                || (named_elsewhere && !self.stage_before_elements && !staged_parts))
         {
             self.stage_before_elements = false;
             let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
@@ -6912,6 +6963,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // (Values taken before the first element read it as it stands: no copy of it is kept.)
         let snapshot = if self.stage_before_elements {
             None
+        } else if staged_parts
+            && (named_elsewhere
+                || self.literal_part_may_write_destination(
+                    vec,
+                    val,
+                    is_field,
+                    &res.iter().collect::<Vec<_>>(),
+                ))
+        {
+            let scalar_elem = crate::data::is_scalar(&in_t) || matches!(in_t.base(), Type::Text(_));
+            let mut parts: Vec<&mut Value> = res.iter_mut().collect();
+            Some(self.stage_literal_parts(&in_t, &mut parts, scalar_elem))
         } else {
             let mut parts: Vec<&mut Value> = res.iter_mut().collect();
             self.snapshot_read_destination(vec, val, is_var, is_field, &in_t, &mut parts, true)
@@ -8224,12 +8287,38 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
     }
 
+    /// `@FR-E-Asgn-Compound` — is every part of a literal a value of its own, which a temp holds
+    /// from its evaluation to the append: a scalar or a text, or the answer of a call that
+    /// borrows nothing it was given?  A borrowed answer names a record a later part may change.
+    /// Each temp has a place in the frame, so a long literal is built apart, and so is one whose
+    /// elements run a hook at their end.
+    fn parts_are_own_values(&self, in_t: &Type, parts: &[Value]) -> bool {
+        parts.len() <= STAGED_PARTS
+            && crate::keys::append_staging_enabled()
+            && (crate::data::is_scalar(in_t)
+                || matches!(in_t.base(), Type::Text(_))
+                || !self.data.type_owns_droppable_anywhere(in_t)
+                    && parts.iter().all(|p| {
+                        self.stages_as_a_call(p, in_t)
+                            && matches!(p.unspan(), Value::Call(d, _) if {
+                                let def = self.data.def(*d);
+                                let params = def.attributes();
+                                !def.name().starts_with("Op")
+                                    && !def.returned_ref
+                                    && def.returned().depend().iter().all(|&a| {
+                                        params.get(usize::from(a)).is_some_and(|p| p.hidden)
+                                    })
+                            })
+                    }))
+    }
+
     /// `@FR-E-Asgn-Compound` — may a call in `parts` change the collection `dest` through a name
     /// this function does not see: the caller's closure behind a function value, or another
     /// argument that holds the same collection?  An element made in its place before such a call
     /// is written into a block the collection has left.  Only a destination the caller can reach (an
-    /// argument, a capture, a view) has another name, and only an element that is a record of its
-    /// own is made first: a number or a text is evaluated before it is pushed.
+    /// argument, a capture, a view) has another name.  An element that is a record of its own is
+    /// made before the call; a number or a text is evaluated before it is pushed, so there only
+    /// the parts behind the first one meet an element already pushed.
     fn written_by_another_name(
         &self,
         vec: u16,
@@ -8239,7 +8328,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         in_t: &Type,
         parts: &[Value],
     ) -> bool {
-        if crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_)) {
+        if parts.len() < 2 && (crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_)))
+        {
             return false;
         }
         let root = if is_field {
@@ -8688,7 +8778,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     }
                     _ => in_t.clone(),
                 };
+                // (A record without text or lists is copied flat, or never leaves the C stack.)
+                let gives_away = self.call_gives_away_its_store(part)
+                    && in_t
+                        .base()
+                        .heap_def_nr()
+                        .is_some_and(|d| self.database.owns_heap(self.data.def(d).known_type()));
                 let tmp = self.vars.work_refs_p2(&tp, &mut self.lexer);
+                if gives_away {
+                    self.staged_answers.push(tmp);
+                }
                 temps.push(crate::data::v_set(
                     tmp,
                     std::mem::replace(part, Value::Var(tmp)),
@@ -9236,7 +9335,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         res: &mut Vec<Value>,
     ) -> Option<Type> {
         let around = self.stands_in(IN_ITEMS);
+        // `(E-Asgn)` — the count says where the clear of the assignment's own literal goes: a
+        // literal inside an element stages for the list it is itself, which no clear follows.
+        let lead = self.build_snapshot_len;
         let ended = self.parse_item_inner(elm, in_t, declared, open, res);
+        self.build_snapshot_len = lead;
         self.stands_again(around);
         ended
     }
@@ -10691,6 +10794,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // element's values ahead of the FIRST mint, in source order — the second element's
         // read must see what the destination held before the first was filed.
         // So does an append whose values call what may change the list by another name.
+        let staged_answers = std::mem::take(&mut self.staged_answers);
         let stage_all = std::mem::take(&mut self.stage_before_elements)
             || !self.first_pass
                 && crate::keys::append_staging_enabled()
@@ -10935,13 +11039,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     // the plain-variable assignment path.  Suppressed
                     // under WASM where frame yield/resume creates store
                     // aliases that cannot yet be tracked.
+                    // The answer of a staged call is read by this copy alone.
+                    let staged = match p.unspan() {
+                        Value::Var(v) if staged_answers.contains(v) => Some(*v),
+                        _ => None,
+                    };
                     #[cfg(not(feature = "wasm"))]
-                    let free_source_bit: i32 =
-                        if !self.first_pass && self.call_gives_away_its_store(p) {
-                            0x8000
-                        } else {
-                            0
-                        };
+                    let free_source_bit: i32 = if !self.first_pass
+                        && (staged.is_some() || self.call_gives_away_its_store(p))
+                    {
+                        0x8000
+                    } else {
+                        0
+                    };
                     #[cfg(feature = "wasm")]
                     let free_source_bit: i32 = 0;
                     let type_nr = if self.first_pass {
@@ -10997,7 +11107,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     // store had taken the slot.  The work-ref stops naming it here.
                     if free_source_bit != 0
                         && !self.first_pass
-                        && let Some(w) = object_work_ref(p, &self.vars)
+                        && let Some(w) = staged.or_else(|| object_work_ref(p, &self.vars))
                         && !append_source_disarm_off()
                     {
                         ls.push(v_set(w, self.cl("OpNullRefSentinel", &[])));
@@ -12010,6 +12120,30 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         copied.then_some(Type::Tuple(types))
     }
 
+    /// `@FR-E-Once`, `@FR-T-Cons` — the record `src` a member copies, and the bind that reads it
+    /// once: the copy of a nullable record tests it and then reads it, so a call in its index ran
+    /// twice (`(3, h.ws[at(c, 0)])`).  The bind is a view of every local the source may lie in, the
+    /// owner an arm's call is given among them.  A source whose holder nothing names is left as it
+    /// is, since a bind of it would release it.
+    fn member_source_once(&mut self, src: Value, tp: &Type) -> (Option<Value>, Value) {
+        if !tp.is_optional() || !self.addressing_has_effects(&src) {
+            return (None, src);
+        }
+        let mut holders = Vec::new();
+        crate::scopes::projection_roots(&src, &self.data, true, &mut holders);
+        if holders.is_empty() {
+            holders.extend(crate::use_analysis::projection_root(&src, &self.data));
+        }
+        if holders.is_empty() {
+            return (None, src);
+        }
+        let view = tp.with_deps(&Deps::frame(holders));
+        let k = self.create_unique("__tuple_src", &view);
+        self.vars.defined(k);
+        self.change_var_type(k, &view);
+        (Some(v_set(k, src)), Value::Var(k))
+    }
+
     /// The COPY half of [`Self::tuple_member_owned_copy`]: rewrite `val` into a block that
     /// copies `src`, a heap value of type `tp`, into a frame-local backing and answers it,
     /// answering the copy's type.  A keyed collection, a record, a tuple with a heap leaf and
@@ -12094,6 +12228,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             if o == u16::MAX {
                 return None;
             }
+            let (held, src) = self.member_source_once(src, tp);
             let db = self.cl("OpDatabase", &[Value::Var(o), Value::Int(i32::from(kt))]);
             let copy = self.cl(
                 "OpCopyRecord",
@@ -12117,7 +12252,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             } else {
                 crate::data::v_block(vec![db, copy], Type::Void, "tuple_member_copy_fill")
             };
-            let ops = vec![v_set(o, Value::Null), fill, Value::Var(o)];
+            let mut ops = Vec::from_iter(held);
+            ops.extend([v_set(o, Value::Null), fill, Value::Var(o)]);
             let owned_tp = owned_create.depending(o);
             *val.unspan_mut() = crate::data::v_block(ops, owned_tp.clone(), "tuple_member_copy");
             return Some(owned_tp);
@@ -12478,10 +12614,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             self.yield_owned_tuple(val, elems);
             return;
         }
-        let rec = tp.heap_def_nr();
-        if let Some(d_nr) = rec
-            && self.data.owns_droppable(d_nr)
-        {
+        if self.data.type_owns_droppable_anywhere(tp) {
             // `@FR-H-Copy-Refuse` — no function answers a value with a resource that something
             // else still holds: handing back a parameter, a capture or a part of one is refused
             // where that function is compiled.  So the answer of a function value is new.
@@ -12524,13 +12657,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let db = self.cl("OpDatabase", &[Value::Var(o), Value::Int(i32::from(kt))]);
             // A null yields null: `OpCopyRecord` alone would turn it into a default record.  The
             // test and the copy read ONE value, so what a call answers is held for them.
-            let mut hold = Vec::new();
-            let mut src = src;
+            let (held, mut src) = self.member_source_once(src, tp);
+            let mut answers = Vec::new();
             if matches!(tp, Type::Optional(_)) && matches!(src.unspan(), Value::CallRef(..)) {
                 let item = self.create_unique("yielditem", tp);
                 if item != u16::MAX {
                     self.vars.defined(item);
-                    hold.push(v_set(item, std::mem::replace(&mut src, Value::Var(item))));
+                    answers.push(v_set(item, std::mem::replace(&mut src, Value::Var(item))));
                 }
             }
             let copy = self.cl(
@@ -12549,8 +12682,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 v_block(vec![db, copy], Type::Void, "yield_copy_fill")
             };
             let owned_tp = owned_create.depending(o);
-            let mut ops = vec![v_set(o, Value::Null)];
-            ops.append(&mut hold);
+            let mut ops = Vec::from_iter(held);
+            ops.push(v_set(o, Value::Null));
+            ops.append(&mut answers);
             ops.push(fill);
             ops.push(Value::Var(o));
             *val = v_block(ops, owned_tp, "yield_copy");

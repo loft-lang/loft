@@ -10,14 +10,12 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_names;
 use cgen_tables;
 use cgen_types;
 use opt_names;
 use types;
+use cgen_cx::*;
 
 // `child_rec_is_value`: an out-of-line child of a type the program declared renders as its
 // content.
@@ -82,7 +80,7 @@ pub fn show_fn(x: Cx, tp: integer) -> text {
   } else if tp == 6 {
     "loft_show_char"
   } else {
-    "loft_show{cgen::table_suffix(x, tp)}"
+    "loft_show{table_suffix(x, tp)}"
   }
 }
 
@@ -142,8 +140,12 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
   for f in shown {
     may_skip = may_skip || ir::is_function_slot(x.b.types[f.content]!);
   }
-  any = flag(len(shown) > 0);
-  fx = cgen::table_suffix(x, tp);
+  // `@FR-F-Render` — a tuple is written `(a,b)`, its members by their place, where it is not JSON:
+  // no names, and a function without one stays as `null`.
+  tuple = ir::is_tuple_record(x.b.types[tp]!);
+  any = flag(len(shown) > 0) | (if tuple { 2 } else { 0 });
+  named_only = if tuple { "!(fmt & 2) || " } else { "" };
+  fx = table_suffix(x, tp);
   out = "static void loft_showf{fx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind, int complex_type) {{\n";
   out += "    int c = loft_show_open(cx, s, fmt, ind, complex_type, {any});\n";
   if may_skip {
@@ -152,14 +154,14 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
   for f in shown {
     named = ir::is_function_slot(x.b.types[f.content]!);
     if named {
-      out += "    if (!loft_fn_nameless(cx, loft_field(cx, r, {f.position}), {cgen_tables::functions_of(x, f.content)})) {{\n";
+      out += "    if ({named_only}!loft_fn_nameless(cx, loft_field(cx, r, {f.position}), {cgen_tables::functions_of(x, f.content)})) {{\n";
     }
     if may_skip {
       out += "    if (!first) loft_show_sep(cx, s, fmt, ind, c);\n    first = 0;\n";
     } else if f#index > 0 {
       out += "    loft_show_sep(cx, s, fmt, ind, c);\n";
     }
-    out += "    loft_show_name(cx, s, fmt, {c_string(f.name)});\n";
+    out += "    {if tuple { "if (fmt & 2) " } else { "" }}loft_show_name(cx, s, fmt, {c_string(f.name)});\n";
     out += "    loft_rr_push(cx, {c_string(f.name)});\n";
     if chains && f#index + 1 == len(shown) {
       tail = match x.b.types[f.content]!.parts[0]! {
@@ -170,9 +172,9 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
         ptp = -1;
         pp = 0;
         if tagged_child_payload(x.b, tail, ptp, pp) {
-          out += "    loft_show_tail_tagged(cx, s, loft_show1_{cgen::table_suffix(x, ptp)}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), {pp}, ind + 1);\n";
+          out += "    loft_show_tail_tagged(cx, s, loft_show1_{table_suffix(x, ptp)}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), {pp}, ind + 1);\n";
         } else {
-          out += "    loft_show_tail(cx, s, loft_show1_{cgen::table_suffix(x, tail)}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), ind + 1);\n";
+          out += "    loft_show_tail(cx, s, loft_show1_{table_suffix(x, tail)}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), ind + 1);\n";
         }
         continue;
       }
@@ -219,7 +221,7 @@ fn enum_body(x: Cx, name: text, values: vector<ir::EnumPair>, complex: integer, 
   out = "{jv_prefix}    uint8_t v = *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos);\n    switch (v) {{\n";
   for v in values {
     payload = v.nr >= 0 && v.nr < len(x.b.types) && (x.b.types[v.nr]!.parts[0]! is PtEnumValue);
-    vx = if payload { cgen::table_suffix(x, v.nr) } else { "" };
+    vx = if payload { table_suffix(x, v.nr) } else { "" };
     json_open = c_string("{{\"{v.name}\":");
     body = if payload { "loft_showf{vx}(cx, s, r, fmt, ind, {complex});" } else { "loft_push(cx, s, \"{{}}\", 2);" };
     plain = if payload { " loft_push_char(cx, s, ' '); loft_showf{vx}(cx, s, r, fmt, ind, {complex});" } else { "" };
@@ -232,7 +234,7 @@ fn enum_body(x: Cx, name: text, values: vector<ir::EnumPair>, complex: integer, 
 fn show_body(x: Cx, tp: integer, chains: boolean) -> text {
   brace = if chains { "loft_show_brace(cx, s);" } else { "loft_push_char(cx, s, '}}');" };
   t = x.b.types[tp]!;
-  sx = cgen::table_suffix(x, tp);
+  sx = table_suffix(x, tp);
   complex = flag(t.complex);
   if ir::is_function_slot(t) {
     return "    (void) fmt; (void) ind;\n    loft_show_function(cx, s, r, {cgen_tables::functions_of(x, tp)});\n";
@@ -360,7 +362,7 @@ pub fn show_code(x: Cx) -> text {
     }
   }
   overrides = opt_names::render_overrides(x.b);
-  tps = cgen::table_order(x, x.shows);
+  tps = table_order(x, x.shows);
   out = "";
   for tp in tps {
     out += display_override_proto(x, overrides, tp);
@@ -368,9 +370,9 @@ pub fn show_code(x: Cx) -> text {
   for tp in tps {
     // A split unit declares its types' numbers after these renders.
     if x.split_units && ir::is_function_slot(x.b.types[tp]!) {
-      out += "extern const uint32_t {cgen::type_number(x, tp)};\n";
+      out += "extern const uint32_t {type_number(x, tp)};\n";
     }
-    sx = cgen::table_suffix(x, tp);
+    sx = table_suffix(x, tp);
     out += "static void loft_show{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);\n";
     if chains {
       out += "static void loft_show1_{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);\n";
@@ -384,7 +386,7 @@ pub fn show_code(x: Cx) -> text {
     }
   }
   for tp in tps {
-    sx = cgen::table_suffix(x, tp);
+    sx = table_suffix(x, tp);
     body = "loft_show{sx}";
     if chains {
       out += "static void loft_show{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind) {{\n    loft_show_run(cx, s, loft_show1_{sx}, r, fmt, ind);\n}}\n";

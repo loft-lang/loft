@@ -24,6 +24,7 @@ use el_types;
 use el_ex_base;
 use ir_vr_shape;
 use el_trace;
+use call_groups;
 
 // The walk that builds a flow: the values each local is set to, and the step it stands at.
 struct LocalStep { var: integer, step: integer }
@@ -247,6 +248,13 @@ pub fn settle_list_return(e: el::El, d: integer) {
   if buffer < 0 || !(el_types::base(df.attributes[buffer]!.typedef[0] ?? ir::TyVoid) is TyVector) {
     return;
   }
+  name_the_buffer_alone(e, d, buffer);
+}
+
+// The return of `d`, answered in its hidden parameter `buffer` on every exit, names no visible one.
+fn name_the_buffer_alone(e: el::El, d: integer, buffer: integer) {
+  df = el::def(e, d);
+  ret = return_of(e, d);
   had = el_types::deps(ret);
   kept: vector<integer> = [];
   for a in had {
@@ -267,6 +275,35 @@ pub fn settle_list_return(e: el::El, d: integer) {
 pub fn settle_list_returns(e: el::El) {
   for d in 0..len(e.b.data.definitions) {
     settle_list_return(e, d);
+  }
+}
+
+// `@FR-F-Ret`, `@FR-O-Owner` (loft#3710) — a function on a circle of calls answers a record of its
+// own, in the buffer it is handed: what its partners answer hangs on what it does, so none of them
+// could say whose record came back.  Between the passes, once every buffer is reserved; pass 2
+// makes the copy where an exit answers a parameter's place (`el_ex_tail_view::lends_on_a_circle`).
+// `LOFT_NO_CIRCLE_COPY=1` lends it as before.
+pub fn settle_circle_returns(e: el::El) {
+  e.answering_circles = [];
+  if env_variable("LOFT_NO_CIRCLE_COPY") != null {
+    return;
+  }
+  for g in call_groups::callee_first_groups_placed(e.b, e.placed) {
+    if len(g.members) < 2 {
+      continue;
+    }
+    for d in g.members {
+      df = el::def(e, d);
+      record = match el_types::base(return_of(e, d)) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
+      if !record || df.returned_ref || df.def_type != el::DT_FUNCTION {
+        continue;
+      }
+      buffer = ir_vr_shape::hidden_return_buffer_attr(df);
+      if buffer >= 0 {
+        name_the_buffer_alone(e, d, buffer);
+        e.answering_circles += [d];
+      }
+    }
   }
 }
 

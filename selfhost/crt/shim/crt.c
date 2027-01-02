@@ -140,6 +140,9 @@ static void loft_crt_show_chain(void);
 static int loft_crt_keyed_verify_on = -1;
 static int loft_crt_no_one_probe_on = -1;
 static int loft_crt_no_typed_keyed_on = -1;
+static int loft_crt_clear_bits = -1;
+static unsigned loft_crt_clear_ask(void);
+#define LOFT_CLEAR_BITS (loft_crt_clear_bits < 0 ? loft_crt_clear_ask() : (unsigned) loft_crt_clear_bits)
 static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr);
 #define loft_store_freed(cx, nr) (loft_store_freed(cx, nr), loft_crt_on_store_freed(cx, nr))
 #include "loft_rt.h"
@@ -277,6 +280,21 @@ void loft_crt_test_arm(int64_t on) {
     loft_main_cx.in_test = 0;
     loft_main_cx.fail_msg.len = 0;
     if (loft_crt_strict_on < 0) loft_crt_refresh_env();
+}
+
+/* The switches of a vector's clear (`LOFT_CLEAR_BITS`): three are set by being there at all, two
+ * by a value other than 0, as the Rust reads each. */
+static unsigned loft_crt_clear_ask(void) {
+    const char *all = getenv("LOFT_NO_CLEAR_RELEASE");
+    const char *array = getenv("LOFT_NO_ARRAY_CLEAR_RELEASE");
+    unsigned bits = (getenv("LOFT_NO_EMPTY_CLEAR_SKIP") ? LOFT_CLEAR_NO_SKIP : 0u)
+                  | (getenv("LOFT_NO_RESET_CAPACITY") ? LOFT_CLEAR_START_ROOM : 0u)
+                  | (getenv("LOFT_NO_STORE_RESET_CLEAR") ? LOFT_CLEAR_WALK : 0u)
+                  | (array && strcmp(array, "0") != 0 ? LOFT_CLEAR_NO_ARRAY : 0u)
+                  | (all && strcmp(all, "0") != 0 ? LOFT_CLEAR_LENGTH : 0u)
+                  | (getenv("LOFT_TRACE_CLEAR") ? LOFT_CLEAR_TELL : 0u);
+    loft_crt_clear_bits = (int) bits;
+    return bits;
 }
 
 static void loft_crt_refresh_env(void) {
@@ -632,8 +650,39 @@ static loft_ref loft_crt_get_ref(loft_cx *cx, const int64_t *io, int64_t n) {
 }
 
 static int64_t loft_crt_dummy_const = -1;
+static uint8_t *loft_crt_vm_own = NULL;
+static uint32_t loft_crt_vm_own_cap = 0;
 static uint32_t *loft_crt_alloc_pc = NULL;
 static uint32_t loft_crt_alloc_pc_cap = 0;
+
+static void loft_crt_mark_vm_own(uint32_t nr, uint8_t own) {
+    if (nr >= loft_crt_vm_own_cap) {
+        if (!own) return;
+        uint32_t ncap = loft_crt_vm_own_cap ? loft_crt_vm_own_cap * 2 : 64;
+        while (ncap <= nr) ncap *= 2;
+        uint8_t *grown = (uint8_t *) realloc(loft_crt_vm_own, ncap);
+        if (!grown) return;
+        memset(grown + loft_crt_vm_own_cap, 0, ncap - loft_crt_vm_own_cap);
+        loft_crt_vm_own = grown;
+        loft_crt_vm_own_cap = ncap;
+    }
+    loft_crt_vm_own[nr] = own;
+}
+
+static int loft_crt_is_vm_own(uint32_t nr) {
+    return nr < loft_crt_vm_own_cap && loft_crt_vm_own[nr] != 0;
+}
+
+/* Recompute `cx->heap_total` over the interpreted program's stores alone (`STORE_MODEL D26`:
+ * the interpreter's own stack and dummy-const buffers are how it executes, not program heap). */
+static void loft_crt_sync_guest_heap(loft_cx *cx) {
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < cx->nstores; i++) {
+        if (cx->stores[i].buf && !cx->stores[i].mapped && !loft_crt_is_vm_own(i))
+            total += (uint64_t) cx->stores[i].size * 8;
+    }
+    cx->heap_total = total;
+}
 
 static void loft_crt_note_pc(uint32_t nr, uint32_t pc) {
     if (nr >= loft_crt_alloc_pc_cap) {
@@ -699,7 +748,7 @@ static void loft_crt_heap_take(loft_cx *cx) {
     uint32_t n = 0;
     loft_crt_heap_due = 0;
     for (uint32_t i = 0; i < cx->nstores; i++) {
-        if (cx->stores[i].buf && !cx->stores[i].mapped) held += (uint64_t) cx->stores[i].size * 8;
+        if (cx->stores[i].buf && !cx->stores[i].mapped && !loft_crt_is_vm_own(i)) held += (uint64_t) cx->stores[i].size * 8;
     }
     if (held <= loft_crt_heap_told) return;
     if (loft_crt_heap_cap < cx->nstores) {
@@ -711,7 +760,7 @@ static void loft_crt_heap_take(loft_cx *cx) {
     loft_crt_heap_told = held;
     for (uint32_t i = 0; i < cx->nstores; i++) {
         const loft_store_t *s = &cx->stores[i];
-        if (!s->buf || s->mapped) continue;
+        if (!s->buf || s->mapped || loft_crt_is_vm_own(i)) continue;
         loft_crt_heap_row *r = &loft_crt_heap_rows[n++];
         r->pc = i < loft_crt_alloc_pc_cap ? loft_crt_alloc_pc[i] : 0;
         r->known = LOFT_KNOWN(*s);
@@ -922,17 +971,23 @@ static void loft_crt_stack_span(loft_cx *cx, loft_store_t *s) {
 int64_t loft_crt_stack_new(int64_t *io, int64_t n, int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
     if (loft_crt_strict_on < 0) loft_crt_refresh_env();
+    uint64_t lim = loft_heap_limit;
+    loft_heap_limit = 0;
     if (cx->nstores == 0 && loft_crt_dummy_const < 0) {
         loft_ref c0 = loft_ref_null(cx);
         loft_database(cx, &c0, 8);
         cx->stores[c0.store_nr].pinned = 1;
+        loft_crt_mark_vm_own(c0.store_nr, 1);
         loft_crt_dummy_const = c0.store_nr;
     }
     loft_ref r = loft_ref_null(cx);
     loft_database(cx, &r, (uint32_t) bytes);
     loft_store_t *s = &cx->stores[r.store_nr];
     s->pinned = 1;
+    loft_crt_mark_vm_own(r.store_nr, 1);
     loft_crt_stack_span(cx, s);
+    loft_crt_sync_guest_heap(cx);
+    loft_heap_limit = lim;
     loft_crt_put_ref(cx, io, n, r);
     return 0;
 }
@@ -943,8 +998,12 @@ void loft_crt_stack_grow(int64_t store, int64_t bytes) {
     loft_store_t *s = &cx->stores[store];
     uint32_t words = (uint32_t) ((8 + bytes + 7) / 8) + 1;
     if (s->size >= LOFT_ST_PRIMARY + words) return;
+    uint64_t lim = loft_heap_limit;
+    loft_heap_limit = 0;
     loft_resize_store(cx, s, LOFT_ST_PRIMARY + words);
     loft_crt_stack_span(cx, s);
+    loft_crt_sync_guest_heap(cx);
+    loft_heap_limit = lim;
 }
 
 /* ── F-1b: a text variable in its slot, as the Rust frame holds it: a local a `loft_text` (24
@@ -2556,14 +2615,43 @@ void loft_crt_stack_free(int64_t store) {
             loft_crt_tt_buf[i - 1] = loft_crt_tt_buf[--loft_crt_tt_n];
         }
     }
+    uint64_t lim = loft_heap_limit;
+    loft_heap_limit = 0;
     loft_store_t *s = &cx->stores[store];
     s->pinned = 0;
+    loft_crt_mark_vm_own((uint32_t) store, 0);
     loft_crt_free_own(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
-    if (loft_crt_dummy_const >= 0 && (uint32_t) loft_crt_dummy_const < cx->nstores && cx->stores[loft_crt_dummy_const].live) {
-        cx->stores[loft_crt_dummy_const].pinned = 0;
-        loft_crt_free_own(cx, loft_crt_ref(cx, loft_crt_dummy_const, LOFT_ST_PRIMARY, 8));
+    free(s->buf);
+    s->buf = NULL;
+    s->size = 0;
+    int any_vm_stack = 0;
+    for (uint32_t i = 0; i < cx->nstores; i++) {
+        if (cx->stores[i].live && loft_crt_is_vm_own(i) && (int64_t) i != loft_crt_dummy_const) {
+            any_vm_stack = 1;
+            break;
+        }
     }
-    loft_crt_dummy_const = -1;
+    if (!any_vm_stack) {
+        if (loft_crt_dummy_const >= 0 && (uint32_t) loft_crt_dummy_const < cx->nstores && cx->stores[loft_crt_dummy_const].live) {
+            loft_store_t *cs = &cx->stores[loft_crt_dummy_const];
+            cs->pinned = 0;
+            loft_crt_mark_vm_own((uint32_t) loft_crt_dummy_const, 0);
+            loft_crt_free_own(cx, loft_crt_ref(cx, loft_crt_dummy_const, LOFT_ST_PRIMARY, 8));
+            free(cs->buf);
+            cs->buf = NULL;
+            cs->size = 0;
+        }
+        loft_crt_dummy_const = -1;
+        for (uint32_t i = 0; i < cx->nstores; i++) {
+            if (!cx->stores[i].live && !cx->stores[i].mapped && cx->stores[i].buf) {
+                free(cx->stores[i].buf);
+                cx->stores[i].buf = NULL;
+                cx->stores[i].size = 0;
+            }
+        }
+    }
+    loft_crt_sync_guest_heap(cx);
+    loft_heap_limit = lim;
 }
 
 /* A store's length in 8-byte words (`Store::capacity_words`). */
@@ -3124,7 +3212,7 @@ int64_t loft_crt_database_wrapper(int64_t *io, int64_t n, int64_t bytes, int64_t
         LOFT_SET_KNOWN(cx->stores[r.store_nr], (uint16_t) tp);
         loft_set_u32(cx, &cx->stores[r.store_nr], r.rec, 4, loft_tp_out(cx, (uint16_t) tp));
     } else {
-        loft_database_wrapper(cx, (const struct loft_tdesc_s *) loft_crt_types, &r, (uint32_t) bytes, (uint16_t) tp);
+        loft_database_room(cx, (const struct loft_tdesc_s *) loft_crt_types, loft_crt_ntypes, &r, (uint32_t) bytes, (uint16_t) tp);
         loft_crt_note_pc(r.store_nr, loft_crt_cur_pc);
     }
     loft_crt_check_store_limit(cx, r.store_nr);
@@ -6213,6 +6301,7 @@ void loft_crt_set_env(const char *name, int64_t nlen, const char *val, int64_t v
     loft_crt_keyed_verify_on = -1;
     loft_crt_no_one_probe_on = -1;
     loft_crt_no_typed_keyed_on = -1;
+    loft_crt_clear_bits = -1;
 }
 
 /* What this process starts for itself is no part of the program it runs: see `loft_rec_dir`. */
@@ -6243,6 +6332,7 @@ void loft_crt_unset_env(const char *name, int64_t nlen) {
     loft_crt_keyed_verify_on = -1;
     loft_crt_no_one_probe_on = -1;
     loft_crt_no_typed_keyed_on = -1;
+    loft_crt_clear_bits = -1;
 }
 
 #if defined(_WIN32)

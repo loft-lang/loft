@@ -554,7 +554,7 @@ pub fn tuple_owns_text(f: ir::Function, v: integer) -> boolean {
 }
 
 // Does a tuple of `elems` have a text member, in a nested tuple too?
-fn carries_text(elems: vector<ir::TypeT>) -> boolean {
+pub fn carries_text(elems: vector<ir::TypeT>) -> boolean {
   for e in elems {
     found = match peel(e) {
       TyText => true,

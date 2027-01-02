@@ -66,6 +66,11 @@ pub(crate) const FACT_REMOVES: &str = "removes";
 /// so the caller counts what it handed over as written (`@FR-B-Copy`).
 pub(crate) const FACT_HANDS_ON: &str = "hands_on";
 
+/// The parameters the function can tell from a copy of them with nothing written, itself or
+/// through a callee: by an identity test or by reading a file in them
+/// (`tells_copy`).  A plain bind handed there takes its copy (`@FR-B-Copy`).
+pub(crate) const FACT_TELLS_COPY: &str = "tells_copy";
+
 /// A call of the function may run code no body names (`use_analysis::runs_unseen_code`,
 /// `@FR-B-Copy`).  Absent: it runs only what the bodies below it name.
 pub(crate) const FACT_RUNS_UNSEEN: &str = "runs_unseen";
@@ -116,9 +121,6 @@ pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
 /// What a function reorders, moves and grows through its parameters, for the walks of its
 /// callers (`parser::walk_position`, `@FR-R-WalkPlain`).
 pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
-/// What the followed form of a function does to the element it follows, and which it removes
-/// (`parser::place_follow::list_forms`, `@FR-E-Place`).
-pub(crate) const FACT_LIST_FORM: &str = "list_form";
 /// Running the function has no effect but its answer (`args::place_call_repeats`, `@FR-E-Place`).
 /// Absent: it may have one.
 pub(crate) const FACT_ONLY_READS: &str = "only_reads";
@@ -382,10 +384,6 @@ pub(crate) const FACTS: &[Fact] = &[
         compute: Compute::One(|cx, d| cx.data.walk_effects.get(&d).cloned()),
     },
     Fact {
-        name: FACT_LIST_FORM,
-        compute: Compute::One(|cx, d| cx.data.list_forms.get(&d).cloned()),
-    },
-    Fact {
         name: FACT_ONLY_READS,
         compute: Compute::One(|cx, d| super::args::only_reads(cx.data, d).then(|| "1".to_string())),
     },
@@ -430,6 +428,12 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_HANDS_ON,
         compute: Compute::One(|cx, d| list(crate::use_analysis::hand_ons(cx.data, d).into_iter())),
+    },
+    Fact {
+        name: FACT_TELLS_COPY,
+        compute: Compute::One(|cx, d| {
+            list(crate::use_analysis::told_params(cx.data, d).into_iter())
+        }),
     },
     Fact {
         name: FACT_RUNS_UNSEEN,

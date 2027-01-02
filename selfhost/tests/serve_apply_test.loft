@@ -12,6 +12,7 @@
 use kernel;
 use process;
 use said;
+use shell;
 
 const TOKEN = "00112233445566778899aabbccddeeff";
 
@@ -28,7 +29,6 @@ fn game(score: text, extra: text, before: text, reply: text) -> text {
 }
 
 fn test_an_edit_waits_for_apply_and_a_build_for_its_swap() {
-  if !kernel::shell() { return; }
   d = "{temp_dir() ?? "."}/loft_serve_apply_{ticks()}";
   assert(mkdir_all(d).ok(), d);
   port = 20000 + (ticks() % 20000);
@@ -57,13 +57,14 @@ case $R in *'the running world cannot be carried into this build: W.events'*'"li
 open 4 '/ws?t=@T'; built; case $R in 'D:rebuild 3 '*events*) echo "refused for events" ;; *) echo "$R" ;; esac
 ask 5 f; ask 4 'D!:swap auto'; ask 4 'D!:quit'`.replace("@P", "{port}").replace("@T", TOKEN);
   c: process::Command = "x";
-  c.argv = ["bash", "-c", "{kernel::KNOWS}\n{MORE}\n{script}", "sh", d, said::beside(), "{source_dir()}/../../lib"];
+  c.argv = [shell::bash(), "-c", "{kernel::KNOWS}\n{MORE}\n{script}", "sh", d, said::beside(), "{source_dir()}/../../lib"];
   c.refused = "";
   r = c.run(timeout: 280000);
   said::clear_dir(d);
   got = "{r.stdout}{r.stderr}";
-  want = "got 1 1 i1\nD:flip true\ngot 2 2 i1\nD:apply queued\ngot 300 3 i1\nD:rebuild started\nD:rebuild 2\ngot 400 4 i1\n";
-  assert(!r.timed_out && got.starts_with(want), got);
-  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  edited = "got 1 1 i1\nD:flip true\ngot 2 2 i1\nD:apply queued\ngot 300 3 i1\nD:rebuild started\n";
+  want = "{edited}D:rebuild 2\ngot 400 4 i1\n";
+  assert(!r.timed_out && got.starts_with(edited), got);
+  if shell::left_out_on_windows("the change of builds is a POSIX host's") { return; }
   assert(got == "{want}D:swap true\ngot 500 5 i1 40 i1i2i3i4i5\ntold at the world\nD:rebuild started\nrefused for events\ngot 600 6 i1 40 i1i2i3i4i5i6\nD:swap false\nD:quitting\n", got);
 }

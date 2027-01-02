@@ -57,6 +57,9 @@ use opt_length;
 use scope_fn;
 use el_ex_slot;
 use opt_vr_disturb;
+use diagnostics;
+use el_def_fields;
+use el_displaced_closures;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in
@@ -1191,9 +1194,9 @@ pub fn object_fields(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fie
 // of, when that literal is built straight into the field — an embedded struct field (not a
 // `reference<T>` pointer, not `τ?`) whose value is a plain literal of the field's own struct,
 // inside a record the program cannot read yet (its local is one the parser made).  -1 keeps
-// the ordinary road: the literal built apart and copied in.
+// the ordinary road: the literal built apart and copied in, as `LOFT_NO_NESTED_IN_PLACE=1` does for all.
 pub fn nested_literal(e: el::El, vars: el_vars::Vars, v: integer, at: ir::TypeT, fe: integer) -> integer {
-  if e.first_pass || !el_vars::is_compiler_generated(vars, v) || (vars.lit_root >= 0 && !el_vars::is_compiler_generated(vars, vars.lit_root)) || (vars.self_read >= 0 && !el_vars::is_compiler_generated(vars, vars.self_read)) {
+  if e.first_pass || env_variable("LOFT_NO_NESTED_IN_PLACE") != null || !el_vars::is_compiler_generated(vars, v) || (vars.lit_root >= 0 && !el_vars::is_compiler_generated(vars, vars.lit_root)) || (vars.self_read >= 0 && !el_vars::is_compiler_generated(vars, vars.self_read)) {
     return -1;
   }
   match at {
@@ -2157,13 +2160,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         }
         amp_addr_ok = true;
         if el_types::is_pointer(at) && amp_operand != null {
-          amp_addr_ok = match e.p.nodes[amp_operand!] {
-            SName => el_ir::unspan(x.code) is NdVar,
-            SMember { call: mc } => !mc || el_ex_link::is_place_return_call(e, vars, el_ir::unspan(x.code)),
-            SIndex { range: irg } => !irg,
-            SCall => el_ex_link::is_place_return_call(e, vars, el_ir::unspan(x.code)),
-            _ => false
-          };
+          amp_addr_ok = el_ex_link::names_place(e, vars, amp_operand!, x.code);
         }
         // @PLN236 value-or-place census: a `&` stored into a `reference<T>` field.
         if el_types::is_pointer(at) && amp_operand != null && amp_addr_ok {
@@ -2197,9 +2194,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             return null;
           }
           if amp_operand != null && !amp_addr_ok {
-            if !e.first_pass && ptr_td >= 0 {
-              el::diag_error(e, e.p.nodes[fi].at, "Cannot assign {el_dispatch::source_type_name(e, x.tp)} to field {def.name}.{fname} of type reference<{el::def(e, ptr_td).name}>");
-            }
+            el_ex_link::refuse_no_place(e);
             fc = el::cl(e, "OpNullRefSentinel", []);
           } else if x.tp is TyNull {
             if !e.first_pass && !(at is TyOptional) {
@@ -2391,7 +2386,9 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               fc = ir::NdVar { n: llw };
               vars.lit_notes += ["{fname}:staged"];
             }
-          } else if (el_ex_call::scalar(el_types::base(at)) || el_types::base(at) is TyText) && literal_place_read(e, vars, fc!, lroot0, lplace0) {
+          } else if (el_ex_call::scalar(el_types::base(at)) || el_types::base(at) is TyText || (!(at is TyOptional) && struct_ref(e, at) >= 0 && !el_types::is_pointer(at) && !(el_ir::unspan(fc!) is NdVar) && !el_ex_copy::record_read(e, el_ir::unspan(fc!)))) && literal_place_read(e, vars, fc!, lroot0, lplace0) {
+            // (A record the value MAKES — a nested literal, a call, a choice between them — is bound
+            // as it is: `t.mid = Mid { m: 7, leaf: Leaf { v: t.mid.m } }` reads the `m` that was.)
             lw = el_vars::work_ref(vars, x.tp);
             _ = el_vars::change_var_type(e, vars, lw, x.tp);
             vars.lit_stage += [el_ir::v_set(lw, fc!)];

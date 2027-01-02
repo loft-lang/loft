@@ -1,0 +1,351 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Closures and captured variables: a function field other files write closures into
+//
+// `@FR-L-Escape`, `@FR-L-CapOwn` — the record a function field holds its closures in, in a program whose files
+// are built apart.  Where every closure of a field is written in the file that declares the field, they share a
+// record as in any program (`el_ex_object::unite_closure_records`).  Where another file writes one, the field's
+// record is the program's: it has room for what each closure captures, file by file, whichever of those files
+// this process reads.  A closure's file is parsed, placed from its header, or known only from the program's sum
+// (`program_fills`); the record comes out the same.
+
+use ir;
+use el;
+use el_types;
+use el_ex_base;
+use el_ex_closure;
+use el_ex_object;
+use per_file;
+use program_fills;
+use binds;
+
+// The numbers that stand for the functions of files this process does not read: no definition has one.
+const UNREAD = 1073741824;
+
+// A closure written into field `a` of `host`, as the record is made from it: one read here or placed
+// (`lambda`), or `given`, the place of one in the program's sum.
+struct Filler {
+  host: integer,
+  a: integer,
+  from: text,
+  lambda: integer,
+  own: integer,
+  frame: integer,
+  given: integer
+}
+
+struct HostKey {
+  key: text,
+  d: integer
+}
+
+// Each function field's closure record, once every file is read (the first pass of a program built file by
+// file): what the files read here and the placed headers say, with the program's sum for the files that are not
+// here.
+pub fn settle(e: el::El) {
+  given = given_here(e);
+  if len(e.deferred_lambda_fields) == 0 && len(e.placed.placed_fills) == 0 && len(given) == 0 {
+    return;
+  }
+  hosts: hash<HostKey[key]> = [];
+  for d in 0..len(e.b.data.definitions) {
+    if is_host(e, d) {
+      k = program_fills::host_key(e.b, e.placed, d);
+      if hosts[k] == null {
+        hosts += [HostKey { key: k, d: d }];
+      }
+    }
+  }
+  fillers: vector<Filler> = [];
+  for df in e.deferred_lambda_fields {
+    note_read(e, fillers, df.stub, df.field, df.lambda, el::def(e, df.lambda).closure_record, el::lambda_frame(e, df.lambda));
+  }
+  e.deferred_lambda_fields = [];
+  for p in e.placed.placed_fills {
+    h = hosts[p.host];
+    if h != null {
+      note_read(e, fillers, h.d, p.field, p.lambda, p.own, p.frame);
+    }
+  }
+  e.placed.placed_fills = [];
+  for g in given {
+    h = hosts[g.host];
+    if h != null {
+      at = field_named_first(e, h.d, g.field);
+      if len(at) == 2 {
+        fillers += [Filler { host: at[0]!, a: at[1]!, from: g.from, lambda: -1, own: -1, frame: -1, given: g#index }];
+      }
+    }
+  }
+  // By the field and the closure's file: the files in the order of their names, the closures of one in the order
+  // they are written.
+  order: vector<text> = [for f in fillers { "{f.host:08}\t{f.a:04}\t{f.from}\t{if f.lambda >= 0 { f.lambda } else { f.given }:010}\t{f#index}" }];
+  order.sort();
+  at = 0;
+  #decreases len(order) - at
+  while at < len(order) {
+    first = filler_at(fillers, order, at);
+    field: vector<Filler> = [];
+    #decreases len(order) - at
+    while at < len(order) {
+      f = filler_at(fillers, order, at);
+      if f.host != first.host || f.a != first.a {
+        break;
+      }
+      field += [f];
+      at += 1;
+    }
+    home = per_file::get_source_label(e.placed, e.b, el::def(e, first.host).source);
+    if len([for f in field if f.from != home { 1 }]) == 0 {
+      fill_from_its_own_file(e, field);
+    } else {
+      fill_from_other_files(e, field, given);
+    }
+    for v in same_field_of_variants(e, first.host, first.a) {
+      e.b.data.definitions[v / 65536].attributes[v % 65536].assigned_lambda_d_nr = el::def(e, first.host).attributes[first.a]!.assigned_lambda_d_nr;
+    }
+  }
+}
+
+fn filler_at(fillers: vector<Filler>, order: vector<text>, at: integer) -> Filler {
+  cols = order[at]!.split('\t');
+  fillers[((cols[4] ?? "") as integer?) ?? 0]!
+}
+
+fn is_host(e: el::El, d: integer) -> boolean {
+  d >= 0 && d < len(e.b.data.definitions) && (el::def(e, d).def_type == el::DT_STRUCT || el::def(e, d).def_type == el::DT_ENUM_VALUE)
+}
+
+// A closure of a file this process knows, once: the walks read a body more than once.
+fn note_read(e: el::El, fillers: vector<Filler>, host: integer, field: text, lambda: integer, own: integer, frame: integer) {
+  at = field_named_first(e, host, field);
+  if len(at) != 2 || own < 0 || own == el::NONE || len([for f in fillers if f.host == at[0]! && f.a == at[1]! && f.lambda == lambda { 1 }]) > 0 {
+    return;
+  }
+  from = per_file::get_source_label(e.placed, e.b, el::def(e, lambda).source);
+  fillers += [Filler { host: at[0]!, a: at[1]!, from: from, lambda: lambda, own: own, frame: frame, given: -1 }];
+}
+
+// What the program's sum says of the files this process does not read.
+fn given_here(e: el::El) -> vector<program_fills::Given> {
+  out: vector<program_fills::Given> = [];
+  dir = per_file::headers_dir();
+  if !e.placed.per_file || dir == "" || len(per_file::unit_use_binds()) == 0 {
+    return out;
+  }
+  given = program_fills::given(dir);
+  if len(given) == 0 {
+    return out;
+  }
+  // The program's own file is none of a library's process: what runs in its place there writes no closure.
+  here: vector<integer> = [];
+  for d in e.b.data.definitions {
+    if d.source != el::MAIN_SOURCE && !here.contains(d.source) {
+      here += [d.source];
+    }
+  }
+  labels: vector<text> = [for s in here { per_file::get_source_label(e.placed, e.b, s) }];
+  for g in given {
+    if !labels.contains(g.from) {
+      out += [g];
+    }
+  }
+  out
+}
+
+// Function field `field` of `d` as its type and place; where `d` is a variant, that of the first variant of its
+// enum that has the field, since one name reads them all (`@FR-L-Enum`).  Empty for no such field.
+fn field_named_first(e: el::El, d: integer, field: text) -> vector<integer> {
+  out: vector<integer> = [];
+  if !is_host(e, d) {
+    return out;
+  }
+  a = el_ex_base::attr_nr(el::def(e, d), field);
+  if a < 0 || !(el_types::base(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid) is TyFunction) {
+    return out;
+  }
+  same = same_field_of_variants(e, d, a);
+  if len(same) > 0 {
+    out += [same[0]! / 65536, same[0]! % 65536];
+  } else {
+    out += [d, a];
+  }
+  out
+}
+
+// The field in each variant that declares it, for field `a` of a variant: `65536 * variant + place`.
+fn same_field_of_variants(e: el::El, d: integer, a: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if el::def(e, d).def_type != el::DT_ENUM_VALUE {
+    return out;
+  }
+  name = el::def(e, d).attributes[a]!.name;
+  tp = el_types::without_deps(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid);
+  en = el::def(e, d).parent;
+  for va in el::def(e, en).attributes {
+    v = el::variant_of(e, en, va.name);
+    if v < 0 {
+      continue;
+    }
+    at = el_ex_base::attr_nr(el::def(e, v), name);
+    if at >= 0 && el_types::without_deps(el::def(e, v).attributes[at]!.typedef[0] ?? ir::TyVoid) == tp {
+      out += [v * 65536 + at];
+    }
+  }
+  out
+}
+
+// Every closure of the field is its own file's: one record, or the union of several.
+fn fill_from_its_own_file(e: el::El, field: vector<Filler>) {
+  first = -1;
+  for f in field {
+    if f.lambda < 0 {
+      continue;
+    }
+    if first < 0 {
+      first = f.lambda;
+    } else if f.own != el::def(e, first).closure_record {
+      el_ex_object::unite_closure_records(e, first, f.lambda);
+    }
+    note_fill(e, f, el::def(e, f.lambda).closure_record, []);
+  }
+  e.b.data.definitions[field[0]!.host].attributes[field[0]!.a].assigned_lambda_d_nr = if first < 0 { el::NONE } else { first };
+}
+
+// The field's record is the program's: the slots of each closure, file by file.
+fn fill_from_other_files(e: el::El, field: vector<Filler>, given: vector<program_fills::Given>) {
+  host = field[0]!.host;
+  a = field[0]!.a;
+  key = program_fills::host_key(e.b, e.placed, host).replace("::", "_");
+  parsing = e.source;
+  e.source = el::def(e, host).source;
+  record = made_record(e, "{per_file::PROGRAM_RECORD}{key}_{el::def(e, host).attributes[a]!.name}", ir::Position { ..el::def(e, host).position });
+  e.source = parsing;
+  unread = UNREAD;
+  from = "";
+  frames: vector<text> = [];
+  frame_nrs: vector<integer> = [];
+  for f in field {
+    if f.from != from {
+      from = f.from;
+      frames = [];
+      frame_nrs = [];
+    }
+    if f.lambda >= 0 {
+      moved = el_ex_object::merge_closure_slots(e, record, own_slots(e, f.own), f.lambda, f.frame, f.own);
+      take_program_record(e, f.lambda, f.own, record);
+      note_fill(e, f, record, moved);
+      continue;
+    }
+    g = given[f.given]!;
+    fr = -1;
+    for name in frames {
+      if name == g.frame {
+        fr = frame_nrs[name#index]!;
+      }
+    }
+    if fr < 0 {
+      unread += 1;
+      fr = unread;
+      frames += [g.frame];
+      frame_nrs += [fr];
+    }
+    unread += 1;
+    attrs: vector<ir::Attribute> = [];
+    for s in g.slots {
+      attrs += [el::attribute(s.name, unread_slot(e, s))];
+    }
+    _ = el_ex_object::merge_closure_slots(e, record, attrs, unread, fr, -1);
+  }
+  // The record answers for the closures of the field, those of files not read here too.
+  e.b.data.definitions[record].closure_record = record;
+  e.b.data.definitions[host].attributes[a].assigned_lambda_d_nr = record;
+}
+
+fn made_record(e: el::El, name: text, pos: ir::Position) -> integer {
+  d = el::add_made_def(e, name, pos, el::DT_STRUCT);
+  e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
+  d
+}
+
+// The slots of closure record `own` that hold a capture, or stand beside one; the exit slots are the field's
+// record's (`el_ex_closure::add_field_exit_slots`).
+fn own_slots(e: el::El, own: integer) -> vector<ir::Attribute> {
+  [for a in el::def(e, own).attributes if !a.name.ends_with("#exit") { a }]
+}
+
+// Closure `lambda` is built as `record`.  A placed one's closure parameter names its own record, as its header
+// does.
+fn take_program_record(e: el::El, lambda: integer, own: integer, record: integer) {
+  e.b.data.definitions[lambda].closure_record = record;
+  for i in 0..len(el::def(e, lambda).attributes) {
+    match binds::base(el::def(e, lambda).attributes[i]!.typedef[0] ?? ir::TyVoid) {
+      TyReference { n, dep } => if n == own {
+        e.b.data.definitions[lambda].attributes[i].typedef = [ir::TyReference { n: record, dep: dep }];
+      },
+      _ => {}
+    }
+  }
+}
+
+fn note_fill(e: el::El, f: Filler, record: integer, slots: vector<per_file::FillSlot>) {
+  e.placed.fills += [per_file::FieldFill {
+    host: program_fills::host_key(e.b, e.placed, f.host),
+    field: el::def(e, f.host).attributes[f.a]!.name,
+    lambda: f.lambda,
+    own: f.own,
+    record: record,
+    frame: f.frame,
+    slots: slots
+  }];
+}
+
+// The type a slot of a closure that is not read here has in the record: one that lies there as the closure's own
+// does.
+fn unread_slot(e: el::El, s: program_fills::Slot) -> ir::TypeT {
+  if s.kind == program_fills::SLOT_FUNCTION {
+    return shared_pointer(el_ex_closure::fn_record_def(e, no_place()));
+  }
+  if s.kind == program_fills::SLOT_CELL {
+    return shared_pointer(unread_record(e, "{program_fills::CELL}unread", 1, 1));
+  }
+  if s.kind != program_fills::SLOT_INLINE {
+    return shared_pointer(unread_record(e, "{per_file::STAND_IN}{s.marks}", 1, 1));
+  }
+  if s.marks == "" && s.size == s.align {
+    return word(s.align);
+  }
+  ir::TyReference { n: unread_record(e, "{per_file::STAND_IN}{s.size}_{s.align}_{s.marks}", s.size, s.align), dep: [] }
+}
+
+// A capture held as a pointer to a record of type `d`.
+fn shared_pointer(d: integer) -> ir::TypeT {
+  ir::TyReference { n: d, dep: [el_types::MARKER] }
+}
+
+fn no_place() -> ir::Position {
+  ir::Position { file: "", line: 0, pos: 0 }
+}
+
+// A record of `size` bytes at `align`, standing for one whose file is not read here.
+fn unread_record(e: el::El, name: text, size: integer, align: integer) -> integer {
+  known = el::made_nr(e, name);
+  if known >= 0 {
+    return known;
+  }
+  d = made_record(e, name, no_place());
+  width = max(align, 1);
+  for i in 0..size / width {
+    e.b.data.definitions[d].attributes += [el::attribute("w{i}", word(width))];
+  }
+  for i in 0..size % width {
+    e.b.data.definitions[d].attributes += [el::attribute("b{i}", word(1))];
+  }
+  d
+}
+
+// A whole number of `width` bytes.
+fn word(width: integer) -> ir::TypeT {
+  most = if width == 1 { 255 } else if width == 2 { 65535 } else { 4294967295 };
+  ir::TyInteger { spec: ir::IntegerSpec { min: 0, max: most, not_null: true, forced_size: width } }
+}

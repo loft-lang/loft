@@ -181,7 +181,8 @@ pub fn surface(data: &Data, lib_file: &str) -> Vec<Member> {
         }
     }
 
-    members.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.kind.cmp(b.kind)));
+    // (Two forms of one name are told apart by their signatures.)
+    members.sort_by(|a, b| (&a.name, a.kind, &a.signature).cmp(&(&b.name, b.kind, &b.signature)));
     members
 }
 
@@ -562,7 +563,9 @@ pub(crate) fn name_only_defs(data: &Data) -> HashSet<u32> {
                 && classify(data, r).is_some()
                 && seen.insert(r)
             {
-                if !data.def(r).pub_visible {
+                // The type of a slot that may be absent (`__nullable<Rec>`) is the compiler's: no
+                // one builds it, and what is built into the slot answers for itself (loft#3756).
+                if !data.def(r).pub_visible && !data.def(r).name().starts_with("__") {
                     out.insert(r);
                 }
                 work.push(r);

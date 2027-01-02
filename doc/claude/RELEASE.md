@@ -8,8 +8,8 @@ the loft language, and how is that proven?**  How a release is then tagged, buil
 and made installable is [RELEASE_PUBLISH.md](RELEASE_PUBLISH.md).  The measurements behind
 the rules here are [RELEASE-history.md](RELEASE-history.md).
 
-RELEASE.md defines no work.  A release blocker is an open issue or a red gate, and an open
-issue is never ignored for a release ([CLAUDE.md § Bug-filing policy](../../CLAUDE.md)).
+RELEASE.md defines no work.  What blocks a release is [the five criteria](#what-a-release-must-hold):
+a red gate or a program that got worse, and not the number of open issues.
 
 | File | Question it answers |
 |---|---|
@@ -23,11 +23,11 @@ issue is never ignored for a release ([CLAUDE.md § Bug-filing policy](../../CLA
 
 Releases follow a **monthly rhythm**.  Each cycle has one long-lived branch named for its
 **release month**, in `YYYY-MM` form.  All cross-theme work for the cycle lands on that
-branch, and it ships at the **start of that month** — but only once the language is **stable
-with a low bug count**.
+branch, and it ships at the **start of that month**, once
+[the five criteria](#what-a-release-must-hold) hold.
 
-A release is gated on **stability, not a fixed feature set**: if the bug count is still high
-at the month boundary, the release slips and the branch keeps stabilising.  When a cycle
+A release is gated on **being better than the last one, not on a fixed feature set and not on
+the number of open bugs** (owner): that number says how well we search.  When a cycle
 ships, the next month's branch starts fresh from the new `main` tip.  A cycle's theme is
 written in its `releases/<cycle>/README.md`; what work is in scope during a cycle is
 [ROADMAP.md § Scope during a cycle](ROADMAP.md#scope-during-a-cycle--the-warm-feature-freeze).
@@ -240,25 +240,64 @@ fixes and the occasional feature (not planned to be many, but not ruled out). No
 point releases; a point release off the monthly beat is for a genuine binary fix that cannot wait, not
 a routine tool.
 
+### What a release must hold
+
+Five criteria (owner).  A release that meets them goes out, however many bugs are known.
+
+1. **Nothing got worse.**  A program that is right on the last release is right on this one: the
+   same answer, no new refusal, no new leak or crash.  A change made on purpose is named in the
+   release text.  An open regression blocks the release.
+2. **Every check is green** on the candidate's commit: the [safety gate](#safety-gate--blocks-every-release),
+   the lifetime scan, the libraries and the games.
+3. **A bug that the last release has too blocks in three cases only:** one of our own games or
+   libraries meets it, it damages a saved file, or it lets sandboxed code do what its policy
+   does not allow.
+4. **The other known bugs are told.**  The release text links the list: silent wrong answers
+   first, each with its way around where there is one.
+5. **The list is fixed when the release starts** ([below](#a-releases-scope-is-fixed-when-it-starts)).
+
+#### How far each criterion can be tested
+
+*Conclusive* means that a run or a script gives yes or no and nobody has to judge.  No test
+proves that a program nobody wrote still works, so criteria 1 and 3 are conclusive only for the
+programs we have.
+
+| # | Conclusive for | The check | What it cannot show |
+|---|---|---|---|
+| 1 | The programs of the corpus, on the interpreter and compiled, on Linux | `scripts/release_compare.py`, a leg of the release gate; `ready-round.yml` runs its interpreted half | A program that the last release refuses or gets wrong, about half of the corpus.  A change on Windows or macOS, or in a message: it compares the output, the exit code and the number of stores left behind |
+| 1 | The examples of the open issues | Each run once on the last release: right there means a regression | **Not built.**  An issue without an example stays a judgement |
+| 2 | The commit it ran on, completely | `make release-gate`, one verdict | Nothing within its legs |
+| 3, games and libraries | What their own tests run | `consumer-main-health.yml` and `revalidate-libs.yml`, both in the gate | What their tests do not reach; a `hit-by:` label of a project says that it met a bug |
+| 3, saved files | The pairs of an old and a new definition in `tests/store_upgrade.rs` | That test, in `ci.yml` | Any other pair.  No file written by the last release itself is kept and read |
+| 3, sandbox | Each way around a policy that is known, once it has a test | `tests/sandbox_cli.rs` and the suite's `rules/capabilities/` | That there is no other way.  This one is never conclusive |
+| 4 | Completely: the open issues against the links in the release text | **Not built** | Whether a way around is good: that is read |
+| 5 | The date of the start against the date of each issue | **Not built**; the record of the cycle names the start | Whether a late fix belongs to a red step: that is read |
+
+So 2, 4 and 5 can be tested to the end, 1 and the first two cases of 3 as far as our programs
+go, and the sandbox never.  A bug found after the release that it made worse is a program this
+table did not have: its example becomes a cell of the suite, and the next comparison runs it.
+
+**Owed, so that the table holds without a person:**
+
+- the examples of the open issues run on the last release;
+- a store file written by the last release, kept and read by the candidate;
+- a check of the release text against the open issues, and of the start against their dates.
+
+Until a line is built, its part is done by hand for each release and recorded in the cycle's directory.
+
 ### A release's scope is fixed when it starts
 
-A release fixes **the issues known when it starts**, and then starts: its branch takes those
-fixes, and after that only fixes that turn a **red step it already has** green — a gate leg, a
-PR check, a checklist row.  An issue that pops up later — found by a probe, by a sibling stream,
-by a consumer, however serious, and a defect `main` already carries included — is **deferred**
-to the next cycle's branch.  The question before anything joins the release branch is *does it
-make one of the release's red steps green?*; when the answer is no, it waits.
+A release takes the fixes that [the five criteria](#what-a-release-must-hold) ask for among **the
+issues known when it starts**, and then starts.  After that its branch takes only fixes that turn
+a **red step it already has** green: a gate leg, a PR check, a checklist row.  An issue that
+pops up later — found by a probe, by a sibling stream or by a consumer, however serious — goes to
+the next cycle's branch.  The question before anything joins the release branch is *does it make
+one of the release's red steps green?*; when the answer is no, it waits.
 
 Without that boundary no work can run beside a release: every stream keeps finding things, each
-find restarts the gate, and the release is delayed indefinitely.  The deferred fix is not lost —
-it lands in the first PR after the release, on the same branch as the rest of that work.  A big project always has bugs, and a release that waits for the
-last one never ships: shipping with the bugs found after the start is how anything ships.
-
-Fixing every issue known at the start is itself a privilege of loft's position: there is little
-outside pressure, so issues arrive more slowly than they can be fixed.  Big projects with many
-users release WITH known issues, because more arrive than they can fix.  When loft goes public
-and the influx outgrows the fixing, this rule is revisited: the release then states its known
-issues instead of clearing them.
+find restarts the gate, and the release is delayed indefinitely.  The deferred fix is not lost: it
+lands in the first PR after the release.  A big project always has bugs, and a release that waits
+for the last one never ships.
 
 ### Closing plans when the release merges
 
@@ -325,11 +364,10 @@ below.
 
 ## Safety gate — blocks EVERY release
 
-**We do not ship broken builds.**  The items below block every release, a point release
-included.  A release that crashes, corrupts memory, or leaks per iteration is not a release —
-it is a bug report on a schedule.  If a safety blocker is open on release day, the release
-slips; there is no "we'll fix it next version" for crashes and leaks, and a "quick fix" tag
-that closes one bug while another stays open is still blocked.
+**We do not ship broken builds.**  The checks below are criterion 2 of
+[what a release must hold](#what-a-release-must-hold), and block every release, a point release
+included: one that is red stops the release until it is green.  A crash or a leak that no check
+meets and the last release has too is a known bug, and goes by criteria 3 and 4.
 
 ### The nightlies: prove them green, don't read last night's badge
 
@@ -367,7 +405,8 @@ oracle, every `miri.yml` sanitizer and invariant gate, `revalidate-libs` (both
 backends: a native failure gates unless the library's manifest declares
 `[native] build-deps` the runner may lack — `revalidate_matrix.py
 --native-policy`), `browser-threads`, `repro-build`, `switch-ab` (every optimisation both
-backends run, on against off), and `consumer-main-health`
+backends run, on against off), `release-compare` (every program beside the last release, and the
+lifetime report of every program), and `consumer-main-health`
 (every package of the applications built with loft, both backends — the same
 file `release.yml` calls at the tag, here BEFORE the candidate is chosen) — and a
 `verdict` job goes
@@ -470,8 +509,8 @@ WASM path is broken is a release that doesn't work for most users.
 The gate is the corpus on both backends under `make ci`, and the sanitizer nightlies in
 `miri.yml` (ASan, the native-backend ASan, TSan, `LOFT_POISON`, the debug-assertions and
 `LOFT_VERIFY_STACK` sweeps), all of which the release gate runs on the candidate's commit.
-An open crash issue blocks the release whatever its severity label says
-([bug-filing policy](../../CLAUDE.md): an open issue is never ignored for a release).
+An open crash issue blocks the release when the last release does not have it, or when it is one of
+the three cases of [criterion 3](#what-a-release-must-hold).
 
 ### Memory safety — no release may corrupt memory
 

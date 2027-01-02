@@ -69,6 +69,13 @@ fn int_of(args: vector<ir::Node>, i: integer) -> integer? {
   ir_pass_tree::int_of(args[i]!)
 }
 
+// `LOFT_TRACE_IR_LOOP_RECORD=1` names each record kept, and each left to another rule.
+fn traced() -> boolean { (env_variable("LOFT_TRACE_IR_LOOP_RECORD") ?? "0") != "0" }
+
+fn tell(b: ir::Bundle, d: integer, v: integer, said: text) {
+  eprintln("[ir-loop-record] fn={b.data.definitions[d]!.name} {b.data.bodies[d]!.variables.variables[v]!.name} {said}");
+}
+
 // Every admitted loop record rewritten; answers how
 // many.
 pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> integer {
@@ -118,6 +125,12 @@ pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> integer {
       continue;
     }
     ir_pass_tree::relayout(b, d#index);
+    if traced() {
+      for v in hv {
+        at = rec_of(recs, v);
+        tell(b, d#index, v, "kept across the passes{if at >= 0 && recs[at]!.lr.refill { " (refill)" } else { "" }}");
+      }
+    }
     total += len(hv);
   }
   total
@@ -135,7 +148,11 @@ fn admit(b: ir::Bundle, d: integer, found: vector<ir_loop_records::LoopRecord>, 
     if !(cgen_types::base(def.variables.variables[v]!.type_def[0] ?? ir::TyVoid) is TyReference) {
       continue;
     }
-    if ir_buffer_owner::owner_of(owned, v) != "" {
+    owner = ir_buffer_owner::owner_of(owned, v);
+    if owner != "" {
+      if traced() {
+        tell(b, d, v, "left: {owner}");
+      }
       continue;
     }
     vo: vector<integer> = [];
@@ -451,6 +468,13 @@ fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: 
     return 0;
   }
   b.data.bodies[d].code = [guard_literal_mints(b.data.bodies[d]!.code[0]!, kept, ops)];
+  if traced() {
+    names: vector<text> = [for v in kept { b.data.bodies[d]!.variables.variables[v]!.name }];
+    names.sort();
+    for n in names {
+      eprintln("[ir-loop-record] fn={b.data.definitions[d]!.name} {n} kept across the passes (literal)");
+    }
+  }
   len(kept)
 }
 

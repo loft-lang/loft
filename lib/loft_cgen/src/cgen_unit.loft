@@ -14,10 +14,8 @@
 use cgen_transient;
 use ir;
 use component_rows;
-use cgen::(Cx, new_cx, STACK_OVERFLOW_HELP, source_name);
-use cgen;
-use cgen_w::*;
 use cgen_fn;
+use cgen_refop;
 use cgen_clibs;
 use cgen_names;
 use cgen_natives;
@@ -41,6 +39,21 @@ use per_file;
 use lib_ids;
 use cgen_units;
 use cgen_link;
+use cgen_seen;
+use cgen_ask;
+use cgen_typedefs;
+use opt_apart_records;
+use opt_apart_value;
+use opt_decode_view;
+use opt_destination;
+use opt_range;
+use opt_ranged_call;
+use opt_transient;
+use opt_vr_layout;
+use opt_writes;
+use own;
+use cgen_cx::*;
+use cgen_w::*;
 
 // What the assembly wrote, or why it was not.
 pub struct Assembled {
@@ -62,59 +75,6 @@ pub struct LeftOut {
 
 fn not_carried(why: text) -> Assembled {
   Assembled { defines: "", written: "", refused: why, fns: [] }
-}
-
-// `always_inline_body`: the storage of a frame wrapper's body.
-fn body_storage(storage: text) -> text {
-  if storage == "static inline" {
-    return "LOFT_HOT_INLINE";
-  }
-  if storage.starts_with("static /*loft_hot:") && storage.ends_with("*/") {
-    d = storage["static /*loft_hot:".size()..storage.size() - 2];
-    return "static /*loft_hot_body:{d}*/";
-  }
-  storage
-}
-
-// A parameter list's names, in order (`framed`'s `args`).
-fn arg_names(list: text) -> vector<text> {
-  out: vector<text> = [];
-  if list == "void" {
-    return out;
-  }
-  for raw in list.split(',') {
-    p = raw.trim();
-    at = 0;
-    for c in p {
-      if c == ' ' || c == '*' {
-        at = c#index + 1;
-      }
-    }
-    out += [p[at..p.size()]];
-  }
-  out
-}
-
-
-// `framed`'s wrapper body: the frame pushed, the texts' hold mark, the call of the body.
-// `dv_frame`: the frame a `@FR-R-DecodeView` root names for the length of its call ("" none).
-pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
-  push = cgen_fn::frame_push(x, d) + "    LOFT_HOLD_MARK(hm);\n";
-  release = "";
-  // A frame that registers a walk raises the depth, so a callee's walk never ends its
-  // caller's walks (`@FR-I-Position`).
-  if wr.text.contains("loft_walk_begin(") {
-    push += "    uint32_t wm = ++cx->walk_depth;\n";
-    release += "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n";
-  }
-  call = "{wr.name}__fr({arg_names(wr.list).join(", ")})";
-  // `@FR-R-DecodeView`: the frame a root's spans read, named for the call and given back after.
-  dv_enter = if dv_frame == "" { "" } else { "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {dv_frame};\n" };
-  dv_leave = if dv_frame == "" { "" } else { "    cx->dv_frame = dvo;\n" };
-  if wr.ret == "void" {
-    return "{push}{dv_enter}    {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n";
-  }
-  "{push}{dv_enter}    {wr.ret} r = {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n    return r;\n"
 }
 
 // `resolve_hot_helpers`: the helper markers resolved — `static inline` / `LOFT_HOT_INLINE` for a
@@ -282,7 +242,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     if (cgen_natives::native_c(n) ?? "") == "loft_pg_load_keys" || n == "n_store_load_url" || n == "n_store_load_url_trusted" {
       fetches = true;
     }
-    if cgen::is_lazy_native(n) {
+    if is_lazy_native(n) {
       lazy = true;
       fetches = true;
     }
@@ -461,29 +421,6 @@ fn proto_list(list: text) -> text {
   out.join(", ")
 }
 
-fn from_declaration(b: ir::Bundle, d: integer) -> boolean {
-  def = b.data.definitions[d]!;
-  def_body = b.data.bodies[d]!;
-  has_code = len(def_body.code) > 0 && !(def_body.code[0]! is NdNull);
-  def.c_sig != "" || cgen_clibs::is_forwarded(b, d) || (!has_code && def.native != "")
-}
-
-fn split_file(x: Cx, d: integer) -> text? {
-  def = x.b.data.definitions[d]!;
-  if x.per_file && (def.name == "n___upgrade_drain" || def.name == "n___upgrade_register") {
-    return null;
-  }
-  if x.per_file && (opt_names::is_stdlib(def) || per_file::is_made_for_calls(def) || per_file::is_cascade_of_spelled_type(x.b, d) || from_declaration(x.b, d)) {
-    return cgen_units::SPLIT_COPY;
-  }
-  def.position.file
-}
-
-// Does each unit that calls `d` hold a copy of it (`split_file` answers `SPLIT_COPY`)?
-pub fn copied(x: Cx, d: integer) -> boolean {
-  split_file(x, d) == cgen_units::SPLIT_COPY
-}
-
 fn wrap_split_fn(file: text?, body: text) -> text {
   if file == null {
     return body;
@@ -538,7 +475,7 @@ fn placed_prototype(x: Cx, d: integer, why: &text) -> text {
 // One function or twin written into `p`, or why not.
 fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>) -> text {
   // `@PLN249`: a function placed from its header has its body in that file's unit; declare its prototype here.
-  if cgen_names::is_plain(t) && per_file::is_placed_bodied(x.placed, t.d) && !(x.split_units && from_declaration(x.b, t.d)) {
+  if cgen_names::is_plain(t) && per_file::is_placed_bodied(x.placed, t.d) && !(x.split_units && cgen_seen::from_declaration(x.b, t.d)) {
     cr = per_file::placed_fact(x.placed, t.d, "c_refuses");
     if cr != null && cr! != per_file::PLACED_FACT_ABSENT && cr! != "" {
       return cr!;
@@ -559,7 +496,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   } else if !cgen_names::is_plain(t) && x.per_file {
     cgen_units::SPLIT_COPY
   } else {
-    split_file(x, t.d)
+    cgen_seen::split_file(x, t.d)
   };
   // A `#c` binding (@PLN24): the C function itself, called through its declared signature —
   // no frame of its own, so no `__fr` wrapper.
@@ -605,13 +542,13 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   }
   // A split body keeps the wrapper's storage: its parts are not one unit with it.
   // A split body, and one on a call cycle, keep the wrapper's storage (`on_call_cycle`).
-  storage = if wr.split || cgen::on_call_cycle(x, t.d) { wr.storage } else { body_storage(wr.storage) };
+  storage = if wr.split || on_call_cycle(x, t.d) { wr.storage } else { cgen_fn::body_storage(wr.storage) };
   x.gen_decls += ["{storage} {wr.ret} {wr.name}__fr({wr.list});\n"];
   p.protos += ["{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n"];
   x.gen_bodies += [if sfile != null { wrap_split_fn(sfile, wr.text) } else { "\n{wr.text}" }];
   dv_root = if t.dv { -1 } else { cgen_decode_view::root_frame(x, t.d) };
-  dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.bodies[t.d]!.variables.variables[dv_root]!.name, dv_root, cgen_fn::c_ranks(x, t.d)[dv_root]!) };
-  wbody = "{wr.storage} {wr.ret} {wr.name}({wr.list}) {{\n{wrapper(x, t.d, wr, dv_frame)}}}\n";
+  dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.bodies[t.d]!.variables.variables[dv_root]!.name, dv_root, cgen_ask::c_ranks(x, t.d)[dv_root]!) };
+  wbody = "{wr.storage} {wr.ret} {wr.name}({wr.list}) {{\n{cgen_fn::wrapper(x, t.d, wr, dv_frame)}}}\n";
   p.bodies += [if sfile != null { wrap_split_fn(sfile, wbody) } else { "\n{wbody}" }];
   ""
 }
@@ -621,9 +558,9 @@ fn seed_link_cx(x: Cx) {
     return;
   }
   for tp in 0..len(x.b.types) {
-    tid = cgen::type_ident(x, tp);
+    tid = type_ident(x, tp);
     if x.seed.types.contains(tid) {
-      _ = cgen::type_number(x, tp);
+      _ = type_number(x, tp);
       // A unit names a type by number to read its row of the type table: a copy, a free, a format
       // of a value this build may never make.
       cgen_tables::name_types(x);
@@ -632,9 +569,9 @@ fn seed_link_cx(x: Cx) {
     // The unit that parses the type was written, so its row can be: a refusal here would leave
     // the constant out, and the link names it.
     if x.seed.parses.contains(tid) && cgen_parse::type_parses(x, tp) {
-      _ = cgen::parse_number(x, tp);
+      _ = parse_number(x, tp);
     }
-    sc_name = "loft_sidecar{cgen::table_suffix(x, tp)}";
+    sc_name = "loft_sidecar{table_suffix(x, tp)}";
     if x.seed.sidecars.contains(sc_name) {
       cgen_store::seed_sidecar(x, tp);
     }
@@ -797,7 +734,7 @@ fn reads_data(b: ir::Bundle, reached: vector<boolean>) -> boolean {
     }
     n = cgen_names::runtime_name(b, on#index);
     if n == "OpCastVectorFromText" || n == "n_struct_from_jsonvalue" || n == "n_store_parse_ahead" || n == "n_store_parse_ahead_json"
-      || b.data.definitions[on#index]!.native == "n_swap_world" || n.starts_with("n_store_load") || cgen::is_lazy_native(n) {
+      || b.data.definitions[on#index]!.native == "n_swap_world" || n.starts_with("n_store_load") || is_lazy_native(n) {
       return true;
     }
   }
@@ -805,7 +742,7 @@ fn reads_data(b: ir::Bundle, reached: vector<boolean>) -> boolean {
 }
 
 pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: boolean, roots_in: vector<integer>, head: text, names: text, max_depth: integer) -> Assembled {
-  x = cgen::new_cx_with_placed(b, st, split);
+  x = new_cx_with_placed(b, st, split);
   if max_depth <= 0 {
     x.whole = true;
   }
@@ -850,7 +787,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     marks_bodies = len(x.gen_bodies);
     ps_protos = "";
     ps_bodies = "";
-    ps_why = cgen_decode_structure::functions(x, ps_protos, ps_bodies);
+    ps_why = cgen_fn::functions(x, ps_protos, ps_bodies);
     if ps_why == "" {
       pieces.protos = [ps_protos];
       pieces.bodies = [ps_bodies];
@@ -930,7 +867,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
   chooser = if x.split_units { "" } else { cgen_store::sidecar_chooser(x) };
   // `@FR-R-Transient`'s structs before the unit's types (a tuple may point at one), its twins'
   // prototypes after them.
-  typedefs = cgen_transient::typedefs(x) + cgen_tables::typedefs(x, names) + chooser + x.tr.protos.join("");
+  typedefs = cgen_transient::typedefs(x) + cgen_typedefs::typedefs(x, names) + chooser + x.tr.protos.join("");
   // The parse table after the type tables it names (`parse_table`, `main_vector_test`).
   if x.split_units || cgen_parse::parses(x) || reaches(b, reached, "n_parse_errors_of") {
     if x.split_units && cgen_parse::parses(x) {
@@ -979,11 +916,11 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     }
     for tid in sorted_tp_ids {
       how = if x.per_file { cgen_link::recipe_comment(b, x.tids, tn, tid) } else { "" };
-      id_decls += ["{how}extern const uint32_t loft_tp_{cgen::type_ident(x, tid)};\n"];
+      id_decls += ["{how}extern const uint32_t loft_tp_{type_ident(x, tid)};\n"];
     }
     for tid in sorted_parse_ids {
       how = if x.per_file { cgen_link::recipe_comment(b, x.tids, tn, tid) } else { "" };
-      id_decls += ["{how}extern const uint32_t loft_ptp_{cgen::type_ident(x, tid)};\n"];
+      id_decls += ["{how}extern const uint32_t loft_ptp_{type_ident(x, tid)};\n"];
     }
     id_decls.sort_by(fn(s: text) -> text { last_line_of(s) });
     split_ids_head = id_decls.join("");
@@ -993,10 +930,10 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
       split_ids_shared += "const int64_t loft_fnid_{cn} = INT64_C({fid});\n";
     }
     for tid in sorted_tp_ids {
-      split_ids_shared += "const uint32_t loft_tp_{cgen::type_ident(x, tid)} = {tid};\n";
+      split_ids_shared += "const uint32_t loft_tp_{type_ident(x, tid)} = {tid};\n";
     }
     for tid in sorted_parse_ids {
-      split_ids_shared += "const uint32_t loft_ptp_{cgen::type_ident(x, tid)} = {tid};\n";
+      split_ids_shared += "const uint32_t loft_ptp_{type_ident(x, tid)} = {tid};\n";
     }
     if cgen_parse::parses(x) {
       split_ids_shared += cgen_parse::parse_table(x);
@@ -1066,7 +1003,7 @@ fn reflect_table(b: ir::Bundle) -> text {
         ft_nm = ts[fld.content].name ?? "#{fld.content}";
         fk = types::reflect_kind(ts, fld.content);
         fnl = if fld.nullable { 1 } else { 0 };
-        f_items += ["{{ {cgen::c_string(fld.name)}, {cgen::c_string(ft_nm)}, {fld.position}, {fk}, {fnl} }}"];
+        f_items += ["{{ {c_string(fld.name)}, {c_string(ft_nm)}, {fld.position}, {fk}, {fnl} }}"];
         if fld.name != "enum" && fld.position != 65535 && !fld.name.starts_with("#") {
           cls = 0;
           st = 0;
@@ -1124,7 +1061,7 @@ fn reflect_table(b: ir::Bundle) -> text {
     v_ptr = "0";
     match t.parts[0] {
       PtEnum { values } => {
-        v_items: vector<text> = [for v in values { cgen::c_string(v.name) }];
+        v_items: vector<text> = [for v in values { c_string(v.name) }];
         v_body = if len(v_items) == 0 { "\"\"" } else { v_items.join(", ") };
         out += "static const char *const loft_rv{kt}[] = {{ {v_body} }};\n";
         nv = len(v_items);
@@ -1152,7 +1089,7 @@ fn reflect_table(b: ir::Bundle) -> text {
         #decreases len(keys) - (ki2 + 1)
         while ki2 + 1 < len(keys) {
           ef = efields[keys[ki2]!]!;
-          k_items += ["{{ {cgen::c_string(ef.name)}, {ef.position}, {keys[ki2 + 1]!} }}"];
+          k_items += ["{{ {c_string(ef.name)}, {ef.position}, {keys[ki2 + 1]!} }}"];
           ki2 += 2;
         }
         k_body = if len(k_items) == 0 { "{{ \"\", 0, 0 }}" } else { k_items.join(", ") };
@@ -1161,11 +1098,11 @@ fn reflect_table(b: ir::Bundle) -> text {
         k_ptr = "loft_rk{kt}";
       }
     }
-    nm_c = cgen::c_string(t.name);
-    entries += ["{{ {nm_c}, {nm_c}, {rkind}, INT64_C({t.size}), {cgen::c_string(elem_nm)}, {coll}, {nf}, {f_ptr}, {nv}, {v_ptr}, {nk}, {k_ptr}, {ndata}, {d_ptr} }}"];
+    nm_c = c_string(t.name);
+    entries += ["{{ {nm_c}, {nm_c}, {rkind}, INT64_C({t.size}), {c_string(elem_nm)}, {coll}, {nf}, {f_ptr}, {nv}, {v_ptr}, {nk}, {k_ptr}, {ndata}, {d_ptr} }}"];
   }
   out += "static const loft_rtype loft_rtypes[] = {{ {entries.join(",\n    ")} }};\nstatic const uint32_t loft_nrtypes = {count};\n";
-  none_nm = cgen::c_string("#{count}");
+  none_nm = c_string("#{count}");
   out += "static const loft_rtype loft_rnone = {{ \"\", {none_nm}, 14, INT64_C(0), \"\", 1, -1, 0, -1, 0, -1, 0, 0, 0 }};\n";
   lay: vector<text> = [
     "{ti}",
@@ -1277,4 +1214,91 @@ fn nests_to(ts: vector<ir::DbType>, tp: integer, target: integer, seen: vector<i
     }
   }
   false
+}
+
+pub fn new_cx(b: ir::Bundle) -> Cx {
+  new_cx_with_placed(b, per_file::empty_placed_state(), false)
+}
+
+pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: boolean) -> Cx {
+  Cx {
+    b: b,
+    p: opt_non_sentinel::new_proof(b),
+    c: opt_range::new_calls(),
+    dups: cgen_names::duplicate_fn_names(b),
+    gains: opt_ranged_call::new_gains(b),
+    twins: [],
+    work_twins: [for _ in 0..len(b.data.definitions) { 0 }],
+    why_work: "",
+    writes: opt_writes::new_writes(b),
+    ops: own::ops_of(b),
+    sigs: [],
+    sigs_buf: [],
+    ap_windows: [for _ in 0..len(b.data.definitions) { -1 }],
+    loop_callees: [for _ in 0..len(b.data.definitions) { false }],
+    guards_marked: [for _ in 0..len(b.data.definitions) { false }],
+    v_state: [],
+    v_leaves: [],
+    v_parts: [],
+    v_pres: [],
+    v_sites: [],
+    dc_numbered: [for _ in 0..len(b.data.definitions) { false }],
+    apr: opt_apart_records::no_plan(),
+    ap2: opt_apart_value::no_plan(),
+    tr: opt_transient::no_state(),
+    vr: opt_vr_layout::no_records(),
+    vr_marked: [],
+    dest_memo: opt_destination::new_memo(),
+    tuples: [],
+    tuple_casts: [],
+    lazy: -1,
+    gen_decls: [],
+    gen_bodies: [],
+    tables: new_tables(b),
+    fn_values: [for _ in 0..len(b.data.definitions) { false }],
+    shows: [for _ in 0..len(b.types) { false }],
+    swap_worlds: [for _ in 0..len(b.types) { false }],
+    unicode: [],
+    consts: [for _ in 0..len(b.data.definitions) { false }],
+    eqs: [for _ in 0..len(b.types) { false }],
+    threads: false,
+    par_sites: 0,
+    sers: [for _ in 0..len(b.types) { false }],
+    sidecars: [for _ in 0..len(b.types) { false }],
+    open_sidecars: [for _ in 0..len(b.types) { false }],
+    open_named: false,
+    upgrades: [for _ in 0..len(b.types) { false }],
+    lazy_fetchers: 0,
+    sql_plans: [for _ in 0..len(b.types) { false }],
+    delivers: [for _ in 0..len(b.types) { false }],
+    dlv_descs: [for _ in 0..len(b.types) { "" }],
+    dlv_flat: [for _ in 0..len(b.types) { false }],
+    dlv_flats: [for _ in 0..len(b.types) { "" }],
+    main_dir: opt_names::main_dir(b),
+    std_dir: cgen_names::std_dir(b),
+    file_names: [],
+    tids: cgen_names::type_idents_for(b, placed),
+    cycles: [for _ in 0..len(b.data.definitions) { 0 }],
+    cids: cgen_names::const_idents(b, placed),
+    dv: opt_decode_view::no_plan(),
+    ps: opt_decode_structure::no_plan(),
+    split_units: split,
+    // An app is shipped, whatever it was asked with.
+    whole: ir::shipped_units() || b.target == ir::DEVICE,
+    per_file: placed.per_file,
+    placed: placed,
+    tp_ids: [],
+    parse_ids: [],
+    fn_ids: [],
+    seed: if split { cgen_link::read_seed() } else { cgen_link::empty_seed() },
+    up: Writers {
+      expr: cgen_fn::expr,
+      stmt: cgen_fn::stmt,
+      assign: cgen_fn::assign,
+      op_call: cgen_fn::op_call,
+      plain_call: cgen_fn::plain_call,
+      write_transient_body: cgen_fn::write_transient_body,
+      ref_operator: cgen_refop::ref_operator,
+    },
+  }
 }

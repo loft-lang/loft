@@ -2103,7 +2103,7 @@ impl Parser {
             // would be dropped and `- 1` start a statement of its own.  A void block still ends the statement: the operator loop stops at
             // a void left operand, as it does after an `if`.
             // `const x = expr` — mark the resulting local variable as const after initialisation.
-            let const_decl = self.lexer.has_keyword("const");
+            let const_decl = self.has_const();
             let prev_const_decl = self.in_const_decl;
             self.in_const_decl = const_decl;
             let res = self.parse_assign(val);
@@ -3217,7 +3217,9 @@ use a separate collection or add after the loop"
         if names && self.has_no_one_lift(var_nr) {
             self.name_arm_records(code);
         }
-        if self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true) {
+        if self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true)
+            || self.discharges_a_viewed_list(code, var_nr, f_type, s_type)
+        {
             return false;
         }
         // Beside an arm that is copied the local owns, so no arm hands it a view.
@@ -3260,6 +3262,38 @@ use a separate collection or add after the loop"
             *code = Value::Insert(vec![Value::Set(var_nr, Box::new(Value::Null)), sunk]);
         }
         true
+    }
+
+    /// Is this `v[i] ?? d` over a list of lists: a `??` whose subject a plain bind views?  Its
+    /// value is one of two lists that stand elsewhere, and the scope pass copies it where
+    /// something disturbs either (`@FR-B-View`).  Written out per arm, the present arm bound the
+    /// local to the element itself, and a later write of the element showed in the local.
+    fn discharges_a_viewed_list(
+        &self,
+        code: &Value,
+        var_nr: u16,
+        f_type: &Type,
+        s_type: &Type,
+    ) -> bool {
+        let Value::Block(bl) = code.unspan() else {
+            return false;
+        };
+        bl.name == "ncc"
+            && matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(_, src))
+            if self.views_a_list(src)
+                && matches!(
+                    self.classify_vec_bind(src.unspan(), "=", var_nr, f_type, s_type),
+                    VecBind::NotABind
+                ))
+    }
+
+    /// Does `src` read a list out of a place the program can write?
+    fn views_a_list(&self, src: &Value) -> bool {
+        let places = crate::scopes::value_view_places_depth(src, &self.data, &self.vars);
+        !places.is_empty()
+            && places
+                .iter()
+                .all(|((root, _), _)| !self.vars.is_compiler_generated(*root))
     }
 
     /// The store each arm of a sunk bind binds `var_nr` to: a copy arm's `__vdb` (its
@@ -3500,7 +3534,17 @@ use a separate collection or add after the loop"
                 }
             }
             tail => {
-                let verdict = self.vec_arm_verdict(tail, var_nr, f_type, s_type, hoists);
+                let mut verdict = self.vec_arm_verdict(tail, var_nr, f_type, s_type, hoists);
+                // `@FR-B-Copy` — beside an arm that is copied the local owns its list, so the
+                // temporary of a `??` over an element hands it a copy of that element.
+                if matches!(verdict, VecBind::NotABind)
+                    && let Value::Var(x) = tail.unspan()
+                    && hoists
+                        .iter()
+                        .any(|(t, src)| t == x && self.views_a_list(src))
+                {
+                    verdict = VecBind::CopyVar;
+                }
                 if matches!(verdict, VecBind::NotABind) {
                     let t = std::mem::replace(tail, Value::Null);
                     *tail = Value::Set(var_nr, Box::new(t));
@@ -4607,6 +4651,14 @@ use a separate collection or add after the loop"
         if !nullable || !Self::is_collection_type(f_type.base()) {
             return ops;
         }
+        #[allow(clippy::cast_possible_wrap)]
+        let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
+        // A captured list is the pointer its closure record keeps, and that pointer names the
+        // variable's own word: the mark goes there, and never over the pointer (loft#3328).
+        if self.is_captured_dbref(to) && crate::keys::captured_list_null_enabled() {
+            ops.push(self.cl("OpSetInt4", &[to.clone(), Value::Int(0), absent]));
+            return ops;
+        }
         // Write into the HOLDER's 4-byte field word, not through the field READ.
         // `to` is `OpGetField(holder, offset, struct_tp)`, and its VALUE is a reference to
         // the collection — writing at offset 0 of that lands in the collection record's own
@@ -4617,8 +4669,6 @@ use a separate collection or add after the loop"
         {
             let holder = args[0].clone();
             let offset = args[1].clone();
-            #[allow(clippy::cast_possible_wrap)]
-            let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
             ops.push(self.cl("OpSetInt4", &[holder, offset, absent]));
         }
         ops
@@ -7241,6 +7291,8 @@ use a separate collection or add after the loop"
         // filed as; `len` through the ALIAS is what says the append landed somewhere.
         if op == "=" && self.amp_pending {
             self.note_link(var_nr, code);
+        } else if op == "=" && self.in_sandbox && self.views_reference(code) {
+            self.sandbox_views.insert((self.context, var_nr));
         }
         let amp_collection_bind =
             op == "=" && self.amp_pending && crate::parser::vectors::is_collection(amp_source);
@@ -8362,8 +8414,8 @@ use a separate collection or add after the loop"
             *code = Value::Insert(ls);
             return Type::Void;
         }
-        // Same materialisation, but the LHS is a struct field
-        // (`s.v = slice`) so var_nr is u16::MAX.  Three-step lower:
+        // Same materialisation, but the LHS is a struct field (`s.v = slice`), or a list a
+        // closure captured, so var_nr is u16::MAX.  Three-step lower:
         //  (1) allocate a temp local vector,
         //  (2) materialise the iterator into the temp via the existing
         //      `materialize_iterator` helper,
@@ -8376,7 +8428,9 @@ use a separate collection or add after the loop"
             && var_nr == u16::MAX
             && op == "="
             && !self.first_pass
-            && (self.is_field(to) || Self::open_field_place(to).is_some())
+            && (self.is_field(to)
+                || self.is_captured_dbref(to)
+                || Self::open_field_place(to).is_some())
         {
             let iter_tp = Type::Iterator(
                 Box::new(elm_tp.clone()),
@@ -10739,12 +10793,16 @@ use a separate collection or add after the loop"
         if !self.in_sandbox || self.first_pass {
             return;
         }
+        if op != "=" || !matches!(code.unspan(), Value::Var(_)) {
+            self.note_item_write(code);
+        }
         if let Value::Var(v) = code.unspan() {
             // `r = &…` names a place and writes none (`note_link`).
             let binds_link = op == "=" && self.lexer.peek_token("&");
             if !binds_link && self.whole_write_is_host_owned(*v, op) {
-                let pos = *self.lexer.peek_pos();
-                self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+                let adds =
+                    op == "+=" && super::vectors::is_collection(self.vars.tp(*v).peel_link());
+                self.note_raw_write(adds);
             }
             return;
         }
@@ -10767,6 +10825,12 @@ use a separate collection or add after the loop"
             // the stash `field()` set, VERIFIED against the base var's struct type —
             // a base that is not a `Var` of the stash's struct never qualifies.
             let target = self.last_field_target.take();
+            let adds = op == "+="
+                && target.as_ref().is_some_and(|(sd, field, _)| {
+                    let a = self.data.attr(*sd, field);
+                    a != usize::MAX
+                        && super::vectors::is_collection(self.data.attr_type(*sd, a).base())
+                });
             let resolved = target.and_then(|(sd, field, read_count)| {
                 let is_append = self.right_of_write(code, sd, &field, op)?;
                 Some((sd, field, read_count, is_append))
@@ -10788,8 +10852,17 @@ use a separate collection or add after the loop"
                 };
                 map.entry(ctx).or_default().push((sd, field, pos));
             } else {
-                self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+                self.note_raw_write(adds);
             }
+        }
+    }
+
+    /// A write into the host's data that no right of a field covers; `adds`: a `+=` to a collection.
+    pub(crate) fn note_raw_write(&mut self, adds: bool) {
+        let pos = *self.lexer.peek_pos();
+        self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+        if !adds {
+            self.sandbox_raw_changes.entry(self.context).or_insert(pos);
         }
     }
 
@@ -10797,7 +10870,14 @@ use a separate collection or add after the loop"
     /// the member `field` of the record `sd` and carries it: `Some(true)` for `append`,
     /// `Some(false)` for `update`, `None` where the member grants neither.
     fn right_of_write(&self, code: &Value, sd: u32, field: &str, op: &str) -> Option<bool> {
-        let base_var = match code.unspan() {
+        // A function field is read in two halves, each from the place (`fn_ref_field_read`).
+        let place = match code.unspan() {
+            Value::Block(halves) if halves.name == "fn_ref_field_read" => {
+                halves.operators.first().map_or(code, Value::unspan)
+            }
+            other => other,
+        };
+        let base_var = match place {
             Value::Call(_, args) => match args.first().map(Value::unspan) {
                 Some(Value::Var(r)) => Some(*r),
                 _ => None,
@@ -10812,9 +10892,9 @@ use a separate collection or add after the loop"
             return None;
         }
         let has = |right: &str| {
-            self.member_access
-                .get(&(sd, field.to_string()))
-                .is_some_and(|l| l.iter().any(|t| t.ends_with(right)))
+            self.member_links(sd, field)
+                .iter()
+                .any(|t| t.ends_with(right))
         };
         // @PLN86 F6 — a `+=` to an `#append`-linked field is an APPEND
         // (grow the collection); otherwise an `#update`-linked write is
@@ -10881,7 +10961,9 @@ use a separate collection or add after the loop"
         if !self.in_sandbox || self.first_pass {
             return;
         }
+        self.note_item_write(place);
         let hosts = match place.unspan() {
+            _ if self.passes_reference(place) => true,
             Value::Var(v) => self.whole_write_is_host_owned(*v, "+="),
             // A list no variable names is the answer of a function or a literal: the host's where
             // its type says it lies in what a parameter reaches.
@@ -10902,14 +10984,9 @@ use a separate collection or add after the loop"
             && self.right_of_write(place, sd, &field, "=") == Some(false)
         {
             // Naming the field to write it is no read of it.
+            let named = self.rights_to_read(sd, &field);
             if let Some(reads) = self.sandbox_field_reads.get_mut(&ctx) {
-                for t in self
-                    .member_access
-                    .get(&(sd, field.clone()))
-                    .into_iter()
-                    .flatten()
-                    .filter(|t| t.ends_with("#read"))
-                {
+                for t in &named {
                     if let Some(at) = reads.iter().rposition(|(r, _)| r == t) {
                         reads.remove(at);
                     }
@@ -10955,7 +11032,14 @@ use a separate collection or add after the loop"
         if !self.in_sandbox || v == u16::MAX {
             return;
         }
+        // A link to a whole local may assign it anew (`Parser::sandbox_built`).
+        if let Value::Var(named) = place.unspan() {
+            self.sandbox_built.insert((self.context, *named), false);
+        }
         match Self::root_of_place(place) {
+            Some(_) if self.passes_reference(place) => {
+                self.sandbox_links.insert((self.context, v, u16::MAX));
+            }
             Some(root) => {
                 self.sandbox_links.insert((self.context, v, root));
             }
@@ -10983,14 +11067,56 @@ use a separate collection or add after the loop"
             let name = self.vars.name(v);
             !attributes.iter().any(|a| a.hidden && a.name == name)
         });
+        if let Some(item) = self.upgrade_item() {
+            args.retain(|&v| v != item);
+        }
         args
     }
 
-    /// Does `place` lie in a parameter, or in what a link or a view of one names?  One that names
-    /// no variable counts as the host's.
+    /// `@FR-Cap-Own` — does the way to `place` pass a stored reference (`w.r.z`)?  What lies behind
+    /// one is not part of the record the reference stands in, so it is the host's, whoever owns
+    /// that record.  A function may answer a place behind a reference in what it is given.
+    fn passes_reference(&self, place: &Value) -> bool {
+        let Value::Call(d, args) = place.unspan() else {
+            return false;
+        };
+        let def = self.data.def(*d);
+        if def.is_operator() {
+            // The slot of a captured value in the closure's own record is no step out of it.
+            let captured = matches!(args.first().map(Value::unspan), Some(Value::Var(v))
+                if *v == self.closure_param);
+            return def.name() == "OpGetDbRef" && !captured
+                || args.first().is_some_and(|a| self.passes_reference(a));
+        }
+        args.iter().any(|a| self.passes_reference(a))
+            || def
+                .attributes()
+                .iter()
+                .any(|a| crate::data::stored_ref_leads_to(&self.data, &a.typedef, &def.returned))
+    }
+
+    /// Is `value` a stored reference itself, in one of its arms at least?
+    fn views_reference(&self, value: &Value) -> bool {
+        match value.unspan() {
+            Value::Call(d, _) => {
+                self.data.def(*d).name() == "OpGetDbRef" && self.passes_reference(value)
+            }
+            Value::If(_, yes, no) => self.views_reference(yes) || self.views_reference(no),
+            Value::Block(b) => b.operators.last().is_some_and(|v| self.views_reference(v)),
+            _ => false,
+        }
+    }
+
+    /// Does `place` lie in a parameter, or in what a link or a view of one names, or behind a stored
+    /// reference?  One that names no variable counts as the host's.
     pub(crate) fn place_is_the_hosts(&self, place: &Value) -> bool {
-        Self::root_of_place(place)
-            .is_none_or(|r| self.root_aliases_argument(r, &self.given_params()))
+        self.place_lies_in(place, &self.given_params())
+    }
+
+    /// The same for the variables `args`.
+    pub(crate) fn place_lies_in(&self, place: &Value, args: &[u16]) -> bool {
+        self.passes_reference(place)
+            || Self::root_of_place(place).is_none_or(|r| self.root_aliases_argument(r, args))
     }
 
     /// @PLN86 2.4 — does this field/index write LHS target HOST data (reject) vs
@@ -11004,12 +11130,23 @@ use a separate collection or add after the loop"
     /// allow-listed one (the script's own types live in the program's source,
     /// which is never `allow_libs`).
     fn raw_write_is_host_owned(&self, lhs: &Value) -> bool {
+        // `w.r = o` writes the reference itself, which stands in `w`.
+        let written = match lhs.unspan() {
+            Value::Call(d, args) if self.data.def(*d).name() == "OpGetDbRef" => args.first(),
+            _ => Some(lhs),
+        };
+        if written.is_some_and(|w| self.passes_reference(w)) {
+            return true;
+        }
         let Some(root) = lhs_root_var(lhs) else {
             return true;
         };
         // A PARAMETER root is host data — `v[i] = …` / `e.f = …` on a parameter mutates the
         // CALLER's value (proven: `fn f(v){ v[0]=99 }` leaves the caller's `orig[0]==99`).
         let args = self.given_params();
+        if self.upgrade_item() == Some(root) {
+            return false;
+        }
         if args.contains(&root) {
             return true;
         }
@@ -11028,11 +11165,12 @@ use a separate collection or add after the loop"
                 let Some(lib) = crate::sandbox::def_library(&self.data, *struct_def) else {
                     return true;
                 };
-                let profile = self
-                    .def_sandbox
-                    .get(&self.context)
-                    .and_then(|n| self.sandbox.profiles.get(n));
-                profile.is_none_or(|p| p.allows_lib(&lib))
+                // A library's own function is judged under each profile that reaches it.
+                let mut profiles = self.sandbox.profiles.values();
+                match self.def_sandbox.get(&self.context) {
+                    Some(n) => (self.sandbox.profiles.get(n)).is_none_or(|p| p.allows_lib(&lib)),
+                    None => profiles.any(|p| p.allows_lib(&lib)),
+                }
             }
             // @PLN86 D-cap-3 + @PLN102 F6 — a NON-parameter local VECTOR is script-owned, so
             // `v[i] = e` is `Cap-Own` — EXCEPT one that ALIASES a parameter through a `&`-bind
@@ -11062,10 +11200,31 @@ use a separate collection or add after the loop"
                 continue;
             }
             seen.push(v);
-            if v == u16::MAX || args.contains(&v) {
+            if v == u16::MAX || args.contains(&v) || self.sandbox_views.contains(&(self.context, v))
+            {
                 return true;
             }
-            stack.extend(self.vars.tp(v).depend());
+            let deps = self.vars.tp(v).depend();
+            // A local that views a part of `d` may view it through a stored reference: a bind, a
+            // pattern's capture, an arm of an `if`.  A link says itself what it names.
+            let linked = self
+                .sandbox_links
+                .iter()
+                .any(|&(d, l, _)| d == self.context && l == v);
+            if !linked
+                && deps.iter().any(|&d| {
+                    d != v
+                        && d != u16::MAX
+                        && crate::data::stored_ref_leads_to(
+                            &self.data,
+                            self.vars.tp(d),
+                            self.vars.tp(v),
+                        )
+                })
+            {
+                return true;
+            }
+            stack.extend(deps);
             stack.extend(
                 self.sandbox_links
                     .iter()
@@ -11966,7 +12125,7 @@ use a separate collection or add after the loop"
 
     /// `@FR-B-Copy` — each heap member of the tuple `code` reads off a record is copied, `tp` its
     /// type after it.
-    fn copy_unboxed_members(&mut self, code: &mut Value, tp: &mut Type) {
+    pub(super) fn copy_unboxed_members(&mut self, code: &mut Value, tp: &mut Type) {
         let Type::Tuple(mut types) = tp.base().clone() else {
             return;
         };
@@ -12155,7 +12314,7 @@ use a separate collection or add after the loop"
         }
     }
 
-    fn tuple_carries_text(tp: &Type) -> bool {
+    pub(super) fn tuple_carries_text(tp: &Type) -> bool {
         match tp.base() {
             Type::Tuple(members) => members
                 .iter()
@@ -12680,7 +12839,7 @@ use a separate collection or add after the loop"
             // read-only borrow of the value (mutation through `x` is rejected; a
             // rebind is allowed).  Set the flag AFTER the type parse confirms this
             // is a real annotation (`= …` follows), mirroring the param parser.
-            let is_value_const = self.lexer.has_keyword("const");
+            let is_value_const = self.has_const();
             let mut got_annotation = false;
             self.type_fact = crate::data::AliasFact::Plain;
             if let Some(tp) = self.parse_type_full(u32::MAX, false)
@@ -12858,8 +13017,9 @@ use a separate collection or add after the loop"
                 if !rhs_type.is_unknown() && !self.convert(&mut rhs, &rhs_type, &want) {
                     self.validate_convert("assignment", &rhs_type, &want, &rhs_pos);
                 }
+                let name = self.tuple_write_name(&rhs, "tuple_field_set_via_assign");
                 let ops = self.tuple_place_write(&host_ref, host_field_pos, &elems_vec, rhs);
-                *code = crate::data::v_block(ops, Type::Void, "tuple_field_set_via_assign");
+                *code = crate::data::v_block(ops, Type::Void, name);
                 // P17-R1 stage 1 — the first write of a tuple a closure writes makes its cell.
                 *code = self.maybe_prepend_cell_alloc(code.clone(), &host_ref);
                 return Type::Void;

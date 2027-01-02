@@ -9,9 +9,8 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen;
-use cgen::(Cx);
 use cgen_ref;
+use cgen_cx::*;
 
 // A field that is part of a record's binary form: not a variant's tag, and placed.
 fn serialised(f: ir::DbField) -> boolean {
@@ -83,13 +82,13 @@ fn raw_width(b: ir::Bundle, tp: integer) -> integer {
 // `ser_code`: every registered type's writer and reader.
 pub fn ser_code(x: Cx) -> text {
   out = "";
-  tps = cgen::table_order(x, x.sers);
+  tps = table_order(x, x.sers);
   for tp in tps {
-    sx = cgen::table_suffix(x, tp);
+    sx = table_suffix(x, tp);
     out += "static void loft_ser{sx}(loft_cx *cx, loft_text *b, loft_ref r, int le);\nstatic void loft_de{sx}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n);\n";
   }
   for tp in tps {
-    sx = cgen::table_suffix(x, tp);
+    sx = table_suffix(x, tp);
     out += "static void loft_ser{sx}(loft_cx *cx, loft_text *b, loft_ref r, int le) {{\n" + ser_body(x, tp) + "}}\n";
     out += "static void loft_de{sx}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n) {{\n" + de_body(x, tp) + "}}\n";
   }
@@ -100,7 +99,7 @@ fn ser_fields(x: Cx, fields: vector<ir::DbField>) -> text {
   out = "";
   for f in fields {
     if serialised(f) {
-      out += "    loft_ser{cgen::table_suffix(x, f.content)}(cx, b, loft_field(cx, r, {f.position}), le);\n";
+      out += "    loft_ser{table_suffix(x, f.content)}(cx, b, loft_field(cx, r, {f.position}), le);\n";
     }
   }
   out
@@ -139,7 +138,7 @@ fn vector_ser(x: Cx, elem: integer) -> text {
     order = if w == 1 { "1" } else { "le == loft_host_le(cx)" };
     out += "    if (n && {order}) {{ loft_push(cx, b, (const char *) loft_at(cx, s, v, 8), (size_t) n * {w}); return; }}\n";
   }
-  out + "    for (uint32_t i = 0; i < n; i++) {{\n        loft_ref e = {{ r.store_nr, v, 8 + i * {size}, 0 }};\n        loft_ser{cgen::table_suffix(x, elem)}(cx, b, e, le);\n    }}\n"
+  out + "    for (uint32_t i = 0; i < n; i++) {{\n        loft_ref e = {{ r.store_nr, v, 8 + i * {size}, 0 }};\n        loft_ser{table_suffix(x, elem)}(cx, b, e, le);\n    }}\n"
 }
 
 fn de_fields(x: Cx, fields: vector<ir::DbField>) -> text {
@@ -148,7 +147,7 @@ fn de_fields(x: Cx, fields: vector<ir::DbField>) -> text {
   off = 0;
   for f in fields {
     if serialised(f) {
-      out += "    loft_de{cgen::table_suffix(x, f.content)}(cx, loft_field(cx, r, {f.position}), le, d + {off}, n > {off} ? n - {off} : 0);\n";
+      out += "    loft_de{table_suffix(x, f.content)}(cx, loft_field(cx, r, {f.position}), le, d + {off}, n > {off} ? n - {off} : 0);\n";
       off += cgen_ref::binary_size(b, f.content);
     }
   }
@@ -189,5 +188,5 @@ fn vector_de(x: Cx, elem: integer) -> text {
   }
   bs = cgen_ref::binary_size(b, elem);
   wire = if bs == 0 { size } else { bs };
-  "    for (size_t i = 0; i < n / {wire}; i++) {{\n        loft_ref e = loft_vec_append(cx, r, {size});\n        loft_de{cgen::table_suffix(x, elem)}(cx, e, le, d + i * {wire}, {wire});\n        loft_vec_finish(cx, r);\n    }}\n"
+  "    for (size_t i = 0; i < n / {wire}; i++) {{\n        loft_ref e = loft_vec_append(cx, r, {size});\n        loft_de{table_suffix(x, elem)}(cx, e, le, d + i * {wire}, {wire});\n        loft_vec_finish(cx, r);\n    }}\n"
 }

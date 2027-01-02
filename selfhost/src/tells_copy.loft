@@ -1,0 +1,401 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I60 — the scope and lifetime tracker.  `@FR-B-Copy` — can a call tell a value it is handed from
+// a copy of it, with nothing written?
+//
+// A plain bind is a copy, and is kept as a view of its place where nobody can see the difference.
+// A write is one way to see it (`scope_call_writes`).  These are the others:
+//
+// - an identity test, `&a == &b`: a copy is the same record only as itself;
+// - an operation on a file, which is read from the position its record holds (`@FR-H-Handle`);
+// - a native that is handed a record as a `reference`: it asks the store that holds the record
+//   (`store_lazy_faults(r)`), and a copy has one of its own;
+// - a `const` parameter of a library's native, which nobody here can read.
+//
+// These are not: a test against null, since a place is absent where its copy is; `a == b`, the
+// text of a record and its size, which ask what it holds; the walk over a list and what it says of
+// each item (`#index`, `#first`).  A hook that runs on a copy or its release does tell one
+// (`@FR-H-Copy-Lease`), and a bind of such a value is not this file's: it is never kept a view for
+// being unseen.
+//
+// What a body tells is a set of types: the records its tests compare, and those of each parameter
+// that a function it calls tells.  A parameter is told where its type can hold such a record or be
+// a part of one.  So a place that comes back out of a call, or that a link, a field or a closure
+// holds meanwhile, needs no following.  The functions of a circle of calls all tell the sum of what
+// each of them does.
+//
+// What a function value does is not told here: `scope_call_writes::hands_on` says a place handed to
+// one counts as written.  The answers stand in the same memo, one mask for each function, and a
+// header carries them (`scope_placed_facts::FACT_TELLS_COPY`).  The twin of `tells_copy`.
+
+use ir;
+use own;
+use binds;
+use call_groups;
+use walk_view;
+use type_hooks;
+use scope_fn;
+
+pub const FACT = "tells_copy";
+
+// A record no name gives a type: it may be any.
+const ANY = -1;
+
+// The kind of a struct definition (`DefType`).
+const STRUCT = 5;
+
+// The types a body tells, and the functions it calls or builds a closure of, each once.
+pub struct Told { types: vector<integer>, called: vector<integer> }
+
+// The record of the file that operation `d` takes, or -1: an operation reads a file by the position
+// its record holds.
+fn file_taken(b: ir::Bundle, d: integer) -> integer {
+  for a in b.data.definitions[d]!.attributes {
+    match binds::base(a.typedef[0] ?? ir::TyVoid) {
+      TyReference { n } => if own::def_name(b, n) == "File" {
+        return n;
+      },
+      _ => {}
+    }
+  }
+  -1
+}
+
+// Add a record, or any (`ANY`) where none is named.
+fn add(types: vector<integer>, record: integer) {
+  if !types.contains(record) {
+    types += [record];
+  }
+}
+
+// The record a value of `t` is, or the record of the list it is; `ANY` for another value.
+fn record_of(t: ir::TypeT) -> integer {
+  match t {
+    TyOptional { inner } => record_of(inner),
+    TyRefVar { inner } => record_of(inner),
+    TyRewritten { inner } => record_of(inner),
+    TyVector { inner } => record_of(inner),
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { ANY },
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyHash { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    _ => ANY
+  }
+}
+
+fn holds_a_record(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner } => holds_a_record(inner),
+    TyRefVar { inner } => holds_a_record(inner),
+    TyRewritten { inner } => holds_a_record(inner),
+    TyVector => true,
+    TyTuple { elems } => {
+      for e in elems {
+        if holds_a_record(e) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => record_of(t) != ANY
+  }
+}
+
+// The record, or the record of the list, that the name `n` holds.
+fn record_named(n: ir::Node, f: ir::Function) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => record_of(scope_fn::tp(f, v)),
+    _ => ANY
+  }
+}
+
+// The null a test asks for, or a local of the compiler's, which it compares for what to release.
+fn asks_presence(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(n) {
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && own::def_name(b, def_nr) == "OpNullRefSentinel",
+    NdVar { n: v } => scope_fn::is_compiler_generated(f, v),
+    _ => false
+  }
+}
+
+// May native `d` tell what it is handed as a `t` from a copy of it?
+fn native_tells(b: ir::Bundle, d: integer, t: ir::TypeT) -> boolean {
+  def = &b.data.definitions[d]!;
+  def.def_type == 1 && holds_a_record(t) && (!ir::is_stdlib_source(def.position.file) || is_any_reference(b, t))
+}
+
+// Is `t` the `reference` a native takes a record of any type as?
+fn is_any_reference(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyReference { n } => b.data.definitions[n]!.def_type != STRUCT,
+    _ => false
+  }
+}
+
+// Add what `n` tells itself to `told`, and the functions it calls and the lambdas it builds.
+fn read(b: ir::Bundle, n: ir::Node, f: ir::Function, told: Told) {
+  lambda = built_lambda(n, len(b.data.definitions));
+  if lambda >= 0 {
+    add(told.called, lambda);
+  }
+  match n {
+    NdCall { def_nr, args } => if def_nr >= 0 && own::def_name(b, def_nr).starts_with("Op") {
+      // By name, each where it stands: the numbers would be looked up among all definitions again
+      // for every body read.
+      if len(args) == 2 && (own::def_name(b, def_nr) == "OpEqRef" || own::def_name(b, def_nr) == "OpNeRef") {
+        if !asks_presence(b, args[0]!, f) && !asks_presence(b, args[1]!, f) {
+          left = record_named(args[0]!, f);
+          add(told.types, if left != ANY { left } else { record_named(args[1]!, f) });
+        }
+      } else {
+        file = file_taken(b, def_nr);
+        if file >= 0 {
+          add(told.types, file);
+        }
+      }
+    } else if def_nr >= 0 {
+      add(told.called, def_nr);
+      if !has_body(b, def_nr) && own::placed_fact(b, def_nr, FACT) == null {
+        for at in b.data.definitions[def_nr]!.attributes {
+          if at#index < len(args) && native_tells(b, def_nr, at.typedef[0] ?? ir::TyVoid) {
+            add(told.types, record_named(args[at#index]!, f));
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  // Each child where it lies: `scope_fn::children` answers a copy of them.
+  match n {
+    NdSpan { inner } => read(b, inner, f, told),
+    NdCall { args } => read_all(b, args, f, told),
+    NdCallRef { args } => read_all(b, args, f, told),
+    NdBlock { block } => read_all(b, block[0]!.operators, f, told),
+    NdLoop { block } => read_all(b, block[0]!.operators, f, told),
+    NdInsert { items } => read_all(b, items, f, told),
+    NdTuple { items } => read_all(b, items, f, told),
+    NdSet { inner } => read(b, inner, f, told),
+    NdReturn { inner } => read(b, inner, f, told),
+    NdDrop { inner } => read(b, inner, f, told),
+    NdYield { inner } => read(b, inner, f, told),
+    NdTuplePut { inner } => read(b, inner, f, told),
+    NdIf { cond, t, f: other } => {
+      read(b, cond, f, told);
+      read(b, t, f, told);
+      read(b, other, f, told);
+    },
+    NdIter { create, next, init } => {
+      read(b, create, f, told);
+      read(b, next, f, told);
+      read(b, init, f, told);
+    },
+    NdParallel { arms } => read_all(b, arms, f, told),
+    _ => {}
+  }
+}
+
+fn read_all(b: ir::Bundle, items: vector<ir::Node>, f: ir::Function, told: Told) {
+  for c in items {
+    read(b, c, f, told);
+  }
+}
+
+fn has_body(b: ir::Bundle, d: integer) -> boolean {
+  code = &b.data.bodies[d]!.code;
+  len(code) > 0 && !(code[0]! is NdNull)
+}
+
+// The lambda a closure build (`fn_ref_with_closure`) makes, -1 for any other node.
+pub fn built_lambda(n: ir::Node, nd: integer) -> integer {
+  match n {
+    NdSpan { inner } => built_lambda(inner, nd),
+    NdBlock { block } => {
+      d = lambda_of(block[0]!);
+      if d < nd { d } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+// (The block's name first: it is asked of every block of the program, and the statement looked at
+// after it is a copy.)
+fn lambda_of(bl: ir::Block) -> integer {
+  in_field = bl.name == "fn_ref_field_set" || bl.name == "fn_ref_field_replace";
+  if !(in_field || bl.name == "fn_ref_with_closure") || len(bl.operators) == 0 {
+    return -1;
+  }
+  last = scope_fn::unspan(bl.operators[-1]!);
+  if !in_field {
+    return match last { NdFnRef { def_nr } => def_nr, _ => -1 };
+  }
+  // Built in place in a function field: the last statement writes the lambda's number.
+  match last {
+    NdBlock { block: number } => match scope_fn::unspan(number[0]!.operators[0] ?? ir::NdNull) {
+      NdSet { inner } => match scope_fn::unspan(inner) { NdInt { n: d } => d, _ => -1 },
+      _ => -1
+    },
+    _ => -1
+  }
+}
+
+// Can a value of `t` hold a record of one of `types`, or be a part of one?
+fn is_told(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT, types: vector<integer>) -> boolean {
+  if len(types) == 0 || !holds_a_record(t) {
+    return false;
+  }
+  for d in types {
+    if d == ANY || walk_view::reaches(b, variants, t, d) {
+      return true;
+    }
+  }
+  false
+}
+
+// Fills `mask`, from `from` on, with the parameters each function of the program tells from a copy:
+// one sum for each circle of calls, callees first.  A function made after `mask` was sized has no place in it.
+pub fn fill(b: ir::Bundle, mask: vector<integer>, from: integer) {
+  nd = len(mask) - from;
+  starts: vector<integer> = [];
+  callees: vector<integer> = [];
+  own_starts: vector<integer> = [];
+  own_types: vector<integer> = [];
+  any = false;
+  for d in 0..nd {
+    starts += [len(callees)];
+    own_starts += [len(own_types)];
+    placed = own::placed_numbers(b, d, FACT);
+    if placed != null {
+      for p in placed! {
+        if p < 60 {
+          mask[from + d] = mask[from + d]! | (1 << p);
+          any = true;
+        }
+      }
+    } else if has_body(b, d) {
+      told = Told { types: [], called: [] };
+      body = &b.data.bodies[d]!;
+      read(b, body.code[0]!, body.variables, told);
+      for c in told.called {
+        if c < nd { callees += [c]; } else { give(b, c, made_since(b, c), told.types); }
+      }
+      own_types += told.types;
+    }
+  }
+  starts += [len(callees)];
+  own_starts += [len(own_types)];
+  if !any && len(own_types) == 0 {
+    return;
+  }
+  variants: vector<integer> = [];
+  for circle in call_groups::callee_first_groups_from(call_groups::CallGraph { starts: starts, callees: callees }, nd) {
+    sum: vector<integer> = [];
+    for d in circle.members {
+      for k in own_starts[d]!..own_starts[d + 1]! {
+        add(sum, own_types[k]!);
+      }
+      for k in starts[d]!..starts[d + 1]! {
+        give(b, callees[k]!, mask[from + callees[k]!]!, sum);
+      }
+    }
+    if len(sum) > 0 {
+      for d in circle.members {
+        mask[from + d] = settled(b, variants, d, mask[from + d]!, sum);
+      }
+    }
+  }
+}
+
+// The parameters of `d`, its closure among them, that a body telling `types` tells, beside those of
+// `known`.  A hidden buffer is none: it holds no value yet.
+fn settled(b: ir::Bundle, variants: vector<integer>, d: integer, known: integer, types: vector<integer>) -> integer {
+  bits = known;
+  for a in b.data.definitions[d]!.attributes {
+    if a#index < 60 && (!a.name.starts_with("__") || a.name == "__closure") && is_told(b, variants, a.typedef[0] ?? ir::TyVoid, types) {
+      bits = bits | (1 << a#index);
+    }
+  }
+  bits
+}
+
+// Add what a call of `d`, or a build of its closure, tells: the types of the parameters in `bits`.
+fn give(b: ir::Bundle, d: integer, bits: integer, out: vector<integer>) {
+  if bits != 0 {
+    for a in b.data.definitions[d]!.attributes {
+      if a#index < 60 && ((bits >> a#index) & 1) != 0 {
+        add(out, record_of(a.typedef[0] ?? ir::TyVoid));
+      }
+    }
+  }
+}
+
+// A function made after the memo was filled counts as telling every parameter.
+pub fn made_since(b: ir::Bundle, d: integer) -> integer {
+  if !has_body(b, d) {
+    return 0;
+  }
+  bits = 0;
+  for a in b.data.definitions[d]!.attributes {
+    if a#index < 60 && holds_a_record(a.typedef[0] ?? ir::TyVoid) {
+      bits = bits | (1 << a#index);
+    }
+  }
+  bits
+}
+
+// The locals of `f` that name another variable's place and hold a record: the ones a copy of which
+// can be told.  A value with a drop hook is left out: whether that one may be copied is no matter of
+// this.
+pub fn names_of_places(b: ir::Bundle, f: ir::Function) -> vector<integer> {
+  // @FR-O-Proxy asks copy: whether the local is bound to another variable's place at all.
+  [for v in 0..scope_fn::count(f) if !scope_fn::is_argument(f, v)
+    && len(scope_fn::depend(scope_fn::tp(f, v))) > 0
+    && holds_a_record(scope_fn::tp(f, v))
+    && !type_hooks::owns_droppable(b, scope_fn::tp(f, v)) { v }]
+}
+
+// What the body `code` tells itself, and the functions it calls.
+pub fn told_by(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Told {
+  told = Told { types: [], called: [] };
+  read(b, code, f, told);
+  told
+}
+
+// Can a parameter of a function in `told.called` hold what one of `names` does?  Where none can, no
+// callee tells one of them, and nobody asks what the functions of the program tell.  A function past
+// the first `known` was made since and counts as telling its hidden buffers too (`made_since`).
+pub fn callees_matter(b: ir::Bundle, f: ir::Function, names: vector<integer>, told: Told, known: integer) -> boolean {
+  records: vector<integer> = [];
+  for d in told.called {
+    for a in b.data.definitions[d]!.attributes {
+      if holds_a_record(a.typedef[0] ?? ir::TyVoid) && (d >= known || !a.name.starts_with("__") || a.name == "__closure") {
+        add(records, record_of(a.typedef[0] ?? ir::TyVoid));
+      }
+    }
+  }
+  variants: vector<integer> = [];
+  for v in names {
+    if is_told(b, variants, scope_fn::tp(f, v), records) {
+      return true;
+    }
+  }
+  false
+}
+
+// Adds to `told` what the functions it calls tell, by the masks of `mask` from `from` on.
+pub fn add_callees(b: ir::Bundle, told: Told, mask: vector<integer>, from: integer) {
+  for d in told.called {
+    give(b, d, mask[from + d] ?? made_since(b, d), told.types);
+  }
+}
+
+// Those of `names` that a body telling `told` tells from a copy.
+pub fn told_among(b: ir::Bundle, f: ir::Function, names: vector<integer>, told: Told) -> vector<integer> {
+  variants: vector<integer> = [];
+  [for v in names if is_told(b, variants, scope_fn::tp(f, v), told.types) { v }]
+}

@@ -14,9 +14,7 @@
 // loop is walked by neither analysis, so that loop is the only one whose answer a node has.
 // Part of the native C generator (`@I68`).
 
-use cgen_transient;
 use ir;
-use cgen::(Cx);
 use binds;
 use loop_shape;
 use el_ir;
@@ -26,8 +24,6 @@ use opt_names;
 use opt_non_sentinel;
 use opt_range;
 use opt_ranged_call;
-use cgen_fn;
-use cgen_text;
 use cgen_ref;
 use cgen_hoist;
 use cgen_win;
@@ -39,18 +35,15 @@ use opt_view;
 use opt_facts;
 use cgen_file;
 use opt_hoist;
+use cgen_ask;
+use cgen_arg;
+use cgen_seq;
+use cgen_cx::*;
 use cgen_w::*;
 
 // The trips a peeled loop may have, and the IR nodes its copies may hold together.
 const MAX_TRIPS = 8;
 const MAX_NODES = 1200;
-
-// `f` on every node of every statement of `ops` (`Value::walk` over a statement list).
-fn walk_all(ops: vector<ir::Node>, f: fn(ir::Node)) {
-  for op in ops {
-    opt_non_sentinel::walk(op, f);
-  }
-}
 
 // ---------------------------------------------------------------------------------------------
 // `@FR-R-Invariant`
@@ -124,7 +117,7 @@ fn same_chain(a: ir::Node, b: ir::Node) -> boolean {
 fn rebound_vars(b: ir::Bundle, d: ir::Body, lp: ir::Block) -> vector<boolean> {
   count = len(d.variables.variables);
   rebound: vector<boolean> = [for _ in 0..count { false }];
-  walk_all(lp.operators, fn(n: ir::Node) {
+  cgen_ask::walk_all(lp.operators, fn(n: ir::Node) {
     match n {
       NdSet { var, inner: _ } => { if var < count { rebound[var] = true; } },
       NdTuplePut { var, idx: _, inner: _ } => { if var < count { rebound[var] = true; } },
@@ -252,7 +245,7 @@ fn silent_chain(b: ir::Bundle, v: ir::Node) -> boolean {
 fn hold_invariants(x: Cx, w: W, lp: ir::Block, ind: integer) {
   frame = MemoFrame { memos: [] };
   // Not in a generator (`gen_elem`): a hoisted value would not survive a yield.
-  if (env_variable("LOFT_NO_INVARIANT_HOIST") ?? "0") == "0" && w.gen_elem == "" && !cgen_transient::lean(w) {
+  if (env_variable("LOFT_NO_INVARIANT_HOIST") ?? "0") == "0" && w.gen_elem == "" && !cgen_ask::lean(w) {
     for ch in invariant_chains(x, w, lp) {
       name = "ia{len(w.decls) + 1}";
       // One entry, two lines: the memo and its flag each stand alone.
@@ -261,7 +254,7 @@ fn hold_invariants(x: Cx, w: W, lp: ir::Block, ind: integer) {
       hoisted = false;
       if (env_variable("LOFT_NO_MEMO_HOIST") ?? "0") == "0" && silent_chain(x.b, ch.chain) {
         w.no_memo += 1;
-        e = cgen_fn::expr(x, w, ch.chain, ind);
+        e = x.up.expr(x, w, ch.chain, ind);
         w.no_memo -= 1;
         line(w, ind, "{name} = {as_int(w, e)};");
         line(w, ind, "{name}_set = 1;");
@@ -305,14 +298,14 @@ pub fn invariant_use(x: Cx, w: W, at: integer, ind: integer) -> E {
   w.no_memo += 1;
   if !held.hoisted {
     line(w, ind, "if (!{name}_set) {{");
-    e = cgen_fn::expr(x, w, held.chain, ind + 1);
+    e = x.up.expr(x, w, held.chain, ind + 1);
     line(w, ind + 1, "{name} = {as_int(w, e)};");
     line(w, ind + 1, "{name}_set = 1;");
     line(w, ind, "}}");
   }
   line(w, ind, "#ifdef LOFT_VERIFY");
   before = len(w.temps);
-  fresh = cgen_fn::expr(x, w, held.chain, ind);
+  fresh = x.up.expr(x, w, held.chain, ind);
   w.no_memo -= 1;
   // A plain temporary only this check reads is declared under its `#ifdef` too.
   for t in w.temps {
@@ -435,7 +428,7 @@ fn by_reference(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
 fn t_update(b: ir::Bundle, code: ir::Node, lp: ir::Block, t: integer, v: integer) -> boolean {
   in_loop = [0];
   shaped = [true];
-  walk_all(lp.operators, fn(n: ir::Node) {
+  cgen_ask::walk_all(lp.operators, fn(n: ir::Node) {
     match n {
       NdSet { var, inner } => {
         if var == t {
@@ -547,7 +540,7 @@ fn all_sum_ok(b: ir::Bundle, code: ir::Node, lp: ir::Block, nodes: vector<ir::No
 fn sum_ranged(x: Cx, w: W, lp: ir::Block, v: integer) -> boolean {
   count = [0];
   open = [0];
-  walk_all(lp.operators, fn(n: ir::Node) {
+  cgen_ask::walk_all(lp.operators, fn(n: ir::Node) {
     match n {
       NdSet { var, inner } => {
         if var == v {
@@ -581,7 +574,7 @@ fn open_sticky_sums(x: Cx, w: W, lp: ir::Block, ind: integer) -> vector<Sum> {
     return out;
   }
   cands: vector<integer> = [];
-  walk_all(lp.operators, fn(n: ir::Node) {
+  cgen_ask::walk_all(lp.operators, fn(n: ir::Node) {
     match n {
       NdSet { var, inner: _ } => {
         seen = false;
@@ -709,7 +702,7 @@ pub fn sticky_update(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) -
       if loop_shape::var_of(loop_shape::unspan(args[0])) != source {
         return false;
       }
-      e = cgen_fn::expr(x, w, args[1], ind);
+      e = x.up.expr(x, w, args[1], ind);
       t = temp(w, "int");
       line(w, ind, "{t} = {as_int(w, e)};");
       if start != "" {
@@ -832,7 +825,7 @@ fn chain_nodes(x: Cx, w: W, v: ir::Node, nodes: vector<SpecNode>, ind: integer) 
     nodes += [SpecNode { leaf: true, code: literal, may_be_null: false, name: "", lhs: 0, rhs: 0, proven: false, bounded: false }];
     return len(nodes) - 1;
   }
-  e = cgen_fn::expr(x, w, v, ind);
+  e = x.up.expr(x, w, v, ind);
   t = temp(w, "int");
   line(w, ind, "{t} = {as_int(w, e)};");
   nodes += [SpecNode { leaf: true, code: t, may_be_null: !never_null(x, w, v), name: "", lhs: 0, rhs: 0, proven: false, bounded: false }];
@@ -1191,80 +1184,6 @@ fn gather(x: Cx, w: W, f: ChainFrame, v: ir::Node, offset: boolean, inv: vector<
   }
 }
 
-// A counted loop nested in a guarded one (`nested_counted_loops`): its counters, the seed of
-// its stepped counter and its end.
-struct Nested {
-  rc: loop_shape::RangeCounters,
-  seed: ir::Node,
-  hi: ir::Node,
-}
-
-// The one value `ops` assign variable `v` outside a step `v = v + …` (`steps` skips those);
-// `found` counts them.
-fn sole_set(b: ir::Bundle, ops: vector<ir::Node>, v: integer, steps: boolean, found: vector<integer>) -> ir::Node {
-  held: vector<ir::Node> = [];
-  walk_all(ops, fn(m: ir::Node) {
-    match m {
-      NdSet { var, inner } => {
-        if var == v {
-          is_step = false;
-          if steps {
-            match loop_shape::unspan(inner) {
-              NdCall { def_nr, args } => {
-                is_step = b.data.definitions[def_nr]!.name == "OpAddInt" && len(args) == 2 && loop_shape::var_of(loop_shape::unspan(args[0])) == v;
-              },
-              _ => {},
-            }
-          }
-          if !is_step {
-            found[0] = found[0]! + 1;
-            held += [inner];
-          }
-        }
-      },
-      _ => {},
-    }
-  });
-  if len(held) > 0 { held[len(held) - 1] } else { NdNull }
-}
-
-// `nested_counted_loops`: every counted loop nested anywhere in `lp`, with the seed of its
-// stepped counter — the leaves `@FR-R-GuardedChain`'s guard bounds that counter by.  A loop
-// whose seed is set from two places, or not at all in `lp`, is left out.  A non-literal end is
-// taken once into a local in the loop's prelude (`@FR-I-Range`), so an end set once in `lp` is
-// read as the value it was set from.
-fn nested_counted_loops(b: ir::Bundle, lp: ir::Block) -> vector<Nested> {
-  loops: vector<ir::Block> = [];
-  walk_all(lp.operators, fn(n: ir::Node) {
-    match n {
-      NdLoop { block } => { loops += [block[0]]; },
-      _ => {},
-    }
-  });
-  out: vector<Nested> = [];
-  for inner in loops {
-    rc = loop_shape::range_counters(inner, b.data.definitions) ?? continue;
-    stepped = if rc.next >= 0 { rc.next } else { rc.index };
-    seeds = [0];
-    seed = sole_set(b, lp.operators, stepped, true, seeds);
-    if seeds[0]! != 1 {
-      continue;
-    }
-    // An end that is a local set once in this body is read as the value it was set from.
-    hi = rc.hi;
-    end = loop_shape::var_of(loop_shape::unspan(rc.hi));
-    if end >= 0 {
-      ends = [0];
-      from = sole_set(b, lp.operators, end, false, ends);
-      if ends[0]! == 1 {
-        hi = from;
-      }
-    }
-    out += [Nested { rc: rc, seed: seed, hi: hi }];
-  }
-  out
-}
-
 // The guard `chain_guard` decided for a loop: its flag and whether the loop is written twice.
 struct Guard {
   name: text,
@@ -1284,7 +1203,7 @@ fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
   count = len(d.variables.variables);
   escaped: vector<boolean> = [for _ in 0..count { false }];
   opt_non_sentinel::collect_escapes(x.b, d.code[0]!, escaped);
-  nested = nested_counted_loops(x.b, lp);
+  nested = cgen_ask::nested_counted_loops(x.b, lp);
   own: vector<boolean> = [for _ in 0..count { false }];
   own[rc.loop_var] = true;
   own[rc.index] = true;
@@ -1300,7 +1219,7 @@ fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
   }
   // `written_vars`: the rebound variables and every iterator's.
   written = rebound_vars(x.b, d, lp);
-  walk_all(lp.operators, fn(n: ir::Node) {
+  cgen_ask::walk_all(lp.operators, fn(n: ir::Node) {
     match n {
       NdIter { var, create: _, next: _, init: _ } => { if var < count { written[var] = true; } },
       _ => {},
@@ -1331,7 +1250,7 @@ fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
     ends += [h];
   }
   lo = if rc.next >= 0 { w.names[rc.next]! } else { "loft_gc_add(cx, {w.names[rc.index]!}, INT64_C(1), &loft_gc_ok)" };
-  hi = as_int(w, cgen_fn::expr(x, w, rc.hi, ind));
+  hi = as_int(w, x.up.expr(x, w, rc.hi, ind));
   flush(w, ind);
   w.chain_guards += 1;
   guard = "loft_gc{w.chain_guards}";
@@ -1377,7 +1296,7 @@ fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
   // a loop inside, a call of a function with a body — is written once and branches per
   // operator.
   once = [false];
-  walk_all(lp.operators, fn(n: ir::Node) {
+  cgen_ask::walk_all(lp.operators, fn(n: ir::Node) {
     match n {
       NdYield { inner: _ } => { once[0] = true; },
       NdParallel { arms: _ } => { once[0] = true; },
@@ -1441,12 +1360,12 @@ pub fn chain_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: inte
   plain = "";
   checked = "";
   if len(args) == 1 {
-    a = as_int(w, cgen_fn::arg(x, w, args, 0, ind));
+    a = as_int(w, cgen_arg::arg(x, w, args, 0, ind));
     plain = "(-({a}))";
     checked = "loft_neg(cx, {a})";
   } else {
-    first = cgen_fn::arg(x, w, args, 0, ind);
-    second = cgen_fn::arg(x, w, args, 1, ind);
+    first = cgen_arg::arg(x, w, args, 0, ind);
+    second = cgen_arg::arg(x, w, args, 1, ind);
     a = as_int(w, first);
     b = as_int(w, second);
     if name.starts_with("OpAdd") {
@@ -1547,7 +1466,7 @@ fn split_plan(x: Cx, w: W, lp: ir::Block) -> SplitPlan {
     opt_non_sentinel::walk(op, fn(n: ir::Node) {
       match n {
         NdCall { def_nr, args } => {
-          name = cgen_fn::def_name(x.b, def_nr);
+          name = cgen_ask::def_name(x.b, def_nr);
           if len(args) == 3 && (name == "OpGetVector" || name == "OpGetVectorNullable") {
             ix = loop_shape::var_of(loop_shape::unspan(args[2]));
             if ix >= 0 && counters.contains(ix) {
@@ -1628,30 +1547,6 @@ struct Peel {
   next: integer,
 }
 
-// `peel::seeds`: the counter seeds the (at most two) statements before `ops[i]` set to a
-// constant, when `ops[i]` is a loop.
-pub fn peel_seeds(ops: vector<ir::Node>, i: integer) -> vector<Seed> {
-  out: vector<Seed> = [];
-  match loop_shape::unspan(ops[i]!) {
-    NdLoop { block: _ } => {},
-    _ => { return out; },
-  }
-  first = if i >= 2 { i - 2 } else { 0 };
-  for k in rev(first..i) {
-    match loop_shape::unspan(ops[k]!) {
-      NdSet { var, inner } => {
-        match loop_shape::unspan(inner) {
-          NdInt { n } => { out += [Seed { var: var, value: n }]; },
-          NdLong { n } => { if n != null { out += [Seed { var: var, value: n }]; } },
-          _ => {},
-        }
-      },
-      _ => {},
-    }
-  }
-  out
-}
-
 // `peel_plan`: a counted loop of a few trips with constant bounds, written once per trip.
 fn peel_plan(x: Cx, w: W, lp: ir::Block) -> Peel? {
   if w.gen_elem != "" || (env_variable("LOFT_NO_PEEL") ?? "0") != "0" {
@@ -1689,7 +1584,7 @@ fn peel_plan(x: Cx, w: W, lp: ir::Block) -> Peel? {
   }
   nodes = [0];
   refused = [false];
-  walk_all(lp.operators[1..len(lp.operators)], fn(n: ir::Node) {
+  cgen_ask::walk_all(lp.operators[1..len(lp.operators)], fn(n: ir::Node) {
     nodes[0] = nodes[0]! + 1;
     match n {
       NdLoop { block: _ } => { refused[0] = true; },
@@ -1732,7 +1627,7 @@ fn peel_loop(x: Cx, w: W, lp: ir::Block, p: Peel, ind: integer) {
     } else {
       line(w, ind + 1, "{idx} = INT64_C({k}); {var} = INT64_C({k});");
     }
-    cgen_fn::stmts(x, w, body, ind + 1);
+    cgen_seq::stmts(x, w, body, ind + 1);
     w.loops = w.loops[0..len(w.loops) - 1];
     line(w, ind + 1, "cont_{m}:;");
     line(w, ind, "}}");
@@ -1782,7 +1677,7 @@ fn loop_core(x: Cx, w: W, lp: ir::Block, ind: integer) {
   line(w, ind, "for (;;) {{");
   // The iterator — the loop's first statement — steps its counters outside every guard.
   w.iter_pending = true;
-  cgen_fn::ops_stmt(x, w, lp.operators, ind + 1);
+  cgen_seq::ops_stmt(x, w, lp.operators, ind + 1);
   w.iter_pending = false;
   line(w, ind, "cont_{l}:;");
   line(w, ind, "}}");
@@ -1797,7 +1692,7 @@ fn loop_core(x: Cx, w: W, lp: ir::Block, ind: integer) {
 // takes.  Opens the loop's `for (;;) {`; the caller closes it.
 fn char_walk_loop(x: Cx, w: W, lp: ir::Block, walk: char_walk::CharWalk, ind: integer) {
   if walk.hoist_null && walk.null_test < len(lp.operators) {
-    cgen_fn::stmt(x, w, lp.operators[walk.null_test]!, ind);
+    x.up.stmt(x, w, lp.operators[walk.null_test]!, ind);
   }
   line(w, ind, "for (;;) {{");
   for op in lp.operators {
@@ -1806,7 +1701,7 @@ fn char_walk_loop(x: Cx, w: W, lp: ir::Block, walk: char_walk::CharWalk, ind: in
       continue;
     }
     if i == 0 {
-      src = as_view(w, cgen_fn::expr(x, w, ir::NdVar { n: walk.src }, ind + 1));
+      src = as_view(w, x.up.expr(x, w, ir::NdVar { n: walk.src }, ind + 1));
       next = w.names[walk.next]!;
       index = w.names[walk.index]!;
       c = w.names[walk.loop_var]!;
@@ -1815,11 +1710,11 @@ fn char_walk_loop(x: Cx, w: W, lp: ir::Block, walk: char_walk::CharWalk, ind: in
       line(w, ind + 2, "{c} = (uint32_t) (unsigned char) ({src}).p[{next}];");
       line(w, ind + 2, "{next} = {next} + 1;");
       line(w, ind + 1, "}} else {{");
-      cgen_fn::stmt(x, w, op, ind + 2);
+      x.up.stmt(x, w, op, ind + 2);
       line(w, ind + 1, "}}");
       continue;
     }
-    cgen_fn::stmt(x, w, op, ind + 1);
+    x.up.stmt(x, w, op, ind + 1);
   }
 }
 
@@ -1889,9 +1784,9 @@ fn select_vars(x: Cx, lp: ir::Block) -> vector<integer> {
       NdReturn => { crooked[0] = true; },
       NdYield => { crooked[0] = true; },
       NdCallRef => { crooked[0] = true; },
-      NdCall { def_nr, args: _ } => { if !cgen_fn::def_name(x.b, def_nr).starts_with("Op") { crooked[0] = true; } },
+      NdCall { def_nr, args: _ } => { if !cgen_ask::def_name(x.b, def_nr).starts_with("Op") { crooked[0] = true; } },
       NdIf { cond, t, f } => {
-        v = cgen_fn::null_default(x.b, cond, t, f, [false]);
+        v = cgen_ask::null_default(x.b, cond, t, f, [false]);
         if v < 0 { crooked[0] = true; } else { tested += [v]; }
       },
       _ => {},
@@ -1904,7 +1799,7 @@ fn select_vars(x: Cx, lp: ir::Block) -> vector<integer> {
   opt_non_sentinel::walk(body, fn(n: ir::Node) {
     match n {
       NdSet { var, inner } => {
-        if tested.contains(var) && cgen_fn::element_at_counter(x.b, inner, counters) {
+        if tested.contains(var) && cgen_ask::element_at_counter(x.b, inner, counters) {
           read += [var];
         }
       },
@@ -1922,7 +1817,7 @@ fn loop_copy(x: Cx, w: W, lp: ir::Block, ind: integer) {
   w.select_vars += select_vars(x, lp);
   // The functions the loop's body calls (`loop_calls`).
   w.loop_call_at += [len(w.loop_calls)];
-  walk_all(lp.operators, fn(n: ir::Node) {
+  cgen_ask::walk_all(lp.operators, fn(n: ir::Node) {
     match n {
       NdCall { def_nr, args: _ } => {
         if def_nr >= 0 {
@@ -1996,7 +1891,7 @@ fn loop_copy(x: Cx, w: W, lp: ir::Block, ind: integer) {
 // (a `yield`, a `par`, a function-value call), or under `LOFT_NO_DISTINCT_VERSION=1`.
 #long "inherited"
 fn distinct_version(x: Cx, w: W, lp: ir::Block, tests: &vector<integer>, pairs: &vector<integer>) -> boolean {
-  if cgen_transient::lean(w) || (env_variable("LOFT_NO_DISTINCT_VERSION") ?? "0") != "0" || !opt_facts::enabled() || len(w.facts.assumed) > 0 {
+  if cgen_ask::lean(w) || (env_variable("LOFT_NO_DISTINCT_VERSION") ?? "0") != "0" || !opt_facts::enabled() || len(w.facts.assumed) > 0 {
     return false;
   }
   opaque = [false];
@@ -2200,7 +2095,7 @@ pub fn range_guard(x: Cx, w: W, node: ir::Node, ops: vector<ir::Node>, facts: ve
   for fl in plan.fields {
     kept = w.pending;
     w.pending = [];
-    read = as_int(w, cgen_fn::expr(x, w, fl.call, 1));
+    read = as_int(w, x.up.expr(x, w, fl.call, 1));
     nested = w.pending;
     w.pending = kept;
     for t in nested {

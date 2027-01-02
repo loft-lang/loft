@@ -205,7 +205,7 @@ fn arm_function(b: ir::Bundle, arm: ir::Node, around: Around, made: &vector<inte
   b.data.definitions[t].synthetic = "parallel arm";
   // The function whose frame the closures of this body were laid out for: an instance's table
   // carries its template's name.
-  b.data.definitions[t].instance_of = scope_capture_builds::frame_def(b, f);
+  b.data.definitions[t].instance_of = scope_fn::fn_def_nr(b, f);
   b.data.definitions[t].attributes = [];
   b.data.definitions[t].returned = [ir::TyVoid];
   own_vars = scope_fn::copy_function(b.data.bodies[t]!.variables);

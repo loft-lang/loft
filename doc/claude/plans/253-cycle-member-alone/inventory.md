@@ -1,0 +1,115 @@
+# What the code does against the strict rules
+
+The open work of [the strict rules](strict-rules.md), read from the code: nothing here is cured yet.  Each place is given
+by its routine, since line numbers move.  Rust is `src/`, loft in loft is `selfhost/src/` unless another
+directory is named.  **S3, S6 and S7 are built in loft only**, for they change no answer; the Rust column counts them.
+
+## The rules
+
+| # | What breaks the rule | Rust | Loft in loft |
+|---|---|---|---|
+| S1 | no tree is made first: the driver knows the files from the headers of the last build, and a new library is found while a job parses | `per_file_build.rs`: `ordered_groups`, `in_call_cycles`, `start_over` | `lil_per_file.loft`: the same three |
+| S1 | a file without `use` gets its libraries from words met while it is parsed; a word that a loaded file defines is no trigger, so the order of the files may count | `parser/imports.rs`: `trigger_map`; `parser/call_forms.rs`: `written_def` | `el_headers.loft` |
+| S2 | the program's own job meets a missing header, and the driver then starts over | `per_file.rs`: `misses_library` | `lil_per_file.loft`: `misses_library` |
+| S3 | a file is built again for what another file asks of it, once for each file such a call goes through | `per_file_build.rs`: `open_asks`; `program_asks.rs` | `lil_per_file.loft`: the round in `prepare_libraries`; `program_asks.loft` |
+| S3 | a file is built again after the layout of a type moved | `Layouts::Moved`, `run_again(false, false)` of `main.rs` | `lil_per_file.loft`: `layouts_moved` |
+| S3 | the program is parsed once more for a whole build | see S9 | see S9 |
+| S4 | a library's source is parsed where its header is missing or old, where a policy is set, and where a file it uses is parsed | `parser/imports.rs`: `place_at`, `place_file`, `reachable_headers` | `el_headers.loft`: `try_place_library`, `unfit` |
+| S5 | `@calls`: for each function, the functions it calls | `headers.rs`: `written_callees`, `placed_calls`; read by `in_call_cycles`, `work_buffer.rs`, `c/mod.rs` | `header_write.loft`: `written_callees`; read by `lil_per_file.loft` |
+| S6 | the IR of every function stays until the process ends | the whole compiler | the same |
+| S7 | written C is read again: for linkage and names, for parts, for the tail, for tidying, for line numbers | `c/units.rs`, `split.rs`, `tidy.rs`, `tail.rs`, `link.rs`, and in `c/mod.rs` `strip_safepoints`, `walk_frame`, `resolve_line_resets`, `written_for_program` | `lib/loft_cgen`: `cgen_tidy.loft`, `cgen_text.loft` and their callers |
+| S8 | a question to a function is carried on to the functions it calls, also round a circle | `use_analysis.rs`: `hands_to_a_value_call`; `place_follow/list_forms.rs`: `calls_on_to`, `goes_round` | `scope_call_writes.loft`: `hands_to_a_value_call`; `el_place_fixup.loft`: the same two |
+| S8 | files of one circle of calls are built together, and a member built alone is refused | `in_call_cycles`; `parser/imports.rs`: `refuse_lone_cycles` | `in_call_cycles`; `el_headers.loft`: `refuse_lone_cycles` |
+| S9 | a refusal, a diagnostic, and a state that cannot be removed each lead to a whole build | `main.rs`: `run_whole`, `run_again(true, …)` | `lil_cli.loft`, `lil_per_file.loft` |
+| S9 | the test runner goes on without a word, and builds a program under a policy whole | `test_runner.rs` | `lil_native_tests.loft` |
+| S10 | nothing known | | |
+| S11 | the compiler's own files use each other (278 of the 509 of the elaborator, in 11 groups); a program may do the same | nothing refuses it | the same |
+| S11 | a program's own file that its library uses has two names, `main` and its own; the second run of such a pair can fail (loft#3757, whose pair becomes a cell of the refusal) | `headers.rs`: `files_of` | `header_write.loft` |
+| S12 | a type's layout follows from the program that uses it, and a library is then built again for it | `Stores::finish`, `Layouts::Moved`, `program_layouts.rs` | `lil_per_file.loft`: `layouts_moved`; `program_layouts.loft` |
+| S12 | a function field gets its layout from the closures every file writes into it (`program.fills`) | `program_fills.rs`, `parser/field_fills.rs` | `program_fills.loft`, `el_field_fills.loft` |
+| S12 | a second form decides an answer | the table below | the same forms |
+
+The register of answers around a circle ([function-rows.md](function-rows.md#the-register-what-is-assumed-on-a-circle))
+holds S8 question by question.
+
+## The second forms of a function
+
+**Made for the answer**: goes, and becomes the one body that takes a hidden value (S12).  **Made for the release**:
+which body runs decides who frees a store, so that nothing is asked while the program runs.  The rule does not name this kind;
+it is listed apart for the owner.  **Made for speed**: stays, inside its file.
+
+The last column counts the functions that have such a form in the C of the compiler in loft (691 files, 27,297
+functions).  It says how much code hangs on a form, not how many programs need it.
+
+### Made for the answer
+
+| Form | What it does | Made by | Across files | Count |
+|---|---|---|---|---|
+| `<f>@pl_…` | moves the position of a place the caller writes or walks, where `f` moves its list | `place_follow/list_forms.rs` · `el_place_fixup.loft`, `el_place_list_form.loft` | asked of the owner's file, in rounds: **`program_asks.rs` and `program_asks.loft` go with it** | 0 |
+| `<f>@pf_…` | the same, for a lambda or an instance in the caller's own file, and for `sort` | `place_follow.rs`, `place_follow/sorts.rs` · `el_place_fixup.loft`, `el_place_sort.loft` | no | 0 |
+| `<f>@wf<p>`, `@wfk<p>` | moves the index of a walk of the caller | `walk_follow.rs` · `el_walk_places.loft` | no: a walk over a call into another file copies | 0 |
+| `<f>@ix<p>_<n>` | takes an element handed with its list as an index | `scopes/by_index.rs` · `scope_by_index.loft` | **breaks the second build, see below** | 0 |
+| `<f>@pl`, `<f>@At` | hands out the positions a `-> &T` answer was found by, and finds it again | `place_links.rs` · `el_place_fixup.loft` | made unasked for each function another file can call | 6 |
+| `<f>@st<mask>` | takes a `&text` that lies in a store | `store_text.rs` · `el_store_text.loft` | each file that calls it holds a copy | 0 |
+| a group version | takes a member of a linked group as `&` | `group_versions.rs` · `el_group_versions.loft` | each file that calls it holds a copy | not counted |
+| `__arm_<n>` | the body of an arm of `parallel` | `arm_bodies.rs` · `scope_arm_bodies.loft` | no: an arm is a part of its function, no second form of one | 0 |
+
+**An element handed with its list to a function of another file.**  `lib::spawn(v[1], v)`, with `&Rec` and a list it
+grows, runs right on the first `--native` run and is refused on the second run of the unchanged program (loft#3755):
+the form can only be made while the body is there.
+
+### Made for the release
+
+| Form | What it does | Made by | Count |
+|---|---|---|---|
+| `<f>@mv<mask>` | owns the records it is handed and frees them | `variants.rs` · `scope_variants.loft` | 5 |
+| `<f>@cp<mask>` | answers a copy where `f` would answer its parameter | the same | 265 |
+| `<f>@vo` and the value bodies | the body a function value calls, which answers in the caller's room | the same | 0 |
+| a written answer, a written release | hands a closure written to a `&` parameter to the caller, or frees the one it replaces | `written_answers.rs`, `written_releases.rs` · `scope_written_answers.loft`, `scope_written_releases.loft` | not counted |
+| the copy of a factory's closure | makes a closure the caller owns | `closure_copy.rs` · `scope_closure_copy.loft` | not counted |
+
+**`@cp`, counted.**  What the plain body of each of the 265 functions answers.  A script read the written C without
+following the paths one by one; the 64 it could not place were read in the source:
+
+| What the plain body answers | Functions |
+|---|---|
+| (a) a parameter, a part of one, or null on every path | 3: `a_value`, `dest_of`, `find_loop_coll` |
+| (b) a parameter on some paths, a new value on others | 260 |
+| not settled: `store_temp_type`, `shape` | 2 |
+
+- The usual shape is a rewrite that gives the node back where nothing changed: `return n;` at the top, a new node at
+  the end.  The caller cannot know which of the two it got.
+- For 38 of them the program holds no plain body at all: every caller takes the copy.
+- **A caller in another file never gets `@cp`** (`variants.rs`: `in_reach`).  It calls the plain body, compares while the
+  program runs whether the answer lies in the store of its argument, and copies it if so (`t1.store_nr == v0_a.store_nr`).
+  The answer is the same; the test is one of the kind [RUNTIME_LIFETIME.md](../../RUNTIME_LIFETIME.md) wants gone.
+
+The others, by the same question:
+
+- `@mv`: the parameter comes back on some paths, or never; the caller's old record has to be freed in both cases.  (b).
+- Value bodies: (b), and the caller does not know which function it calls.
+- A written answer: neither.  The function answers nothing; the form hands out what it wrote, so that the caller sees it.
+- A written release: neither.  Whether the write happens is known only while the program runs, and only the callee is there.
+- The copy of a factory's closure: (b), for a function that answers its closure on one path and its own on another.
+
+### Made for speed
+
+| Form | Rule | Count |
+|---|---|---|
+| `<f>@ln<mask>`, `<f>@lp<mask>` | `@FR-R-LentAnswer` | 5 |
+| `__given_<f>` | `@FR-R-PureReuse` | 2 |
+| `<f>@hs` | `@FR-R-HostStore` | 3 |
+| `_tuple`, and `_in` beside it | `@FR-R-ValueRecord`, `@FR-R-Escape` | 45, 311 |
+| `__inv`, `__nk`, `__kh` | `@FR-R-Inputs`, `@FR-R-HandOver`, `@FR-R-Header` | 160, 0, 2 |
+| `__nn`, `__rg` | `@FR-R-NonSentinelParam`, `@FR-R-RangedCall` | 57, 45 |
+| `__ap`, `__d` | `@FR-R-AppendTwin`, `@FR-R-Destination` | 118, 0 |
+| `__dv` | `@FR-R-DecodeView` | 881 |
+| `__apr`, `__apv`, `__vf` | `@FR-R-Apart`, `@FR-R-Version` | 0, 0, 0 |
+
+The IR forms of this table are made from a body, so one whose function stands in another file is not made there.  The C forms
+are static functions of the unit that calls them.
+
+## Switches
+
+`LOFT_NO_CALLEE_DISTURB` still decides answers, but two programs it used to change are now also held by the walk that
+follows its element (`LOFT_NO_WALK_CALL_FOLLOW`); each fails only with both set.  It is not one that can go.

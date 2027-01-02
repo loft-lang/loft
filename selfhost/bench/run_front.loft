@@ -50,7 +50,7 @@ use el_chain_settle;
 use el_refhome;
 use el_closure_flow;
 use el_contract;
-use el_place_captures;
+use el_place_list_form;
 use ir;
 use scope;
 use scope_by_index;
@@ -134,7 +134,8 @@ fn run_passed(a: vector<text>) {
 }
 
 fn run_elab_stdlib(files: vector<text>) {
-  e = el::new_el(syntax::prepare(lex::lex("")), "", true);
+  pool = el::new_pool();
+  e = el::new_el_in(pool, syntax::prepare(lex::lex("")), "", true);
   for f in files {
     src = file(f).content() ?? "";
     p = syntax::prepare(lex::lex(src));
@@ -143,8 +144,8 @@ fn run_elab_stdlib(files: vector<text>) {
       eprintln("{f}: does not parse");
       exit(2);
     }
-    e.p = p;
-    e.file = f;
+    idx = el::register_parsed_file(e, el::place(f), f, p, [], tree ?? 0, false);
+    el::switch_parsed(e, idx, f);
     e.first_pass = true;
     el_definitions::elab_file(e, tree ?? 0);
   }
@@ -167,10 +168,9 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     eprintln("{f}: does not parse");
     return 2;
   }
-  e = el::new_el(p, f, false);
-  for ln in src.split('\n') {
-    e.lines += [ln];
-  }
+  pool = el::new_pool();
+  e = el::new_el_in(pool, p, f, false);
+  el::set_cur_lines(e, src);
   upto = el::std_count(base!);
   types_upto = el::type_count(base!);
   if has_std {
@@ -210,7 +210,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_walk_replace::isolate_replaced_walk_sources(e);
     el_chain_settle::run(e);
     el_walk_position::register_moved_vector_walks(e);
-    el_place_captures::follow_written_places(e);
+    el_place_list_form::follow_written_places(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     el_refhome::check_stored_reference_homes(e);
     el_closure_flow::check_closure_keeps(e);
@@ -640,10 +640,9 @@ fn main() {
     eprintln("stopped: {f} does not parse");
     exit(2);
   }
-  e = el::new_el(p, f, false);
-  for ln in src.split('\n') {
-    e.lines += [ln];
-  }
+  pool = el::new_pool();
+  e = el::new_el_in(pool, p, f, false);
+  el::set_cur_lines(e, src);
   el::load_base(e, base!, upto, types_upto);
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
@@ -667,7 +666,7 @@ fn main() {
     el_walk_replace::isolate_replaced_walk_sources(e);
     el_chain_settle::run(e);
     el_walk_position::register_moved_vector_walks(e);
-    el_place_captures::follow_written_places(e);
+    el_place_list_form::follow_written_places(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     el_refhome::check_stored_reference_homes(e);
     el_closure_flow::check_closure_keeps(e);

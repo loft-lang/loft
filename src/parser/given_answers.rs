@@ -11,6 +11,10 @@
 //! a function that hands a given closure back is no value, and a lambda answers neither a closure
 //! it captured nor one it was given.  The way out is the same for all three: a closure that calls
 //! it, `fn() -> integer { f() }`.
+//!
+//! The same holds for one that keeps what it is given (`fn keep(f: fn() -> integer) { h = H { h: f }; … }`): a
+//! place in a store holds a plain function, and a call through a value cannot tell whether the
+//! function it hands over captures (`check_closure_keeps` refuses the call by name).
 
 use crate::closure_copy::{Gives, arms, gives, value_gives};
 use crate::data::{DefType, Type, Value};
@@ -18,6 +22,8 @@ use crate::diagnostics::{Level, diagnostic_format};
 use crate::fxhash::FxHashSet as HashSet;
 use crate::lexer::Position;
 use crate::parser::Parser;
+use crate::parser::closure_flow::closure_keeps;
+use crate::scopes::made_closures::held_on_in_a_loop;
 
 /// A function used as a value on pass 2.
 pub(crate) struct FunctionValue {
@@ -60,7 +66,14 @@ fn exits<'a>(n: &'a Value, line: &mut u32, tail: bool, out: &mut Vec<(&'a Value,
 impl Parser {
     /// Function `d` is used as a value here.
     pub(super) fn note_function_value(&mut self, d: u32) {
-        if !self.first_pass && matches!(self.data.def(d).returned().base(), Type::Function(..)) {
+        let def = self.data.def(d);
+        let given = |a: &crate::data::Attribute| {
+            !a.hidden && matches!(a.typedef.base(), Type::Function(..))
+        };
+        if !self.first_pass
+            && (matches!(def.returned().base(), Type::Function(..))
+                || def.attributes().iter().any(given))
+        {
             let at = *self.lexer.pos();
             self.function_values.push(FunctionValue { of: d, at });
         }
@@ -137,7 +150,8 @@ impl Parser {
             return;
         }
         let mut refused: HashSet<u32> = HashSet::default();
-        let mut found: Vec<(Position, String)> = Vec::new();
+        let mut found = self.kept_by_values(&values);
+        self.held_on_in_loops(&mut found);
         for d in 0..self.data.definitions() {
             let def = self.data.def(d);
             let def_body = self.data.body(d);
@@ -155,7 +169,9 @@ impl Parser {
             found.push((def.position, self.mixed_answer(d, &of)));
         }
         for v in values {
-            if refused.contains(&v.of) {
+            if refused.contains(&v.of)
+                || !matches!(self.data.def(v.of).returned().base(), Type::Function(..))
+            {
                 continue;
             }
             let of = gives(&self.data, v.of, &mut HashSet::default());
@@ -189,6 +205,88 @@ impl Parser {
         for (at, text) in found {
             diagnostic_at!(self.lexer, &at, Level::Error, "{text}");
         }
+    }
+
+    /// The functions whose names hold on to a closure of the caller's or to one a loop makes, while
+    /// the loop makes the next: neither the text nor the type says when to release it.
+    fn held_on_in_loops(&self, found: &mut Vec<(Position, String)>) {
+        for d in 0..self.data.definitions() {
+            let def = self.data.def(d);
+            let def_body = self.data.body(d);
+            let vars = &def_body.variables;
+            if !matches!(def.def_type, DefType::Function) || vars.done {
+                continue;
+            }
+            let Some(held) = held_on_in_a_loop(def_body.code(), vars, &self.data) else {
+                continue;
+            };
+            let names: Vec<String> = held
+                .names
+                .iter()
+                .map(|&v| format!("`{}`", vars.name(v)))
+                .collect();
+            let (who, verb) = match &names[..] {
+                [] => ("a name".to_string(), "holds"),
+                [one] => (one.clone(), "holds"),
+                [first @ .., last] => (format!("{} and {last}", first.join(", ")), "hold"),
+            };
+            let made = if held.line == 0 {
+                "one this function makes".to_string()
+            } else {
+                format!("one that line {} makes", held.line)
+            };
+            let given = vars.name(held.given);
+            let way_out = self.calls_it(given, vars.tp(held.given));
+            found.push((
+                def.position,
+                format!(
+                    "{who} {verb} on to the closure in `{given}` or to {made}, while a loop gives \
+                     them the next: no text says when to release it. In place of `{given}`, use what a \
+                     function `own({given})` answers: {way_out}"
+                ),
+            ));
+        }
+    }
+
+    /// The refusal of each function in `values` that keeps a function it is given.
+    fn kept_by_values(&self, values: &[FunctionValue]) -> Vec<(Position, String)> {
+        let (kept, _) = closure_keeps(&self.data, values.iter().map(|v| v.of).collect());
+        let mut found = Vec::new();
+        let mut told: HashSet<u32> = HashSet::default();
+        for v in values {
+            let Some(&p) = kept.get(&v.of).and_then(|k| k.iter().min()) else {
+                continue;
+            };
+            let def = self.data.def(v.of);
+            let Some(param) = def.attributes().get(usize::from(p)) else {
+                continue;
+            };
+            let calls = self.calls_it(&param.name, &param.typedef);
+            let keeps = format!(
+                "keeps the function it is given (`{}`) in a collection, a struct field or a stored \
+                 tuple, which holds a plain function, and a call through a function value cannot \
+                 tell whether that one captures",
+                param.name
+            );
+            if def.name().contains("__lambda") {
+                if told.insert(v.of) {
+                    found.push((
+                        def.position,
+                        format!("this closure {keeps}. Store {calls} in a struct field instead"),
+                    ));
+                }
+            } else {
+                found.push((
+                    v.at,
+                    format!(
+                        "`{}` cannot be used as a value: it {keeps}. Call it by its name, or let it \
+                         store {calls} in a struct field",
+                        crate::data::Data::form_of_key(&def.original_name())
+                    ),
+                ));
+            }
+        }
+        found
     }
 
     /// The refusal of `d`, which answers a given closure at one exit and its own at another.

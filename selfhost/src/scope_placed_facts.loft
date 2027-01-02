@@ -8,9 +8,9 @@ use ir;
 use per_file;
 use written_params;
 use call_groups;
-use el_buffer_exits;
-use el_closure_flow;
-use el_refhome;
+use scope_buffer_exits;
+use scope_closure_keeps;
+use scope_refhome;
 use binds;
 use opt_native_refusal;
 use opt_non_sentinel;
@@ -54,6 +54,9 @@ pub const FACT_REMOVES = "removes";
 // (`scope_call_writes::hand_ons`): which function runs is no fact of its body, so the caller counts
 // what it handed over as written (`@FR-B-Copy`).
 pub const FACT_HANDS_ON = "hands_on";
+// The parameters the function can tell from a copy of them with nothing written, itself or through
+// a callee (`tells_copy`): a plain bind handed there takes its copy (`@FR-B-Copy`).
+pub const FACT_TELLS_COPY = "tells_copy";
 // A call of the function may run code no body names (`unseen_code`).
 pub const FACT_RUNS_UNSEEN = "runs_unseen";
 pub const FACT_REASSIGNS_REF = "reassigns_ref";
@@ -69,7 +72,6 @@ pub const FACT_VECTOR_WRITES = "vector_writes";
 pub const FACT_KEEPS_OFFERED = "keeps_offered";
 pub const FACT_WALK_EFFECTS = "walk_effects";
 // What the followed form of a function does to the element it follows, and which it removes (`@FR-E-Place`).
-pub const FACT_LIST_FORM = "list_form";
 // Running the function has no effect but its answer (`scope_held_places::place_call_repeats`): how many
 // calls one under another it runs.
 pub const FACT_ONLY_READS = "only_reads";
@@ -105,7 +107,6 @@ pub const ALL_FACT_NAMES = [
   "host_answers",
   "vector_writes",
   "walk_effects",
-  "list_form",
   "only_reads",
   "buffer_exits",
   "fills_buffer",
@@ -113,6 +114,7 @@ pub const ALL_FACT_NAMES = [
   "tuple_reads",
   "keeps_closure",
   "hands_on",
+  "tells_copy",
   "runs_unseen",
   "removes",
   "par_write",
@@ -279,7 +281,6 @@ pub struct ProgramFacts {
   pub par_write: vector<text>,
   pub tuple_reads: vector<text>,
   pub walk_effects: vector<text>,
-  pub list_forms: vector<text>,
   pub compound: vector<text>,
   pub stored_pairs: vector<text>,
   pub unseen: vector<boolean>,
@@ -297,9 +298,8 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     par_write: scope_par_writes::par_write_facts(b),
     tuple_reads: opt_tuple_reads::tuple_read_facts(b),
     walk_effects: st.walk_effects,
-    list_forms: st.list_forms,
     compound: st.compound,
-    stored_pairs: el_refhome::pair_facts(b),
+    stored_pairs: scope_refhome::pair_facts(b),
     unseen: unseen_code::of_program(b, scope_fn::kids_of(b)).runs,
     walker: scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b)),
   }
@@ -314,8 +314,8 @@ fn add_answer(out: vector<FactPair>, name: text, answers: vector<text>, d: integ
 }
 
 // Compute the carried `@fact` pairs of loft function `d` for header emission; `hands_on` its
-// `FACT_HANDS_ON` parameters.
-pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel::Proof, hands_on: vector<integer>, d: integer) -> vector<FactPair> {
+// `FACT_HANDS_ON` parameters and `told` its `FACT_TELLS_COPY` ones.
+pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel::Proof, hands_on: vector<integer>, told: vector<integer>, d: integer) -> vector<FactPair> {
   out: vector<FactPair> = [];
   if d < 0 || d >= len(b.data.definitions) {
     return out;
@@ -332,7 +332,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   if scope_link_reaim::callee_appends_only(b, d, seen) {
     out += [FactPair { name: FACT_APPENDS_ONLY, answer: "" }];
   }
-  if el_buffer_exits::callee_forwards_foreign_store(b, d) {
+  if scope_buffer_exits::callee_forwards_foreign_store(b, d) {
     out += [FactPair { name: FACT_FORWARDS_FOREIGN, answer: "" }];
   }
   add_answer(out, FACT_SWAPS, program.swaps, d);
@@ -385,11 +385,10 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     out += [FactPair { name: FACT_VECTOR_WRITES, answer: vw }];
   }
   add_answer(out, FACT_WALK_EFFECTS, program.walk_effects, d);
-  add_answer(out, FACT_LIST_FORM, program.list_forms, d);
   if scope_held_places::only_reads(b, d) {
     out += [FactPair { name: FACT_ONLY_READS, answer: "1" }];
   }
-  exits = el_buffer_exits::callee_buffer_exits(b, null, d, []);
+  exits = scope_buffer_exits::callee_buffer_exits(b, d, []);
   if exits != null {
     out += [FactPair { name: FACT_BUFFER_EXITS, answer: if exits! { "exits" } else { "fills" } }];
   }
@@ -400,12 +399,15 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "" }];
   }
   add_answer(out, FACT_TUPLE_READS, program.tuple_reads, d);
-  kept = el_closure_flow::closure_keeps_fact(b, d);
+  kept = scope_closure_keeps::closure_keeps_fact(b, d);
   if kept != "" {
     out += [FactPair { name: FACT_KEEPS_CLOSURE, answer: kept }];
   }
   if len(hands_on) > 0 {
     out += [FactPair { name: FACT_HANDS_ON, answer: [for p in hands_on { "{p}" }].join(" ") }];
+  }
+  if len(told) > 0 {
+    out += [FactPair { name: FACT_TELLS_COPY, answer: [for p in told { "{p}" }].join(" ") }];
   }
   if program.unseen[d]! {
     out += [FactPair { name: FACT_RUNS_UNSEEN, answer: "" }];

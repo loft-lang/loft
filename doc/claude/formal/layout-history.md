@@ -450,3 +450,12 @@ appended to a keyed LOCAL (`h += [x]`) was parsed with its type thrown away: a t
 filed with its fields one slot early, a record of another struct was filed as it lay, a scalar
 panicked and an unknown name stopped the compiler.  It is now parsed by `Parser::parse_item`, as
 every other literal's item is.
+
+## Deviations carried by layout.md until 2027-01-01
+
+### D-layout-13 — CLOSED 2027-01-01 (loft#2959): a tuple element's closure record was dropped
+
+Against the holder sentence of `L-Ref`: a capturing lambda in a tuple that is an element of a vector answered `null`
+from the call, on both backends and without a message.  A capturing closure in a tuple that is a collection element, a
+struct field or a capture is now refused, and the message says why.  Measured on main @ 3effb36abe.  Guard:
+`L-Escape/2959-a-capturing-closure-is-not-a-member-of-a-stored-tuple`.

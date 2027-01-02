@@ -209,7 +209,7 @@ impl Run<'_> {
             Value::Call(d, args) => {
                 let moves = match self.data.def(*d).name() {
                     "OpCopyRecord" | "OpCoroutineAdopt" => Some(0),
-                    "OpAppendVector" | "OpAdoptVector" => Some(1),
+                    "OpAppendVector" | "OpAdoptVector" | "OpSetChildRec" => Some(1),
                     "OpSetDbRef" => Some(2),
                     _ => self.data.is_drop_function(*d).then_some(0),
                 };
@@ -652,6 +652,38 @@ impl Run<'_> {
                 format!("`{name}` is emptied for an answer whose build reads it: it is read empty"),
             );
         }
+    }
+
+    /// `@FR-L-CapWrite`, `@FR-L-CapOwn` — `d` writes a number at `off` of a closure's record, where
+    /// the record keeps the pointer to a captured store that its cascade frees: the release finds
+    /// no store there, and the one it was made for is left behind (loft#3328).
+    /// `LOFT_RECORDS_NO_POINTER_OVERWRITTEN=1` reports none.
+    pub(super) fn pointer_overwritten(&mut self, d: u32, args: &[Value]) {
+        let name = self.data.def(d).name();
+        if !name.starts_with("OpSet") || name == "OpSetDbRef" {
+            return;
+        }
+        let (Some(Value::Var(w)), Some(off)) = (
+            args.first().map(Value::unspan),
+            Self::const_offset(args.get(1)),
+        ) else {
+            return;
+        };
+        let Type::Reference(record, _) = self.data.body(self.d_nr).variables.tp(*w).base() else {
+            return;
+        };
+        if !self.data.def(*record).label().starts_with("__closure_")
+            || !self.type_cascade_frees(*record).contains(&off)
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_POINTER_OVERWRITTEN").is_some())
+        {
+            return;
+        }
+        let detail = format!(
+            "a number is written over the pointer `{}` keeps to a captured store: the release of \
+             the closure no longer finds that store",
+            self.var_name(*w)
+        );
+        self.find("leak", u32::MAX, detail);
     }
 
     /// `@FR-O-Buffer` — call `d` fills the vector buffer it is handed.  Handed null it has none to

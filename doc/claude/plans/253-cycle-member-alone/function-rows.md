@@ -54,7 +54,8 @@ body happens to be there.
   `@swept`, `@buffer`, `@never_mints`, `@closure_params`, `@calls`, `@mentions`, `@declared`, `@bodied`).  What is about the file
   (`@use`, `@import`, `@alias`, `@source`, `@api`) becomes fields of the image's root.  The text file goes.
 - **A callee is a definition number**, of a stub where it is another file's.  Placing a file renumbers it like every other number
-  (`map_definition`), so a fact needs no name of its own for a function.  `@calls` spells keys only because it is text.
+  (`map_definition`), so a fact needs no name of its own for a function.  `@calls` and `@mentions` do not go along: a header
+  lists no function that a function calls (S5).
 - **In the program the same field is read**, whether the function was parsed or placed.  That takes the `*_elsewhere`
   tables away, and the question "placed or parsed" with them.
 - **Still IR in a header today**: a generic's template and the other three bodies that travel (§ The IR stays inside its file).
@@ -95,7 +96,7 @@ Three places hold what one function may know of another:
 
 | Part | Holds | Written by | In the header |
 |---|---|---|---|
-| **Declared** | the signature as the source has it; for a generic, its source text | the declaration sweep | yes |
+| **Declared** | the signature as the source has it; for a generic, its IR in the mapped image (§ A template as IR) | the declaration sweep | yes |
 | **Facts** | per fact: the answer | the compile of this function, from its body and its callees' headers | yes, as fields |
 | **Body** | `code`, `variables` | the parser and the passes | no |
 
@@ -177,12 +178,12 @@ road:
 
 | What | Why it travels | The road |
 |---|---|---|
-| a generic's template | the user's file makes the instance | its SOURCE travels, and the user's file reads it as its own text; the instance is then a function of that file |
+| a generic's template | the user's file makes the instance | its IR lies in the mapped image beside the header, and the user's file makes the instance from it; the instance is then a function of that file |
 | a function its caller makes a version of (a `&text` or a group member handed over) | the version is the caller's | the same, or the version is asked for: the caller's rows name it, and the function's own file writes it |
-| a lambda of a generic's instance | the instance names it | goes with the template's source |
+| a lambda of a generic's instance | the instance names it | goes with the template's IR |
 | a default that may be a constant | the caller wants the value | the value is an answer in the row |
 
-The standard library is no exception: a body every unit has is read as that unit's own text, or not
+The standard library is no exception: a body every unit has comes from its mapped image, or not
 at all.  A copy across files is the C compiler's work, from the header text, in every build.  The
 debugger, live reload and the prompt keep every feature they have; whatever they read of a body is
 listed first (claim 11).
@@ -270,7 +271,7 @@ a result: send the case.
 | 9 | the reader reaches every site | make `code` and `variables` private in a scratch copy and count the errors by kind: own body, another's body, a carried body | the count is the size of the work |
 | 10 | no IR has to be held for another file | on the elaborator: the peak of a whole build today, the share of `code` and `variables` in it, and the largest single file; then that file's visits with its IR kept, packed and parsed again | the visit that needs another file's body: name it |
 | 11 | nothing needs a body after its C or bytecode is written | list every reader after that point: the debugger, `introspect`, live reload, the prompt, `loft test`, the store checker | that reader gets a row of its own, or that mode keeps its bodies |
-| 12 | a template can travel as its source | instances of the suite's and the libraries' generics made from the header's source text against today's, the same C; with names, constants and private functions of its own file in it | the row carries what the text cannot say, or the template's file writes the instance on request |
+| 12 | a template can travel as its IR in the mapped image | instances of the suite's and the libraries' generics made from that image against today's, the same C; with names, constants and private functions of its own file in it | the image lacks a field: add it |
 | 13 | loft copies nothing across files that a program needs for its speed | the rewrites that copy a body (`body_seen`, `(R-InlineLeaf)`, the frame-result and store twins), each with "same file" as its condition, in a `--ship` build: the benches before and after | the routine and its loss go to the owner |
 | 14 | no program needs a copy for its answer | one run of the suite with all switches of § Inlining set at once; afterwards the copying rules' own cells | that program is a defect of its own, cured before the copy across files goes |
 
@@ -528,12 +529,91 @@ body that calls another in a header adds to that.  A changed large body rebuilds
 **Limits.**  One program.  The callers' C was written with the whole program in view, so it is not shown that the facts
 they use can come from rows.  The edits are by hand.  Each unit carries the whole runtime: five take 34 s to compile, the one 18 s.
 
-### A template as source text
+### A template as IR
 
-A body's names mean what they mean in its own file.  Read as the user's own text, `helper(x)` finds the
-user's `helper` where both files have one, and says nothing; a private function or constant, or a name
-the file took with `use`, is not found at all.  So the text needs its file's scope beside it: its `use` lines and the
-declarations of the private names it mentions.  Not probed.
+> "Generics should work from IR, and we can keep those functions around"
+
+(Owner.)  A library gives the IR of its generic functions in the mapped image beside its header (S4), and no user opens
+its source.  A name in that IR is already settled in its own file, where the same text read elsewhere could find the
+user's function of that name.  A private function or constant that a generic names is in the image too.  The image is
+loaded by who makes an instance and can be unloaded after it.
+
+### The order of a build
+
+> **"So the dependencies are relatively easy, verify your libraries first and fix them in dependency order"**
+>
+> **"We can do a quick pass over the programs to build the dependency tree. Without building any headers and IR. But that
+> result should be stable then."**
+
+(Owner.)  One road for every build, a first one, an edit and a header that is missing:
+
+1. **The tree.**  Each file is read by the lexer up to its first definition, since no `use` stands below one.  The pass
+   resolves every `use` to a path, notes the content hash of every file, and gives the order.  A library that is not there
+   and files that use each other (S11) are told here.
+2. **The libraries**, lowest first: each header that is missing, old or moved is made again from its own file.
+3. **The program's own file**, from headers only.
+
+Nothing later adds an edge or takes one away.  A job that finds a header missing, needs a file outside its branch or
+meets a source with another hash is a fault of the build, which stops and says so.  The same sources and flags give the
+same tree, whatever lies in the cache and however many jobs run.
+
+**A file is parsed once** for each state of its source, over the whole build.
+
+**A library that loads by itself** (`src/triggers.rs`) loads only in a file without any `use`.  That file's text is
+scanned for `lib::name`, method calls, type names and bare calls; the pass runs the same scan, and what it finds is an
+edge like a `use`.  The registry index decides there, so its state is an input of the tree, as the lock file is.
+
+**Still to find out:**
+
+- a bare call is no trigger where its name is defined by a file that is loaded already (`written_def`): is there a program
+  whose answer changes with the order of the files?
+- does anything beside a `use`, the manifest and the triggers make a file depend on another?
+- what does a first build cost when it takes this road, where today one front end reads every file?
+
+### The ways back to a library's source
+
+Each is a reason a used file is parsed (`Parser::place_at`, `place_file`, `reachable_headers`; `el_headers::try_place_library`
+and `unfit`). Once nothing falls back (step 5s), each gets what it needs from a header, or stops and says why.
+
+| When | What the header lacks |
+|---|---|
+| the program is under a `[sandbox]` policy | the answers of admission for the file's own functions ([below](#a-program-under-a-policy)) |
+| there is no header, or it is older than the file, or another loft wrote it | nothing: the driver first brings that header up to date, from that file alone. One that is still missing stops the build |
+| the library uses a file that this process parses | nothing: its own header is right, and it is parsed only because the other is not placed. With the other brought up to date first, every user reads headers |
+| a member of a circle of calls is built alone (`refuse_lone_cycles`) | facts that hold for the whole circle (§ Circles) |
+| a header names something the program does not find | nothing: a fault of the build, which stops with the name |
+
+To know whether a header is fresh, the source is read as bytes and hashed, and not parsed. **Not looked at yet:** the
+standard library, which has no header of this kind.
+
+### A program under a policy
+
+> **"Than the sandbox implemention is wrong too, it should read the IR too"**
+>
+> **"a library should provide all data for its users directly"**
+
+(Owner.)  Admission judges the functions a policy designates, on their IR.  The program's own job judges them all, a library's from
+the image beside its header.  What the parser records of such a function (below) is written there too, whatever the
+policy says, so a policy is no input of a library's job.  A library function that is not designated is not judged.  Read
+from the code, nothing built or run:
+
+| Question | Answer |
+|---|---|
+| can a function be designated from its header? | yes: `SandboxConfig::designation_for` asks its name and its file only |
+| can a loop without a proven bound be read off the IR? | not as it is: the parser notes it where it parses a designated function (`sandbox_unbounded_loops`), and so the writes and the function references. It has to note them for every function whose IR is kept |
+| a recursion over files? | only a circle of designated functions counts (`recursion_cycles`), and the build knows the circles between files |
+| what does admission ask of a library function that is called? | its gate, its library, whether it is native or a `#c` binding: facts of its definition |
+
+**What a definition does not say yet:**
+
+- **A function the compiler wrote** (a computed default, a release with a hook, the load of a store) is judged as part of
+  its caller, by what its body reaches (`referenced_defs`, `compiler_wrote`).  One that stands in a library's file needs
+  that answer in the header: the gates, native calls and aborts it reaches.
+- **A declared capability** (`capability <name>`) is a fact of a file, and no header names it.
+- **The size of the data** (`data_envelope_violations`) is one figure over all designated functions: each file's part
+  can be added up from the images.
+- **`capability_totality_violations`** follows every callee of a gated function to an abort.  It needs one yes or no per
+  function in the header: can it reach an abort.
 
 ## What it replaces of steps 6a, 6b, 7 and 8b
 
@@ -609,8 +689,8 @@ again until it settles.
 
 > "I really dislike if a header should include all the functions it calls"
 
-(Owner, passed on by the merger.)  So no header lists what its function calls.  Which functions form a circle is in a file of the
-build's own, which decides the order of compiling and which callee answers by its declaration.  A lone file is handed the same list.
+(Owner, passed on by the merger.)  So no header lists what its function calls.  The functions of a circle stand in one file (S11), so
+the compile of that file sees them, and no list of them is kept.
 
 > "the problem with keeping calls and variable use around, is that is quickly devolves into just keeping the full IR around too
 > (because it gets close to it) and i want a clean design here and that is just too messy"
@@ -638,20 +718,55 @@ header: it counts as changing every field of the circle's sum, unless its signat
 - Whether two functions are on one circle may not hang on the order the functions are written in.
 - The whole build assumes what a lone file assumes, also where the bodies are there.
 
-### A callee whose header is not there yet
+**One fact stands beside a circle's answers: "its own record, if its partners answer theirs".**  Each function is read once, for
+itself (`use_analysis::owns_beside`): is what it answers built here, or what a partner answers?  A partner called through a
+function value is a no, and so is an answer of which nothing is known.  The build puts the facts of one circle together in one
+flat step (`circles_that_own`): all yes, and every member answers its own; one no, and the circle stays as it is.  Nothing goes from
+call to call and nothing is repeated.  A header can hold the fact in one line, and a file compiled alone gets the same circles.
 
-Two files can use each other with no function on a circle: `a.f` calls `b.g`, and `b.h` calls `a.k`.  83 of the elaborator's 137 files that
-use each other are of this kind.  No order of files gives each callee its header first; an order of functions does (`k`, `h`, `g`, `f`).
+What stays open: a circle with a member that may answer a part of a parameter.  78 functions of the compiler in loft
+stand on such a circle, and about 115 on one whose answer has nothing that can be named.  There a local that holds a partner's
+answer may leave it behind.  It is taken up when the circles come out, with the compiler timed before and after.
 
-- **The order of work is that of the functions, across files.**  A file's two texts are put together when its last function is done.
-- **Off a circle nothing is assumed.**  The assumptions above are for a callee on the caller's own circle, and for no other.  A callee that is
-  merely not compiled yet is a mistake of the order: the compile stops and names both functions.  Assuming there would make the
-  answer depend on the order of building.
-- **After an edit the other headers are there, and one may be old**: `h` was compiled when `k` did something else.  A header is read only while
-  each answer on its list still holds.  When one moved, that function is compiled again before its caller, and its file is parsed for it.
-  Each such step goes one call further up, so it ends.
+### Every callee has its header
 
-Not tried yet: how many files such a step opens in the elaborator.  Of 73 edits counted, 54 moved no answer at all (claim 7).
+Files do not `use` each other (S11), so the files a file uses are finished before it starts, and each callee in another file
+has its header.  Inside the file the functions are compiled callees first.  A callee that is not ready and is not on the
+caller's own circle is a mistake of the order: the compile stops and names both functions.
+
+After an edit a file whose header moved is built again before the files that use it.
+
+Until the compiler's own files are untangled, a group of files that use each other is built at once, as it is today.
+
+### A function field filled from another file
+
+`@FR-L-Escape`, `@FR-L-CapOwn` — a function field that a capturing closure is written into holds
+the closure's record beside it, so the layout of its type follows from the files that write
+closures.  Which files those are is a sum over the program, as the linked types are
+(`program_layouts`), and it travels the same way:
+
+- **The note.**  The header of a file says which of its closures it writes into which field
+  (`@fills`): the closure, the record it captured into, the function it stands in, the type and
+  the field.  The header of the type says nothing of it.
+- **The sum.**  `program.fills` holds a line per closure that goes into another file's field,
+  with the slots of its record.  A slot is a store, a captured function, a variable that closures
+  share, or a value of a size and an alignment; a mark says whether it holds a hook or a
+  generator.
+- **The layout.**  Where all closures of a field stand in the file that declares it, they share a
+  record as in any program.  As soon as another file writes one, the record is the program's: the
+  slots of every closure, by the name of its file and then as written.  A job gives a slot whose
+  file it does not read a stand-in type that lies there the same.
+- **The release.**  The record's release is a function of the link unit, and every other unit only
+  calls it.  Whether a slot is owned or borrowed is decided in the file whose closure captures it
+  (a slot belongs to one frame, so to one file), and that file's header says it.
+- **A new record starts as zeroes.**  A file knows where another's capture lies, not its null.
+- **When the sum moves.**  The layouts stored beside each header differ from the program's, and
+  the files that disagree are built again, as for a linked type.  The last closure taken away
+  takes the record away by the same route.  A captured value that gets a hook or loses it counts
+  as another layout, though no slot moves.
+
+Each unit then has the same text as in a fresh build, whatever the edits before it were.  Held by
+`tests/per_file_carried.rs`.
 
 ### The register: what is assumed on a circle
 
@@ -673,6 +788,7 @@ A compile can log each assumption that decided something: the function, the fact
 | `dead_at`, `stored_pairs` | nothing is dead; every pair may be stored | a copy, or a refusal | `parameter-dead-after-the-circle`, `stored-in-a-parameter-by-the-circle` | to be read first |
 | `walk_effects`, `vector_writes`, `runs_unseen` | any effect; unseen code may run | a slower form | `function-value-on-the-circle` | none known |
 | `only_reads` (`@FR-E-Place`): may a `-> &T` call stand at every use of its place | it may change something, so it runs once, where it was written | the place is found again behind a move, by the positions the call hands out (`…@pl`) | `tests/per_file_carried.rs` | the sum of the changed fields does **not** replace it: it must also say that nothing outside the program is done |
+| what a form that was asked for does to its place (`program_asks`) | nothing is assumed: the bodies of the circle are read in rounds, each with what the round before found, until a round finds the same. All of them are at hand, as files in one circle of calls are built together | the rounds | `tests/per_file_asks.rs` | when a member of a circle is built alone, its answer is its own moves, and the build adds them up for the circle |
 | `c_refuses` | not refused; the callee's own compile refuses | none | none yet | none needed |
 
 **`forwards_foreign` is a convention, not an assumption.**  It says whether a function answers in the buffer it was handed or in

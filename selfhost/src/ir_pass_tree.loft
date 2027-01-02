@@ -189,7 +189,7 @@ pub fn relayout_with(b: ir::Bundle, d: integer, lr: LoopRanges) {
   }
   // Without a saved row the walk is fresh: the code's loops are its loop scopes.
   iv = if row < 0 { scope::intervals(code, f, ops) } else { scope::intervals_seeded(code, f, ops, lr.rows[row]!.scopes, lr.rows[row]!.starts, lr.rows[row]!.ends) };
-  scope::assign_slots(f, iv, scope::range_aliases(code, f, ops), scope::local_start(f), b.open_world, gen_facts::stopped_slots(b.data, d));
+  scope::assign_slots(f, iv, scope::range_aliases(code, f, ops, b.data.definitions[d]!.name), scope::local_start(f), b.open_world, gen_facts::stopped_slots(b.data, d));
   nc = scope::zero_var_size(code);
   b.data.bodies[d].code = [nc];
 }

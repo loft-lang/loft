@@ -25,12 +25,17 @@ use loft::file_access as fa;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// What the headers call the program's own file (`headers::files_of`).
+const MAIN: &str = "main";
+
 /// Where a program's per-file state lies.
 pub(crate) struct Prepared {
     /// The program's roots as a library process is handed them (`LOFT_SOURCE_ROOTS`): a file is
     /// named from them in a function's C name and an assert's text, so each process names it as
     /// the program does.
     roots: String,
+    /// The program's own file, which is no library of it where a library `use`s it.
+    own: String,
     state: PathBuf,
     pub(crate) hdr: PathBuf,
     units: PathBuf,
@@ -191,6 +196,7 @@ fn remove_header(hdr: &Path, label: &str) {
         format!("{base}.keys"),
         format!("{base}.dschema"),
         format!("{base}.{}", loft::program_layouts::LAYOUTS),
+        format!("{base}.{}", loft::program_asks::ASKS),
         base,
     ] {
         let _ = fa::remove_file(&p);
@@ -211,6 +217,23 @@ fn fresh(hdr: &Path, lib: &Lib) -> bool {
             keys.source_hash,
         )
         && keys.components == Some(loft::headers::components_of_file(&lib.path))
+}
+
+/// Is the program's own file another than the last build read?  Asked for the libraries that `use` it.
+fn own_file_moved(prepared: &Prepared) -> bool {
+    let main = header_file(&prepared.hdr, MAIN);
+    read_keys(&with_ext(&main, "keys")).is_none_or(|k| {
+        !loft::headers::source_unchanged(
+            &main.to_string_lossy(),
+            &prepared.own,
+            k.source_len,
+            k.source_hash,
+        )
+    })
+}
+
+fn uses_own(lib: &Lib, prepared: &Prepared) -> bool {
+    (lib.keys.as_ref()).is_some_and(|k| k.uses.iter().any(|(_, p)| *p == prepared.own))
 }
 
 /// Does the store hold what the build of `lib` wrote: its code, or [`NO_CODE`]?  An empty unit of
@@ -335,6 +358,37 @@ fn recorded_looks(state: &Path) -> Option<Vec<String>> {
     )
 }
 
+/// Adds to `dirty` the files that are built again for the asks (`program_asks`): a form asked of a
+/// file it was not built with is made, and the file that asked is built with the answer, one round
+/// for each file a call goes through.  The first of them after `round` rounds, as a failure says it.
+fn open_asks(
+    hdr: &Path,
+    labels: &[String],
+    round: usize,
+    dirty: &mut HashSet<usize>,
+) -> Option<String> {
+    let mut first = None;
+    for u in loft::program_asks::unsettled(&hdr.to_string_lossy(), labels) {
+        if u.label.is_empty() {
+            continue;
+        }
+        if trace() {
+            eprintln!(
+                "per-file: round {round}: {} is built again: {}",
+                u.label, u.why
+            );
+        }
+        dirty.extend(labels.iter().position(|l| *l == u.label));
+        first.get_or_insert_with(|| {
+            format!(
+                "loft: {} still has to be built again after {round} rounds: {}",
+                u.label, u.why
+            )
+        });
+    }
+    first
+}
+
 pub(crate) fn prepare(
     abs_file: &str,
     lib_flags: &[String],
@@ -345,6 +399,7 @@ pub(crate) fn prepare(
     let units = state.join("units");
     let mut prepared = Prepared {
         roots: format!("{}\n{std_dir}", loft::source_name::program_dir(abs_file)),
+        own: fa::plain_canonical_str(abs_file),
         state: state.clone(),
         hdr: hdr.clone(),
         units,
@@ -358,24 +413,41 @@ pub(crate) fn prepare(
             let _ = fa::remove_dir_all(&left);
         }
     }
-    let mut libs = known_libs(&state, &hdr);
+    let mut libs = known_libs(&prepared);
     if state_is_old(&prepared, &libs) {
         start_over(&prepared)?;
         return Ok(prepared);
     }
     libs.retain(|l| fa::exists(&l.path));
+    let own_moved = own_file_moved(&prepared);
     forget_unknown_headers(&hdr, &libs);
     let groups = ordered_groups(&libs);
     // A file with no stored unit is built again too: a build that failed may have written its
     // header and nothing else.
     let mut dirty: HashSet<usize> = (0..libs.len())
-        .filter(|&i| !fresh(&hdr, &libs[i]) || !has_unit(&prepared.units, &libs[i]))
+        .filter(|&i| {
+            !fresh(&hdr, &libs[i])
+                || !has_unit(&prepared.units, &libs[i])
+                || (own_moved && uses_own(&libs[i], &prepared))
+        })
         .collect();
     // Each level's groups use only groups of earlier levels: a level's jobs run at once.
     let level_of = levels_of(&libs, &groups);
     let mut rebuilt = 0;
     let levels = level_of.iter().copied().max().map_or(0, |m| m + 1);
-    for level in 0..levels {
+    let labels: Vec<String> = libs.iter().map(|l| l.label.clone()).collect();
+    let mut round = 0;
+    for level in (0..levels).cycle() {
+        if level == 0 {
+            let open = open_asks(&hdr, &labels, round, &mut dirty);
+            if dirty.is_empty() {
+                break;
+            }
+            if let Some(why) = open.filter(|_| round > 2 * labels.len() + 4) {
+                return Err(Stop::Failed(why));
+            }
+            round += 1;
+        }
         let jobs: Vec<usize> = (0..groups.len())
             .filter(|&g| level_of[g] == level && groups[g].iter().any(|i| dirty.contains(i)))
             .collect();
@@ -415,30 +487,33 @@ pub(crate) fn prepare(
             }
             built => built?,
         };
-        // A header whose `@api` moved rebuilds the files that use it.
-        for (&i, old) in &before {
-            let label = libs[i].label.clone();
-            libs[i].keys = read_keys(&with_ext(&header_file(&hdr, &label), "keys"));
-            let new = libs[i]
-                .keys
-                .as_ref()
-                .map(|k| k.api.clone())
-                .unwrap_or_default();
-            if &new != old {
-                let path = libs[i].path.clone();
-                for (j, l) in libs.iter().enumerate() {
-                    if l.keys
-                        .as_ref()
-                        .is_some_and(|k| k.uses.iter().any(|(_, p)| *p == path))
-                    {
-                        dirty.insert(j);
-                    }
-                }
-            }
-        }
+        dirty_users(&hdr, &mut libs, &before, &mut dirty);
     }
     crate::build_times::reused_libraries(libs.len() - rebuilt.min(libs.len()), false);
     Ok(prepared)
+}
+
+/// After a level's files were built, `before` holding the `@api` each had: they are `dirty` no more,
+/// and one whose `@api` moved makes the files that use it so.
+fn dirty_users(
+    hdr: &Path,
+    libs: &mut [Lib],
+    before: &HashMap<usize, String>,
+    dirty: &mut HashSet<usize>,
+) {
+    for (&i, old) in before {
+        let keys = read_keys(&with_ext(&header_file(hdr, &libs[i].label), "keys"));
+        let new = keys.as_ref().map(|k| k.api.clone()).unwrap_or_default();
+        libs[i].keys = keys;
+        if &new != old {
+            let path = &libs[i].path;
+            dirty.extend((0..libs.len()).filter(|&j| {
+                let keys = libs[j].keys.as_ref();
+                keys.is_some_and(|k| k.uses.iter().any(|(_, p)| p == path))
+            }));
+        }
+    }
+    dirty.retain(|i| !before.contains_key(i));
 }
 
 /// Empty the state: every header and unit is the whole build's to write again.
@@ -671,8 +746,10 @@ fn with_ext(p: &Path, ext: &str) -> PathBuf {
 }
 
 /// Every library file the state knows: those its headers' `@use` lines and the program's own
-/// (`main.uses`) name, each with its header's `.keys` where it has one.
-fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
+/// (`main.uses`) name, each with its header's `.keys` where it has one.  The program's own file is
+/// none of them, also where one of them `use`s it: it is compiled with the program, as `main`.
+fn known_libs(prepared: &Prepared) -> Vec<Lib> {
+    let (state, hdr, own) = (&prepared.state, &prepared.hdr, prepared.own.as_str());
     let places = places(hdr);
     let mut named: BTreeMap<String, String> = BTreeMap::new();
     if let Ok(text) = fa::read_to_string(state.join("main.uses")) {
@@ -691,7 +768,7 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
         }
         let keys = read_keys(&with_ext(&header_file(hdr, &label), "keys"));
         if let Some(k) = &keys {
-            for (l, p) in &k.uses {
+            for (l, p) in k.uses.iter().filter(|(_, p)| p != own) {
                 named.entry(p.clone()).or_insert_with(|| l.clone());
                 todo.push((l.clone(), p.clone()));
             }
@@ -723,7 +800,10 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
 /// Remove each header in `hdr` of a file no library of `libs` is: one a failed build wrote, which
 /// has no stored unit, would be placed and leave the link without the file's code.
 fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
-    let known: HashSet<PathBuf> = libs.iter().map(|l| header_file(hdr, &l.label)).collect();
+    let known: HashSet<PathBuf> = (libs.iter().map(|l| l.label.as_str()))
+        .chain([MAIN])
+        .map(|label| header_file(hdr, label))
+        .collect();
     let Ok(entries) = fa::read_dir(hdr) else {
         return;
     };
@@ -738,6 +818,7 @@ fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
                 with_ext(&path, "keys"),
                 with_ext(&path, "dschema"),
                 with_ext(&path, loft::program_layouts::LAYOUTS),
+                with_ext(&path, loft::program_asks::ASKS),
                 path,
             ] {
                 let _ = fa::remove_file(&p);
@@ -1189,6 +1270,10 @@ fn units_of(c: &str) -> Vec<(&str, &str)> {
 /// In the state while files are built again for a moved layout ([`layouts_moved`]).
 const AGAIN: &str = "layouts.moved";
 
+/// In the state while files are built again for what they ask of each other, which that is
+/// ([`asks_open`]).
+const ASKED: &str = "asks.open";
+
 /// What [`layouts_moved`] answers.
 #[derive(PartialEq, Eq)]
 pub(crate) enum Layouts {
@@ -1196,8 +1281,51 @@ pub(crate) enum Layouts {
     Agree,
     /// Some units hold another layout and are gone: build the program again.
     Moved,
+    /// A form of a function that another file asked for is not there after the files were built
+    /// for it; what is missing.
+    Missing(String),
     /// The state could not be removed and would answer the same again: build whole.
     Stuck,
+}
+
+/// Was every file of the program built with the answers its asks have now (`program_asks`)?
+/// Where one was not, the next build makes what is asked for.
+fn asks_open(prepared: &Prepared, data: &Data) -> Layouts {
+    let hdr = prepared.hdr.to_string_lossy();
+    if let Err(e) = loft::program_asks::store_main(&hdr, data) {
+        return Layouts::Missing(format!("{hdr}: what the program asks is not written: {e}"));
+    }
+    let labels: Vec<String> = (known_libs(prepared).into_iter())
+        .map(|l| l.label)
+        .collect();
+    let open: Vec<String> = (loft::program_asks::unsettled(&hdr, &labels).into_iter())
+        .map(|u| {
+            let of = if u.label.is_empty() {
+                "the program"
+            } else {
+                &u.label
+            };
+            format!("{of}: {}", u.why)
+        })
+        .collect();
+    let asked = prepared.state.join(ASKED);
+    if open.is_empty() {
+        let _ = fa::remove_file(&asked);
+        return Layouts::Agree;
+    }
+    let text = open.join("\n");
+    if trace() {
+        for why in &open {
+            eprintln!("per-file: the program is built again: {why}");
+        }
+    }
+    if fa::read_to_string(&asked).is_ok_and(|before| before == text)
+        || fa::write(&asked, &text).is_err()
+    {
+        let _ = fa::remove_file(&asked);
+        return Layouts::Missing(text);
+    }
+    Layouts::Moved
 }
 
 /// Was a placed file's unit generated with another layout of a type than this program gives it
@@ -1216,7 +1344,7 @@ pub(crate) fn layouts_moved(
     let path_of = |s: u16| loft::headers::source_path(data, s).map(fa::plain_canonical_str);
     let mut uses: HashMap<String, Vec<String>> = HashMap::new();
     if !moved.is_empty() {
-        for lib in known_libs(&prepared.state, &prepared.hdr) {
+        for lib in known_libs(prepared) {
             let of = lib.keys.map(|k| k.uses).unwrap_or_default();
             uses.insert(lib.path, of.into_iter().map(|(_, p)| p).collect());
         }
@@ -1250,7 +1378,7 @@ pub(crate) fn layouts_moved(
     }
     if stale.is_empty() {
         let _ = fa::remove_file(&again);
-        return Layouts::Agree;
+        return asks_open(prepared, data);
     }
     let everything = fa::exists(&again);
     if trace() {
@@ -1382,7 +1510,7 @@ pub(crate) fn splice(
     // A library with no function body has no unit in the C: its unit says so, as a job stores
     // such a member's, or the next build takes the file for one a failed build left
     // with a header and no unit, and runs its front end again.
-    for lib in known_libs(&prepared.state, &prepared.hdr) {
+    for lib in known_libs(prepared) {
         if lib.keys.as_ref().is_some_and(|k| !k.bodied)
             && !fa::exists(unit_file(&prepared.units, &lib.path))
         {

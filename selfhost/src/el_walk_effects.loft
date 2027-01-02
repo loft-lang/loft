@@ -131,7 +131,7 @@ pub struct FnValueCalls {
   pub opaque_callers: vector<integer> = []
 }
 
-fn orig_def_name(def: ir::Definition) -> text {
+pub fn orig_def_name(def: ir::Definition) -> text {
   nm = def.name;
   if nm.starts_with("n_") {
     return nm[2..nm.size()];
@@ -177,12 +177,18 @@ fn orig_def_name(def: ir::Definition) -> text {
   nm
 }
 
+// The name of the function `def` is a form of (`…sort@pl_0i`), or its own.
+fn form_of(def: ir::Definition) -> text {
+  whole = orig_def_name(def);
+  whole[0..whole.find("@") ?? whole.size()]
+}
+
 pub fn is_stdlib_sort_fn(e: el::El, d_nr: integer) -> boolean {
   if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
     return false;
   }
   def = el::def(e, d_nr);
-  onm = orig_def_name(def);
+  onm = form_of(def);
   def.def_type == el::DT_FUNCTION && def.position.file.ends_with("01_code.loft") && (onm == "sort" || onm == "sort_by")
 }
 
@@ -191,7 +197,7 @@ pub fn is_stdlib_reorder_fn(e: el::El, d_nr: integer) -> boolean {
     return false;
   }
   def = el::def(e, d_nr);
-  onm = orig_def_name(def);
+  onm = form_of(def);
   (def.def_type == el::DT_FUNCTION || def.def_type == el::DT_GENERIC)
     && def.position.file.ends_with("01_code.loft")
     && (onm == "sort" || onm == "sort_by" || onm == "reverse")
@@ -1100,7 +1106,7 @@ fn fits_a_token(name: text) -> boolean {
 // A place's steps as a header writes them: `|`-separated, a field by its offset and the name of
 // the struct type it sits in, an open field by its number and its instance's name.  A name a
 // token cannot hold ends the place there.
-fn steps_text(e: el::El, steps: vector<el_walk_rec::PlaceStep>) -> text {
+pub fn steps_text(e: el::El, steps: vector<el_walk_rec::PlaceStep>) -> text {
   out: vector<text> = [];
   for st in steps {
     letter = if st.kind == el_walk_places::STEP_FIELD { "F" } else if st.kind == el_walk_places::STEP_OPEN { "O" } else { "" };

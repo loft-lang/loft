@@ -16,6 +16,19 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your setup
 
+**Two packages that name one library by two different paths are refused.**  Both got the copy that was read first,
+so one of them called a library it did not declare, and nothing said so.  Give both the same path, or choose the copy
+with `--lib`.  In 2026.12.0 the interpreter gave each package its own copy and `--native` did not (loft#3754).
+
+**`:j` writes an enum value without fields as an object.**  `"{kind:j}"` wrote the bare name `Dot`, which is no JSON, where
+the same value inside a list was `{"Dot":{}}`.  It is `{"Dot":{}}` in both places now.  A program that reads the bare
+name back writes `{kind}` instead (loft#3780).
+
+**A package's dependencies are its own.**  A library that one package declares with a `path` was found for every other
+file of the program too, also before the copy in a `LOFT_LIB` directory, and which one depended on the order of the
+`use` lines.  A file that is no longer given such a library says so, and names the `loft.toml` to declare it in
+(loft#3751).
+
 **The text list of packages is gone.**  `~/.loft/registry.txt` and the setting `LOFT_REGISTRY`,
 which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` that names a `.txt`
 file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
@@ -31,6 +44,43 @@ exactly that release or daily build, also an older one; a daily build is checked
 against the signed index (loft#3663).
 
 ### May need a change in your code
+
+**A sandboxed script reads a field that holds a function only where you marked it.**  Which function `b.act` is, is known
+as the program runs, so its effects cannot be judged.  Mark the field (`act: fn(integer) ui#read`) and grant the mark, or
+hand the function to the script as a parameter.
+
+**A granted mark of a library is taken from the host and from the registry.**  For a library from a `--lib` directory, a
+`path` in `loft.toml` or the program's `lib/` folder, a sandboxed call of a marked function is admitted when what the
+function does is within the profile too.  The refusal names what it does and the grant that is missing; `allow_libs`
+takes the whole library as before.
+
+**A `[sandbox]` policy judges native functions, generic fields and stored references by the same rights.**  A function the
+policy names that is bound with `#native` or `#c` needs `native_ffi`.  A mark on a field of a generic type holds in every
+instance, and a pattern that names a field reads it.  What a `reference<T>` leads to is the host's, also where the script
+made the record that holds the reference; a record put into a built one is read as what was put in.
+
+**A member is not copied into a field that keeps a record of its own, and a name given to such a field is spent.**  This is about
+a type with an `operator drop` and no `operator copy`: in a recursive field (`t.left`), and in a `D?` field of a program that holds
+a `reference<D>` anywhere.  `h.own = o.own`, `h.own = t.0` and `h.own = v[0]` are refused there, as they are for every other
+field, and so is a read of `x` after `h.own = x`.  Those programs ran the `drop` of one value twice.  Build a new value, read the
+value through the field, or give the name a new value (#3779).
+
+**A `reference<T>` to a name that holds a copy names that copy.**  `q = h.c` is a copy, yet `r = R { r: &q }` stored a reference to
+`h.c`, so a write through `r.r` changed `h.c` too.  The reference names `q`'s own record now, and the copy goes along with the holder
+that a function answers.  Where it cannot go along the program is refused, as it is for a record the function makes: in a list the
+function answers or adds to, in a tuple, and for two holders of one copy.  To name the place itself, write `q = &h.c` (#3722, #3731).
+
+**A reference taken over from a parameter's field no longer names a freed record.**  `rt.r = &p; s.r = rt.r` with `rt` and `s`
+parameters left `s.r` on `p`'s record, which ends with the function.  A second field of `rt` names the record where it goes; another
+holder is refused, also by way of a function, a list or the answer (#3722).
+
+**A copy answers as itself in a function it is handed to.**  `q = h.c; same(q, h.c)` with `fn same(a: C, b: C) -> boolean { &a == &b }`
+said the copy was its place (#3706).
+
+**A loop that makes a value with references again stays fast.**  With `reference` fields between the records of `g`, each pass of
+`for i in 0..n { g = G { … }; fill(g); }` was slower than the one before, and so was a pass that empties such a list with `ns = []` (#3752).
+**A reference stored in a loop names the record of its own pass.**  `for i in 0..3 { p = mk(i); h.r = &p; }` with `h` a parameter left
+the first pass's record in `h.r`, and with a choice of two calls a freed one (#3740).
 
 **A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
 the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
@@ -320,13 +370,23 @@ value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> inte
 **A write follows its element when the right side moves the list.**  In `v[1].n = f(v)`, with `f` inserting a record
 in front, the write landed in the record that stood at position 1 afterwards; it goes to the record that
 stood there when the line began.  `v[1] = f(v)`, `v[1].n += f(v)` and `v[1].l.insert(0, f(v))` go the same way,
-for a removal, a reverse and an insert, in the line itself or in the functions it calls.  Where the right side
+for a removal, a reverse, an insert and a sort, in the line itself or in the functions it calls.  It does not
+matter how the function got the list: a parameter, a local a call filled, the name of a `for`, a link.  Where the right side
 removes that very record the write goes nowhere, and a warning says so where the line itself names it.  This changes
 an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three records 1, 2 and 3, `v[1] = k(v)` leaves
 1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
+Beside a sort, `v[0].n = f(v)` with `f` sorting `v`, the element's new position is counted before the sort, so an
+`operator compare` runs more often there.
 A function that is handed a function and calls it, `v[1].n = g(v, one)`, is followed where the call names that function.
-Not covered: a function value the program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
-the list.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
+Not covered: a literal of plain values written over a whole element (`v[1] = D { n: f(v) }`), a function value the
+program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
+the list and is handed on.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
+
+**A function that calls itself in a write to an element compiles again.**  With `fn wr(e: E, k: integer) -> integer`
+that inserts into `e.ds` where `k` is 0 and else runs `e.ds[k - 1]!.n = wr(e, k - 1)`, the compiler did not end, also where
+the function reaches itself through others, in other files too.  The write follows its element at the outermost such
+level.  At the levels below it the write still lands in the record that stands at the old position afterwards: take
+the value first, `x = wr(e, k - 1)`, and find the record again (loft#3726).
 
 **A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
 with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and
@@ -1181,6 +1241,15 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**`is` tests a field.**  `a is Val { v: 3 }` asks for the variant and the value in it, with any pattern a `match` takes
+for a field: a range, `1 | 2`, `null`, a variant, a record, a list.  A field named alone is still bound, so
+`if s is Rect { width, height: 3.0..9.0 } { … }` binds the width where the height is in the range.  Without a field
+named alone the test is a `boolean` like any other, beside `and`, `or` and `!`.
+
+**A tuple prints the way you write it.**  `"{t}"` gives `(1,"a")`, also inside a list, a struct and another tuple, and
+where it was refused before.  `"{t:j}"` still writes the object `{"_0":1,"_1":"a"}`.  The text reads back:
+`s as (integer, text)`, `s as vector<(integer, text)>`, and a struct with a tuple field (#3320).
+
 **A range in a `match` may leave one end open**, as a slice and a loop may: `10.. => "big"`, `..0 => "minus"`,
 `..=0 => "at most zero"`, for numbers, decimals and characters, also in a field, a tuple and a list element.  No such range
 takes a null, and a number still needs its `_` arm (loft#3666).
@@ -1342,6 +1411,14 @@ answer of parts of its argument (`Bin { l, r } => [l, r]`, a comprehension, `a +
 that says where each part lies, and nothing below a part is copied.  An item made in the function is
 still a copy, and so is every item beside it (loft#3171).
 
+**A second name for a record costs nothing where it is only read.**  `q = p` of a parameter or a local, and
+`q = first(p)` of a function that answers a part of what it is given, copied the record and all it holds.
+Where `q` is only read, and nothing that runs meanwhile can change what it was bound to, the record is now
+read where it lies.  Everywhere else `q` is its own copy, as before (loft#3683).
+
+**A file read out of a field has its own position.**  After `g = h.f`, a read through `h.f` moved `g` along, so the next read
+of `g` skipped what the other had read.  Each copy of a file reads on from where it stands itself (loft#3707).
+
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
 element.  The 200 files of the self-hosted front end went from about 16 to 12 minutes, the
@@ -1362,8 +1439,140 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A `reference<D>` somewhere in the program no longer makes a `D?` field drop its value twice.**  After `h.own = make()` the `drop`
+ran at once, while the field still held the value, and again at the end of `h`.  A recursive field did the same with a value that
+had a name.  And `h.own = o.own` between two parameters is accepted again for a type with an `operator copy` (#3779).
+
+**A choice between two literals can be given to a nullable field of a type with a `drop`.**  `h.own = if c { D { k: 1 } } else { D { k: 2 } }`
+was refused with "cannot copy a member of the container", and `h.own = find() ?? D { k: 1 }` released the default twice (#3787).
+
+**A generic function at a tuple type keeps and answers what it should.**  In `fn f<T>(v: &vector<T>, d: T)`, called for a
+list of tuples, `v[1] = d` wrote garbage and `--native` refused it (loft#3758).  A name given an element, `x = v[0]!`, or a
+tuple made of one, `t = (v[0]!, 1)`, showed what was written to the list later; it now keeps what it was given
+(loft#3759).  The `null` arm of a `match` read as a tuple that is there (loft#3747), and a function that answers an element
+or `null` freed it twice (loft#3748).
+
+**A generic function over lists leaves the caller's list alone.**  `x = v[1]!; y = x; x = d` released the element in the
+list, and the program stopped later because it was freed twice (loft#3766).  `match e { A { l } => { r = l; r }, … }` no longer
+leaves a list behind on the interpreter (loft#3750).
+
+**A field read straight out of a list that a call answers is read before the list ends.**  In `mk(1)[0]!.name` and
+`(find(n) ?? mk(9))[0]!.id` the `drop` of the elements ran first, so a `drop` that changes its record changed the answer.
+And `(find(n) ?? make(9)).items[0]!.id` never ran the `drop` of the record that was found (#3775).
+
+**A sandboxed script calls a library function that carries no mark, when it does no harm.**  `pub fn plain(n: integer) ->
+integer { n + 1 }` is called as it is, from any library.  One that writes into what it is handed, reaches a right the
+profile does not grant, runs native code or has a loop without a bound is refused, and the message says which.
+
+**A policy that names a generic function covers it for every type.**  A sandboxed function could not call a generic
+function of its own program, nor a method that an enum's variants each have, or an overload chosen at run time, even
+when the policy named that function or its whole file: the refusal spoke of a function nobody had written.  Each form
+is judged like any other designated function, by what it does for that type (loft#3330).
+
+**A sandboxed function can load a store through an `upgrade` routine.**  The routine fills its new record by writing
+fields, and a sandboxed function may not write a field of a record it was given, so no such load was possible.  The
+record `item` counts as the routine's own now.  The routine is still named in the policy, and it may not write
+anything else; one that the program also calls itself is refused as before (loft#3331).
+
+**A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
+showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
+also in an arm and in a block (#3761).
+
+**A function may answer a tuple that is a member of another tuple.**  `t = ((1, p), 2); t.0` was refused with a
+message that named the same type twice, where the tuple holds a record, a list or a text (#3762).
+
+**A closure that writes a captured list whole writes the whole value.**  In `v = [9] + w` only the `[9]` was kept,
+`v += [9] + v` added it twice, and `v = [3, 4].map(…)` left the list empty.  `v = w[1..]` was refused (#3327).  And `v = null` changed the closure's own
+copy only; the function's `v` is null now too (#3328).
+
+**A `return` inside the right side of a line leaves nothing behind.**  In `t += if stop { return 7 } else { f(t) }` and
+`v == (if stop { return 7 } else { push(v) })` the copy of the old `t` or `v` stayed in memory; so it did for a
+`break` and a `continue` there (#3324).
+
+**A block that ends in the variable it is assigned to keeps its value.**  With `v = { v = D { id: 2 }; v }` the
+`drop` of the new record ran at once and again at the end, a list was released while `v` still named it, and a
+record that may be null stopped the interpreter.  Each value is released once (#3732).
+
+**A list whose value may leave the statement runs each `drop` once.**  In `v = { if stop { return; } w }` and
+`v += [maybe(k) ?? return 0]` the `drop` of an item ran twice: for the value that was being built and for the list
+that took it.  The item now moves to the list (#3739, #3741).
+
+**On Windows a debugger hears the answer to `quit`.**  The program wrote `D:quitting` and ended, and Windows took the
+answer away with the connection.  The program now waits, for a second at most, until the other side has read it (#3774).
+
+**`loft compat` holds each form of a name against its own twin.**  A library with two operators of one name on one
+type, as `DateTime - DateTime` and `DateTime - Duration`, was told that it had broken what it had not touched; two
+methods of one name had the same, and a function that gained a second form read as gone.  A form that is gone or
+answers another type is still a break, and is named by its types: `DateTime.minus(DateTime, Duration)` (loft#3765).
+
+**A used file without a `use` loads the library it names.**  A program without a `use` could write
+`regex::…` or `line.matches(p)` and have the library loaded; the same lines in a file the program uses were
+refused.  Both load now.  In a library package that holds for its own modules and for what its `loft.toml`
+declares; another library is refused, and the message says to declare it.
+
+**A library that loads by itself may start with a `use`.**  It was refused with "use statements must appear
+before all definitions", so a program had to write the `use` itself.
+
+**A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
+uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold
+nulls, two functions of one name on the variants of an enum, `&` to a tuple, `c#break` in a function the loop
+calls, an interface that extends one declared below it, and a default member that calls another member (#3709).
+
+**A nullable record read into a tuple is looked up once.**  In `t = (3, ws[at(c, 0)])`, with `ws` a list of
+records, `at` ran twice; so did a call in an `if`, a `??` or a block that stands there (#3723).
+
+**A tail call beside an early `return` of a local record no longer fills the call stack.**  Such a function
+stopped at 10 000 calls deep without a warning, also where it answers a struct enum or a tuple.  Now it
+runs as a loop, or warns `tail-call-not-jumped` where it cannot (#3302).
+
+**An arm of a `parallel` block may not write what is around it through a name that holds a function.**  After `h = push`,
+`parallel { { h(1, c); } … }` stopped the interpreter and let the arms of a compiled program write one list at the
+same time.  It is refused as `push(1, c)` is (loft#3725).
+
+**A function that answers the list behind its `&` parameter answers a copy.**  After `fn add(c: &vector<integer>,
+k: integer) -> vector<integer> { c += [k]; c }` and `s = add(list, 1)`, a write into `s` changed `list` too, in silence;
+through a function value it also stopped with a store freed twice, and so did a record.  The answer is now a value of its
+own, as it is for a parameter without `&`; a function that is to hand out the caller's own list says `-> &vector<integer>`
+(loft#3716).
+
+**A removal by key runs the path to its collection once.**  `e.ds[at(e, 0)]!.c[1] = null` called `at` twice, and where
+the second call answered another index the removal looked in one collection for a record of another; a record that holds a
+generator ran its key several times too (loft#3717).
+
+**A name may hold the caller's closure on one path and one of its own on another.**  `n = f; if c { n = made(2); }`
+released the closure the caller still had, or left the made one behind in memory; the same for a member of a tuple.  Each
+closure the function makes now ends with the function, and the caller's is left alone.  Two names that hand such closures
+on in a loop (`e = n; n = made(i)`) are refused, with what to write instead (loft#3374).
+
+**Functions that call each other no longer leave their answers behind in memory.**  Where `a` holds what `b` answers and
+returns it on one path only, and `b` may call `a`, each round left one record on the other path, also where one of them
+answers a record it was given (loft#3710).
+
+**Reading one member off a tuple literal runs the other members.**  `(f(), 5).1` answered `5` without calling `f`, in
+silence.  The members are made left to right and then the one is read (loft#3317).
+
+**A closure that a call answers and nothing takes is released once.**  `a = { mk(1); 6 }` released what the closure had
+captured twice, and `(g(), mk(2)).1(3)`, which calls one on the spot, never did.
+
+**A list literal whose calls add to the same list keeps its order.**  `v += [f(b), f(b)]`, where `v` is `b.nums` and `f`
+adds to `b.nums`, put the first answer in before the second call ran, so the second saw it: `[5,100,2,100,4]` for
+`[5,100,100,2,3]`.  All parts are worked out first now, for numbers and texts as they were for records.  A literal of
+up to 32 calls is no longer built apart and copied, so leaving out `const` costs nothing there (loft#3745).
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
+
+**A generator may yield the list a call answers.**  `yield numbers(1)`, with `numbers` answering a list of any type,
+stopped the program with "a store was freed twice", or the walk read a list that was released already.  Each step has a
+list of its own now (loft#3705).
+
+**The list a generator yields runs the drop hooks of its items.**  They never ran, for a list by itself or in a tuple; each
+runs once now, where the consumer's name for the list ends.  A list with such items that stands already, as in
+`a = mk(1); yield a;`, is refused, as a record is: make the list at the `yield` (loft#3705).
+
+**A tuple with a drop hook moves into a list or a field.**  `l += [t]`, `l = [t]`, `H { p: t }` and `h.p = t` were refused for a
+tuple that holds a record with such a hook.  The tuple is handed on now, so reading `t` after it is refused; for a tuple with
+a list of such records, where the hooks ran twice, that refusal is new (loft#3705).
 
 **A generator left in an inner block runs the drop hooks of what it holds there.**  With `{ s = D { n: 1 }; yield s.n; }
 yield 5;`, leaving the walk at the first `yield` released `s` without its hook; so did a walk inside the generator.  And
@@ -1396,6 +1605,11 @@ the element behind the new one, and a second `insert` stopped the program (#3696
 A closure that ends in the name of a list a call filled no longer loses a list at every call.  `fn() -> vector<integer> {
 r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
 fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
+
+A function that stores the function it is given (`fn keep(f: fn() -> integer) { h = H { h: f }; … }`) can no longer be used
+as a value, and a lambda cannot store one.  A call by name already refused a closure that captures; through a value
+nothing did, and the closure was read after it had been released.  Call the function by its name, or store a closure that
+calls it: `H { h: fn() -> integer { f() } }` (#3441).
 
 A write to an element of a list behind a key goes to the element it named, whatever form the key has.
 `g.nums[4]!.items[0]!.n = num(g, 4)`, where `num` inserts at `g.nums[i]!.items`, wrote to the element that had arrived at

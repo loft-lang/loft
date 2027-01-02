@@ -104,7 +104,10 @@ pub(crate) fn writes_var(v: &Value, x: u16, data: &Data) -> bool {
     v.any_node(&mut |n| match n {
         Value::Set(y, _) => *y == x,
         Value::CallRef(..) => true,
-        Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
+        // The release of `x` on a way out is no write: nothing reads `x` after it.
+        Value::Call(d, args)
+            if (*d as usize) < data.definitions.len() && data.def(*d).name() != "OpFreeText" =>
+        {
             let def = data.def(*d);
             args.iter().enumerate().any(|(k, a)| {
                 matches!(a.unspan(), Value::Var(y) if *y == x)
@@ -966,7 +969,7 @@ pub(super) fn replace_name(v: &mut Value, name: u16, by: &Value, read: &mut bool
 }
 
 /// `place` with the element itself for each `!` that was tested ahead of it.
-fn unchecked(place: &Value, data: &Data) -> Value {
+pub(super) fn unchecked(place: &Value, data: &Data) -> Value {
     match place {
         Value::Span(s) => unchecked(&s.1, data),
         Value::Block(b) if b.name == "ncr" => {
@@ -1287,14 +1290,15 @@ impl Scopes<'_> {
         let takes_elements = outer_call != u32::MAX
             && (outer_call == data.def_nr("OpAppendVector")
                 || outer_call == data.def_nr("OpReplaceVector"));
-        let copied_arg = if outer_call == copy_record_nr
-            && (super::handoff::copy_record_moves_source(args, function, data)
+        let copied = (outer_call != u32::MAX)
+            .then(|| super::handoff::record_copy(outer_call, args, data))
+            .flatten();
+        let copied_arg = if let Some(copy) = copied
+            && (super::handoff::copy_record_moves_source(copy, function, data)
                 || super::arm_binds::owned_lists()
-                    && args
-                        .get(1)
-                        .is_some_and(|d| super::handoff::is_list_element(d, function, data)))
+                    && super::handoff::is_list_element(copy[1], function, data))
         {
-            Some(0)
+            Some(usize::from(outer_call != copy_record_nr))
         } else {
             takes_elements.then_some(1)
         };
@@ -1684,6 +1688,7 @@ impl Scopes<'_> {
             hoisted_from.resize(args.len(), 0);
             hoisted_from.push(preamble.len());
         }
+        let late_lifts = self.var_order.len();
         if outer_call == copy_record_nr
             && ls.len() == args.len()
             && self.turn_copied_place(
@@ -1735,6 +1740,7 @@ impl Scopes<'_> {
         if ls.len() == args.len() {
             self.lift_moved_places(&mut preamble, &mut ls, function, data);
         }
+        self.release_lifts_on_exits(late_lifts, &mut preamble, &mut ls, function, data);
         // loft#2319 — a lift whose store this call consumes (the `0x8000` move frees it inside
         // the op) names a freed store once the call returns.  Read back as null after the call,
         // so its next bind — the next turn of a loop — starts from nothing instead of
@@ -1964,13 +1970,9 @@ impl Scopes<'_> {
         self.lift_counter += 1;
         let name = format!("__lift_{}", self.lift_counter);
         let tmp = function.add_temp_var(&name, tp);
-        // `@FR-H-Free` — a text lift is homed at the function body (scope 1), as `__blk_N` is:
-        // its init is the function root's (`lift_texts`), so the frame's exit frees it once.
-        // It is minted after the operands were scanned, so a break inside a later operand —
-        // a written `#break` taken inside the call — left the block without its free.
-        let text = matches!(tp.base(), Type::Text(_));
-        self.var_scope
-            .insert(tmp, if text { 1 } else { self.scope });
+        // `@FR-H-Free` — it lives in the block it is taken in, and an exit inside a later operand
+        // releases it (`release_lifts_on_exits`).
+        self.var_scope.insert(tmp, self.scope);
         self.var_order.push(tmp);
         match tp.base() {
             Type::Text(_) => self.lift_texts.push(tmp),

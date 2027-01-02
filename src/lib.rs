@@ -290,6 +290,7 @@ mod closure_copy;
 mod closure_depth;
 pub mod compact;
 pub mod const_fn;
+pub mod const_off;
 pub mod copy_manifest;
 pub mod copy_view;
 pub mod crash_report;
@@ -398,6 +399,7 @@ pub mod store_records;
 pub(crate) mod store_trace;
 pub mod tail_frame;
 pub mod take_local;
+mod tells_copy;
 pub mod text_len;
 pub mod text_run;
 pub mod tuple_links;
@@ -523,6 +525,8 @@ pub mod interp;
 pub mod introspect;
 pub mod layout_schema;
 pub mod lib_ids;
+#[cfg(feature = "registry")]
+pub mod library_origin;
 pub mod libscan;
 pub mod lockfile;
 pub mod log_config;
@@ -537,6 +541,8 @@ pub mod native_gate;
 pub mod package;
 pub mod package_layout;
 pub mod per_file;
+pub mod program_asks;
+pub mod program_fills;
 pub mod program_layouts;
 #[cfg(feature = "registry")]
 pub mod registry;
@@ -552,6 +558,7 @@ pub mod registry_signing;
 pub mod runtime_error;
 /// @PLN86 — sandbox policy model (capability-group allow-lists + the loft.toml parser).
 pub mod sandbox;
+pub mod sandbox_library;
 /// @PLN97 Phase D — the schema-description sidecar (a store's self-describing layout identity).
 pub mod schema_sidecar;
 #[cfg(feature = "registry")]

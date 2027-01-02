@@ -52,7 +52,7 @@ fn constructs(bl: &Block) -> bool {
 /// where `arm` is not that copy.  Written out, the arm binds the value itself, and that bind copies
 /// (`@FR-B-Copy`).  An arm that is a call which may hand back its argument is held first
 /// (`Parser::lift_borrowing_call_value`), and its value is the call.
-fn copied_arm_value<'a>(arm: &'a Value, data: &Data) -> Option<&'a Value> {
+pub(super) fn copied_arm_value<'a>(arm: &'a Value, data: &Data) -> Option<&'a Value> {
     if crate::env_once!(std::env::var_os("LOFT_NO_COPIED_ARM_SINK").is_some()) {
         return None;
     }
@@ -439,16 +439,18 @@ impl Scopes<'_> {
             !owner || !other
         }
         fn sink(node: &mut Value, v: u16, ov: u16, data: &Data) {
-            if let Some(whole) = copied_arm_value(node, data).cloned() {
-                *node = Value::Set(ov, Box::new(whole));
-                return;
-            }
+            let whole = copied_arm_value(node, data).cloned();
             // An arm that hands back the binding itself keeps the value it already holds: it
-            // moves nothing, displaces nothing and releases nothing (`formal/heap.md` (H-Move)).
-            if let Value::Var(x) = node.unspan()
+            // moves nothing, displaces nothing and releases nothing (`@FR-H-Move`).  So does one
+            // that would copy the binding for the value form (`v = { v = mk(2); v }`).
+            if let Value::Var(x) = whole.as_ref().unwrap_or(node).unspan()
                 && (*x == v || *x == ov)
             {
                 *node = Value::Insert(Vec::new());
+                return;
+            }
+            if let Some(whole) = whole {
+                *node = Value::Set(ov, Box::new(whole));
                 return;
             }
             if let Value::Block(bl) = node
@@ -689,6 +691,7 @@ impl Scopes<'_> {
             {
                 out.push(*v);
             }
+            out.extend(super::unnamed_vectors::list_holder(node, function, data));
             node.for_each_child(&mut |child| called(child, function, data, out));
         }
         let mut homed = Vec::new();

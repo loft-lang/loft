@@ -481,7 +481,7 @@ impl Parser {
 
     fn read_leaves_through_tag(&mut self, v: &mut Value, slot: &Type) {
         match v.unspan_mut() {
-            Value::Block(bl) => {
+            Value::Block(bl) if bl.name != "NullableSome" => {
                 if let Some(last) = bl.operators.last_mut() {
                     self.read_leaves_through_tag(last, slot);
                 }

@@ -6,7 +6,7 @@
 //
 // @falsified-at: 22446de287 — by hand: with `LOFT_NO_CACHE` off the list both tests fail, the first naming it.
 // CHANNEL: the variables that count, compared with the names the release's own files set.
-// @ARGS: --lib selfhost/src --lib selfhost/crt/src --no-warnings
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_syntax/src --no-warnings
 use crt_os;
 use env_key;
 

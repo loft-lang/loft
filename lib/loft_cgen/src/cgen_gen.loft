@@ -12,20 +12,20 @@
 
 use ir;
 use type_names;
-use cgen::(Cx);
-use cgen_w::*;
-use cgen_fn;
 use cgen_types;
 use cgen_names;
-use cgen_text;
 use binds;
 use own;
 use loop_shape;
 use gen_facts;
 use cgen_gen_live;
 use held;
-use cgen_scalar;
 use yield_hand;
+use cgen_ask;
+use cgen_arg;
+use cgen_epilogue;
+use cgen_cx::*;
+use cgen_w::*;
 
 // The element shape of a function returning `iterator<T>`, "" for any other function and
 // "void" for a generator of nothing.
@@ -58,10 +58,10 @@ pub fn gen_yield(x: Cx, w: W, value: ir::Node, ind: integer) {
   }
   if len(leaves) > 0 {
     t = temp(w, c);
-    cgen_fn::assign(x, w, value, t, c, ind);
-    cgen_fn::copy_member(w, t, "(*({held(c)} *) out)", c, ind);
+    x.up.assign(x, w, value, t, c, ind);
+    cgen_arg::copy_member(w, t, "(*({held(c)} *) out)", c, ind);
   } else {
-    e = cgen_fn::expr(x, w, value, ind);
+    e = x.up.expr(x, w, value, ind);
     if c == "text" {
       line(w, ind, "loft_text_set(cx, (loft_text *) out, {as_view(w, e)});");
     } else {
@@ -95,7 +95,7 @@ pub fn gen_yield(x: Cx, w: W, value: ir::Node, ind: integer) {
   w.yields += 1;
   k = w.yields;
   line(w, ind, "fr->state = {k};");
-  line(w, ind, "LOFT_SAVE{w.index};");
+  line(w, ind, "LOFT_SAVE{frame_name(x, w)};");
   line(w, ind, "return;");
   line(w, 0, "loft_y{k}:;");
 }
@@ -322,7 +322,7 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
       return none();
     }
     v = loop_shape::var_of(loop_shape::unspan(args[0]!));
-    g = if v >= 0 { w.names[v]! } else { as_ref(w, cgen_fn::expr(x, w, args[0]!, ind)) };
+    g = if v >= 0 { w.names[v]! } else { as_ref(w, x.up.expr(x, w, args[0]!, ind)) };
     t = temp(w, c);
     if c == "text" {
       line(w, ind, "loft_text_set(cx, &{t}, loft_null_text(cx));");
@@ -336,7 +336,7 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
       tuple_text_leaves(t, c, leaves);
     }
     if len(leaves) == 0 {
-      cgen_fn::null_into(w, t, c, ind);
+      cgen_arg::null_into(w, t, c, ind);
     } else {
       null_keeping_texts(w, t, c, ind);
       for l in leaves {
@@ -354,12 +354,12 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
   if name == "OpCoroutineAdopt" && len(args) == 2 {
     f = loop_shape::var_of(args[1]!);
     if f >= 0 && (w.shapes[f] ?? "") == "fn" {
-      g = cgen_fn::expr(x, w, args[0]!, ind);
+      g = x.up.expr(x, w, args[0]!, ind);
       return E { code: "loft_gen_adopt(cx, {as_ref(w, g)}, &{w.names[f]!}, loft_drop_closure)", kind: K_REF };
     }
   }
   if name == "OpCoroutineRetain" && len(args) == 1 {
-    g = cgen_fn::expr(x, w, args[0]!, ind);
+    g = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_gen_retain(cx, {as_ref(w, g)})", kind: K_REF };
   }
   if name == "OpCoroutineExhausted" && len(args) == 1 {
@@ -368,7 +368,7 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
     if k >= 0 && w.step_at == k && w.step_at_seq == w.stmt_seq - 1 && w.step_pairs[k]!.flag != "" {
       return E { code: w.step_pairs[k]!.flag, kind: K_BOOL };
     }
-    g = cgen_fn::expr(x, w, args[0]!, ind);
+    g = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_gen_exhausted(cx, {as_ref(w, g)})", kind: K_BOOL };
   }
   // `@FR-I-Peek` — the item the next step gives, left in the generator: a text comes back as a copy
@@ -392,7 +392,7 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
       return none();
     }
     v = loop_shape::var_of(loop_shape::unspan(args[0]!));
-    g = if v >= 0 { w.names[v]! } else { as_ref(w, cgen_fn::expr(x, w, args[0]!, ind)) };
+    g = if v >= 0 { w.names[v]! } else { as_ref(w, x.up.expr(x, w, args[0]!, ind)) };
     t = temp(w, c);
     if c == "text" {
       line(w, ind, "loft_text_set(cx, &{t}, loft_null_text(cx));");
@@ -407,80 +407,80 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
       refuse(w, "a peek at a generator of tuples holding text");
       return none();
     }
-    cgen_fn::null_into(w, t, c, ind);
+    cgen_arg::null_into(w, t, c, ind);
     kind = if c == "ref" { 2 } else { 0 };
     line(w, ind, "loft_gen_peek(cx, {g}, &{t}, (uint32_t) sizeof {t}, {kind});");
     return E { code: t, kind: kind_of(c), tup: if is_tuple(c) { c } else { "" } };
   }
   // `@FR-I-Keep` — a generator made to keep its count, and `it#count`.
   if name == "OpCursorKeepCount" && len(args) == 1 {
-    g = cgen_fn::expr(x, w, args[0]!, ind);
+    g = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_cursor_keep_count(cx, {as_ref(w, g)})", kind: K_REF };
   }
   if name == "OpCursorCount" && len(args) == 1 {
-    g = cgen_fn::expr(x, w, args[0]!, ind);
+    g = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_cursor_count(cx, {as_ref(w, g)})", kind: K_INT };
   }
   if name == "OpCursorSetPos" && len(args) == 2 {
-    idx = cgen_fn::expr(x, w, args[0]!, ind);
-    nxt = cgen_fn::expr(x, w, args[1]!, ind);
+    idx = x.up.expr(x, w, args[0]!, ind);
+    nxt = x.up.expr(x, w, args[1]!, ind);
     line(w, ind, "loft_cursor_set_pos(cx, {as_int(w, idx)}, {as_int(w, nxt)});");
     return E { code: "", kind: K_VOID };
   }
   if name == "OpCursorIndex" && len(args) == 1 {
-    g = cgen_fn::expr(x, w, args[0]!, ind);
+    g = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_cursor_index(cx, {as_ref(w, g)})", kind: K_INT };
   }
   if name == "OpCursorNextPos" && len(args) == 1 {
-    g = cgen_fn::expr(x, w, args[0]!, ind);
+    g = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_cursor_next_pos(cx, {as_ref(w, g)})", kind: K_INT };
   }
   // `@FR-I-Position` — the registered vector and slice walk ops.
   if name == "OpWalkBegin" && len(args) == 5 {
-    flags = cgen_scalar::literal(w, args[3]!, "walk flags") ?? return none();
-    site = cgen_scalar::literal(w, args[4]!, "walk site") ?? return none();
-    v = cgen_fn::expr(x, w, args[0]!, ind);
-    lo = cgen_fn::expr(x, w, args[1]!, ind);
-    hi = cgen_fn::expr(x, w, args[2]!, ind);
+    flags = cgen_ask::literal(w, args[3]!, "walk flags") ?? return none();
+    site = cgen_ask::literal(w, args[4]!, "walk site") ?? return none();
+    v = x.up.expr(x, w, args[0]!, ind);
+    lo = x.up.expr(x, w, args[1]!, ind);
+    hi = x.up.expr(x, w, args[2]!, ind);
     return E { code: "loft_walk_begin(cx, {as_ref(w, v)}, {as_int(w, lo)}, {as_int(w, hi)}, {flags}u, {site}u)", kind: K_INT };
   }
   if name == "OpWalkVec" && len(args) == 2 {
-    v = cgen_fn::expr(x, w, args[0]!, ind);
-    wk = cgen_fn::expr(x, w, args[1]!, ind);
+    v = x.up.expr(x, w, args[0]!, ind);
+    wk = x.up.expr(x, w, args[1]!, ind);
     return E { code: "loft_walk_vec(cx, {as_ref(w, v)}, {as_int(w, wk)})", kind: K_REF };
   }
   if name == "OpWalkStep" && len(args) == 2 {
-    v = cgen_fn::expr(x, w, args[0]!, ind);
-    wk = cgen_fn::expr(x, w, args[1]!, ind);
+    v = x.up.expr(x, w, args[0]!, ind);
+    wk = x.up.expr(x, w, args[1]!, ind);
     return E { code: "loft_walk_step(cx, {as_ref(w, v)}, {as_int(w, wk)})", kind: K_INT };
   }
   if name == "OpWalkIsLast" && len(args) == 2 {
-    v = cgen_fn::expr(x, w, args[0]!, ind);
-    wk = cgen_fn::expr(x, w, args[1]!, ind);
+    v = x.up.expr(x, w, args[0]!, ind);
+    wk = x.up.expr(x, w, args[1]!, ind);
     return E { code: "loft_walk_is_last(cx, {as_ref(w, v)}, {as_int(w, wk)})", kind: K_BOOL };
   }
   if name == "OpWalkItemAt" && len(args) == 1 {
-    wk = cgen_fn::expr(x, w, args[0]!, ind);
+    wk = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_walk_item_at(cx, {as_int(w, wk)})", kind: K_INT };
   }
   if name == "OpWalkEnd" && len(args) == 1 {
-    wk = cgen_fn::expr(x, w, args[0]!, ind);
+    wk = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_walk_end(cx, {as_int(w, wk)})", kind: K_VOID };
   }
   if name == "OpWalkEndFrame" && len(args) == 0 {
     return E { code: "loft_walk_end_frame(cx, cx->walk_depth)", kind: K_VOID };
   }
   if name == "OpWalkOnto" && len(args) == 2 {
-    v = cgen_fn::expr(x, w, args[0]!, ind);
-    wk = cgen_fn::expr(x, w, args[1]!, ind);
+    v = x.up.expr(x, w, args[0]!, ind);
+    wk = x.up.expr(x, w, args[1]!, ind);
     return E { code: "loft_walk_onto(cx, {as_ref(w, v)}, {as_int(w, wk)})", kind: K_VOID };
   }
   if name == "OpWalkReordered" && len(args) == 1 {
-    v = cgen_fn::expr(x, w, args[0]!, ind);
+    v = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_walk_reordered(cx, {as_ref(w, v)})", kind: K_VOID };
   }
   if name == "OpCursorRemove" && len(args) == 1 {
-    g = cgen_fn::expr(x, w, args[0]!, ind);
+    g = x.up.expr(x, w, args[0]!, ind);
     return E { code: "loft_cursor_remove(cx, {as_ref(w, g)})", kind: K_VOID };
   }
   done = false;
@@ -660,7 +660,7 @@ fn collect_pairs(x: Cx, w: W, stores: vector<text>, n: ir::Node, out: vector<tex
 // `write_gen`: after the body is written into `w` — the creator's body as the text, and the
 // frame, the resume and the release as the parts.
 pub fn write_gen(x: Cx, w: W, code: ir::Node, name: text, list: text) -> Written {
-  d = w.index;
+  d = frame_name(x, w);
   line(w, 0, "loft_gen_end:");
   epilogue(w, 1);
   line(w, 1, "fr->done = 1;");
@@ -725,7 +725,7 @@ pub fn write_gen(x: Cx, w: W, code: ir::Node, name: text, list: text) -> Written
     bodies += "    case {k}: goto loft_y{k};\n";
   }
   bodies += "    default: break;\n    }}\n";
-  bodies += cgen_text::expand_epilogues(w);
+  bodies += cgen_epilogue::expand_epilogues(w);
   bodies += "}}\n#undef LOFT_SAVE{d}\n";
   if in_frame {
     for f in fields {
@@ -733,7 +733,7 @@ pub fn write_gen(x: Cx, w: W, code: ir::Node, name: text, list: text) -> Written
     }
   }
   bodies += release(x, w, fields, holds);
-  creator = creator_text(w, fields, holds);
+  creator = creator_text(x, w, fields, holds);
   creator += "    return loft_gen_new(cx, fr, loft_resume{d}, loft_genfree{d});\n";
   // A tuple shape among the fields is numbered by the unit's tuple structs.
   Written { text: resolve_tuples(x, creator), refused: "", name: name, ret: "loft_ref", list: resolve_tuples(x, list), storage: "static", generator: true, gen_decls: resolve_tuples(x, decls), gen_bodies: resolve_tuples(x, bodies) }
@@ -774,10 +774,16 @@ fn frame_saves(x: Cx, w: W, code: ir::Node, fields: vector<Field>, vars: integer
   saves
 }
 
+// What the names of the generator's frame and routines end with: its number, and in a unit of a
+// split build its name, since a function's number differs from process to process.
+fn frame_name(x: Cx, w: W) -> text {
+  if x.split_units { "_{cgen_names::c_name_mode(x.b, x.dups, w.index, x.per_file)}" } else { "{w.index}" }
+}
+
 // The release: a generator stopped before its end still holds its texts — its own, the ones
 // its tuples hold, and its copies of text arguments — and the stores it owns.
 fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
-  d = w.index;
+  d = frame_name(x, w);
   out = "static void loft_genfree{d}(loft_cx *cx, void *frp) {{\n    loft_gen{d} *fr = (loft_gen{d} *) frp;\n    if (!fr->done) {{\n";
   for f in fields {
     if f.shape == "text" && !f.param {
@@ -826,8 +832,8 @@ fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
     i = held[2 * k + 1]!;
     if !w.links[v]! && tuple_members(w.shapes[v]!)[i] == "ref" {
       at = "fr->{w.raw[v]!}.f{i}";
-      d = gen_facts::stopped_member_cascade(x.b.data, w.index, v, i);
-      drops = if d < 0 { "" } else { "{cgen_names::c_name(x.b, x.dups, d)}(cx, {at}); " };
+      cascade = gen_facts::stopped_member_cascade(x.b.data, w.index, v, i);
+      drops = if cascade < 0 { "" } else { "{cgen_names::c_name(x.b, x.dups, cascade)}(cx, {at}); " };
       out += "        if ({at}.rec != 0) {{ {drops}loft_free_ref(cx, {at}); {at} = loft_ref_null(cx); }}\n";
     }
   }
@@ -852,8 +858,8 @@ fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
 
 // The creator: the frame, its arguments — a text copied, since the generator outlives the
 // caller's view — and every other field at its initial value.
-fn creator_text(w: W, fields: vector<Field>, holds: vector<text>) -> text {
-  d = w.index;
+fn creator_text(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
+  d = frame_name(x, w);
   out = "    loft_gen{d} *fr = (loft_gen{d} *) calloc(1, sizeof *fr);\n    if (!fr) {{ fputs(\"loft: out of memory\\n\", stderr); abort(); }}\n";
   for f in fields {
     if f.param {

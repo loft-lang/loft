@@ -2390,6 +2390,13 @@ pub fn work_buffer_pool_by_cycle_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL_CYCLE"))
 }
 
+/// `LOFT_NO_CIRCLE_COPY=1` — a function on a circle of calls that answers a parameter's record lends
+/// it, and its caller decides whose it is (loft#3710).
+pub fn circle_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CIRCLE_COPY"))
+}
+
 /// `LOFT_NO_WORK_BUFFER=1` — a vector local that never leaves its frame keeps its store
 /// (`@FR-R-WorkBuffer` off): minted at the declaration and freed at the callee's exit, as
 /// before.  The first bisect step for a wrong, stale or leaked vector inside a function that
@@ -2558,6 +2565,21 @@ pub fn enum_declared_order_enabled() -> bool {
 pub fn operand_heap_copy_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_OPERAND_HEAP_COPY"))
+}
+
+/// `LOFT_NO_CAPTURED_LIST_NULL=1` — `@FR-L-CapWrite`, loft#3328: a `null` a closure writes to a
+/// captured `vector<T>?` is marked in the closure's own record, over its pointer to the list.
+pub fn captured_list_null_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_LIST_NULL"))
+}
+
+/// `LOFT_NO_EXIT_LIFT_RELEASE=1` — `@FR-O-Complete`, loft#3324: a `return`, `break` or `continue`
+/// inside an operand releases no temp that was made for an earlier operand of the same call
+/// (`v == (if stop { return 7 } else { push(v) })` leaves the copy of `v`).
+pub fn exit_lift_release_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_EXIT_LIFT_RELEASE"))
 }
 
 /// `LOFT_NO_OPERAND_LINK_WRITE=1` — `@FR-E-Left`: an operand read through a `&` link (`r = &x`)
@@ -3235,6 +3257,8 @@ pub fn element_in_place_enabled() -> bool {
 /// covers the literal's PARTS (loft#1657): a part that hands the destination to a call that
 /// may write it is evaluated into a temp against the destination itself, where without it the
 /// call is handed the read snapshot and its element is lost (`v += [f(v)]`).
+/// And it covers a literal whose calls add to its list by another name: without it each
+/// element is written as its own value is known.
 #[must_use]
 pub fn append_staging_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -5066,6 +5090,15 @@ pub fn literal_member_copy() -> bool {
 pub fn literal_member_view() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_MEMBER_VIEW"))
+}
+
+/// `LOFT_NO_CHILD_WRITE_MOVES=1` — a value written into a field that holds the number of its record
+/// (`OpSetChildRec`), or into an item of a `vector<T?>`, is no move to the scope pass and no copy to
+/// the lease check: its hook runs for the source as well (`@FR-H-Move`, `scopes::handoff::record_copy`).
+#[must_use]
+pub fn child_write_moves() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CHILD_WRITE_MOVES"))
 }
 
 /// `LOFT_NO_CHECKED_MEMBER_COPY=1` — a droppable member read behind a `!` (`[b[0]!.r]`), or an

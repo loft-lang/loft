@@ -2214,7 +2214,7 @@ fn test_via_the_project_library() {
     assert(doubled() == 84, "doubled {doubled()}");
 }
 --- loft 3 test <d>/tests/t2.loft
-  Error: Library 'mylib' not found — searched lib/, lib_dirs, and sibling packages at src/consumer.loft:1:18|1
+  Error: Library 'mylib' not found — searched lib/, lib_dirs, and sibling packages; declare `mylib` under `[dependencies]` in the `loft.toml` of `consumer` at src/consumer.loft:1:18|1
   FAIL  tests/t2.loft  (parse errors)
 
 test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
@@ -2684,8 +2684,6 @@ use mid::*;
 fn main() { println(mid_id()); }
 --- loft 0 @met/root HOME=<d>/met/home LOFT_HOME=<d>/met/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret src/main.loft
 probepkg-0.2.0
-[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
-[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
 [registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
 --- or
 probepkg-0.2.0

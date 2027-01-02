@@ -1165,6 +1165,24 @@ impl Parser {
         )
     }
 
+    /// The name of the block that writes the tuple `val` into a place member by member: a tuple
+    /// local written WHOLE, whose items own a resource, moves there as `u = t` does, and the scope
+    /// pass and the copy check read the move off the name (`@FR-H-Move`).  A by-value parameter is
+    /// written from its shadow `__tp_<name>`, whose whole copy the check refuses.
+    pub(super) fn tuple_write_name(&self, val: &Value, copy: &'static str) -> &'static str {
+        if let Value::Var(t) = val.unspan()
+            && !tuple_collect_move_off()
+            && *t < self.vars.count()
+            && (!self.vars.is_compiler_generated(*t) || self.vars.label(*t).starts_with("__tp_"))
+            && matches!(self.vars.tp(*t).base(), Type::Tuple(_))
+            && self.data.type_owns_droppable_anywhere(self.vars.tp(*t))
+        {
+            "tuple_member_move"
+        } else {
+            copy
+        }
+    }
+
     pub(super) fn set_field(
         &mut self,
         d_nr: u32,
@@ -2679,7 +2697,13 @@ impl Parser {
                     if prev == u32::MAX {
                         self.data.definitions[d_nr as usize].attributes[f_nr]
                             .assigned_lambda_d_nr = lambda_d_u;
-                    } else if prev != lambda_d_u && self.first_pass {
+                    }
+                    if self.data.per_file && self.first_pass {
+                        // Which files write into the field is known once all are read
+                        // (`settle_field_fills`).
+                        let field = self.data.attr_name(d_nr, f_nr);
+                        self.deferred_lambda_fields.push((d_nr, field, lambda_d_u));
+                    } else if prev != u32::MAX && prev != lambda_d_u && self.first_pass {
                         // `@FR-L-Escape` — a field holds any closure, so every lambda
                         // written into it shares ONE closure record: the union of their captures,
                         // each lambda reading its own by name.  The field's child record then has
@@ -2708,8 +2732,9 @@ impl Parser {
                 } else {
                     0
                 };
+                let name = self.tuple_write_name(&val_code, "tuple_field_set");
                 let ops = self.emit_tuple_set_ops(&ref_code, host_field_pos, &elems_vec, val_code);
-                v_block(ops, Type::Void, "tuple_field_set")
+                v_block(ops, Type::Void, name)
             }
             Type::Character => self.cl("OpSetCharacter", &[ref_code, pos_val, val_code]),
             Type::Reference(inner_tp, deps) => {
@@ -2759,8 +2784,9 @@ impl Parser {
                     } else {
                         0
                     };
+                    let name = self.tuple_write_name(&val_code, "tuple_elem_set");
                     let ops = self.emit_tuple_set_ops(&ref_code, base_pos, &elems, val_code);
-                    return v_block(ops, Type::Void, "tuple_elem_set");
+                    return v_block(ops, Type::Void, name);
                 }
                 // `@FR-H-RefHome` — on both passes and either arm below: pass 1 may take the
                 // copy arm for a write pass 2 lowers as a stored reference.
@@ -2935,4 +2961,10 @@ fn keyed_by(tp: &Type) -> Option<(u32, Vec<String>)> {
         Type::Hash(c, keys, _) | Type::Radix(c, keys, _) => Some((*c, keys.clone())),
         _ => None,
     }
+}
+
+/// `LOFT_NO_TUPLE_COLLECT_MOVE=1`: a tuple or a list local written whole into a place is copied
+/// out of a local that keeps it.
+pub(super) fn tuple_collect_move_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_COLLECT_MOVE").is_some())
 }

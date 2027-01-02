@@ -25,6 +25,7 @@ use el_ex_deliver;
 use el_ex_deliver_syntax;
 use el_ex_deliver_arms;
 use el_retpromo;
+use el_walk;
 
 // The exits of a lambda answering a vector, on the second pass, where its buffer `rb` exists
 // (`ref_return` at the body's tail, `@FR-F-Ret`).  Every earlier `return` of a local copies it into
@@ -36,16 +37,23 @@ use el_retpromo;
 // `done` says the tail is delivered.
 pub struct LambdaExits { pub code: ir::Node, pub done: boolean }
 
+// A closure whose list buffer took the name of the local its body ends in (`r = f(3); r`): the calls bound to that
+// local fill it (`nrvo_collapse_tail_set`, `@FR-O-Buffer`).  The buffer is asked for by what it is and not by
+// `__retbuf`, the name it had; `code` as it came where the body ends in anything else.
+pub fn named_list_calls(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+  bl = match code { NdBlock { block } => block[0], _ => return code };
+  buf = el_ex_return::vector_buffer(e, vars);
+  if buf < 0 || !el_ex_deliver_exit::ends_in(bl, buf) {
+    return code;
+  }
+  ir::NdBlock { block: [el_ex_deliver_exit::collapse_tail_calls(vars, bl, buf)] }
+}
+
 pub fn lambda_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> LambdaExits {
   as_is = LambdaExits { code: code, done: false };
   bl = match code { NdBlock { block } => block[0], _ => return as_is };
   ba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb));
   row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-  // The buffer took the name of the local the body ends in (`r = f(3); r`), which no attribute has: the calls bound to
-  // that local fill it.
-  if ba < 0 && el_ex_deliver_exit::ends_in(bl, rb) {
-    return LambdaExits { code: ir::NdBlock { block: [el_ex_deliver_exit::collapse_tail_calls(vars, bl, rb)] }, done: false };
-  }
   if len(bl.operators) == 0 || ba < 0 || row < 0 {
     return as_is;
   }
@@ -88,6 +96,21 @@ pub fn lambda_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     },
     _ => {}
   }
+  if tail is NdBlock {
+    nested = own_list_of_block(vars, tail, rb);
+    if nested && result is TyOptional {
+      el::refuse(e, "a closure that may answer null and ends in a block naming a list of its own");
+      return as_is;
+    }
+    if nested {
+      // (`{ r = [9]; if c { r = f(1); }; r }` inside the body: what the block answers is copied in.)
+      nb = ir::NdVar { n: rb };
+      bl.operators[-1] = el_ir::v_block([el::cl(e, "OpClearVector", [nb]), el::cl(e, "OpAppendVector", [nb, tail, ir::NdInt { n: row }]), nb], el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]), "one_buffer_vec_copy");
+      e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, if published { el_types::deps(ret) } else { el_types::deps(ret) + [ba] })];
+      bl.result = [el_types::without_deps(el_types::base(result))];
+      return LambdaExits { code: cleared_on_entry(e, bl, rb, result), done: true };
+    }
+  }
   v = match tail { NdVar { n } => n, _ => -1 };
   // (The buffer took the tail local's name: with an earlier exit that filled it too.)
   if v >= 0 && v == rb {
@@ -127,6 +150,16 @@ pub fn lambda_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   }
   bl.result = [if opt { ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) } } else { el_types::without_deps(el_types::base(result)) }];
   LambdaExits { code: if published { ir::NdBlock { block: [bl] } } else { cleared_on_entry(e, bl, rb, result) }, done: true }
+}
+
+// Is `tail` a plain block that ends in a list this function owns and that is not its buffer?
+fn own_list_of_block(vars: el_vars::Vars, tail: ir::Node, rb: integer) -> boolean {
+  v = match el_ex_deliver_exit::peel_tail_blocks(tail) { NdVar { n } => n, _ => return false };
+  if v == rb || vars.vars[v]!.argument || !(el_types::base(el_vars::tp(vars, v)) is TyVector) {
+    return false;
+  }
+  ds = el_types::deps(el_vars::tp(vars, v));
+  len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(vars.vars) && !vars.vars[ds[0]!]!.argument && (starts_with(el_vars::label(vars, ds[0]!), "__ref_") || starts_with(el_vars::label(vars, ds[0]!), "__vdb_"))
 }
 
 // The body `bl`, emptying the buffer `rb` first: a caller's loop hands the same buffer every time
@@ -356,8 +389,10 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
   if len(bl.operators) == 0 {
     return;
   }
-  // (A default the program wrote as a block is that block inside the body, and ends as it does.)
-  match if dflt_fn { el_ex_deliver_exit::peel_tail_blocks(bl.operators[-1]!) } else { el_ir::unspan(bl.operators[-1]) } {
+  // (A default the program wrote as a block is that block inside the body, and ends as it does.  So does a body that
+  // ends in a block naming a local, `{ r = f(3); r }`.)
+  peeled = el_ex_deliver_exit::peel_tail_blocks(bl.operators[-1]!);
+  match if dflt_fn || (peeled is NdVar) { peeled } else { el_ir::unspan(bl.operators[-1]) } {
     NdCall { def_nr: rcd, args: rca } => {
       rw = match el_ir::unspan(rca[-1] ?? ir::NdNull) { NdVar { n: rwn } => if starts_with(el_vars::label(vars, rwn), "__ref_") && !vars.vars[rwn].argument { rwn } else { -1 }, _ => -1 };
       if rw < 0 || (el_walk::native_here(e, rcd) && !e.bodied_ahead.contains(rcd)) || el_ex_text_return::forwards_foreign_store(e, rcd, 0) {
@@ -375,12 +410,12 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
       }
     },
     NdVar { n: gv } => {
-      gcap = len([for lc in e.captures if lc.name == el_vars::name_of(vars, gv) { 1 }]) > 0 || var_bound_from_capture_p1(e, vars, bl.operators, gv);
+      gcap = len([for lc in e.captures if lc.name == el_vars::name_of(vars, gv) { 1 }]) > 0 || var_bound_from_capture_p1(e, vars, el_ex_deliver_exit::tail_statements(bl), gv);
       // (Asked of the LOCAL, not of the result: a local typed `vector<T>?` waits for the reserved
       // buffer, `AwaitReservedBuffer`; a dense one under a nullable result grows.  One appended to
       // in two places is `SkipReassigned`.  One bound to a branch, at any depth of the body, waits
       // too: grown, the bind drops the caller's list for the arm's and nobody frees it.)
-      if !(el_types::base(result) is TyVector) || vars.vars[gv].argument || !(el_types::unrewritten(el_vars::tp(vars, gv)) is TyVector) || starts_with(el_vars::label(vars, gv), "__ncc_") || el_ex_copy::child_allocs(e, vars, code, gv) >= 2 || gcap || el_ex_deliver_arms::bound_to_branch(code, gv) || el_ex_deliver_syntax::branch_bound_syntax(e, vars.body, el_vars::name_of(vars, gv)) || vars.sunk_vectors.contains(gv) || el_retpromo::syn_bound_to_branch(e, vars.body, el_vars::name_of(vars, gv)) {
+      if !(el_types::base(result) is TyVector) || vars.vars[gv].argument || !(el_types::unrewritten(el_vars::tp(vars, gv)) is TyVector) || starts_with(el_vars::label(vars, gv), "__ncc_") || el_ex_copy::child_allocs(e, vars, code, gv) >= 2 || gcap || el_ex_deliver_arms::bound_to_branch(code, gv) || el_ex_deliver_syntax::branch_bound_syntax(e, vars.body, el_vars::name_of(vars, gv)) || vars.sunk_vectors.contains(gv) || el_retpromo::syn_bound_to_branch(e, vars.body, el_vars::name_of(vars, gv)) || el_retpromo::syn_call_rebound_nested(e, vars.body, el_vars::name_of(vars, gv), false) || el_retpromo::syn_rebound_reading_itself(e, vars.body, el_vars::name_of(vars, gv)) {
         return;
       }
       for gd in el_types::deps(el_vars::tp(vars, gv)) {

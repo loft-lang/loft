@@ -78,6 +78,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     pre_lift_tmp: [],
     ncc_lifts: [],
     ncc_home: [],
+    ncc_holder_of: [],
     read_blocks: [],
     ncc_bound: [],
     lift_texts: [],
@@ -154,7 +155,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     views_to_materialise: [],
     materialise_buffers: [],
     arm_projection_temps: arm_projection_temps_in(b, orig_code, orig_vars),
-    read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars), cw_done: ops.cw_done, cw_mask: ops.cw_mask),
+    read_only_locals: read_and_never_told(b, orig_code, orig_vars, ops.cw_done, ops.cw_mask),
     written_through: scope_copy_events::frame_writes(b, ops.ev, orig_code, orig_vars, ops.cw_done, ops.cw_mask),
     store_flow: scope_store_flow::sources(flow),
     flow_edges: flow.edges,
@@ -183,6 +184,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     tuple_call_mint: [],
     tuple_member_now: [],
     tuple_moved: [],
+    tuple_returned: [],
     tuple_depth: [],
     written_tuple_members: scope_tuple_members::written_tuple_members_in(orig_code),
     tuple_claimants: scope_tuple_members::tuple_claimants_in(b, orig_code, orig_vars),
@@ -1901,4 +1903,15 @@ fn mentions_among(items: vector<ir::Node>, v: integer) -> integer {
     k += mentions_of(c, v);
   }
   k
+}
+
+// The record locals that are only read, and whose copy nothing tells from its place.
+fn read_and_never_told(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<boolean> {
+  only = scope_const_fn::read_only_record_locals(b, code, scope_fn::count(f), cw_done: cw_done, cw_mask: cw_mask);
+  for v in scope_call_writes::told_locals(b, code, f, cw_done, cw_mask) {
+    if v < len(only) {
+      only[v] = false;
+    }
+  }
+  only
 }

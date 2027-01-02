@@ -18,6 +18,7 @@ cycle follows is [RELEASE.md](../RELEASE.md); this tree is what each cycle did w
 | [`2026-10`](2026-10/README.md) | release state (opened mid-cycle 2026-09-16): the halfway audit — what the mid rows report and what the cycle owes |
 | [`2026-11`](2026-11/README.md) | release state (opened mid-cycle 2026-10-16): the halfway reads, main's reds and what the cycle owes |
 | [`2026-12`](2026-12/README.md) | release state (mid-cycle ticks 2026-11-14; pre-tag prep 2026-11-29): C-only backend flip, open issue queue, and remaining release gates |
+| [`2027-01`](2027-01/README.md) | release state (opened 2027-01-01): the first release under the five criteria |
 
 ## What a cycle's directory holds
 

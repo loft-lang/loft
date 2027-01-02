@@ -66,7 +66,7 @@ pub fn note_walk_calls(e: el::El, f: &ir::Function, body: vector<ir::Node>, code
       }
       return false;
     }
-    if !(does.insert || does.remove || does.reverse || does.renew) {
+    if el_place_follow::moves_nothing(does) {
       continue;
     }
     removes = el_place_follow::one_removal(does);
@@ -141,6 +141,7 @@ pub fn follow_marked_calls(e: el::El) {
   marked = e.walk_marked;
   e.walk_marked = [];
   for m in marked {
+    e.forms.caller = m.d;
     def = el::def(e, m.d);
     def_body = el::body(e, m.d);
     if len(def_body.code) == 0 {

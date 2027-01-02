@@ -1314,6 +1314,7 @@ struct Finding {
 struct Ops {
     database: u32,
     copy_record: u32,
+    set_child_rec: u32,
     coro_retain: u32,
     free_ref: u32,
     free_if_distinct: u32,
@@ -1334,6 +1335,8 @@ struct Ops {
     unconditional: BTreeSet<u32>,
     conditional: BTreeSet<u32>,
     text_free: u32,
+    /// The functions some body takes as a value, read once where a check first asks.
+    taken_as_values: std::cell::OnceCell<Vec<u32>>,
 }
 
 impl Ops {
@@ -1342,6 +1345,7 @@ impl Ops {
         Ops {
             database: data.def_nr("OpDatabase"),
             copy_record: data.def_nr("OpCopyRecord"),
+            set_child_rec: data.def_nr("OpSetChildRec"),
             coro_retain: data.def_nr("OpCoroutineRetain"),
             free_ref: data.def_nr("OpFreeRef"),
             free_if_distinct: data.def_nr("OpFreeRefIfDistinct"),
@@ -1362,6 +1366,7 @@ impl Ops {
             unconditional: s.unconditional_ref_frees.iter().copied().collect(),
             conditional: s.conditional_ref_frees.iter().copied().collect(),
             text_free: s.text_free,
+            taken_as_values: std::cell::OnceCell::new(),
         }
     }
 }
@@ -2955,7 +2960,8 @@ fn fn_param_copy(function: &crate::variables::Function, val: &Value, value: &Val
 }
 
 /// Does `v` end — through its blocks' tails and both arms of every `if` — in tuple literals
-/// and tuple locals only, with at least one branch on the way?
+/// and tuple locals only, with at least one branch or a block inside a block on the way?
+/// (`x = { k = 1; v[k]! }`: `assign_bound` opens one block itself.)
 fn branch_ends_in_tuples(data: &Data, function: &crate::variables::Function, v: &Value) -> bool {
     fn tails(
         data: &Data,
@@ -2969,7 +2975,9 @@ fn branch_ends_in_tuples(data: &Data, function: &crate::variables::Function, v: 
             }
             Value::Block(bl) => {
                 let at = value_statement(data, &bl.operators)?;
-                tails(data, function, &bl.operators[at], branched)
+                let tail = &bl.operators[at];
+                let deeper = matches!(tail.unspan(), Value::Block(_));
+                tails(data, function, tail, branched || deeper)
             }
             Value::Tuple(_) => Some(branched),
             Value::Var(t) if is_tuple_local(function, *t) => Some(branched),

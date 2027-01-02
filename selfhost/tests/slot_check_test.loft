@@ -113,7 +113,7 @@ fn test_the_placement_of_every_kernel() {
       body = b!.data.bodies[d#index]!;
       if d.def_type != 1 || len(body.code) == 0 || body.code[0]! is NdNull { continue; }
       iv = scope::intervals(body.code[0]!, body.variables, ops);
-      shared = scope::range_aliases(body.code[0]!, body.variables, ops);
+      shared = scope::range_aliases(body.code[0]!, body.variables, ops, "");
       scope::assign_slots(body.variables, iv, shared, scope::local_start(body.variables), false, []);
       why = slot_check::fault(body.variables, iv, shared);
       assert(why == "", "{name}, {d.name}: {why}");

@@ -1635,7 +1635,7 @@ static uint32_t loft_st_reclaim_tail(loft_cx *cx, loft_store_t *s) {
 }
 
 /* `Store::claim_at`: the record at exactly `pos`, `size` words, carved out of the free blocks
- * that cover it (an image's tombstones are placed this way). */
+ * that cover it. */
 static uint32_t loft_st_claim_at(loft_cx *cx, loft_store_t *s, uint32_t pos, uint32_t size) {
     if (pos == LOFT_ST_PRIMARY) s->released_root = 0;
     uint32_t base = LOFT_ST_PRIMARY;
@@ -1686,6 +1686,20 @@ static uint32_t *loft_st_kept_positions(loft_cx *cx, const loft_store_t *s, uint
     return out;
 }
 
+/* `Store::block_end`. */
+static uint32_t loft_st_block_end(loft_cx *cx, const loft_store_t *s, uint32_t pos) {
+    int32_t h = pos < s->size ? loft_st_i32(cx, s, pos, 0) : 0;
+    if (h == 0) { fputs("loft: a block past the store's end\n", stderr); abort(); }
+    return pos + (uint32_t) (h < 0 ? -h : h);
+}
+
+/* `Store::free_piece`. */
+static void loft_st_free_piece(loft_cx *cx, loft_store_t *s, uint32_t from, uint32_t end) {
+    if (from >= end) return;
+    loft_set_free_header(cx, s, from, (int32_t) (end - from));
+    loft_fl_insert(cx, s, from);
+}
+
 /* `Store::entomb_kept`: after a reset, each kept position past the root becomes a tombstone
  * again, so a stored reference to it still reads null (`@FR-H-Removed`). */
 static void loft_st_entomb_kept(loft_cx *cx, loft_store_t *s, const uint32_t *kept, uint32_t n) {
@@ -1694,14 +1708,28 @@ static void loft_st_entomb_kept(loft_cx *cx, loft_store_t *s, const uint32_t *ke
         int32_t h = loft_st_i32(cx, s, LOFT_ST_PRIMARY, 0);
         root_end = LOFT_ST_PRIMARY + (uint32_t) (h < 0 ? -h : h);
     }
+    /* The positions ascend, so one walk over the blocks places them all: `[from, end)` is what is
+     * left of the free block in hand, and a piece between two positions is free again. */
+    uint32_t from = LOFT_ST_PRIMARY, end = LOFT_ST_PRIMARY;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t pos = kept[i];
         if (pos < root_end || pos >= s->size) continue;
-        loft_st_claim_at(cx, s, pos, 1);
-        loft_bits_remove(cx, &s->claims, pos);
-        loft_bits_insert(cx, &s->removed, pos);
+        if (pos >= end) {
+            loft_st_free_piece(cx, s, from, end);
+            do {
+                from = end;
+                end = loft_st_block_end(cx, s, from);
+            } while (pos >= end);
+            if (loft_st_i32(cx, s, from, 0) >= 0) { fputs("loft: entomb_kept on a claimed block\n", stderr); abort(); }
+            loft_fl_remove(cx, s, from);
+        }
+        loft_st_free_piece(cx, s, from, pos);
+        loft_st_set_i32(cx, s, pos, 0, 1);
         loft_st_set_i32(cx, s, pos, 4, 0);
+        loft_bits_insert(cx, &s->removed, pos);
+        from = pos + 1;
     }
+    loft_st_free_piece(cx, s, from, end);
 }
 
 /* `Store::holds_only_root`. */

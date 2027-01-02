@@ -27,6 +27,7 @@ use scope_phase;
 use scope_args;
 use scope_wrapper;
 use scope_join_rewrite;
+use scope_own_tail;
 use scope_unnamed_vectors;
 use scope;
 use scope_pure;
@@ -43,6 +44,8 @@ use scope_text_replace;
 use scope_confinement;
 use scope_last_use;
 use scope_bound_append;
+use scope_copy_dump;
+use scope_var_table;
 use scope_buffer_detach;
 use scope_take_local;
 use scope_byte_copy;
@@ -50,6 +53,7 @@ use scope_view_walk;
 use scope_vec_copy;
 use scope_forward_result;
 use scope_tuple_fn_mirror;
+use scope_made_closures;
 use scope_slice_text;
 use scope_slice_into;
 use scope_repeat_run;
@@ -61,10 +65,12 @@ use scope_move_elide;
 use scope_compact;
 use scope_host_store;
 use scope_host_result;
+use scope_held_by_another;
 use scope_lent_answer;
 use scope_rebind_place;
 use scope_null_exit;
 use scope_stored_refs;
+use scope_fresh_passes;
 use scope_capture_takeover;
 use scope_return_field;
 use scope_place_result;
@@ -122,7 +128,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // COPY variant where the move cannot be observed; on the parser's final bodies, before any
   // rewrite of this pass, and the variants are checked with the rest (they come after `from`).
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
-  own::pin_return_classes(b, from, call_groups::on_file_circles(b));
+  groups = call_groups::callee_first_groups(b);
+  own::pin_return_classes(b, from, call_groups::on_file_circles(b, groups), call_groups::circles(groups));
   scope_variants::fill_value_bodies(b, from);
   // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
   scope_answer_copies::copy_before_releases(b, from);
@@ -152,6 +159,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   ivs_out = [for _ in b.data.definitions { empty_iv }];
   // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.
   scope_bound_append::rewrite_program(b, from);
+  scope_copy_dump::dump_all(b);
   // Tier-0 borrow elision (`elide_borrows`), then the last-use move elision (`move_elide`, @PLN90
   // phase B: a dead-after owned source built in its destination), each over every function in
   // turn, on the parser's bodies.
@@ -250,6 +258,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   }
   // A store freed later than it has to be is a fault of these passes, which a program does not show.
   guarded = env_variable("LOFT_STORE_GUARD") != null;
+  stored_refs = scope_literal_host::has_reference_fields(b);
   for d_nr in order {
     for d in b.data.definitions[d_nr..d_nr + 1] {
       d_body = &b.data.bodies[d_nr]!;
@@ -258,10 +267,12 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       // A join copied into a container gives its bare call arms an owner before any analysis.
       vars = scope_fn::copy_function(d_body.variables);
+      // `@FR-H-Move` — a rebind that ends in the local itself is its block's statements.
+      parsed = scope_own_tail::as_statements(b, d_body.code[0]!, vars);
       // `@FR-E-Place` — a held place something moves is addressed where it is used.
       standing: vector<integer> = [];
       mdist = scope_held_places::MoveDist { dmap: ops.dmap, dstart: ops.dstart, dend: ops.dend, dhas: ops.disturbs };
-      placed = scope_held_places::address_where_used(b, d_nr, d_body.code[0]!, vars, mdist, own::ops_of(b), standing);
+      placed = scope_held_places::address_where_used(b, d_nr, parsed, vars, mdist, own::ops_of(b), standing);
       // `@FR-L-CapOne` — each captured value of a rebound fn local has a name of its own.
       named = scope_value_names::one_name_per_value(b, placed, vars);
       // `@FR-L-CapOwn` — a value read after a wrapped closure took it is read by a second name.
@@ -290,7 +301,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       orig_code = scope_called_closures::closures_outlive_their_frames(b, orig_code, vars);
       // `@FR-L-CapKeep` — a tuple local's fn member is mirrored by a fn local of its own.
       orig_code = scope_tuple_fn_mirror::name_yielded_answers(b, d_nr, orig_code, vars);
-      orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(b, orig_code, vars);
+      // `@FR-L-CapOwn` — a closure made for a name that may hold the caller's has an owner of its own.
+      owned = scope_made_closures::own_the_made(b, orig_code, vars);
+      orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(b, owned.code, vars, owned.views);
       // `@FR-H-Drop` — a `return` of another vector releases the elements the buffer still holds.
       orig_code = scope_delivery::release_displaced(b, ops, d_nr, orig_code, vars);
       // `@FR-L-CapOwn` — a closure replaced on some paths is its name's on the others.
@@ -410,7 +423,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // `@FR-R-ExitVector`).
       code = scope_stored_refs::keep_placed_results(b, ph.code, ph.function);
       // `@FR-H-RefHome` — a copied-out home's record is evacuated before each free of its owner.
-      code = scope_stored_refs::insert_evacuations(b, code, d.ref_evacuations);
+      code = scope_stored_refs::insert_evacuations(b, code, ph.function, d.ref_evacuations);
+      // `@FR-H-Removed` — a store a loop refills keeps no position where nothing outside names it.
+      if stored_refs { code = scope_fresh_passes::mint_anew(b, code, ph.function); }
       // `@FR-L-CapOwn`, @C180 — a closure that outlives the owner of a parameter it captured
       // takes that store over: decided on the settled IR, where the pass placed the frees.
       code = scope_capture_takeover::rewrite(b, d_nr, code, ph.function);
@@ -482,7 +497,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       iv = scope::intervals(code, f, iops);
       ivs_out[d_nr] = iv;
-      scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f), b.open_world, gen_facts::stopped_slots(b.data, d_nr));
+      scope::assign_slots(f, iv, scope::range_aliases(code, f, iops, b.data.definitions[d_nr]!.name), scope::local_start(f), b.open_world, gen_facts::stopped_slots(b.data, d_nr));
       zcode = scope::zero_var_size(code);
       b.data.bodies[d_nr].code = [zcode];
       scope_view_walk::clear_pd_memo(vw);
@@ -534,6 +549,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
     }
     relayout_host_result(b, lt, ivs_out);
   }
+  // `@FR-R-CopyView` — a value only read names the place another name holds it at: what a call
+  // answered out of an argument, or a plain name.
+  scope_held_by_another::rewrite_program(b, from, settled);
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
   // last of its names to let go, decided by store identity at each let-go point.
   scope_rebound_captures::release_rebound_captures(b, from, settled, ops);
@@ -592,6 +610,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
   lay_out_closure_frames(b, from, settled, ivs_out);
+  scope_var_table::dump(b);
   own::unpin_return_classes(b, from, call_groups::self_callers(b, from));
   if (env_variable("LOFT_REPORT_STATE") ?? "") == "1" {
     store_records::populate_store_facts(b, from, settled);
@@ -749,6 +768,6 @@ fn relayout_host_result(b: ir::Bundle, d_nr: integer, ivs_out: &vector<scope::In
   if d_nr < len(ivs_out) {
     ivs_out[d_nr] = hiv;
   }
-  scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops), scope::local_start(hf), b.open_world, gen_facts::stopped_slots(b.data, d_nr));
+  scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops, b.data.definitions[d_nr]!.name), scope::local_start(hf), b.open_world, gen_facts::stopped_slots(b.data, d_nr));
   b.data.bodies[d_nr].code = [scope::zero_var_size(hcode)];
 }

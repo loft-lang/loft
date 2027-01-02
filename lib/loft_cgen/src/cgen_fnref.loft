@@ -12,12 +12,12 @@
 
 use ir;
 use own;
-use cgen::(Cx);
-use cgen_w::*;
 use binds;
 use cgen_types;
 use loop_shape;
 use opt_non_sentinel;
+use cgen_cx::*;
+use cgen_w::*;
 
 const SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum"];
 

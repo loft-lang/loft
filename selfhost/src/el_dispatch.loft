@@ -18,6 +18,7 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
+use el_schema;
 use el_convert;
 use el_expressions;
 use el_ex_object;
@@ -30,6 +31,8 @@ use el_definitions;
 use diagnostics;
 use el_diag;
 use el_ex_substitute;
+use el_ex_instance;
+use own;
 
 // `identity` for an OPEN instance, bound to another template's variable: that variable is spelled by
 // its placeholder's name, `U#2`, alone (`i_3U#2_n_hole`) or as a tuple's member (`__tuple<integer,T#4>`).
@@ -476,7 +479,11 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
           return "";
         }
       }
-      return member_key(full_chk, name);
+      // A set of the standard library is in every scope without being bound here: a function of the program stands
+      // beside it under its own name (`library_set`).
+      if el::def(e, lib_set).source != el::STD_SOURCE {
+        return member_key(full_chk, name);
+      }
     }
   }
   incumbent = el::source_nr(e, e.source, key);
@@ -733,8 +740,8 @@ pub fn enum_fn(e: el::El) {
   todo: vector<ir::NameNr> = [];
   for d in e.b.data.definitions {
     // `@FR-F-Recv` — a function the program named: what the compiler made (a lambda, the function
-    // of a default) implements no method.
-    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || d.made || compiler_written(ir::def_label(d)) {
+    // of a default, the release of a variant that a placed file's header brings) implements no method.
+    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || d.made || compiler_written(ir::def_label(d)) || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept") || d.name.ends_with("_OpCopyAll") {
       continue;
     }
     recv = receiver_def_nr(e, d#index);
@@ -746,10 +753,13 @@ pub fn enum_fn(e: el::El) {
     if en < 0 || enum_answers(e, name, en) || has_attribute(el::def(e, en), name) {
       continue;
     }
-    if overload_set_owns_dispatch(e, name, en) {
-      past = dispatches_past_receiver(e, name, en);
+    // (The scan runs over every file's definitions: the set is the one `d`'s own file names, as the
+    // enum's attribute above is asked of the enum.)
+    routines = set_members(e, el::def_nr_seen_by(e, d#index, name));
+    if overload_set_owns_dispatch(e, routines, en) {
+      past = dispatches_past_receiver(e, routines, en);
       free_member = false;
-      for r in overload_routines(e, name) {
+      for r in routines {
         if el::def(e, r).name.starts_with("f_") {
           free_member = true;
         }
@@ -857,7 +867,7 @@ fn join_enum_lattice_sets(e: el::El) {
   }
   // Rust walks the groups in key order: by name, then by enum.
   for x in sorted_groups(groups) {
-    if !(x.at_variant && (x.at_enum || dispatches_past_receiver(e, x.name, x.en))) {
+    if !(x.at_variant && (x.at_enum || dispatches_past_receiver(e, overload_routines(e, x.name), x.en))) {
       continue;
     }
     main = el::def_nr(e, x.name);
@@ -998,11 +1008,11 @@ pub fn set_members(e: el::El, set: integer) -> vector<integer> {
   out
 }
 
-// Does the overload set `name` on enum `en` dispatch by its own members, so no dispatcher is
+// Does the overload set `routines` on enum `en` dispatch by its own members, so no dispatcher is
 // made beside it: a member is a free function (`f_…`) or takes the enum as its first parameter,
 // or the set dispatches past its receiver.
-fn overload_set_owns_dispatch(e: el::El, name: text, en: integer) -> boolean {
-  for r in overload_routines(e, name) {
+fn overload_set_owns_dispatch(e: el::El, routines: vector<integer>, en: integer) -> boolean {
+  for r in routines {
     if el::def(e, r).name.starts_with("f_") {
       return true;
     }
@@ -1011,15 +1021,15 @@ fn overload_set_owns_dispatch(e: el::El, name: text, en: integer) -> boolean {
       return true;
     }
   }
-  dispatches_past_receiver(e, name, en)
+  dispatches_past_receiver(e, routines, en)
 }
 
 // Two members on one variant of `en` that differ after
 // the receiver.
-fn dispatches_past_receiver(e: el::El, name: text, en: integer) -> boolean {
+fn dispatches_past_receiver(e: el::El, routines: vector<integer>, en: integer) -> boolean {
   seen_v: vector<integer> = [];
   seen_r: vector<text> = [];
-  for r in overload_routines(e, name) {
+  for r in routines {
     ps = visible_params(e, r);
     v = match el_types::peel_link(ps[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
     if v < 0 || el::def(e, v).def_type != el::DT_ENUM_VALUE || el::def(e, v).parent != en {
@@ -1051,7 +1061,8 @@ pub fn file_has_pending_fn(e: el::El, name: text) -> boolean {
     e.fn_words_file = e.file;
     e.fn_words = [];
     after_fn = false;
-    for ln in e.lines {
+    for li in 0..e.cur_lines_len() {
+      ln = e.cur_line_at(li);
       w = "";
       in_str = false;
       in_bt = false;
@@ -1580,7 +1591,7 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
   fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
   // `Box<T>` and `B.Item` rank as the concrete types the binding names (@PLN165 D5,
   // `@FR-G-Companion`): the associated bindings above, and the open instances it closes.
-  el_types::open_instance_bindings(e, d, fb.vars, fb.types);
+  el_schema::open_instance_bindings(e, d, fb.vars, fb.types);
   params = visible_params(e, d);
   r: vector<integer> = [];
   for p in params[0..len(args)] {
@@ -1612,7 +1623,7 @@ pub fn content_comparable(e: el::El, concrete: integer) -> boolean {
   dt == el::DT_STRUCT || dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
 }
 
-// `@FR-G-Sat-Print`: does `@FR-F-Render` format `concrete` out of the box — a struct that is no
+// `@FR-G-Sat-Print`: does `@FR-F-Render` format `concrete` out of the box — a struct or a
 // tuple, an enum or variant, a vector, a keyed collection, a generator handle (its kind)?  The
 // bound follows the formatter, one predicate (`@C177`).
 fn structurally_printable(e: el::El, concrete: integer) -> boolean {
@@ -1621,10 +1632,7 @@ fn structurally_printable(e: el::El, concrete: integer) -> boolean {
   }
   nm = el::def(e, concrete).name;
   dt = el::def(e, concrete).def_type;
-  if dt == el::DT_STRUCT {
-    return !nm.starts_with("__tuple<");
-  }
-  dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "iterator" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
+  dt == el::DT_STRUCT || dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "iterator" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
 }
 
 fn is_operator_alias(e: el::El, iface: integer, child_nr: integer, method: text) -> boolean {
@@ -3100,7 +3108,7 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
     } else {
       ab = associated_bindings(e, selected, b!);
       fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
-      el_types::open_instance_bindings(e, selected, fb.vars, fb.types);
+      el_schema::open_instance_bindings(e, selected, fb.vars, fb.types);
       // (`T := vector<T>`, a template that hands its list on, is put in once.)
       el_ex_substitute::bind_holders(e, el::def(e, selected).returned[0] ?? ir::TyUnknown { n: 0 }, fb.vars, fb.types)
     }

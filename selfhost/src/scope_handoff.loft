@@ -291,6 +291,10 @@ fn collection_copy_handoff(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, 
   src = ends % 65536;
   // A value staged for a write through a `&` variable is placed there whole (loft#3004).
   staged = scope_fn::fn_label(f, src).starts_with("__refvec_rhs_") && scope_drops::is_droppable_link(s, b, f, dst);
+  // So is one held ahead of its write, where the statement can be left (`@FR-E-Left`).
+  if scope_fn::fn_label(f, src).starts_with("_value_") && env_variable("LOFT_NO_HELD_VALUE_MOVE") == null {
+    staged = true;
+  }
   if dst == src || scope_fn::is_argument(f, src) || (scope_fn::is_compiler_generated(f, src) && !staged) {
     return -1;
   }
@@ -486,8 +490,9 @@ fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir
   match a {
     NdCall { def_nr, args } => {
       src = -1;
-      if def_nr == s.ops.copy_record && len(args) >= 3 {
-        h = copy_record_handoff(s, b, args, f);
+      at = scope_join_rewrite::copied_source_at(b, def_nr, args);
+      if at >= 0 {
+        h = copy_record_handoff(s, b, args, at, f);
         if h >= 0 && type_hooks::owns_droppable(b, scope_fn::tp(f, h)) {
           src = h;
         }
@@ -765,13 +770,14 @@ pub fn drop_handoff_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
 // `__ref`, a lambda's `__retbuf`, a local promoted onto the buffer) is a move (`@FR-H-Move`), so
 // the release goes with the value instead of running at the function's end (@PLN163: a leased
 // capture copy returned from a lambda was released twice).
-pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> integer {
-  record = converted_tuple_record(b, args[0]!, f);
+// `at` is the operand that holds the source (`scope_join_rewrite::copied_source_at`).
+pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, at: integer, f: ir::Function) -> integer {
+  record = converted_tuple_record(b, args[at]!, f);
   if record >= 0 {
     return record;
   }
-  src = scope_scan::drop_bearing_source(s, args[0]!, f);
-  dst = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
+  src = scope_scan::drop_bearing_source(s, args[at]!, f);
+  dst = match scope_fn::unspan(args[1 - at]!) { NdVar { n } => n, _ => -1 };
   to_buffer = dst >= 0 && (scope_fn::fn_label(f, dst).starts_with("__ref") || scope_fn::fn_label(f, dst) == "__retbuf" || scope_drops::is_promoted_ret_buffer(s, b, f, dst));
   if src >= 0 && to_buffer {
     from = src;
@@ -784,7 +790,7 @@ pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir
       return moved;
     }
   }
-  if !copy_record_moves_source(b, args, f) {
+  if !copy_record_moves_source(b, args, at, f) {
     return -1;
   }
   src
@@ -820,9 +826,9 @@ fn converted_tuple_record(b: ir::Bundle, src: ir::Node, f: ir::Function) -> inte
 
 // The copy frees its source (`0x8000`), or lands
 // in a container whose cascade releases what it holds.
-pub fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> boolean {
+pub fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, at: integer, f: ir::Function) -> boolean {
   bit = match scope_fn::unspan(args[2] ?? ir::NdNull) { NdInt { n } => (n / 32768) % 2 == 1, _ => false };
-  bit || (len(args) > 1 && (scope_join_rewrite::copy_hands_off(b, args[1]!, f) || scope_join_rewrite::appends_to_element(b, args[1]!, f)))
+  bit || scope_join_rewrite::copy_hands_off(b, args[1 - at]!, f) || scope_join_rewrite::appends_to_element(b, args[1 - at]!, f)
 }
 
 // The hand-offs ONE node makes, into `out`: a generator
@@ -836,8 +842,9 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
       g = handle_handoff(s, def_nr, args, f);
       if g >= 0 && !scope_fn::has(s.per_path_pairs, pair(scope_fn::NONE, g)) {
         scope_scan::set_add(out, g);
-      } else if def_nr == s.ops.copy_record && len(args) >= 3 {
-        stopped = copy_record_handoff(s, b, args, f);
+      } else {
+        at = scope_join_rewrite::copied_source_at(b, def_nr, args);
+        stopped = if at >= 0 { copy_record_handoff(s, b, args, at, f) } else { -1 };
         if stopped >= 0 && !scope_fn::has(s.per_path_pairs, pair(scope_fn::NONE, stopped)) {
           scope_scan::set_add(out, stopped);
         }
@@ -880,8 +887,9 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
 pub fn arm_handoff_flags(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> vector<integer> {
   stopped: vector<integer> = [];
   g = handle_handoff(s, d_nr, args, f);
-  if d_nr == s.ops.copy_record && len(args) >= 3 {
-    h = copy_record_handoff(s, b, args, f);
+  at = scope_join_rewrite::copied_source_at(b, d_nr, args);
+  if at >= 0 {
+    h = copy_record_handoff(s, b, args, at, f);
     if h >= 0 {
       stopped = [h];
     } else {

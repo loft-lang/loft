@@ -971,6 +971,7 @@ pub struct SrOps {
   pub database: integer,
   pub database_np: integer,
   pub copy_record: integer,
+  pub set_child_rec: integer,
   pub coro_retain: integer,
   pub free_ref: integer,
   pub free_if_distinct: integer,
@@ -991,6 +992,8 @@ pub struct SrOps {
   pub unconditional: vector<integer>,
   pub conditional: vector<integer>,
   pub text_free: integer,
+  // The functions some body takes as a value.
+  pub taken_as_values: vector<integer>,
   pub own_ops: own::Ops,
 }
 

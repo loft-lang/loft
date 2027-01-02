@@ -905,10 +905,28 @@ fn round_radius(s: Solid) -> float {
 }
 ```
 
+**`field: pattern` tests a field** with the patterns a `match` arm takes there — a value, a range,
+`a | b`, `null`, a variant, a record, a list — and a field named alone is still bound:
+
+<!-- from tests/reference/is-check.loft -->
+```loft
+unit = Circle { radius: 1.0 };
+assert(unit is Circle { radius: 1.0 });           // the variant, and the value in it
+assert(shape is not Rect { width: 0.0..1.0 });
+if shape is Rect { width, height: 3.0..9.0 } {    // `width` bound, `height` tested
+  area = width;
+}
+```
+
+A test without a field named alone is a `boolean` like any other, so it stands beside `and`,
+`or` and `!`.  A name inside the pattern of a field (`is Box { s: Circle { r } }`) is refused: a
+`match` binds it.
+
 **Disambiguation:** `if s is Circle { radius } { body }` — the parser
 uses lookahead to distinguish field capture `{ ident [, ident]* }` from
 an if-body `{ statements }`.  If the `{` is followed by an identifier
-then `,` or `}`, it is a field capture; otherwise it is the if-body.  A capture binds each field
+then `,` or `}`, or a field is given a pattern, it is the list; otherwise it is the if-body, also
+where that opens with a declaration (`{ n: integer = 3; … }`).  A capture binds each field
 under its own name; to bind one under another name (`radius: r`), use `match` — `is Circle
 { radius: r }` is refused with that advice.  In a loop's filter the same reading leaves
 `[for s in shapes if s is Circle { s }]` without a body, which is refused: write

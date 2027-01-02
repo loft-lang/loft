@@ -652,10 +652,7 @@ impl Run<'_> {
     /// The slots the cascade of closure record type `d` frees: the offsets its live
     /// `_OpDropAll` releases (`OpFreeRef(OpGetDbRef(self, off))`), none for a retired cascade.
     pub(super) fn type_cascade_frees(&self, d: u32) -> BTreeSet<i32> {
-        let name = self.data.def(d).label();
-        let drop = self
-            .data
-            .def_nr(&format!("t_{}{name}_OpDropAll", name.len()));
+        let drop = self.data.drop_cascade_nr(d);
         let mut offs = BTreeSet::new();
         if drop != u32::MAX {
             let (free, get) = (
@@ -1166,11 +1163,19 @@ impl Run<'_> {
         self.list_beside_buffer(pts);
     }
 
-    /// Is this body one a call through a function value reaches: a lambda, or a function's value
-    /// body `__vb_…`?
+    /// Is this body one a call through a function value reaches: a lambda, a function's value
+    /// body `__vb_…`, or a function some body takes as a value itself (one with a value body is
+    /// named by that one there)?
     fn reached_by_value(&self) -> bool {
         let def = self.data.def(self.d_nr);
-        def.name.starts_with("__vb_") || def.name.starts_with("n___lambda") && !def.is_copied_body()
+        def.name.starts_with("__vb_")
+            || def.name.starts_with("n___lambda") && !def.is_copied_body()
+            || self
+                .ops
+                .taken_as_values
+                .get_or_init(|| crate::scopes::functions_taken_as_values(self.data))
+                .binary_search(&self.d_nr)
+                .is_ok()
     }
 
     /// `@FR-O-Buffer` — a body a call through a value reaches answers its vector in the buffer
@@ -1748,6 +1753,11 @@ impl Run<'_> {
         if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PENDING_VALUE").is_some()) {
             named.extend(self.pending.iter().flat_map(Self::stores_of));
         }
+        // A store a holder's stored reference names is read through that holder later
+        // (`@FR-H-RefHome`, `use_points`), also past the join of a path that made no such store.
+        if pointed_store_kept() {
+            named.extend(st.points.values().flat_map(Self::stores_of));
+        }
         let mut queue: Vec<SKey> = named.iter().copied().collect();
         let mut i = 0;
         while i < queue.len() {
@@ -1780,6 +1790,12 @@ impl Run<'_> {
 /// `LOFT_RECORDS_NO_SLOT_STORE_KEPT=1`.
 fn slot_store_kept() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SLOT_STORE_KEPT").is_some())
+}
+
+/// [`Run::normalize`] keeps an ended store that a holder's stored reference names; off with
+/// `LOFT_RECORDS_NO_POINTED_STORE_KEPT=1`.
+fn pointed_store_kept() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_POINTED_STORE_KEPT").is_some())
 }
 
 /// Does function `d` write a closure through its `&` parameter `i` on every run, itself or by a

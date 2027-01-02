@@ -48,6 +48,10 @@ A **decider** — code that, on each run, chooses whether or where a store is re
 A **check** does not: a detector that only reports a fault (`LOFT_STRICT_STORES`, `LOFT_POISON`,
 the `@FR-H-DropOnce` marks `OpDropEnter`/`OpDropLeave`, which run outside a production run and
 a shipped build) changes no release, and stays.
+**A comparison of what is there already** is no mechanic either (owner), where it decides no release.  `&a == &b`, put in
+by the compiler to see whether two names are one record, reads two places and keeps nothing.  What is not wanted is state
+that loft adds for itself, a count, a table or a mark: every site has to keep it right, and one that forgets makes it
+wrong.  A test that chooses whether a store is released stays a decider, and has its row below.
 **Teardown** does not either: when a fault jumps out of a test or a lazy driver call, every
 store that call made and did not free is released at the call's end, as a process exit releases
 everything.  It chooses no owner among holders, so it needs no § Allowed row (@C196).

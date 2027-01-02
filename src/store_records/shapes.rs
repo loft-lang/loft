@@ -1511,6 +1511,30 @@ impl Run<'_> {
         });
     }
 
+    /// The operands the calls under way at `st` hold.
+    pub(super) fn shapes_operands(st: &State) -> BTreeSet<usize> {
+        match &st.shapes {
+            Shapes::Set(gs) => gs.iter().flat_map(|g| g.args.keys().copied()).collect(),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    /// An exit leaves the calls it stands in: they take no operand any more, so what an operand
+    /// held hangs on its own name alone, and is a leak where that name is released on no path
+    /// (loft#3324).  `held` are the operands of the calls around the loop it ends in.
+    /// `LOFT_RECORDS_NO_OPERANDS_LEFT=1` keeps every operand.
+    pub(super) fn shapes_operands_left(&mut self, st: &mut State, held: &BTreeSet<usize>) {
+        if Self::shapes_operands(st).is_subset(held)
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_OPERANDS_LEFT").is_some())
+        {
+            return;
+        }
+        self.shapes_map(st, |_, mut g| {
+            g.args.retain(|k, _| held.contains(k));
+            vec![g]
+        });
+    }
+
     /// The value of the node just evaluated, per graph: one target, or several alternatives
     /// (a call whose answer is fresh on some paths and an argument's store on others), each a
     /// graph of its own.
@@ -3047,6 +3071,7 @@ impl Run<'_> {
         if !st.shapes.active() {
             return;
         }
+        self.shapes_operands_left(st, &BTreeSet::new());
         let params: Vec<u16> = self.params.clone();
         if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_REF_PARAM_EXIT").is_some()) {
             let attrs = self.data.def(self.d_nr).attributes();

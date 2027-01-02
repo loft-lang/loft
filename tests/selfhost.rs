@@ -82,6 +82,7 @@ selfhost_files! {
     the_selfhost_layout_change_tests_pass => "layout_change_test.loft",
     the_selfhost_layout_tests_pass => "layout_test.loft",
     the_selfhost_lazy_source_tests_pass => "lazy_source_test.loft",
+    the_selfhost_library_origin_tests_pass => "library_origin_test.loft",
     the_selfhost_library_programs_tests_pass => "library_programs_test.loft",
     the_selfhost_library_programs_built_tests_pass => "library_programs_built_test.loft",
     the_selfhost_library_programs_built_2_tests_pass => "library_programs_built_2_test.loft",
@@ -297,6 +298,7 @@ selfhost_files! {
     the_selfhost_paged_computed_default_tests_pass => "paged_computed_default_test.loft",
     the_selfhost_store_compact_load_tests_pass => "store_compact_load_test.loft",
     the_selfhost_upgrade_notice_tests_pass => "upgrade_notice_test.loft",
+    the_selfhost_source_parsed_once_tests_pass => "source_parsed_once_test.loft",
 }
 
 /// Files the port check (`selfhost/bench/lil_check.py`) runs, on both halves, and this run does not.
@@ -331,7 +333,10 @@ const PORT_CHECK_FILES: &[&str] = &[
     "called_shapes_test.loft",
     "called_trees_test.loft",
     "called_states_test.loft",
+    "called_switches_test.loft",
+    "called_traces_test.loft",
     "called_uses_test.loft",
+    "called_reach_test.loft",
     "called_kept_test.loft",
     "number_taken_test.loft",
     "pooled_buffer_test.loft",
@@ -344,6 +349,7 @@ const PORT_CHECK_FILES: &[&str] = &[
     "called_values_test.loft",
     "called_held_test.loft",
     "called_answers_test.loft",
+    "called_parsed_once_test.loft",
     "called_prompt_test.loft",
     "env_switches_test.loft",
     "pages_run_test.loft",

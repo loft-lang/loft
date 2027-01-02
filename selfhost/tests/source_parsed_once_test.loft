@@ -1,0 +1,50 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — @PLN253 S3, S4: per-file parse accounting (`per_file::note_parsed`, `note_placed`,
+// `format_parse_lines`) and settled `.stat` header source verification without reopening `.loft`
+// text (`per_file::source_unchanged`).  Live `lil_elab` single-parse verification runs beside the
+// built port tools in `selfhost/tests/called_parsed_once_test.loft`.
+//
+// @ARGS: --lib lib/loft_ir/src
+use per_file;
+
+fn clean_dir(dir: text) {
+  for nm in list_dir(dir) ?? [] {
+    p = "{dir}/{nm}";
+    if is_dir(p) {
+      clean_dir(p);
+    } else {
+      _ = delete(p);
+    }
+  }
+  _ = rmdir(dir);
+}
+
+#test
+fn test_parse_counts_and_settled_stat_sidecar() {
+  st = per_file::empty_placed_state();
+  per_file::note_parsed(st, "main.loft");
+  per_file::note_placed(st, "lib_a.loft");
+  per_file::note_placed(st, "lib_b.loft");
+  // Placing an already-noted file does not increment or duplicate its entry.
+  per_file::note_placed(st, "lib_a.loft");
+  per_file::note_placed(st, "main.loft");
+  got = per_file::format_parse_lines(st.file_parses).join("\n");
+  want = "  file parses (1 parsed, 2 from headers):\n    1  main.loft\n    0  lib_a.loft\n    0  lib_b.loft";
+  assert(got == want, "got:\n{got}\nwant:\n{want}");
+
+  root = "{temp_dir() ?? "."}/loft-s3-stat-{now()}-{ticks()}";
+  _ = mkdir_all(root);
+  src_f = "{root}/settled.loft";
+  src_txt = "pub fn k() -> integer {{ 7 }}\n";
+  _ = file(src_f).write(src_txt);
+  hdr_f = "{root}/settled.lh";
+  h = per_file::content_hash(src_txt);
+  mt = mtime(src_f);
+  _ = file("{hdr_f}.stat").write("{src_f}\t{mt}\t{src_txt.size()}\t{h}");
+  assert(per_file::source_unchanged(hdr_f, src_f, src_txt.size(), h), "settled .stat verifies unchanged source");
+  assert(!per_file::source_unchanged(hdr_f, src_f, src_txt.size() + 1, h), "size mismatch invalidates .stat");
+  assert(!per_file::source_unchanged(hdr_f, "{root}/missing.loft", src_txt.size(), h), "missing source fails");
+  clean_dir(root);
+}

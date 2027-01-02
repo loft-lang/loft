@@ -13,34 +13,34 @@
 
 use ir;
 use el_ir;
-use cgen::(Cx);
 use loop_shape;
 use cgen_types;
 use cgen_win;
 use cgen_lazy;
-use cgen_apart;
 use opt_hoist;
 use opt_non_sentinel;
-use cgen_fn;
 use own;
 use cgen_hoist;
-use cgen_w::*;
 use cgen_decode_view;
 use cgen_decode_structure;
-use cgen_scalar;
+use cgen_ask;
+use cgen_arg;
+use cgen_epilogue;
+use cgen_cx::*;
+use cgen_w::*;
 
 // One operand read as a text (`text_read`): a text field with nothing written after it is a
 // view of the field in place; anything else is evaluated as `arg_with` does.
 pub fn text_read(x: Cx, w: W, a: ir::Node, later_writes: boolean, ind: integer) -> E {
   field = match loop_shape::unspan(a) {
-    NdCall { def_nr, args } => len(args) == 2 && cgen_fn::def_name(x.b, def_nr) == "OpGetText",
+    NdCall { def_nr, args } => len(args) == 2 && cgen_ask::def_name(x.b, def_nr) == "OpGetText",
     _ => false,
   };
   if !field || later_writes || (env_variable("LOFT_NO_FIELD_VIEW") ?? "0") != "0" {
-    return cgen_fn::arg_with(x, w, a, later_writes, ind);
+    return cgen_arg::arg_with(x, w, a, later_writes, ind);
   }
   w.field_view = true;
-  e = cgen_fn::expr(x, w, a, ind);
+  e = x.up.expr(x, w, a, ind);
   w.field_view = false;
   e
 }
@@ -49,7 +49,7 @@ pub fn text_read(x: Cx, w: W, a: ir::Node, later_writes: boolean, ind: integer) 
 fn text_operand(x: Cx, w: W, args: vector<ir::Node>, i: integer, ind: integer) -> E {
   later_writes = false;
   for j in i + 1..len(args) {
-    if cgen_fn::may_write(x.b, args[j]!) {
+    if cgen_ask::may_write(x.b, args[j]!) {
       later_writes = true;
     }
   }
@@ -156,7 +156,7 @@ fn format_into_dest(x: Cx, w: W, dest: ir::Node, val: ir::Node, ind: integer) ->
     }
     fits = match loop_shape::unspan(op) {
       NdCall { def_nr, args } => {
-        name = cgen_fn::def_name(x.b, def_nr);
+        name = cgen_ask::def_name(x.b, def_nr);
         ok = (name.starts_with("OpFormat") || name.starts_with("OpAppend")) && len(args) > 0 && loop_shape::var_of(loop_shape::unspan(args[0])) == work;
         for a in args {
           if a#index > 0 && reads_any(a, work, dest_vars) {
@@ -179,7 +179,7 @@ fn format_into_dest(x: Cx, w: W, dest: ir::Node, val: ir::Node, ind: integer) ->
   w.work_dest = target;
   for op in ops {
     if op#index > 0 && op#index < len(ops) - 1 {
-      cgen_fn::stmt(x, w, op, ind);
+      x.up.stmt(x, w, op, ind);
     }
   }
   w.work_alias = -1;
@@ -202,18 +202,18 @@ fn format_long(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) ->
     return none();
   }
   dest = text_dest(w, args[0]);
-  radix = cgen_scalar::int_literal(args[2]);
-  token = cgen_scalar::int_literal(args[4]);
+  radix = cgen_ask::int_literal(args[2]);
+  token = cgen_ask::int_literal(args[4]);
   plus = bool_literal(args[5]);
   note = bool_literal(args[6]);
-  dir = cgen_scalar::int_literal(args[7]);
+  dir = cgen_ask::int_literal(args[7]);
   if radix == null || token == null || dir == null || plus < 0 || note < 0 {
     refuse(w, "{name} with a computed format");
     return none();
   }
   pair = [args[1], args[3]];
-  val = cgen_fn::arg(x, w, pair, 0, ind);
-  width = cgen_fn::arg(x, w, pair, 1, ind);
+  val = cgen_arg::arg(x, w, pair, 0, ind);
+  width = cgen_arg::arg(x, w, pair, 1, ind);
   // @PLN217 — a value held in 32 bits is formatted in 32 bits (`loft_format_int32`).
   f = if val.kind == K_INT32 { "loft_format_int32" } else { "loft_format_long" };
   v = if val.kind == K_INT32 { val.code } else { as_int(w, val) };
@@ -261,7 +261,7 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
             w.pending = [];
             for o in ops {
               if o#index < len(ops) - 1 {
-                cgen_fn::stmt(x, w, o, ind);
+                x.up.stmt(x, w, o, ind);
               }
             }
             inner = w.pending;
@@ -269,7 +269,7 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
             for t in inner {
               w.pending += [t];
             }
-            val = cgen_fn::expr(x, w, ops[len(ops) - 1], ind);
+            val = x.up.expr(x, w, ops[len(ops) - 1], ind);
             return E { code: "loft_text_concat(cx, &{dest}, {as_view(w, val)})", kind: K_VOID };
           }
         }
@@ -288,8 +288,8 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
       return none();
     }
     dest = text_dest(w, args[0]);
-    dir = cgen_scalar::int_literal(args[3]);
-    token = cgen_scalar::int_literal(args[4]);
+    dir = cgen_ask::int_literal(args[3]);
+    token = cgen_ask::int_literal(args[4]);
     if dir == null || token == null {
       refuse(w, "OpFormatText with a computed format");
       return none();
@@ -301,17 +301,17 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
   }
   if (name == "OpFormatFloat" || name == "OpFormatSingle") && count == 7 {
     dest = text_dest(w, args[0]);
-    token = cgen_scalar::int_literal(args[4]);
+    token = cgen_ask::int_literal(args[4]);
     plus = bool_literal(args[5]);
     if token == null || plus < 0 {
       refuse(w, "{name} with a computed format");
       return none();
     }
     four = [args[1], args[2], args[3], args[6]];
-    val = cgen_fn::arg(x, w, four, 0, ind);
-    width = cgen_fn::arg(x, w, four, 1, ind);
-    prec = cgen_fn::arg(x, w, four, 2, ind);
-    dir = cgen_fn::arg(x, w, four, 3, ind);
+    val = cgen_arg::arg(x, w, four, 0, ind);
+    width = cgen_arg::arg(x, w, four, 1, ind);
+    prec = cgen_arg::arg(x, w, four, 2, ind);
+    dir = cgen_arg::arg(x, w, four, 3, ind);
     value = if name == "OpFormatSingle" { "(double) {as_single(w, val)}" } else { as_float(w, val) };
     single = if name == "OpFormatSingle" { 1 } else { 0 };
     return E { code: "loft_format_float(cx, &{dest}, {value}, {as_int(w, width)}, {as_int(w, prec)}, {token}, {plus}, (int) {as_int(w, dir)}, {single})", kind: K_VOID };
@@ -340,7 +340,7 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
     // A borrowed walk variable views the element: its release frees nothing.
     v = loop_shape::var_of(loop_shape::unspan(args[0]));
     if v >= 0 && (w.borrowed[v] ?? false) {
-      if tested_roots(w, v) != null {
+      if cgen_epilogue::tested_roots(w, v) != null {
         return E { code: "loft_text_free(cx, &loft_own{v})", kind: K_VOID };
       }
       return E { code: "((void) 0)", kind: K_VOID };
@@ -357,7 +357,7 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
     return E { code: "loft_print(cx, {as_view(w, a)})", kind: K_VOID };
   }
   if (name == "OpLengthText" || name == "OpSizeText") && count == 1 {
-    a = cgen_fn::arg(x, w, args, 0, ind);
+    a = cgen_arg::arg(x, w, args, 0, ind);
     f = if name == "OpLengthText" { "loft_text_length" } else { "loft_text_size" };
     return E { code: "{f}(cx, {as_view(w, a)})", kind: K_INT };
   }
@@ -372,19 +372,19 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
     return E { code: "LOFT_BOOL_NULL", kind: K_BOOL };
   }
   if (name == "OpCastIntFromText" || name == "OpCastLongFromText") && count == 1 {
-    t = cgen_fn::expr(x, w, args[0], ind);
-    return E { code: "loft_int_of_text_at(cx, {as_view(w, t)}, {cgen_fn::site(w)})", kind: K_INT };
+    t = x.up.expr(x, w, args[0], ind);
+    return E { code: "loft_int_of_text_at(cx, {as_view(w, t)}, {cgen_arg::site(w)})", kind: K_INT };
   }
   if name == "OpGetTextSub" && count == 3 {
-    t = cgen_fn::arg(x, w, args, 0, ind);
-    from = cgen_fn::arg(x, w, args, 1, ind);
-    till = cgen_fn::arg(x, w, args, 2, ind);
+    t = cgen_arg::arg(x, w, args, 0, ind);
+    from = cgen_arg::arg(x, w, args, 1, ind);
+    till = cgen_arg::arg(x, w, args, 2, ind);
     return E { code: "loft_text_sub(cx, {as_view(w, t)}, {as_int(w, from)}, {as_int(w, till)})", kind: K_VIEW };
   }
   if (name == "OpTextSliceStart" || name == "OpTextSliceEnd") && count == 3 {
-    t = cgen_fn::arg(x, w, args, 0, ind);
-    from = cgen_fn::arg(x, w, args, 1, ind);
-    till = cgen_fn::arg(x, w, args, 2, ind);
+    t = cgen_arg::arg(x, w, args, 0, ind);
+    from = cgen_arg::arg(x, w, args, 1, ind);
+    till = cgen_arg::arg(x, w, args, 2, ind);
     fn_name = if name == "OpTextSliceStart" { "loft_text_slice_start" } else { "loft_text_slice_end" };
     return E { code: "{fn_name}(cx, {as_view(w, t)}, (loft_int) ({as_int(w, from)}), (loft_int) ({as_int(w, till)}))", kind: K_INT };
   }
@@ -392,10 +392,10 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
     return E { code: "((uint32_t) 0)", kind: K_CHAR };
   }
   if (name == "OpTextCharacter" || name == "OpTextCharacterNullable") && count == 2 {
-    t = cgen_fn::arg(x, w, args, 0, ind);
-    i = cgen_fn::arg(x, w, args, 1, ind);
+    t = cgen_arg::arg(x, w, args, 0, ind);
+    i = cgen_arg::arg(x, w, args, 1, ind);
     if name == "OpTextCharacter" {
-      return E { code: "loft_text_char_at(cx, {as_view(w, t)}, {as_int(w, i)}, {cgen_fn::site(w)})", kind: K_CHAR };
+      return E { code: "loft_text_char_at(cx, {as_view(w, t)}, {as_int(w, i)}, {cgen_arg::site(w)})", kind: K_CHAR };
     }
     return E { code: "loft_text_char(cx, {as_view(w, t)}, {as_int(w, i)})", kind: K_CHAR };
   }
@@ -403,27 +403,27 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
     // `@FR-R-PushFill`'s text clause: a push into a text a loop holds a window for.
     held = cgen_win::text_window(w, loop_shape::var_of(loop_shape::unspan(args[0])));
     if held.name != "" {
-      pushed = cgen_fn::expr(x, w, args[1], ind);
+      pushed = x.up.expr(x, w, args[1], ind);
       return E { code: "loft_tw_push(cx, &{held.name}, &{held.place}, {as_char(w, pushed)})", kind: K_VOID };
     }
     dest = text_dest(w, args[0]);
-    c = cgen_fn::expr(x, w, args[1], ind);
+    c = x.up.expr(x, w, args[1], ind);
     return E { code: "loft_push_code(cx, &{dest}, {as_char(w, c)})", kind: K_VOID };
   }
   if name == "OpCastTextFromBool" && count == 1 {
-    v = cgen_fn::expr(x, w, args[0], ind);
+    v = x.up.expr(x, w, args[0], ind);
     return E { code: "loft_bool_text(cx, {as_bool(w, v)})", kind: K_VIEW };
   }
   if name == "OpConvBoolFromText" && count == 1 {
-    t = cgen_fn::expr(x, w, args[0], ind);
+    t = x.up.expr(x, w, args[0], ind);
     return E { code: "(!loft_str_is_null(cx, {as_view(w, t)}))", kind: K_COND };
   }
   if name == "OpCastFloatFromText" && count == 1 {
-    t = cgen_fn::expr(x, w, args[0], ind);
+    t = x.up.expr(x, w, args[0], ind);
     return E { code: "loft_float_of_text(cx, {as_view(w, t)})", kind: K_FLOAT };
   }
   if name == "OpCastSingleFromText" && count == 1 {
-    t = cgen_fn::expr(x, w, args[0], ind);
+    t = x.up.expr(x, w, args[0], ind);
     return E { code: "loft_single_of_text(cx, {as_view(w, t)})", kind: K_SINGLE };
   }
   done = false;
@@ -448,7 +448,7 @@ fn viewable_arm(x: Cx, w: W, arm: ir::Node, slices: boolean) -> boolean {
     NdText { s: _ } => true,
     NdVar { n } => (w.shapes[n] ?? "") == "text" && (w.borrowed[n] ?? false),
     NdCall { def_nr, args } => {
-      if !slices || cgen_fn::def_name(x.b, def_nr) != "OpGetTextSub" || len(args) != 3 {
+      if !slices || cgen_ask::def_name(x.b, def_nr) != "OpGetTextSub" || len(args) != 3 {
         return false;
       }
       match loop_shape::unspan(args[0]) {
@@ -489,16 +489,16 @@ pub fn view_choice(x: Cx, w: W, node: ir::Node, ind: integer, done: &boolean) ->
       done = true;
       // The block's own statements first — the discharge's bind of the variable it tests.
       for op in pre {
-        cgen_fn::stmt(x, w, op, ind);
+        x.up.stmt(x, w, op, ind);
       }
-      test = as_cond(w, cgen_fn::expr(x, w, cond, ind));
+      test = as_cond(w, x.up.expr(x, w, cond, ind));
       view = "tv{len(w.decls) + 1}";
       w.decls += ["loft_str {view} = {{ 0, 0 }};"];
       line(w, ind, "if ({bare(test)}) {{");
-      a = cgen_fn::expr(x, w, then, ind + 1);
+      a = x.up.expr(x, w, then, ind + 1);
       line(w, ind + 1, "{view} = {as_view(w, a)};");
       line(w, ind, "}} else {{");
-      b = cgen_fn::expr(x, w, other, ind + 1);
+      b = x.up.expr(x, w, other, ind + 1);
       line(w, ind + 1, "{view} = {as_view(w, b)};");
       line(w, ind, "}}");
       E { code: view, kind: K_VIEW }
@@ -515,7 +515,7 @@ pub fn text_tail_view(x: Cx, w: W, node: ir::Node, ind: integer, done: &boolean)
     NdBlock { block } => block[0].operators,
     _ => return none(),
   };
-  if (env_variable("LOFT_NO_C_TAIL_VIEW") ?? "0") != "0" || cgen_fn::tail_capture(x.b, w, ops) >= 0 {
+  if (env_variable("LOFT_NO_C_TAIL_VIEW") ?? "0") != "0" || cgen_ask::tail_capture(x.b, w, ops) >= 0 {
     return none();
   }
   at = -1;
@@ -545,17 +545,17 @@ pub fn text_tail_view(x: Cx, w: W, node: ir::Node, ind: integer, done: &boolean)
   frames = len(w.headers);
   for o in ops {
     if o#index < at {
-      cgen_fn::stmt(x, w, o, ind);
+      x.up.stmt(x, w, o, ind);
       if plain_rules() && w.why == "" {
         cgen_hoist::bind_view_header(x, w, ops, o#index, ind);
       }
     }
   }
-  tail = cgen_fn::expr(x, w, ops[at]!, ind);
+  tail = x.up.expr(x, w, ops[at]!, ind);
   flush(w, ind);
   for o in ops {
     if o#index > at {
-      cgen_fn::stmt(x, w, o, ind);
+      x.up.stmt(x, w, o, ind);
     }
   }
   if len(w.headers) > frames {
@@ -583,7 +583,7 @@ pub fn borrowed_bind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
       if at >= 0 {
         for o in ops {
           if o#index < at {
-            cgen_fn::stmt(x, w, o, ind);
+            x.up.stmt(x, w, o, ind);
           }
         }
         flush(w, ind);
@@ -596,7 +596,7 @@ pub fn borrowed_bind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
       // no store, so the bytes stay where they are for as long as the variable is read.
       // A lazy loop's piece and a split table's are their own readers' (`lazy_split_op`,
       // `split_tab_op`).
-      if cgen_fn::def_name(x.b, def_nr) == "OpGetText" && len(args) == 2 && !cgen_lazy::piece_read(x, w, args[0]!) {
+      if cgen_ask::def_name(x.b, def_nr) == "OpGetText" && len(args) == 2 && !cgen_lazy::piece_read(x, w, args[0]!) {
         // `@FR-R-DecodeView`'s structure clause: a text leaf of a position.
         if w.ps.mode != PS_NONE {
           w.field_view = true;
@@ -609,9 +609,9 @@ pub fn borrowed_bind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
           }
         }
         span = cgen_decode_view::text_spare(x, w, args[0]!, args[1]!);
-        fld = cgen_scalar::literal(w, args[1], "field") ?? return;
+        fld = cgen_ask::literal(w, args[1], "field") ?? return;
         held_before = len(w.pending);
-        r = cgen_fn::expr(x, w, args[0], ind);
+        r = x.up.expr(x, w, args[0], ind);
         if w.why != "" {
           return;
         }
@@ -628,7 +628,7 @@ pub fn borrowed_bind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
     _ => {},
   }
   before = len(w.pending);
-  e = cgen_fn::expr(x, w, value, ind);
+  e = x.up.expr(x, w, value, ind);
   if w.why != "" {
     return;
   }
@@ -639,23 +639,13 @@ pub fn borrowed_bind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
   borrowed_assign(x, w, var, value, as_view(w, e), ind);
 }
 
-// The root parameters a tested borrow's bind tests (`FnWriter::tested`); null for any other.
-fn tested_roots(w: W, v: integer) -> vector<integer>? {
-  for t in w.tested {
-    if t.var == v {
-      return t.roots;
-    }
-  }
-  null
-}
-
 // `borrowed_assign`: a borrowed local takes its view — under `@FR-R-TextBorrow`'s tested clause
 // only while each root parameter's store is not the return buffer's, which the bind tests; else
 // the bytes are copied into the local's own text (`loft_own<v>`) and it views that.  A literal,
 // a null or another variable borrows as it stands.
 fn borrowed_assign(x: Cx, w: W, var: integer, value: ir::Node, view: text, ind: integer) {
   name = w.names[var]!;
-  roots = tested_roots(w, var);
+  roots = cgen_epilogue::tested_roots(w, var);
   rb = opt_hoist::retbuf_var(x.b.data.definitions[w.index]!, x.b.data.bodies[w.index]!);
   plain = match loop_shape::unspan(value) {
     NdText { s: _ } => true,
@@ -667,97 +657,22 @@ fn borrowed_assign(x: Cx, w: W, var: integer, value: ir::Node, view: text, ind: 
     line(w, ind, "{name} = {view};");
     return;
   }
-  b = as_ref(w, cgen_fn::expr(x, w, ir::NdVar { n: rb }, ind));
+  b = as_ref(w, x.up.expr(x, w, ir::NdVar { n: rb }, ind));
   tests: vector<text> = [];
   for p in roots! {
-    tests += ["{as_ref(w, cgen_fn::expr(x, w, ir::NdVar { n: p }, ind))}.store_nr != {b}.store_nr"];
+    tests += ["{as_ref(w, x.up.expr(x, w, ir::NdVar { n: p }, ind))}.store_nr != {b}.store_nr"];
   }
   line(w, ind, "{{ loft_str lt = {view}; if ({tests.join(" && ")}) {name} = lt; else {{ loft_text_set(cx, &loft_own{var}, lt); {name} = loft_view(cx, &loft_own{var}); }} }}");
-}
-
-// `held_texts`: the texts the function holds, each freed by its epilogue — its text locals,
-// then its text temporaries.  The locals stand in the order C declares them, so no variable
-// number shows through.
-fn held_texts(w: W) -> vector<text> {
-  texts: vector<text> = [];
-  order = cgen_fn::c_order(w.ranks);
-  for v in order {
-    if w.shapes[v] == "text" && !w.params[v]! && !w.links[v]! && !w.borrowed[v]! && !w.undeclared[v]! {
-      texts += [w.names[v]!];
-    }
-  }
-  // The text members of the tuple locals, then of the tuple temporaries after the texts.
-  for v in order {
-    s = w.shapes[v]!;
-    if is_tuple(s) && !w.params[v]! && !w.links[v]! {
-      tuple_text_leaves(w.names[v]!, s, texts);
-    }
-  }
-  for t in w.temps {
-    if t.shape == "text" {
-      texts += [t.name];
-    }
-  }
-  // A tested borrow's own text, which its copying path fills.
-  for t in order {
-    if tested_roots(w, t) != null {
-      texts += ["loft_own{t}"];
-    }
-  }
-  for t in w.temps {
-    if is_tuple(t.shape) {
-      tuple_text_leaves(t.name, t.shape, texts);
-    }
-  }
-  // The spills of the apart vectors (`@FR-R-Apart` instance 3).
-  cgen_apart::texts(w, texts);
-  texts
 }
 
 // The `LOFT_HOLD` line of a function that holds texts, "" for one that holds none: a halt in a
 // unit that runs tests releases them through it (loft#2198).
 pub fn hold_line(w: W) -> text {
   slots: vector<text> = [];
-  for t in held_texts(w) {
+  for t in cgen_epilogue::held_texts(w) {
     slots += ["&{t}"];
   }
   if len(slots) == 0 { "" } else { "    LOFT_HOLD({len(slots)}, {slots.join(", ")});\n" }
-}
-
-// `expand_epilogues`: the body with each epilogue marker replaced by the frees of every text
-// the function holds, at the marker's indentation.
-pub fn expand_epilogues(w: W) -> text {
-  expand_epilogues_in(w, w.lines.join(""))
-}
-
-// `expand_epilogues_in`: each epilogue mark of `body` replaced by the frees of the texts the
-// function holds.
-pub fn expand_epilogues_in(w: W, body: text) -> text {
-  if !body.contains(EPILOGUE_MARK) {
-    return body;
-  }
-  texts = held_texts(w);
-  out = "";
-  // A line marker before the epilogue's mark stands before each free, as before every line.
-  marker = "";
-  lines = body.split('\n');
-  for l in lines {
-    // The body ends in a newline: the piece after it is no line.
-    if l#index == len(lines) - 1 && l == "" {
-      continue;
-    }
-    if l.trim() == EPILOGUE_MARK {
-      indent = l[0..l.size() - EPILOGUE_MARK.size()];
-      for t in texts {
-        if t#index > 0 { out += marker; }
-        out += "{indent}loft_text_free(cx, &{t});\n";
-      }
-      continue;
-    }
-    marker = if l.starts_with("#line ") { "{l}\n" } else { "" };
-    out += "{l}\n";
-  }
-  out
 }
 
 // How often `part` occurs in `whole`.
@@ -950,7 +865,7 @@ fn builds_text(d: ir::Body, arm: ir::Node) -> boolean {
 fn sorted_tested(w: W) -> vector<integer> {
   out: vector<integer> = [];
   for v in 0..len(w.shapes) {
-    if tested_roots(w, v) != null {
+    if cgen_epilogue::tested_roots(w, v) != null {
       out += [v];
     }
   }

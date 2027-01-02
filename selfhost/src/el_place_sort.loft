@@ -1,0 +1,102 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — `parser/place_follow/sorts`: `@FR-E-Place` — a sort beside a written place.  Where the element lands is counted,
+// by the standard library's private `landed`, before the sort puts one element in another's place: the elements
+// that come before it, and its equals that stood in front of it, as the sort is stable.  The compiler's own sort
+// (`OpSortVector`) has the count in front of it; the library's `sort` and `sort_by` have a form
+// (`<name>@pl_0i`) with one statement more.  A sort no written place stands beside is as it was.
+
+#package
+
+use ir;
+use el;
+use el_ex_base;
+use el_ex_instance;
+use el_ir;
+use el_place_follow;
+use el_types;
+use el_walk_effects;
+use el_walk_places;
+use own;
+
+// `index = landed(list, index)`, for the elements of type `of`.
+fn landed(e: el::El, list: ir::Node, of: ir::TypeT, index: integer) -> ir::Node? {
+  template = el::source_nr(e, el::STD_SOURCE, "n_landed");
+  if template < 0 {
+    return null;
+  }
+  // The instance belongs to no function that is being read.
+  context = e.context;
+  e.context = -1;
+  count = el_ex_instance::instance_for(e, template, [ir::TyVector { inner: of, dep: [] }, ir::TyInteger { spec: el_ex_base::wide_spec() }]);
+  e.context = context;
+  if count < 0 {
+    return null;
+  }
+  el_ir::v_set(index, ir::NdCall { def_nr: count, args: [list, ir::NdVar { n: index }] })
+}
+
+// The count in front of `sort`, an `OpSortVector` of the list the element at `index` stands in.
+pub fn count_of_sort(e: el::El, sort: ir::Node, index: integer) -> ir::Node? {
+  match el_ir::unspan(sort) {
+    NdCall { args } => {
+      of = el_place_follow::sorted_type(e, el_place_follow::row_of(args)) ?? return null;
+      landed(e, args[0]!, of, index)
+    },
+    _ => null
+  }
+}
+
+// `code`, the body of a form of the library's sort `d`, with the count in it: `index` names the element.
+pub fn count_in_sort(e: el::El, d: integer, f: ir::Function, code: ir::Node, index: integer) -> ir::Node? {
+  // By key, the keys stand in the order of the elements until `pos` is made.
+  by_key = el_walk_effects::orig_def_name(el::def(e, d)).starts_with("sort_by");
+  list = if by_key { named(f, "keys") } else { 0 };
+  pos = if by_key { named(f, "pos") } else { -1 };
+  if list < 0 || (by_key && pos < 0) {
+    return null;
+  }
+  of = match el_types::peel_link(el_walk_places::fn_var_tp(f, list)) { TyVector { inner } => inner, _ => return null };
+  count = landed(e, ir::NdVar { n: list }, of, index) ?? return null;
+  match code {
+    NdBlock { block } => {
+      bl = block[0]!;
+      at = -1;
+      for s in bl.operators {
+        if !by_key || sets(s, pos) {
+          at = s#index;
+          break;
+        }
+      }
+      if at < 0 {
+        return null;
+      }
+      bl.operators = bl.operators[0..at] + [count] + bl.operators[at..len(bl.operators)];
+      ir::NdBlock { block: [bl] }
+    },
+    _ => null
+  }
+}
+
+// The first variable the source named `name`; -1 for none.
+fn named(f: ir::Function, name: text) -> integer {
+  for v in 0..len(f.variables) {
+    if f.variables[v]!.name == name && own::var_label(f, v) == "" {
+      return v;
+    }
+  }
+  -1
+}
+
+fn sets(n: ir::Node, v: integer) -> boolean {
+  if match n { NdSet { var } => var == v, _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if sets(c, v) {
+      return true;
+    }
+  }
+  false
+}

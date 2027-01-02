@@ -132,18 +132,29 @@ impl Data {
     #[must_use]
     #[track_caller]
     pub fn def_nr(&self, name: &str) -> u32 {
-        let d = self
-            .def_names
-            .get_or_std(name, self.source)
-            .unwrap_or(u32::MAX);
+        self.def_nr_in(self.source, name)
+    }
+
+    /// `name` as the file that declares definition `d` sees it.  A step that runs over every
+    /// file at once asks this: the parser then stands in the program's own file, where a name of
+    /// a used file is not known, and [`Self::def_nr`] finds nothing or another definition.
+    #[must_use]
+    #[track_caller]
+    pub fn def_nr_seen_by(&self, d: u32, name: &str) -> u32 {
+        self.def_nr_in(self.definitions[d as usize].source, name)
+    }
+
+    #[track_caller]
+    fn def_nr_in(&self, source: u16, name: &str) -> u32 {
+        let d = self.def_names.get_or_std(name, source).unwrap_or(u32::MAX);
         if d == u32::MAX {
             return self.crossed(name, true);
         }
         // `@FR-F-Std` — a struct or enum the stdlib keeps without `pub` is in no program's
         // namespace, and nothing is lowered to it by its name: the compiler asks the stdlib's
         // own names for it ([`Self::source_nr`]).
-        if self.source != STD_SOURCE && self.is_std_private_type(name) {
-            return self.source_nr(self.source, name);
+        if source != STD_SOURCE && self.is_std_private_type(name) {
+            return self.source_nr(source, name);
         }
         // `@FR-F-Std` (C23-R6) — a stdlib item that is not `pub` is the compiler's: a program
         // or library may define the same name for itself ([`Self::written_nr`] reaches that),
@@ -174,16 +185,36 @@ impl Data {
     }
 
     /// Install `function` as the body of definition `d`, carrying `d`'s kind
-    /// ([`Function::made_def`]), so [`Self::fn_def_nr`] finds `d` again from the body alone.
+    /// ([`Function::made_def`]) and file ([`Function::def_source`]), so [`Self::fn_def_nr`] finds `d` again from the body alone.
     pub fn set_body(&mut self, d: u32, mut function: Function) {
         function.made_def = self.definitions[d as usize].made;
+        function.def_source = self.definitions[d as usize].source;
         self.bodies[d as usize].variables = function;
     }
 
-    /// C23-R7 — the definition `function` is the body of, found by its kind.
+    /// C23-R7 — the definition `function` is the body of, found by its kind in the file that
+    /// declares it, whichever file is active.  A table that names no file, or whose name is not
+    /// its definition's (an instance carries its template's), is looked up from the active file.
+    /// `LOFT_NO_FRAME_FILE=1` looks every one up from there.
     #[must_use]
     #[track_caller]
     pub fn fn_def_nr(&self, function: &Function) -> u32 {
+        if function.def_source != u16::MAX
+            && !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_FILE").is_some())
+        {
+            let key = made_key(&function.name, function.made_def);
+            if let Some(d) = self.def_names.get(&key, function.def_source) {
+                return d;
+            }
+        }
+        self.fn_def_nr_in_use(function)
+    }
+
+    /// The definition `function`'s name finds from the active file: none for a function of a file
+    /// that is used under its own name.
+    #[must_use]
+    #[track_caller]
+    pub fn fn_def_nr_in_use(&self, function: &Function) -> u32 {
         if function.made_def {
             self.made_nr(&function.name)
         } else {

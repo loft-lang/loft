@@ -2013,7 +2013,8 @@ impl Parser {
                             "`{name}` is a method on `{on}`, and a method is not a function \
                              VALUE — there is nothing to bind here. Wrap it: `|x| {{ x.{name}(…) \
                              }}`, or declare the function with a plain first-parameter name \
-                             (not `self`), which makes it a free function and a usable fn-ref"
+                             (not `self` / `both`), which makes it a free function and a usable \
+                             fn-ref"
                         );
                     } else if let Some(msg) =
                         self.data
@@ -2069,10 +2070,10 @@ impl Parser {
                         // so there the name is being passed; anywhere else it is being bound.
                         // A `self` method reaches this branch too since it registers its bare
                         // name (@C123), and the argument site's wording is the one it had.
-                        let verb = if matches!(self.expected.base(), Type::Function(..)) {
-                            "pass"
+                        let (verb, plain) = if matches!(self.expected.base(), Type::Function(..)) {
+                            ("pass", "`self`")
                         } else {
-                            "bind"
+                            ("bind", "`self` / `both`")
                         };
                         diagnostic_at!(
                             self.lexer,
@@ -2081,7 +2082,7 @@ impl Parser {
                             "`{name}` is a method on `{on}`, and a method is not a function \
                              VALUE — there is nothing to {verb} here. Wrap it: `|x| {{ \
                              x.{name}(…) }}`, or declare the function with a plain \
-                             first-parameter name (not `self`), which makes it a free function \
+                             first-parameter name (not {plain}), which makes it a free function \
                              and a usable fn-ref"
                         );
                     }
@@ -2387,8 +2388,8 @@ impl Parser {
                                 "`{name}` is a method on `{on}`, and a method is not a function \
                                  VALUE — there is nothing to bind here. Wrap it: \
                                  `|x| {{ x.{name}(…) }}`, or declare the function with a plain \
-                                 first-parameter name (not `self`), which makes it a free \
-                                 function and a usable fn-ref"
+                                 first-parameter name (not `self` / `both`), which makes it a \
+                                 free function and a usable fn-ref"
                             );
                         }
                     }
@@ -3933,11 +3934,11 @@ impl Parser {
                     &mut const_code.clone(),
                     &mut |_| carries_a_slot = true,
                 );
-                // The constant keeps its declared type, so the use reports nothing more: the
-                // declaration's refusal is the one error, and it stops the build.
+                // The use is poisoned, so it reports nothing more (loft#3345): the declaration's
+                // refusal is the one error, and it stops the build.
                 if !self.first_pass && (carries_a_slot || !accounted) {
                     *code = Value::Null;
-                    return const_tp;
+                    return Type::Never;
                 }
                 *code = const_code;
                 return const_tp;
@@ -5736,7 +5737,7 @@ impl Parser {
             self.vars.defined(for_var);
             self.mark_constant_view(for_var, slice_subj.as_ref().unwrap_or(&orig_coll_expr));
             let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
-            let if_step = self.loop_filter();
+            let if_step = self.loop_filter(for_var);
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
             // length (`@FR-I-For`), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
@@ -5747,20 +5748,25 @@ impl Parser {
                 Box::new(Type::Null),
                 crate::data::CursorKeeps::NONE,
             );
+            let errors_before_iterable = self.lexer.diagnostics().error_count();
             let (iter_next, walk_keep) =
                 self.iterator_by_key(&mut create_iter, &in_type, &it, iter_var, pre_var);
-            if !self.first_pass && iter_next == Value::Null && !self.source_refused {
-                self.finish_walk_replace(walk_active, None);
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "Need an iterable expression in a for statement"
-                );
-                return Type::Null;
-            }
             if !self.first_pass && iter_next == Value::Null {
+                if self.lexer.diagnostics().error_count() == errors_before_iterable
+                    && !self.source_refused
+                {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "Need an iterable expression in a for statement"
+                    );
+                }
+                // Recovered as a comprehension is: the loop closed, its body read past, and the
+                // poison of the error that is told.
+                self.vars.finish_loop(loop_nr);
                 self.finish_walk_replace(walk_active, None);
-                return Type::Null;
+                self.skip_braced();
+                return Type::Never;
             }
             let fmt_held_var = if fmt_scratch_var == u16::MAX
                 && let Some(ref f) = snapshot
@@ -10517,7 +10523,11 @@ impl Parser {
             list.push(v_set(c, claim));
             payload_ref = Value::Var(c);
         }
+        // The literal around this one may be read a second time with its hint declined; the local here is
+        // the place the payload stands in, not a hint, so the body is written into it either way.
+        let declined = std::mem::replace(&mut self.inplace_hint_declined, false);
         self.parse_object(struct_d, &mut payload_ref);
+        self.inplace_hint_declined = declined;
         list.push(payload_ref);
         list.push(Value::Var(w));
         *code = v_block(

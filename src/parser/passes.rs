@@ -52,6 +52,7 @@ impl Parser {
     /// still bound to the old one would read the library into the wrong source.
     fn start_program_parse(&mut self) {
         self.file_sources.clear();
+        self.found_libs.clear();
         self.start_first_pass();
     }
 
@@ -150,12 +151,19 @@ impl Parser {
         self.def_sandbox.clear();
         self.sandbox_unbounded_loops.clear();
         self.sandbox_raw_writes.clear();
+        self.sandbox_raw_changes.clear();
         self.sandbox_list_writes.clear();
         self.sandbox_links.clear();
+        self.sandbox_views.clear();
         self.sandbox_fn_refs.clear();
         self.declared_capabilities.clear();
         self.member_access.clear();
         self.sandbox_field_reads.clear();
+        self.sandbox_open_reads.clear();
+        self.sandbox_open_fields.clear();
+        self.sandbox_item_writes.clear();
+        self.upgrades_as_values.clear();
+        self.sandbox_lambda_forms.clear();
         self.sandbox_field_updates.clear();
         self.sandbox_field_appends.clear();
         self.last_field_target = None;
@@ -838,12 +846,14 @@ impl Parser {
     pub(super) fn record_forward_ref_tuple_links(&mut self) {
         let pending = std::mem::take(&mut self.pending_tuple_args);
         for (context, callee, index, local) in pending {
-            let d = self.data.def_nr(&callee);
+            let d = self.data.def_nr_seen_by(context, &callee);
             // (A name with several definitions: one that links the argument is enough, since the
             // choice between them may be made at run time, loft#3259.)
             let callees = if d == u32::MAX {
-                self.data
-                    .overload_routines(callee.strip_prefix("n_").unwrap_or(&callee))
+                self.data.overload_routines_seen_by(
+                    context,
+                    callee.strip_prefix("n_").unwrap_or(&callee),
+                )
             } else {
                 vec![d]
             };
@@ -1266,8 +1276,12 @@ impl Parser {
         self.data.mark_const_operands();
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
-        self.record_deferred_lambda_fields();
-        self.share_variant_closures();
+        if self.data.per_file {
+            self.settle_field_fills();
+        } else {
+            self.record_deferred_lambda_fields();
+            self.share_variant_closures();
+        }
         self.add_field_exit_slots();
         if let Some(start) = self.deferred_layout_from.take() {
             self.lay_out_types(start);
@@ -1318,7 +1332,8 @@ impl Parser {
         self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
         self.settle_list_returns();
-        // `settle_list_returns` is the last step here that changes what a return borrows (the two
+        self.settle_circle_returns();
+        // `settle_circle_returns` is the last step here that changes what a return borrows (the two
         // below widen locals and report), so this is what the final walk reads.
         self.data.note_swept_borrows();
         self.widen_late_call_joins();
@@ -1532,7 +1547,7 @@ impl Parser {
         for (iface_nr, names) in iface_supers {
             let mut resolved = Vec::new();
             for b in names {
-                let b_nr = self.data.def_nr(&b);
+                let b_nr = self.data.def_nr_seen_by(iface_nr, &b);
                 if b_nr != u32::MAX
                     && matches!(self.data.def_type(b_nr), DefType::Interface)
                     && b_nr != iface_nr
@@ -1552,7 +1567,7 @@ impl Parser {
         for (a_nr, names) in assoc_bounds {
             let mut resolved = Vec::new();
             for b in names {
-                let b_nr = self.data.def_nr(&b);
+                let b_nr = self.data.def_nr_seen_by(a_nr, &b);
                 if b_nr != u32::MAX
                     && matches!(self.data.def_type(b_nr), DefType::Interface)
                     && !resolved.contains(&b_nr)
@@ -1570,7 +1585,11 @@ impl Parser {
             .map(|d| (d, self.data.definitions[d as usize].bounds.clone()))
             .collect();
         for (holder_nr, bounds) in holders {
+            // (A stub belongs to the file of its holder: pass 2 looks for it there.)
+            let home = self.data.def(holder_nr).source;
+            let here = std::mem::replace(&mut self.data.source, home);
             self.create_bound_method_stubs(holder_nr, &bounds);
+            self.data.source = here;
         }
         for (stub_nr, child_nr, holder_nr) in std::mem::take(&mut self.bound_method_stubs) {
             self.set_bound_stub_signature(stub_nr, child_nr, holder_nr);
@@ -1682,7 +1701,7 @@ impl Parser {
         loop {
             let mut grown = false;
             for (caller, param, callee_name, j) in &edges {
-                let callee = self.data.def_nr(callee_name);
+                let callee = self.data.def_nr_seen_by(*caller, callee_name);
                 if callee == u32::MAX || *j >= self.data.attributes(callee) {
                     continue;
                 }
@@ -1715,7 +1734,7 @@ impl Parser {
             }
         }
         for (value, call) in std::mem::take(&mut self.may_leave) {
-            let callee = self.data.def_nr(&call.callee);
+            let callee = self.data.def_nr_seen_by(value.0, &call.callee);
             if callee != u32::MAX
                 && call.arg < self.data.attributes(callee)
                 && breaks(&self.data, callee, &self.data.attr_name(callee, call.arg))
@@ -3067,6 +3086,11 @@ impl Parser {
         self.declared_capabilities.clear();
         self.member_access.clear();
         self.sandbox_field_reads.clear();
+        self.sandbox_open_reads.clear();
+        self.sandbox_open_fields.clear();
+        self.sandbox_item_writes.clear();
+        self.upgrades_as_values.clear();
+        self.sandbox_lambda_forms.clear();
         self.sandbox_field_updates.clear();
         self.sandbox_field_appends.clear();
         self.last_field_target = None;

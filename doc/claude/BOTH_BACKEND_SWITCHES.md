@@ -214,6 +214,18 @@ summary beside it): a function that passes its parameter on to C (`fill_in_place
 `out` to `ns_fill`) writes it, and a literal-bodied function's constant is not given to it.  On,
 the constant is admitted and the native fills the one shared copy, so every later call answers
 the filled vector.  `tests/lib/c_scalar_pkg/tests/fill.loft` is its guard.
+
+**`LOFT_NO_CONST=<list>`** (`@FR-Const-Value`, `@FR-Const-Bind`, parse time, BOTH backends) is for
+MEASURING: what does a program need its `const` for, the answer, the speed, or neither?  `<list>` is
+a text file with one source file on a line, from the list's own directory (an empty line and one
+that starts with `#` name none).  In those files the word is read and taken as not written, on a
+parameter, a local, a field, a type inside `fn(const T)` and a return type; the sources stay as they
+are.  A constant at the top of a file is the same definition with and without the word, and stays.
+It changes what a program may WRITE (a write through a `const` parameter is allowed there), so
+nobody ships a build made with it.  A file outside the list may change as well, where it calls a
+function of a listed one.  A list that does not read, or that names a file that is not there, stops
+the run; the files it names are part of every cache key (`const_off::signature`).
+
 **`LOFT_NO_CONST_VIEW=1`** (`@FR-R-Const`, default-ON, parse time + scope
 pass, BOTH backends) makes a literal-bodied function build its vector on every call again —
 with it off, a zero-parameter function whose whole body is ONE vector literal over literals
@@ -238,7 +250,9 @@ into a parameter's records (not the parameter itself, which `@FR-R-ValueRecord` 
 a tuple), and no operation in t's live range can write a record of that type (asked of the
 operands' TYPES: a push into a `vector<integer>` cannot reach a record), binds t as a view —
 `t = OpGetField(a, 0)`, or the join's arms answering their sources — so no store is minted,
-copied or freed.  It is the first bisect step for a record local that reads a value its
+copied or freed.  The same holds for a record or a struct-enum that is a parameter, a local of
+the function, or what a call answered out of an argument (`t = f(a)`), decided after every body
+is settled (`src/copy_view/held_by_another.rs`).  It is the first bisect step for a record local that reads a value its
 source took after the bind, or a store released under it.  `LOFT_TRACE_COPY_VIEW=1` names
 each local made a view and each candidate declined with the reason; both backends share the
 rewrite, so the switch A/B and the cells' hand-computed values

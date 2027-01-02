@@ -70,6 +70,12 @@ fn worker_takes_element(e: el::El, p0: ir::TypeT, elem: ir::TypeT) -> boolean {
   if el_types::is_equal(e, pb, eb) || el_types::is_equal(e, p0, elem) {
     return true;
   }
+  // A slot of `S?` reaches a worker of the dense `S` through its wrapper (`maybe_wrap_par_elem_worker`).
+  slot = match eb { TyEnum { n } => n, TyReference { n } => n, _ => -1 };
+  payload = el_ex_iter_attr::nullable_payload_struct(e, slot);
+  if payload != slot && payload == struct_of(pb) {
+    return true;
+  }
   boxed = match pb { TyTuple { elems: pe } => el_types::tuple_def_of(e, [for m in pe { el_types::without_deps(m) }]) == struct_of(eb), _ => false }
     || match eb { TyTuple { elems: ee } => el_types::tuple_def_of(e, [for m in ee { el_types::without_deps(m) }]) == struct_of(pb), _ => false };
   boxed || el_ex_call::takes(e, pb, eb) || el_convert::converts(e, eb, pb)

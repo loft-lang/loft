@@ -53,6 +53,7 @@ use el_ex_substitute;
 use el_ex_match_checks;
 use el_ex_cover;
 use el_ex_report;
+use el_ex_for;
 
 pub fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
   match t {
@@ -1327,7 +1328,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // `type_null_arms`: an arm that answers a written `null` answers the result's null.
   rbase = el_types::base(result);
   if !(rbase is TyVoid) && !(rbase is TyNull) {
-    nl = if el_convert::struct_enum(rbase) && !el_ex_base::is_nullable_wrapper(e, rbase) { el::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, rbase) };
+    nl = if el_convert::struct_enum(rbase) && !el_ex_base::is_nullable_wrapper(e, rbase) { el::cl(e, "OpNullRefSentinel", []) } else { el_ex_if::arm_null(e, rbase) };
     hn = el_ex_if::halt_null(e, result);
     for a in out {
       if nl != null && el_ir::is_null(a.code) {
@@ -1811,7 +1812,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
     tnl: ir::Node = ir::NdNull;
     if !e.first_pass {
       if rbase is TyReference || rbase is TyVector || el_types::struct_enum_def(rbase) >= 0 {
-        tnl = el::cl(e, "OpNullRefSentinel", []);
+        tnl = el_ex_if::record_arm_null(e, rbase);
       } else {
         tnl_opt = el_convert::null_of(e, rbase);
         if tnl_opt != null {
@@ -2381,7 +2382,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
   chain = ir::NdNull;
   rbase = el_types::base(result);
   if null_arm {
-    nv = el_convert::null_of(e, rbase);
+    nv = el_ex_if::arm_null(e, rbase);
     if nv != null {
       for a in out {
         if el_ir::is_null(a.code) {
@@ -3390,10 +3391,10 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     for a in out {
       c = if (null_arm[a#index] ?? false) {
         nullable = true;
-        if e.first_pass { a.code } else { el_convert::convert_null_leaves(e, a.code, el::cl(e, "OpNullRefSentinel", []), ir::TyOptional { inner: rt }) ?? el::cl(e, "OpNullRefSentinel", []) }
+        if e.first_pass { a.code } else { el_convert::convert_null_leaves(e, a.code, el_ex_if::record_arm_null(e, rt), ir::TyOptional { inner: rt }) ?? el_ex_if::record_arm_null(e, rt) }
       } else {
         match a.code {
-          NdNull => { nullable = true; el::cl(e, "OpNullRefSentinel", []) },
+          NdNull => { nullable = true; el_ex_if::record_arm_null(e, rt) },
           NdBlock { block } => {
             bl = block[0]!;
             if bl.name == "slice_binding" {
@@ -3415,7 +3416,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     for a in out {
       lc = if (null_arm[a#index] ?? false) {
         lam_nullable = true;
-        if e.first_pass { a.code } else { el_convert::convert_null_leaves(e, a.code, el::cl(e, "OpNullRefSentinel", []), ir::TyOptional { inner: el_types::base(result) }) ?? el::cl(e, "OpNullRefSentinel", []) }
+        if e.first_pass { a.code } else { el_convert::convert_null_leaves(e, a.code, el_ex_if::record_arm_null(e, result), ir::TyOptional { inner: el_types::base(result) }) ?? el_ex_if::record_arm_null(e, result) }
       } else {
         a.code
       };
@@ -3452,7 +3453,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     ref_arms: vector<SMArm> = [];
     for a in out {
       rc_code = if (null_arm[a#index] ?? false) {
-        if e.first_pass { a.code } else { el_convert::convert_null_leaves(e, a.code, el::cl(e, "OpNullRefSentinel", []), result) ?? el::cl(e, "OpNullRefSentinel", []) }
+        if e.first_pass { a.code } else { el_convert::convert_null_leaves(e, a.code, el_ex_if::record_arm_null(e, result), result) ?? el_ex_if::record_arm_null(e, result) }
       } else {
         a.code
       };

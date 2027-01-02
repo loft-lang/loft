@@ -8,11 +8,11 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
-use cgen_fn;
 use loop_shape;
 use opt_non_sentinel;
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn def_named(b: ir::Bundle, name: text) -> integer {
   for d in b.data.definitions {
@@ -85,7 +85,7 @@ fn record_holds_file(b: ir::Bundle, file: integer, d: integer, seen: vector<inte
 fn stack_var(b: ir::Bundle, v: ir::Node) -> integer {
   match loop_shape::unspan(v) {
     NdCall { def_nr, args } => {
-      if cgen_fn::def_name(b, def_nr) != "OpCreateStack" || len(args) != 1 {
+      if cgen_ask::def_name(b, def_nr) != "OpCreateStack" || len(args) != 1 {
         return -1;
       }
       match args[0] {
@@ -187,7 +187,7 @@ fn held_file(x: Cx, w: W, lp: ir::Block) -> integer {
       NdParallel { arms: _ } => { declined[0] = true; },
       NdRawExpr { s: _ } => { declined[0] = true; },
       NdCall { def_nr, args } => {
-        if cgen_fn::def_name(x.b, def_nr) == "OpReadFile" && len(args) > 0 {
+        if cgen_ask::def_name(x.b, def_nr) == "OpReadFile" && len(args) > 0 {
           f = loop_shape::var_of(loop_shape::unspan(args[0]));
           if f >= 0 && f < count && (read_shape(x, w, args) != 0 || float_shape(x, w, args)) {
             reads[f] = reads[f]! + 1;
@@ -246,7 +246,7 @@ pub fn open_hold(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
   c = "fc{len(w.decls) + 1}";
   w.decls += ["loft_fcur {c};"];
   w.decls += ["loft_fpos {c}p;"];
-  file = as_ref(w, cgen_fn::expr(x, w, ir::NdVar { n: f }, ind));
+  file = as_ref(w, x.up.expr(x, w, ir::NdVar { n: f }, ind));
   line(w, ind, "{c}p = loft_fcur_hold(cx, &{c}, {file});");
   w.file_holds += [FileHold { file: f, name: c, depth: len(w.loops) }];
   true

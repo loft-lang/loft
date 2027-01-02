@@ -6,6 +6,7 @@
 // `#package` (`@FR-F-Package`), `#width 32` (WIDTH32.md), `@guard_free` (`@FR-R-GuardFree`), `@FR-Disp-Trigger`, and `@FR-N-Shape`
 
 use ir;
+use ir_pass_tree;
 use load;
 use lib_ids;
 use per_file;
@@ -22,6 +23,8 @@ use scope_call_writes;
 use scope_fn;
 use opt_non_sentinel;
 use written_params;
+use program_asks;
+use program_fills;
 use program_layouts;
 use type_rows;
 
@@ -34,6 +37,8 @@ const DT_GENERIC = 9;
 
 // `data::MAIN_SOURCE`: the standard library is the source before it.
 const MAIN_SOURCE = 1;
+// No closure is assigned to a field (`el::NONE`).
+const NO_DEF = 4294967295;
 
 struct DefMapEntry {
   old_d: integer,
@@ -128,24 +133,17 @@ struct FactWalk {
 }
 
 fn fact_walk(b: ir::Bundle, st: per_file::PlacedState) -> FactWalk {
-  walk = FactWalk {
+  FactWalk {
     program: scope_placed_facts::program_facts(b, st),
     proof: opt_non_sentinel::new_proof(b),
     cw_done: scope_call_writes::memo_done(b),
     cw_mask: scope_call_writes::memo_mask(b),
-  };
-  // What a function placed from its header hands on is what the header says.
-  for d in b.data.definitions {
-    for p in scope_placed_facts::placed_params(st, d#index, scope_placed_facts::FACT_HANDS_ON) ?? [] {
-      scope_call_writes::seed_hand_on(walk.cw_mask, d#index, p);
-    }
   }
-  walk
 }
 
 // The facts of function `d` as its body stands.
 fn facts_at(b: ir::Bundle, walk: FactWalk, d: integer) -> vector<scope_placed_facts::FactPair> {
-  scope_placed_facts::facts_of_fn(b, walk.program, walk.proof, scope_call_writes::hand_ons(b, d, walk.cw_done, walk.cw_mask), d)
+  scope_placed_facts::facts_of_fn(b, walk.program, walk.proof, scope_call_writes::hand_ons(b, d, walk.cw_done, walk.cw_mask), scope_call_writes::told_params(b, d, walk.cw_done, walk.cw_mask), d)
 }
 
 // The bodies of `b` a header carries, taken before the scope pass changes them.
@@ -185,7 +183,7 @@ pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
     }
     // Skip what the program makes for its own calls — spelled types, their variants and cascades,
     // a generic's instance, a copy for one call shape — and DT_VECTOR (6) and DT_UNKNOWN (0).
-    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || (per_file::is_call_twin(d) && !(binds::is_list_form(d) || ir_keys::is_link_form(d) || ir_keys::is_link_place(d) || ir_keys::is_owning_version(d))) || per_file::is_cascade_of_spelled_type(b, d#index) || per_file::is_vector_cascade(b, d#index) || d.def_type == 6 || d.def_type == 0 {
+    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || (per_file::is_call_twin(d) && !(binds::is_list_form(d) || ir_keys::is_link_form(d) || ir_keys::is_link_place(d) || ir_keys::is_owning_version(d))) || per_file::is_cascade_of_spelled_type(b, d#index) || per_file::is_vector_cascade(b, d#index) || per_file::is_program_record(b, d#index) || per_file::is_cascade_of_program_record(b, d#index) || d.def_type == 6 || d.def_type == 0 {
       continue;
     }
     out += [d#index];
@@ -299,6 +297,9 @@ fn collect_refs_def(d: ir::Definition, d_body: ir::Body, keep_body: boolean, num
   for a in d.attributes {
     for at in a.typedef { collect_refs_type(at, defs, tps); }
     for av in a.value { collect_refs_node(av, nums, defs, tps); }
+    if a.assigned_lambda_d_nr >= 0 && a.assigned_lambda_d_nr != NO_DEF && !defs.contains(a.assigned_lambda_d_nr) {
+      defs += [a.assigned_lambda_d_nr];
+    }
   }
   for v in d_body.variables.variables {
     if !keep_body && !v.argument {
@@ -308,6 +309,80 @@ fn collect_refs_def(d: ir::Definition, d_body: ir::Body, keep_body: boolean, num
   }
   if keep_body {
     for c in d_body.code { collect_refs_node(c, nums, defs, tps); }
+  }
+}
+
+// Closure `d` of file `source` has a record of its own and is built as `record`, a record of the program
+// (`el_field_fills`): a header names the closure's own.  -1 where no closure of the file is built as it.
+fn own_record(b: ir::Bundle, st: per_file::PlacedState, source: integer, d: integer, record: integer) -> integer {
+  own = -1;
+  for f in st.fills {
+    if f.record == record && b.data.definitions[f.lambda]!.source == source {
+      if f.lambda == d {
+        return f.own;
+      }
+      own = f.own;
+    }
+  }
+  own
+}
+
+// In `defs`, what definition `d` of `source` names, each record of the program is its closures' own.
+fn name_own_records(b: ir::Bundle, st: per_file::PlacedState, source: integer, d: integer, defs: &vector<integer>) {
+  named = [for n in defs if per_file::is_program_record(b, n) { n }];
+  if len(named) == 0 {
+    return;
+  }
+  defs = [for n in defs if !per_file::is_program_record(b, n) { n }];
+  for n in named {
+    own = own_record(b, st, source, d, n);
+    if own >= 0 && !defs.contains(own) {
+      defs += [own];
+    }
+  }
+}
+
+// What the map `dm` gives a record of the program while definition `d` of `source` is written: the place of the
+// closure's own.
+fn place_own_records(b: ir::Bundle, st: per_file::PlacedState, source: integer, d: integer, dm: hash<DefMapEntry[old_d]>) {
+  for f in st.fills {
+    if f.record == f.own || !per_file::is_program_record(b, f.record) {
+      continue;
+    }
+    own = own_record(b, st, source, d, f.record);
+    if own < 0 {
+      continue;
+    }
+    to = remap_def_nr(dm, own);
+    had = dm[f.record];
+    if had == null {
+      dm += [DefMapEntry { old_d: f.record, new_d: to }];
+    } else {
+      had.new_d = to;
+    }
+  }
+}
+
+// What a header says of definition `d` where a closure written into a function field is part of it: a slot of a
+// closure's own record is owned or borrowed as the scope pass marked the slot it is built as.
+fn fills_apart(b: ir::Bundle, st: per_file::PlacedState, d: integer, decl: ir::Definition) {
+  for f in st.fills {
+    if f.own != d || f.record == d {
+      continue;
+    }
+    for s in f.slots {
+      for a in b.data.definitions[f.record]!.attributes {
+        if a.name != s.at || !program_fills::is_borrowed(a.typedef[0] ?? ir::TyVoid) {
+          continue;
+        }
+        for i in 0..len(decl.attributes) {
+          if decl.attributes[i]!.name == s.own {
+            held = decl.attributes[i]!.typedef[0] ?? ir::TyVoid;
+            decl.attributes[i].typedef = [ir_pass_tree::with_deps(held, program_fills::borrowed_dep())];
+          }
+        }
+      }
+    }
   }
 }
 
@@ -426,6 +501,11 @@ fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, 
       na.name = "__ref_at_{a#index}";
     }
     na.typedef = [for at in a.typedef { remap_type(at, dm) }];
+    if a.assigned_lambda_d_nr >= 0 && a.assigned_lambda_d_nr != NO_DEF {
+      // (The field of a record of the program holds no closure yet: each program that places the file adds
+      // them up.)
+      na.assigned_lambda_d_nr = if per_file::is_program_record(b, a.assigned_lambda_d_nr) { NO_DEF } else { remap_def_nr(dm, a.assigned_lambda_d_nr) };
+    }
     na.value = [for av in a.value { remap_node(type_rows::renumber(av, rows, row_to), dm, names, nums) }];
     attrs += [na];
   }
@@ -645,6 +725,7 @@ fn api_stamp(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedStat
     if carried {
       for c in def_body.code { type_rows::collect(c, rows, ref_tps); }
     }
+    name_own_records(b, st, source, own_defs[i]!, ref_defs);
   }
   // A number becomes the place of the key it names among the sorted keys: the file's own numbering
   // moves with every declaration added before.
@@ -682,7 +763,10 @@ fn api_stamp(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedStat
   lines: sorted<StampLine[line]> = [];
   for i in shown {
     d = own_defs[i]!;
-    shape = stamp_text(declaration_copy(b, d, dm, tm, names, rows, row_to, nums), body_copy(b, bodies, d, dm, names, rows, row_to, nums), per_file::body_carried(b, d));
+    place_own_records(b, st, source, d, dm);
+    decl = declaration_copy(b, d, dm, tm, names, rows, row_to, nums);
+    fills_apart(b, st, d, decl);
+    shape = stamp_text(decl, body_copy(b, bodies, d, dm, names, rows, row_to, nums), per_file::body_carried(b, d));
     line = "{stub_key_of(tn, b, d)}{facts[i] ?? ""} {shape}";
     if lines[line] == null {
       lines += [StampLine { line: line }];
@@ -1036,6 +1120,7 @@ fn write_header_for_source(
     }
   }
 
+  name_own_records(b, st, source, -1, ref_defs);
   stub_defs: vector<integer> = [for rd in ref_defs if rd >= 0 && rd < len(b.data.definitions) && !own_defs.contains(rd) { rd }];
   dm: hash<DefMapEntry[old_d]> = [];
   for i in 0..own_count {
@@ -1067,7 +1152,10 @@ fn write_header_for_source(
   hdr_defs: vector<ir::Definition> = [];
   hdr_bodies: vector<ir::Body> = [];
   for d_nr in own_defs {
-    hdr_defs += [declaration_copy(b, d_nr, dm, tm, names, rows, row_to, nums)];
+    place_own_records(b, st, source, d_nr, dm);
+    decl = declaration_copy(b, d_nr, dm, tm, names, rows, row_to, nums);
+    fills_apart(b, st, d_nr, decl);
+    hdr_defs += [decl];
     hdr_bodies += [body_copy(b, parsed.bodies, d_nr, dm, names, rows, row_to, nums)];
   }
   for sd in stub_defs {
@@ -1271,6 +1359,12 @@ fn write_header_for_source(
       fact_lines += ["@declared {d#index} {n!}"];
     }
   }
+  for f in st.fills {
+    if b.data.definitions[f.lambda]!.source == source {
+      fr = dm[f.frame];
+      fact_lines += ["@fills {remap_def_nr(dm, f.lambda)}\t{remap_def_nr(dm, f.own)}\t{if fr == null { -1 } else { fr.new_d }}\t{f.host}\t{f.field}"];
+    }
+  }
   for sa in shared {
     fact_lines += ["@shared {remap_def_nr(dm, sa.rec)}\t{sa.name}\t{type_json::to_text(remap_type(sa.tp, dm))}"];
   }
@@ -1288,7 +1382,11 @@ fn write_header_for_source(
   klines += type_keys;
 
   kf = file("{hdr_path}.keys");
-  kf.write("{klines.join("\n")}\n").ok()
+  if !kf.write("{klines.join("\n")}\n").ok() {
+    return false;
+  }
+  per_file::write_source_stat(hdr_path, src_file, src_len, per_file::content_hash(src_content));
+  true
 }
 
 // `headers::written_sources`: the files whose headers this run writes, each one it parsed.
@@ -1318,7 +1416,7 @@ pub fn write_or_check_headers(b: ir::Bundle, parsed: AsParsed, st: per_file::Pla
   }
   sources = written_sources(b, st);
   // A library job knows its own files alone: the program's build says what is linked.
-  if wdir != "" && len(per_file::unit_use_binds()) == 0 && !program_layouts::store_links(wdir, b, st) {
+  if wdir != "" && len(per_file::unit_use_binds()) == 0 && (!program_layouts::store_links(wdir, b, st) || !program_fills::store(wdir, b, st)) {
     return "cannot write the program's linked types";
   }
   if len(sources) == 0 {
@@ -1335,6 +1433,9 @@ pub fn write_or_check_headers(b: ir::Bundle, parsed: AsParsed, st: per_file::Pla
       }
       if !file(program_layouts::layouts_file(hp)).write(layouts).ok() {
         return "cannot write the layouts of {hp}";
+      }
+      if !file(program_asks::asks_file(hp)).write(program_asks::text_of(st, s)).ok() {
+        return "cannot write what {hp} asks";
       }
     }
     if cdir != "" {

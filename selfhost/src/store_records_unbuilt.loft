@@ -246,7 +246,7 @@ fn released_or_handed_on(r: Run, n: ir::Node, out: vector<integer>) {
       nm = r.b.data.definitions[def_nr]!.name;
       moves = if nm == "OpCopyRecord" || nm == "OpCoroutineAdopt" || type_hooks::is_drop_function(r.b.data.definitions[def_nr]!) {
         0
-      } else if nm == "OpAppendVector" || nm == "OpAdoptVector" {
+      } else if nm == "OpAppendVector" || nm == "OpAdoptVector" || nm == "OpSetChildRec" {
         1
       } else if nm == "OpSetDbRef" {
         2
@@ -660,6 +660,28 @@ fn refilled_after_clear(r: Run, op: ir::Node, next: ir::Node) -> integer {
     _ => { }
   }
   -1
+}
+
+// `@FR-L-CapWrite`, `@FR-L-CapOwn` — `d` writes a number at `off` of a closure's record, where the
+// record keeps the pointer to a captured store that its cascade frees: the release finds no store
+// there, and the one it was made for is left behind (loft#3328).
+// `LOFT_RECORDS_NO_POINTER_OVERWRITTEN=1` reports none.
+pub fn pointer_overwritten(r: Run, d: integer, args: vector<ir::Node>) {
+  nm = r.b.data.definitions[d]!.name;
+  if !starts_with(nm, "OpSet") || nm == "OpSetDbRef" || len(args) < 2 {
+    return;
+  }
+  off = const_offset(args, 1) ?? return;
+  w = match binds::unspan_node(args[0]!) { NdVar { n } => n, _ => -1 };
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
+  if w < 0 || w >= len(vars) {
+    return;
+  }
+  rec = match binds::base(vars[w]!.type_def[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
+  if rec < 0 || !ir::def_label(r.b.data.definitions[rec]!).starts_with("__closure_") || !type_cascade_frees(r, rec).contains(off) || env_on("LOFT_RECORDS_NO_POINTER_OVERWRITTEN") {
+    return;
+  }
+  add_finding(r, "leak", UMAX, "a number is written over the pointer `{var_name(r, w)}` keeps to a captured store: the release of the closure no longer finds that store");
 }
 
 // `@FR-O-Buffer` — call `d` fills the vector buffer it is handed.  Handed null it has none to fill,

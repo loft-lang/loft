@@ -411,6 +411,9 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     b.data.bodies[d#index].code = [code];
     ir_pass_tree::relayout(b, d#index);
+    if (env_variable("LOFT_TRACE_LIFT_REUSE") ?? "0") != "0" {
+      eprintln("[lift-reuse] fn={d.name} {len(p!.from) + p!.kept} lift(s) share {p!.kept} variable(s)");
+    }
     total += len(p!.from);
   }
   total

@@ -10,11 +10,13 @@
 //!   (`@FR-B-Copy`).  Asked of the types that are compared, not of who compares what: a function
 //!   that reads its parameter hands it on, and no row says what the last of them asks.
 //!
-//! In a per-file build what is compared is read off the asking function's own file, and a record
-//! that file hands to another one's function, or to a function value, counts as compared: the
-//! other file may change, and the unit that asks is kept.  The standard library compares none.
+//! Of a name that only its own function reads, that function's tests say it.  One that is handed to
+//! another function asks what the whole program compares.  In a per-file build that is read off the
+//! asking function's own file, and a record the file hands to another one's function, or to a
+//! function value, counts as compared: the other file may change, and the unit that asks is kept.
+//! The standard library compares none.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Reach;
 use crate::data::{Data, DefType, Deps, Type, Value};
@@ -28,23 +30,45 @@ pub(crate) struct ToldCopies {
     compared: HashMap<String, Vec<u32>>,
 }
 
+/// Why a copy of a value of type `tp`, whose records are `rd`, can be told from its place whoever
+/// reads it: by a hook, or by the position of a file.
+pub(crate) fn told_by_value(data: &Data, tp: &Type, rd: u32) -> Result<(), &'static str> {
+    if crate::lease::copy_observed(data, tp) {
+        return Err("a copy or a release of it runs a hook");
+    }
+    if holds_a_file(data, rd) {
+        return Err("a file in it is read from a position of its own");
+    }
+    Ok(())
+}
+
+fn holds_a_file(data: &Data, rd: u32) -> bool {
+    Reach::new(data, data.def_nr("File")).holds(&Type::Reference(rd, Deps::none()))
+}
+
 impl ToldCopies {
-    /// Why a copy of a value of type `tp`, whose records are `rd`, can be told from its place in
-    /// `asker`.
-    pub(crate) fn told(
+    /// Why an identity test may tell the record `rd`, or a record in it, that `views` name in
+    /// `asker` from a copy.
+    pub(crate) fn told_by_identity(
         &mut self,
         data: &Data,
         asker: u32,
-        tp: &Type,
+        views: &HashSet<u16>,
         rd: u32,
     ) -> Result<(), &'static str> {
-        if crate::lease::copy_observed(data, tp) {
-            return Err("a copy or a release of it runs a hook");
-        }
         let whole = Type::Reference(rd, Deps::none());
-        let holds = |inner: u32| Reach::new(data, inner).holds(&whole);
-        if holds(data.def_nr("File")) {
-            return Err("a file in it is read from a position of its own");
+        let meets = |compared: &[u32]| {
+            compared
+                .iter()
+                .any(|&c| c == ANY || Reach::new(data, c).holds(&whole))
+        };
+        let mut own = Vec::new();
+        tests_in(data, asker, &mut own);
+        if meets(&own) {
+            return Err("an identity test may tell it from its copy");
+        }
+        if !handed_on(data.body(asker).code(), data, views) {
+            return Ok(());
         }
         let file = if data.per_file {
             data.def(asker).position.file.to_string()
@@ -55,25 +79,39 @@ impl ToldCopies {
             .compared
             .entry(file)
             .or_insert_with(|| compared(data, asker));
-        if compared.iter().any(|&c| c == ANY || holds(c)) {
-            return Err("an identity test may tell it from its copy");
+        if meets(compared) {
+            return Err("an identity test in a function it is handed to may tell it from its copy");
         }
         Ok(())
     }
 }
 
+/// Is a record that `views` name handed to a function, which may ask who it is?
+fn handed_on(code: &Value, data: &Data, views: &HashSet<u16>) -> bool {
+    let names = |a: &Value| a.any_node(&mut |n| matches!(n, Value::Var(v) if views.contains(v)));
+    code.any_node(&mut |n| match n {
+        Value::CallRef(_, args) => args.iter().any(names),
+        Value::Call(f, args) => {
+            let def = data.def(*f);
+            !def.name().starts_with("Op")
+                && def.name() != "t_6vector_len"
+                && args.iter().enumerate().any(|(i, a)| {
+                    let mut taken = Vec::new();
+                    if let Some(p) = def.attributes().get(i) {
+                        records_in(&p.typedef, &mut taken);
+                    }
+                    !taken.is_empty() && names(a)
+                })
+        }
+        _ => false,
+    })
+}
+
 /// An operand no name gives a type: the test may be of any record.
 const ANY: u32 = u32::MAX;
 
+/// The records that the functions `asker` may hand one to compare.
 fn compared(data: &Data, asker: u32) -> Vec<u32> {
-    let (eq, ne) = (data.def_nr("OpEqRef"), data.def_nr("OpNeRef"));
-    let sentinel = data.def_nr("OpNullRefSentinel");
-    // A test against null asks presence, which a place answers as its copy does.
-    let is_null = |x: &Value| match x.unspan() {
-        Value::Null => true,
-        Value::Call(d, a) => *d == sentinel && a.is_empty(),
-        _ => false,
-    };
     let mut out = Vec::new();
     for d in 0..data.definitions() {
         if data.def_type(d) != DefType::Function
@@ -81,39 +119,57 @@ fn compared(data: &Data, asker: u32) -> Vec<u32> {
         {
             continue;
         }
-        let vars = data.body(d).variables();
+        tests_in(data, d, &mut out);
         if data.per_file {
-            for v in 0..vars.count() {
-                taken_by(vars.tp(v), &mut out);
-            }
+            handed_apart(data, d, &mut out);
         }
-        data.body(d).code().walk(&mut |n| match n {
-            Value::Call(op, args) if *op == eq || *op == ne => {
-                if let [l, r] = &args[..]
-                    && !is_null(l)
-                    && !is_null(r)
-                    && !made(vars, l)
-                    && !made(vars, r)
-                {
-                    let c = record_named(vars, l)
-                        .or_else(|| record_named(vars, r))
-                        .unwrap_or(ANY);
-                    add(c, &mut out);
-                }
-            }
-            Value::Call(f, _) if data.per_file => {
-                let apart = !in_reach(data, d, *f);
-                for a in data.def(*f).attributes() {
-                    taken_by(&a.typedef, &mut out);
-                    if apart {
-                        records_in(&a.typedef, &mut out);
-                    }
-                }
-            }
-            _ => {}
-        });
     }
     out
+}
+
+/// The records that the identity tests of `d` compare.  A test against null asks presence, which a
+/// place answers as its copy does.
+fn tests_in(data: &Data, d: u32, out: &mut Vec<u32>) {
+    let (eq, ne) = (data.def_nr("OpEqRef"), data.def_nr("OpNeRef"));
+    let sentinel = data.def_nr("OpNullRefSentinel");
+    let is_null = |x: &Value| match x.unspan() {
+        Value::Null => true,
+        Value::Call(d, a) => *d == sentinel && a.is_empty(),
+        _ => false,
+    };
+    let vars = data.body(d).variables();
+    data.body(d).code().walk(&mut |n| {
+        if let Value::Call(op, args) = n
+            && (*op == eq || *op == ne)
+            && let [l, r] = &args[..]
+            && !is_null(l)
+            && !is_null(r)
+            && !made(vars, l)
+            && !made(vars, r)
+        {
+            let c = record_named(vars, l).or_else(|| record_named(vars, r));
+            add(c.unwrap_or(ANY), out);
+        }
+    });
+}
+
+/// The records `d` hands to a function of another file, or to a function value.
+fn handed_apart(data: &Data, d: u32, out: &mut Vec<u32>) {
+    let vars = data.body(d).variables();
+    for v in 0..vars.count() {
+        taken_by(vars.tp(v), out);
+    }
+    data.body(d).code().walk(&mut |n| {
+        if let Value::Call(f, _) = n {
+            let apart = !in_reach(data, d, *f);
+            for a in data.def(*f).attributes() {
+                taken_by(&a.typedef, out);
+                if apart {
+                    records_in(&a.typedef, out);
+                }
+            }
+        }
+    });
 }
 
 fn add(record: u32, out: &mut Vec<u32>) {

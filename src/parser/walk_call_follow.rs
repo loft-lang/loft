@@ -236,6 +236,7 @@ impl Parser {
     /// Points each marked call at the followed form of the function it calls.
     pub(super) fn follow_marked_calls(&mut self) {
         for (d, at, follow) in std::mem::take(&mut self.walk_marked) {
+            self.follow_for(d);
             let mut code = self.data.body(d).code.clone();
             let mut vars = self.data.body(d).variables.clone();
             self.follow_marked(&mut vars, &mut code, at, &follow);
@@ -254,10 +255,10 @@ impl Parser {
 
 impl Kinds {
     fn only_inserts(self) -> bool {
-        self.insert && !(self.remove || self.reverse || self.renew)
+        self.insert && !(self.remove || self.reverse || self.sort || self.renew)
     }
 
     fn one_removal(self) -> bool {
-        self.remove && !(self.insert || self.reverse || self.renew || self.again)
+        self.remove && !(self.insert || self.reverse || self.sort || self.renew || self.again)
     }
 }

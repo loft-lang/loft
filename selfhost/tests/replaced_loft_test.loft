@@ -12,10 +12,10 @@
 // WITNESS: a file that was not replaced, or one that was where the update is refused.
 // @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src --no-warnings
 use crt;
-use lil_bash;
 use process;
 use said;
 use scratch;
+use shell;
 
 const NEW: text = "WOULD-REPLACE\n";
 
@@ -44,7 +44,7 @@ fn list(dir: text, names: vector<text>) {
 
 fn copied(from: text, to: text) {
   _ = mkdir_all(to.dir());
-  c: process::Command = "{process::path(lil_bash::program())} -c {"cp \"$1\" \"$2\" && chmod +x \"$2\""} sh {process::path(from)} {process::path(to)}";
+  c: process::Command = "{process::path(shell::bash())} -c {"cp \"$1\" \"$2\" && chmod +x \"$2\""} sh {process::path(from)} {process::path(to)}";
   r = c.run();
   assert(r.ok, r.stderr);
 }
@@ -137,7 +137,7 @@ fn test_an_update_that_would_not_run_is_refused_or_forced() {
 
 // A release as `make-release.sh` lays it out and the releases page serves it.
 fn test_the_installer_puts_down_the_whole_bundle() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the installer is a POSIX shell script") { return; }
   has: process::Command = "sh -c {"command -v unzip && {{ command -v curl || command -v wget; }}"}";
   if !has.run().ok {
     println("not run: the installer needs unzip, and curl or wget");
@@ -150,7 +150,11 @@ fn test_the_installer_puts_down_the_whole_bundle() {
   assert(len(numbers) >= 3, "the version: {version}");
   // (With the day in it, it would be a daily build, which is served elsewhere.)
   version = "{numbers[0]!}.{numbers[1]!}.0";
-  name = "loft-{version}-x86_64-unknown-linux-gnu";
+  // The installer asks for the package of the machine it runs on.
+  machine: process::Command = "sh -c {"uname -sm"}";
+  on = machine.run().stdout.trim();
+  arch = if on.ends_with("arm64") || on.ends_with("aarch64") { "aarch64" } else { "x86_64" };
+  name = "loft-{version}-{arch}-{if on.starts_with("Darwin") { "apple-darwin" } else { "unknown-linux-gnu" }}";
   names = own_loft("{base}/{name}");
   for f in file("{top()}/default").files() {
     if !f.path.ends_with(".loft") { continue; }

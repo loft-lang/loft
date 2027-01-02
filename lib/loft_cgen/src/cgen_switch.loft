@@ -11,11 +11,11 @@
 
 use ir;
 use loop_shape;
-use cgen::(Cx);
-use cgen_w::*;
-use cgen_fn;
 use cgen_cold;
 use cgen_hoist;
+use cgen_seq;
+use cgen_cx::*;
+use cgen_w::*;
 
 // A chain shorter than this keeps its nested `if`: so short a chain stays far under `cl`'s
 // limit, and its C stays what every compiler already reads.
@@ -110,8 +110,8 @@ pub fn switch_match(x: Cx, w: W, ops: vector<ir::Node>, ind: integer) -> boolean
   if len(arms) < SWITCH_MIN_ARMS {
     return false;
   }
-  cgen_fn::ops_stmt(x, w, [bind], ind);
-  s = cgen_fn::expr(x, w, NdVar { n: subj }, ind).code;
+  cgen_seq::ops_stmt(x, w, [bind], ind);
+  s = x.up.expr(x, w, ir::NdVar { n: subj }, ind).code;
   line(w, ind, "switch ({bare(s)}) {{");
   for a in arms {
     line(w, ind, "case INT64_C({a.k}): {{");
@@ -119,13 +119,13 @@ pub fn switch_match(x: Cx, w: W, ops: vector<ir::Node>, ind: integer) -> boolean
     if plain_rules() {
       cgen_hoist::grid_test_facts(x, w, a.cond, a.arm);
     }
-    cgen_fn::stmt(x, w, a.arm, ind + 1);
+    x.up.stmt(x, w, a.arm, ind + 1);
     w.grid_facts = w.grid_facts[0..facts];
     line(w, ind, "}} break;");
   }
   if loop_shape::unspan(cur) != NdNull {
     line(w, ind, "default: {{");
-    cgen_fn::stmt(x, w, cur, ind + 1);
+    x.up.stmt(x, w, cur, ind + 1);
     line(w, ind, "}} break;");
   }
   line(w, ind, "}}");

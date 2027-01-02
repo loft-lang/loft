@@ -58,7 +58,7 @@ pub(super) fn name_read_answers(code: &mut Value, vars: &mut Function, data: &Da
     }
 }
 
-fn droppable_vector(tp: &Type, data: &Data) -> bool {
+pub(super) fn droppable_vector(tp: &Type, data: &Data) -> bool {
     matches!(tp.base(), Type::Vector(elem, _)
         if data.drop_cascade_nr(data.collection_def_nr(elem)) != u32::MAX)
 }
@@ -229,6 +229,15 @@ impl Namer<'_> {
             let mut ops = self.bound_by(arg, v);
             ops.push(Value::Var(v));
             *arg = Value::Insert(ops);
+            return true;
+        }
+        if let Some(holder) = held_choice(arg, self.vars, self.data) {
+            if let Value::Block(bl) = arg.unspan_mut() {
+                bl.operators
+                    .iter_mut()
+                    .for_each(|op| declared_by_the_reader(op, holder));
+            }
+            self.declared.push(holder);
             return true;
         }
         let reads_on = match arg.unspan() {
@@ -428,6 +437,42 @@ impl Namer<'_> {
                 self.vars.set_type(x, tp);
             }
         }
+    }
+}
+
+/// The holder of a droppable list a subscript reads (`{ h = mk(1); h }`), however it is bound: a
+/// choice is written out into its arms by now (`{ h = null; if c { h = mk(1) } else { … }; h }`).
+/// The list ends after the read and not with this block, whose answer is a view of it
+/// (`@FR-H-Drop`): the reader declares the holder (loft#3775).
+/// `LOFT_NO_READ_HOLDER=1` leaves the holder in the block.
+pub(super) fn list_holder(node: &Value, vars: &Function, data: &Data) -> Option<u16> {
+    if let Value::Block(bl) = node.unspan()
+        && bl.name == "inline_container"
+        && let Some(Value::Var(holder)) = bl.operators.last().map(Value::unspan)
+        && vars.is_compiler_generated(*holder)
+        && droppable_vector(vars.tp(*holder), data)
+        && super::scan::reader_keeps_holder()
+    {
+        return Some(*holder);
+    }
+    None
+}
+
+/// [`list_holder`] of a choice that is written out.
+fn held_choice(node: &Value, vars: &Function, data: &Data) -> Option<u16> {
+    let holder = list_holder(node, vars, data)?;
+    matches!(node.unspan(), Value::Block(bl)
+        if matches!(bl.operators.first().map(Value::unspan), Some(Value::Insert(_))))
+    .then_some(holder)
+}
+
+/// Take the null `holder` starts from out of the statements of its choice.
+fn declared_by_the_reader(op: &mut Value, holder: u16) {
+    if let Value::Insert(ops) = op.unspan_mut() {
+        ops.retain(|o| {
+            !matches!(o.unspan(), Value::Set(v, null)
+                if *v == holder && matches!(null.unspan(), Value::Null))
+        });
     }
 }
 

@@ -1,3 +1,4 @@
 uncarried	0
 port	selfhost/src/el_refhome.loft
+port	selfhost/src/scope_refhome.loft
 port	selfhost/src/scope_stored_refs.loft

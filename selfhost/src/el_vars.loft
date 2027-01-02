@@ -195,6 +195,17 @@ pub struct CapturePairs {
   pub v: vector<integer>
 }
 
+// What a list literal reads ahead of its first element.
+pub struct Staging {
+  // `Parser::build_snapshot_len` at a keyed destination, which takes no snapshot
+  // (`keyed_stage_end`, `@FR-E-Asgn`, loft#2008): how many leading ops of the last `keyed_items`
+  // list are the staged reads of the destination, which the `=` clear goes after.
+  pub keyed: integer = 0,
+  // `Parser::staged_answers`: the temps of a literal that hold the answer of a call whose store
+  // nobody else names, which the copy into the element gives up.
+  pub answers: vector<integer> = [],
+}
+
 // The rebound heap parameters and the entry witness of each, pairwise.
 pub struct RebindWitness {
   pub params: vector<integer>,
@@ -583,10 +594,8 @@ pub struct Vars {
   // `Function::amp_link_edges` (`record_amp_link`): each (link, target) pair a `&` bind of a
   // local made — the names `same_place_names` joins.
   pub link_edges: vector<LinkEdge> = [],
-  // `Parser::build_snapshot_len` at a keyed destination, which takes no snapshot
-  // (`keyed_stage_end`, `@FR-E-Asgn`, loft#2008): how many leading ops of the last `keyed_items`
-  // list are the staged reads of the destination, which the `=` clear goes after.
-  pub keyed_stage_len: integer = 0,
+  // What a list literal reads ahead of its first element.
+  pub staging: Staging = Staging {},
   // Projections a condition proved present in the arm being read (`narrowed_non_null_exprs`),
   // compared by their IR without spans.
   pub present_exprs: vector<ir::Node>,
@@ -1338,6 +1347,11 @@ pub fn set_skip_free(v: Vars, nr: integer, why: text) {
   v.vars[nr].skip_free = true;
 }
 
+// `Function::clear_skip_free`: the variable holds a store of its own after all.
+pub fn clear_skip_free(v: Vars, nr: integer) {
+  v.vars[nr].skip_free = false;
+}
+
 // `Function::set_captured`: a closure built in this body captures the variable.
 pub fn set_captured(v: Vars, nr: integer, why: text) {
   trace_flag(v, "captured", nr, why);
@@ -1578,7 +1592,7 @@ pub fn order_head_inits(v: Vars, ops: vector<ir::Node>) -> vector<ir::Node> {
 // promoted from the work ref THIS site minted — the same storage, not claimed yet on this pass — or
 // -1.  Its name finds it only where both passes minted as many refs before the site.
 fn promoted_at_this_site(v: Vars, t: ir::TypeT) -> integer {
-  if !el_ir::renumbers_vars() || v.mint_site == -1 {
+  if !el_ir::renumbers_vars() || !steps_over_parameters() || v.mint_site == -1 {
     return -1;
   }
   found = -1;
@@ -2175,6 +2189,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.work_fmt = 0;
   v.work_ref = 0;
   v.work_ref_p2 = 0;
+  v.staging.answers = [];
   v.work_refs = [];
   v.work_claims = [];
   v.ref_sites = [];
@@ -2365,6 +2380,41 @@ pub fn is_active_loop_var(v: Vars, nr: integer) -> boolean {
   false
 }
 
+// A table read back after the passes numbers its compiler locals on (`Function::unique` is kept with the
+// table there): the count of each `_<name>_<n>` is the highest `n` it holds.
+pub fn number_on(v: Vars) {
+  for x in v.vars {
+    if !x.made || !starts_with(x.name, "_") || starts_with(x.name, "__") {
+      continue;
+    }
+    cut = rfind(x.name, "_") ?? 0;
+    n = (x.name[cut + 1..] as integer?) ?? 0;
+    if cut < 2 || n < 1 {
+      continue;
+    }
+    family = x.name[1..cut];
+    e = v.unique[family];
+    if e == null {
+      v.unique += [UniqueCount { name: family, n: n }];
+    } else if e!.n < n {
+      v.unique[family].n = n;
+    }
+  }
+}
+
+// `@FR-Cap-Read`, for the admission of a sandboxed function: `value`, of type `t`, is read whole.
+pub fn note_whole_read(e: el::El, v: Vars, value: ir::Node, t: ir::TypeT) {
+  if !e.sandboxed || e.first_pass || e.context < 0 { return; }
+  name = "";
+  made = false;
+  match el_ir::unspan(value) {
+    NdVar { n } => { name = name_of(v, n); },
+    NdBlock { block } => { made = block[0]!.name == "Object"; },
+    _ => {}
+  }
+  e.whole_reads += [el::WholeRead { d: e.context, name: name, made: made, tp: [t] }];
+}
+
 // `Function::create_unique`: a compiler local `_<name>_<n>`, the same one met again by name on
 // the second pass (the counter restarts with each pass).
 pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
@@ -2379,8 +2429,9 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
   // `Function::unique`: an element temp or a literal accumulator met again at another shape is a
   // different site of the pass before, whose type is no fact — this pass's wins (loft#2340); an
   // accumulator's borrows are this pass's too, so a literal never takes another site's view
-  // and mints no store (loft#2406).
-  if name == "elm" || name == "discard" || name == "vec" || name == "_vplace" {
+  // and mints no store (loft#2406).  A held `member` is numbered so too: where the first pass knows a tuple
+  // a call answers by its type alone, it mints none (`@FR-T-Cons`).
+  if name == "elm" || name == "discard" || name == "member" || name == "vec" || name == "_vplace" {
     old = find(v, "_{name}_{n}", NameKind::Made);
     diff = if old < 0 { false } else if name == "vec" || name == "_vplace" { tp(v, old) != t } else { shape(tp(v, old)) != shape(t) };
     if old >= 0 && (name == "vec" || name == "_vplace" || !is_unknown(t)) && diff {
@@ -2735,12 +2786,18 @@ pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
   nr
 }
 
+// `LOFT_NO_WORKREF_STEPOVER=1` hands a work ref the parameter its name finds, whatever that is.
+fn steps_over_parameters() -> boolean { env_variable("LOFT_NO_WORKREF_STEPOVER") == null }
+
 // `retypes_argument` / `argument_of_another_site`: does the work ref `name` denote a parameter
 // this site must not be handed — one of another type (loft#872: a call's out-param handed the
 // function's own record buffer), or one the first pass minted elsewhere?
 // The counter restarts each pass while the names persist, so the name the first pass left on
 // the return buffer can come up at another site on the second (loft#848).
 fn another_sites_parameter(v: Vars, name: text, t: ir::TypeT) -> boolean {
+  if !steps_over_parameters() {
+    return false;
+  }
   nr = find(v, name, NameKind::Made);
   if nr < 0 || !v.vars[nr].argument {
     return false;
@@ -2834,7 +2891,7 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
     e = find(v, n, NameKind::Made);
     if e < 0 {
       nr = new_var(v, n, t, NameKind::Made);
-    } else if !(v.vars[e].argument && el_types::without_deps(tp(v, e)) != el_types::without_deps(t)) {
+    } else if !(steps_over_parameters() && v.vars[e].argument && el_types::without_deps(tp(v, e)) != el_types::without_deps(t)) {
       nr = e;
       set_type(v, nr, t);
       // (The site claims its flags here, as `work_ref` does for `__ref_N`: the two passes
