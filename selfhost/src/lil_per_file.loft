@@ -877,7 +877,7 @@ fn start_over(state: text, times: lil_build_times::Report) -> JobOutcome {
 // (`LOFT_ERRORS` spells a diagnostic's place and level in more than one way: its words are asked.)
 fn misses_loader(why: text) -> boolean {
   for l in why.split('\n') {
-    if l.contains("Library '") && l.contains("not found —") || l.contains("Undefined type ") { return true; }
+    if l.contains("Library '") && l.contains("not found —") || l.contains("Undefined type ") || l.contains("unknown type '") { return true; }
   }
   false
 }

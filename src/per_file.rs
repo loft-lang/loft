@@ -197,7 +197,9 @@ pub const LIBRARY_NOT_FOUND: &str = "not found —";
 #[must_use]
 pub fn misses_loader(why: &str) -> bool {
     why.lines().any(|l| {
-        (l.contains("Library '") && l.contains(LIBRARY_NOT_FOUND)) || l.contains("Undefined type ")
+        (l.contains("Library '") && l.contains(LIBRARY_NOT_FOUND))
+            || l.contains("Undefined type ")
+            || l.contains("unknown type '")
     })
 }
 

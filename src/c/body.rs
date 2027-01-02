@@ -10637,7 +10637,7 @@ impl FnWriter<'_> {
             vars.push((super::place_form::Spilled { address, tp, place }, shapes[i]));
         }
         let rec = self.temp(CType::Ref);
-        let spill = self.cx.spill(&rec, &vars)?;
+        let spill = super::place_form::spill(&rec, &vars)?;
         for l in &spill.before {
             self.line(ind, l);
         }

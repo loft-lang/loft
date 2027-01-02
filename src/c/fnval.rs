@@ -564,7 +564,7 @@ impl Cx<'_> {
         let spill = if spilled.is_empty() {
             None
         } else {
-            Some(self.spill("ps", &spilled)?)
+            Some(super::place_form::spill("ps", &spilled)?)
         };
         let call = format!(
             "{}({})",

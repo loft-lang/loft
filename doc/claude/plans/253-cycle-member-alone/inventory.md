@@ -104,12 +104,14 @@ each shape out in loft, beside the form of today, and answer the same on both ba
   handed to the new node whole.
 - **(d), counted.**  Without a copy hook the type cannot be answered from a parameter at all: `copy-of-droppable` refuses
   it.  With one, a caller that keeps runs the hooks of today.  A caller that only reads runs one copy and one drop fewer,
-  so the count changes for a program that watches them, unless such a caller asks for the copy as well.
-- **(e).**  "Only reads" is a statement about the whole time the answer is used, not about the call.  It is the question
-  the compiler answers today where it picks `@cp`.
+  so the count would change for a program that watches them.  **Default: a type with a drop hook always gets the copy**,
+  and the count stays.
+- **(e).**  "Only reads" is a statement about the whole time the answer is used, not about the call.  **Default: it counts only
+  where the compiler can show that the parameter does not change while the answer is used; else the caller asks for the
+  copy.**
 - **The price**, per call, `--native`: a caller that reads an answered parameter 85 ns today and 5 ns with the room; one that
   keeps it 90 and 88.  A new value is 30 and 94, because the hand-written form copies the new value into the room; the
-  compiler would build it there.  An unused room is `null` and makes no store.
+  compiler would build it there.  That number has to be measured before this is built.  An unused room is `null` and makes no store.
 - **Not known:** the cost on the largest of the 265.  In a check of `el_ir.loft` by the port their own code is 0.02% of the
   time.  The copies of the whole program are about half of it, and the profile does not say who asked for them.
 

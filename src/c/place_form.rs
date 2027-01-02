@@ -91,34 +91,34 @@ impl Cx<'_> {
             0
         }
     }
+}
 
-    /// What stands around a call that hands `vars` over as store places: a record of the call's
-    /// own (`rec`), each variable written to its slot before it and read back after it.  Two
-    /// links to one variable share a slot, as they share the variable.
-    pub(crate) fn spill(&self, rec: &str, vars: &[(Spilled, CType)]) -> Result<Spill, String> {
-        let mut before = vec![
-            format!("{rec} = loft_ref_null(cx);"),
-            format!("loft_database(cx, &{rec}, {});", 8 * vars.len()),
-        ];
-        let mut after = Vec::new();
-        for (i, (v, c)) in vars.iter().enumerate() {
-            let (get, set, min) = place_ops(v.tp, *c).ok_or("a variable of no place kind")?;
-            let mut at = format!("loft_field(cx, {rec}, {})", 8 * i);
-            for (o, oc) in vars[..i].iter().rev() {
-                let apart = v.address.starts_with('&') && o.address.starts_with('&');
-                if v.address == o.address {
-                    at.clone_from(&o.place);
-                } else if c == oc && !apart {
-                    at = format!("{} == {} ? {} : {at}", v.address, o.address, o.place);
-                }
+/// What stands around a call that hands `vars` over as store places: a record of the call's
+/// own (`rec`), each variable written to its slot before it and read back after it.  Two
+/// links to one variable share a slot, as they share the variable.
+pub(crate) fn spill(rec: &str, vars: &[(Spilled, CType)]) -> Result<Spill, String> {
+    let mut before = vec![
+        format!("{rec} = loft_ref_null(cx);"),
+        format!("loft_database(cx, &{rec}, {});", 8 * vars.len()),
+    ];
+    let mut after = Vec::new();
+    for (i, (v, c)) in vars.iter().enumerate() {
+        let (get, set, min) = place_ops(v.tp, *c).ok_or("a variable of no place kind")?;
+        let mut at = format!("loft_field(cx, {rec}, {})", 8 * i);
+        for (o, oc) in vars[..i].iter().rev() {
+            let apart = v.address.starts_with('&') && o.address.starts_with('&');
+            if v.address == o.address {
+                at.clone_from(&o.place);
+            } else if c == oc && !apart {
+                at = format!("{} == {} ? {} : {at}", v.address, o.address, o.place);
             }
-            let (p, a) = (&v.place, &v.address);
-            let min = min.map_or(String::new(), |m| format!(", {}", super::body::c_long(m)));
-            before.push(format!("{p} = {at};"));
-            before.push(format!("{set}(cx, {p}, 0{min}, *({a}));"));
-            after.push(format!("*({a}) = {get}(cx, {p}, 0{min});"));
         }
-        after.push(format!("loft_free_ref(cx, {rec});"));
-        Ok(Spill { before, after })
+        let (p, a) = (&v.place, &v.address);
+        let min = min.map_or(String::new(), |m| format!(", {}", super::body::c_long(m)));
+        before.push(format!("{p} = {at};"));
+        before.push(format!("{set}(cx, {p}, 0{min}, *({a}));"));
+        after.push(format!("*({a}) = {get}(cx, {p}, 0{min});"));
     }
+    after.push(format!("loft_free_ref(cx, {rec});"));
+    Ok(Spill { before, after })
 }
