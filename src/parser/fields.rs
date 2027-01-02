@@ -2928,7 +2928,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                         "OpGetVectorNullable",
                         &[code.clone(), Value::Int(elm_size), *next.clone()],
                     );
-                    if self.database.is_base(known) {
+                    if self.database.is_base(known) || matches!(etp.base(), Type::Function(..)) {
                         // Pass the ELEMENT's declared nullability (its slot
                         // reserves a sentinel iff `τ?`), NOT the OOB-nullable
                         // read result — a nullable narrow element decodes via

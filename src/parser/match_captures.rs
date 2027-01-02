@@ -773,6 +773,10 @@ impl Parser {
             self.expr_not_null_name.clear();
             return self.get_val(elm_tp, nullable, 0, get, u32::MAX);
         }
+        // A function value's element is its number, read as the pair a local of the type holds.
+        if matches!(elm_tp.base(), Type::Function(..)) {
+            return self.get_val(elm_tp, false, 0, get, u32::MAX);
+        }
         // A TUPLE element is stored as a `__tuple<…>` record and lives on the stack as its
         // members (`@FR-T-Record`), so the read unboxes the element's DbRef member by member —
         // the one read `v[i]` makes.  Handed the DbRef itself, a `vector<(…)>` slice binding
@@ -1027,7 +1031,7 @@ impl Parser {
                 "OpGetVectorNullable",
                 &[Value::Var(v), elm_size.clone(), idx_block],
             );
-            if self.database.is_base(known) {
+            if self.database.is_base(known) || matches!(elm_tp.base(), Type::Function(..)) {
                 r = self.get_val(elm_tp, matches!(elm_tp, Type::Optional(_)), 0, r, u32::MAX);
             } else if let Type::Tuple(elems) = elm_tp {
                 let elems = elems.clone();

@@ -2584,7 +2584,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
   }
   apart = !as_stored && (is_nullable_wrapper(e, in_t) || el_types::stores_nullable(e, in_t) || el_ex_into::link_word_elem_def(e, in_t) >= 0);
-  push = el_ex_literal::push_op(in_t);
+  fn_el = in_t is TyFunction;
+  push = if fn_el { "OpPushInt4" } else { el_ex_literal::push_op(in_t) };
   // A body that does not vary with the loop variable IS a fill (loft#884):
   // `try_const_fill_comprehension`, carried for a plain value or local bound to
   // `[for _ in lo..hi { K }]` that does not read itself: the constant pushed once and copied
@@ -2599,7 +2600,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     && match el_ex_base::place_root(e, dest) { -1 => false, fpr => !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, fpr)) };
   // (So does an append to a local the comprehension does not read.)
   can_fill_dest = field_fill || v >= 0 && (as_value && !append || (!starts_with(el_vars::label(vars, v), "_") && !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, v))));
-  if can_fill_dest && push != "" && ranged && filter == null && !converted && constant_body(e, b.code, b.tp) {
+  if can_fill_dest && push != "" && !fn_el && ranged && filter == null && !converted && constant_body(e, b.code, b.tp) {
     match e.p.nodes[source] {
       SRange { lo, hi, inclusive } => {
         if lo != null && hi != null {
@@ -2893,6 +2894,13 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
     wk = ir::NdInt { n: el_ex_base::made_row(e, r) };
     steps += [el_ir::v_set(comp, cbody_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, wk, ir::NdInt { n: 65535 }])), el_ex_literal::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp }), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, wk, ir::NdInt { n: 65535 }])];
+  } else if fn_el {
+    if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, cbody_code) {
+      el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    // (A list keeps the function's number.)
+    steps += [el_ir::v_set(comp, cbody_code), el::cl(e, push, [dest, ir::NdFnRefDnr { n: comp }])];
   } else {
     steps += [el_ir::v_set(comp, cbody_code), el::cl(e, push, el_ex_literal::push_args(e, vars, in_t, dest, ir::NdVar { n: comp }))];
   }

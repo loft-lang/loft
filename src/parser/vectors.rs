@@ -6363,6 +6363,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             _ => body,
         };
+        let body_captures = !self.first_pass
+            && matches!(in_t.base(), Type::Function(..))
+            && self.fn_ref_source_captures(&body);
         let handed = self
             .collected_local(&body, in_t, for_var)
             .map(|(ahead, v)| {
@@ -6455,6 +6458,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 // while 12 returned instantly, and the `+=` loop — already routed here —
                 // was fine at any size.
                 lp.push(op);
+            } else if matches!(in_t.base(), Type::Function(..)) {
+                if body_captures {
+                    self.refuse_capturing_closure_in_collection();
+                } else {
+                    let (at, pos) = (Value::Var(elm), Value::Int(0));
+                    lp.push(self.fn_element_put(at, pos, &Value::Var(comp_var), in_t));
+                }
             } else {
                 // The element was minted just above: a record copy into it has no previous value
                 // to release (`COPY_FRESH_DEST`) — its bytes are not zero by any promise.
@@ -10263,9 +10273,22 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // read unless it is called there (`@FR-L-FieldCall`), so it reaches no consumer
             // that asks this; one that only ever holds plain fns brings no record.
             Value::Call(d_nr, _) => matches!(
-                self.data.def(*d_nr).returned(),
+                self.data.def(*d_nr).returned().base(),
                 Type::Function(_, _, deps, ..) if !deps.is_empty()
             ),
+            Value::TupleGet(_, _) => self.stored_tuple_member_captures(p),
+            // A call through a function value: the value's own type says what its answer brings.
+            Value::CallRef(v, _) => matches!(
+                self.vars.tp(*v).base(),
+                Type::Function(_, ret, ..)
+                    if matches!(ret.base(), Type::Function(_, _, deps, ..) if !deps.is_empty())
+            ),
+            // A block hands on its last value, and a choice the value of either arm.
+            Value::Block(bl) if matches!(bl.result.base(), Type::Function(..)) => bl
+                .operators
+                .last()
+                .is_some_and(|v| self.fn_ref_source_captures(v)),
+            Value::If(_, t, f) => self.fn_ref_source_captures(t) || self.fn_ref_source_captures(f),
             _ => false,
         }
     }
@@ -10298,9 +10321,44 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         v_block(ops, Type::Void, "fn_number_write")
     }
 
+    /// The write of function value `src` into the list element `at` names (`@FR-H-Stride`): its
+    /// number, behind the statements the projection needs.  One that holds captures is refused,
+    /// as in a list literal (`@C116`).
+    pub(crate) fn fn_element_write(
+        &mut self,
+        at: Value,
+        pos: Value,
+        src: &Value,
+        tp: &Type,
+    ) -> Value {
+        if !self.first_pass && self.fn_ref_source_captures(src) {
+            self.refuse_capturing_closure_in_collection();
+            return Value::Null;
+        }
+        self.fn_element_put(at, pos, src, tp)
+    }
+
+    /// [`Self::fn_element_write`] of a value known to hold no captures: one read out of a list,
+    /// or a local whose source was asked.
+    pub(crate) fn fn_element_put(
+        &mut self,
+        at: Value,
+        pos: Value,
+        src: &Value,
+        tp: &Type,
+    ) -> Value {
+        let (dnr, mut ops) = self.fn_ref_slot_dnr(src, tp);
+        let write = self.cl("OpSetInt4", &[at, pos, dnr]);
+        if ops.is_empty() {
+            return write;
+        }
+        ops.push(write);
+        v_block(ops, Type::Void, "fn_ref_slot_set")
+    }
+
     pub(crate) fn fn_ref_slot_dnr(&mut self, src: &Value, in_t: &Type) -> (Value, Vec<Value>) {
         match src.unspan() {
-            Value::Var(v) if matches!(self.vars.tp(*v), Type::Function(..)) => {
+            Value::Var(v) if matches!(self.vars.tp(*v).base(), Type::Function(..)) => {
                 (Value::FnRefDnr(*v), Vec::new())
             }
             // A named function (`Int(d_nr)`) goes through a temporary as a call result does,
@@ -10317,9 +10375,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             {
                 self.fn_ref_slot_through_temp(src, in_t)
             }
-            Value::Int(_) | Value::Call(_, _) | Value::FnRef(_, u16::MAX, _) => {
+            // So is the answer of a block or a choice (`f[2]!`, `if c { one } else { two }`).
+            Value::Block(bl) if matches!(bl.result.base(), Type::Function(..)) => {
                 self.fn_ref_slot_through_temp(src, in_t)
             }
+            Value::Int(_)
+            | Value::Call(_, _)
+            | Value::CallRef(_, _)
+            | Value::TupleGet(_, _)
+            | Value::If(_, _, _)
+            | Value::FnRef(_, u16::MAX, _) => self.fn_ref_slot_through_temp(src, in_t),
             _ => (src.clone(), Vec::new()),
         }
     }
