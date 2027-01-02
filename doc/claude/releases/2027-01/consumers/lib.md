@@ -28,4 +28,4 @@ The index loops work through a list that grows or hold a position of their own.
 
 ## Outcome
 
-- Changed in 2e310ca65: `trim_end` in `cgen_reltable.loft`, and the false alarm in `scripts/consumer_review.py`.
+- Changed in 075e686e0: `trim_end` in `cgen_reltable.loft`, and the false alarm in `scripts/consumer_review.py`.
