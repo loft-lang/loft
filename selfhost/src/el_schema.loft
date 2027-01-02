@@ -796,7 +796,16 @@ fn colons(t: text) -> integer {
 // forward-typed capture, retyped at its lambda) laid out the moment nothing blocks it, before
 // the lambda's body bakes the field offsets (loft#686).
 pub fn lay_out_late(e: el::El, d: integer) {
-  if d < 0 || el::def(e, d).known_type != el::NO_TYPE || el::def(e, d).def_type != el::DT_STRUCT {
+  if d < 0 || el::def(e, d).def_type != el::DT_STRUCT {
+    return;
+  }
+  // (`@FR-L-Total`) A record that another use registered on the second pass has no layout yet: a tuple
+  // that only an instance of a generic shows (`"{x}"` of a `T: Printable`) was written past its end.
+  known = el::def(e, d).known_type;
+  if known != el::NO_TYPE {
+    if !e.first_pass && known < len(e.b.types) && e.b.types[known].size == el::NO_TYPE {
+      finish_type(e, known);
+    }
     return;
   }
   // (Blocked by an unknown field only — not by `is_unknown`'s placeholder `Reference(0)`, which

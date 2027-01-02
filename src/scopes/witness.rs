@@ -357,7 +357,16 @@ fn bind_kinds(
                 WitnessSet::Other => {
                     // A view of another variable's storage.  A null or a store nobody names
                     // is not a VIEW and does not make the ownership mixed on its own.
-                    if shows_an_arm_it_owns(val, *t, function, data, d_nr) {
+                    // A choice the parser typed as a view frees nothing of what its arms hold, so a
+                    // local another bind gives a store of its own is mixed
+                    // (`b = if c { d } else { null }; b = made()`).
+                    if shows_an_arm_it_owns(val, *t, function, data, d_nr)
+                        || !function.tp(*t).depend().is_empty()
+                            && is_value_branch(val)
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_NO_VIEW_CHOICE_WITNESS").is_some()
+                            )
+                    {
                         viewed.insert(*t);
                     } else if is_view_of_storage(val, function, data, d_nr) {
                         viewed.insert(*t);

@@ -508,8 +508,8 @@ impl Parser {
         }
     }
 
-    /// Do the two arm types of a join spell one `S?` two ways — a tagged slot beside the pointer
-    /// or a `null`?  Then the slot arm is read through its tag (`read_arm_through_tag`).
+    /// Do the two arm types of a join spell one `S?` two ways — a tagged slot beside the pointer,
+    /// a plain `S` (`{ f = made(); f }`) or a `null`?  Then the slot arm is read through its tag (`read_arm_through_tag`).
     pub(super) fn mixed_null_spellings(
         &self,
         slot: &Type,
@@ -522,7 +522,7 @@ impl Parser {
         other_is_null
             || matches!(other.base(), Type::Null)
             || (self.tagged_pointer_type(other).is_none()
-                && other.without_deps() == pointer.without_deps())
+                && other.base().without_deps() == pointer.base().without_deps())
     }
 
     /// Is `slot` a tagged `__nullable<S>` and the sibling arm's type the plain `S`?

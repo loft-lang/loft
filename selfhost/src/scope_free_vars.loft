@@ -375,8 +375,9 @@ pub fn free_vars(s: scope_state::Scopes, b: ir::Bundle, is_return: boolean, expr
     }
   }
   // At a RETURN, any record local's store may BE the returned store: its free is conditional
-  // on not being it, and so is the hook ahead of it (`hooks_follow_returned_frees`).
-  if is_return && ret_var != scope_fn::NONE && ret_var < scope_fn::count(f) && bare_record(scope_fn::tp(f, ret_var)) {
+  // on not being it, and so is the hook ahead of it (`hooks_follow_returned_frees`).  (`S?` is the
+  // same record as `S`, `@FR-L-Null`.)
+  if is_return && ret_var != scope_fn::NONE && ret_var < scope_fn::count(f) && scope_fn::is_record(scope_fn::tp(f, ret_var)) {
     distinct_frees(s, b, f, ls, ret_var, false, ir::NdVar { n: ret_var }, []);
     keep_returned_lifts(s, f, ls, ret_var, ir::NdVar { n: ret_var }, []);
     hooks_follow_returned_frees(s, ls, ret_var);

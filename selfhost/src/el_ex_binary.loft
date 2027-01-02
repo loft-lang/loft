@@ -283,8 +283,9 @@ fn identity_place(e: el::El, n: ir::Node) -> boolean {
   if place_root(e, n) >= 0 {
     return true;
   }
+  // (A captured record is such a field of the closure's own record, and a part of it is a place as well.)
   match el_ir::unspan(n) {
-    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && place_root(e, args[0]!) >= 0,
+    NdCall { def_nr, args } => len(args) > 0 && (el::def(e, def_nr).name == "OpGetDbRef" || own::is_projection_op(e.b, def_nr)) && identity_place(e, args[0]!),
     _ => false
   }
 }

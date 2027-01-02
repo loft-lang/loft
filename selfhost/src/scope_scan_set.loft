@@ -916,6 +916,9 @@ pub fn scan_set(s: scope_state::Scopes, b: ir::Bundle, ov: integer, value_in: ir
   if env_variable("LOFT_NO_NCR_ARM_MOVE") == null
     && scope_state::get(s.owner_witness, v) < 0
     && !scope_fn::is_captured(f, v)
+    // `@FR-O-Proxy` asks free: a local that an arm made a view (`if c { o.p } else { f()! }`) releases
+    // nothing, so the temp keeps what it took.
+    && (scope_fn::proxy_says_owned(f, v) || env_variable("LOFT_NCR_MOVES_INTO_VIEW") != null)
     && (ncr_t is TyReference || match ncr_t { TyEnum { is_ref } => is_ref, _ => false })
     && all_ncr {
     kept_views: vector<integer> = [];
@@ -1423,7 +1426,8 @@ pub fn scan_set(s: scope_state::Scopes, b: ir::Bundle, ov: integer, value_in: ir
 // before them: the temps of its `scanned` value that did not move (another arm's lifted call)
 // still release their own store.
 fn kind_past_moved_literals(s: scope_state::Scopes, b: ir::Bundle, kind: integer, v: integer, ov: integer, temps: vector<integer>, scanned: ir::Node, f: ir::Function) -> integer {
-  if !scope_fn::has(s.literal_moves, ov) && !scope_fn::has(s.literal_moves, v) {
+  witnessed = s.moved_local == ov && takes_witnessed_literal(s, b, v, scanned, s.moved_av, f);
+  if !witnessed && !scope_fn::has(s.literal_moves, ov) && !scope_fn::has(s.literal_moves, v) {
     return kind;
   }
   if kind == scope_witness::SET_MINT_UNLESS {
@@ -1452,6 +1456,17 @@ fn kind_past_moved_literals(s: scope_state::Scopes, b: ir::Bundle, kind: integer
   temps.clear();
   temps += [for t in held if !(s.moved_local == ov && s.moved_av == t) && !pair_listed(s.moved_temps, ov, t) { t }];
   scope_witness::SET_MINT_UNLESS
+}
+
+// Does the witness of `v` take over the record with a hook that the literal `value` builds in the
+// buffer `av`?  Not where a closure captured `v`: the closure's record holds the value as well, and the
+// buffer runs the hook in the order the two are released.  `LOFT_NO_WITNESS_LITERAL_MOVE=1` leaves
+// every one with the buffer.
+fn takes_witnessed_literal(s: scope_state::Scopes, b: ir::Bundle, v: integer, value: ir::Node, av: integer, f: ir::Function) -> boolean {
+  av >= 0 && scope_state::get(s.owner_witness, v) >= 0 && !scope_fn::is_captured(f, v)
+    && scope_ask::construction_work_ref(scope_fn::unspan(value), f) == av
+    && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
+    && env_variable("LOFT_NO_WITNESS_LITERAL_MOVE") == null
 }
 
 // The variables a value hands back on each arm.
@@ -1931,6 +1946,17 @@ fn pair_adopted_literal_buffers(s: scope_state::Scopes, b: ir::Bundle, v: intege
       && scope_ask::construction_work_ref(unspanned, f) < 0
       && scope_ask::delivered_work_ref(b, unspanned, f) == av
       && witness_takes(s, b, unspanned, v, ov, f) {
+      if at_bind {
+        s.moved_local = ov;
+        s.moved_av = av;
+      }
+      continue;
+    }
+    // So does the store of a literal that one arm builds for a witnessed local whose other arm views a
+    // part (`y = if c { o.p } else { P { … } }`, `@FR-H-Drop`).  Left with the buffer, a value with a
+    // hook ran it when the buffer was built again, one pass late (loft#3347).  A value without one
+    // keeps the buffer, which a loop builds in again.
+    if takes_witnessed_literal(s, b, v, unspanned, av, f) {
       if at_bind {
         s.moved_local = ov;
         s.moved_av = av;
