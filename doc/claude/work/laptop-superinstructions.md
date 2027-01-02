@@ -4,6 +4,9 @@ How to work, offer and claim: [README.md](README.md).
 
 Merge `origin/tuxedo-merger` before you go on.
 
+**#3777 is a regression: `2026.12.0` answers its program right, and the January release waits for it.**  Your branch has both halves.
+Offer it first, by itself if the rest is not ready.
+
 **Offer what you have now.**  The two reviews for the January release are written on your branch, with issues #3335 and #3769 to #3771:
 merge `origin/tuxedo-merger`, run the quick checks below, and offer.  If the issues are not ready, offer the reviews by themselves
 first, since the release waits for them.
