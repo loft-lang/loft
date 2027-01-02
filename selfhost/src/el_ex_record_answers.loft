@@ -18,6 +18,7 @@ use el_ex_instance_rewrite;
 use el_ex_tail_view;
 use el_ex_tuple;
 use el_ir_ask;
+use el_tuple_read;
 
 // The `__tuple<…>` record a type names, -1 for any other type.
 fn tuple_record_of(e: el::El, t: ir::TypeT) -> integer {
@@ -99,7 +100,7 @@ fn unbox_answers_in(e: el::El, vars: el_vars::Vars, n: ir::Node, boxed: vector<i
         return call;
       }
       elems = [for a in el::def(e, rec).attributes { a.typedef[0] ?? ir::TyVoid }];
-      ub = el_ex_tuple::unbox_tuple_dbref(e, vars, call, rec, elems);
+      ub = el_tuple_read::unbox_tuple_dbref(e, vars, call, rec, elems);
       if ub == null { call } else { ub!.code }
     },
     NdLoop { block } => {

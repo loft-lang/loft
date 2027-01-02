@@ -37,6 +37,8 @@ use el_expr::*;
 use el_layout_ask;
 use el_ir_ask;
 use el_field_read;
+use el_tag_read;
+use el_tuple_read;
 
 fn no_such_variant(e: el::El, pattern: integer, vname: text, element: ir::TypeT) {
   if vname == "" {
@@ -625,7 +627,7 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
         if c.name == nm {
           read = if c.fa < 0 { at } else { el_field_read::field_get(e, c.vd, c.fa, at) ?? ir::NdNull };
           if nw_alt >= 0 && !e.first_pass {
-            artag = el_ex_slot::read_through_tag(e, vars, ex(read, ir::TyEnum { n: nw_alt, is_ref: true, dep: el_types::deps(ft) }));
+            artag = el_tag_read::read_through_tag(e, vars, ex(read, ir::TyEnum { n: nw_alt, is_ref: true, dep: el_types::deps(ft) }));
             if artag == null {
               return null;
             }
@@ -1106,7 +1108,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     tfv = el_vars::create_unique(vars, "slice_elm", vt_inner);
     // (A tuple element's stride is its record's size: `elem_size` answers -2 for a record.)
     tes_sz = record_size(e, vt_inner);
-    trd = el_ex_tuple::unbox_tuple_dbref(e, vars, el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: tes_sz }, at]), std, tes, force_p1: true);
+    trd = el_tuple_read::unbox_tuple_dbref(e, vars, el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: tes_sz }, at]), std, tes, force_p1: true);
     if trd == null {
       return null;
     }
@@ -1338,7 +1340,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 nsroot = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
                 if nwrap >= 0 && !e.first_pass {
-                  rtag = el_ex_slot::read_through_tag(e, vars, ex(read!, ir::TyEnum { n: nwrap, is_ref: true, dep: el_types::deps(ft) }));
+                  rtag = el_tag_read::read_through_tag(e, vars, ex(read!, ir::TyEnum { n: nwrap, is_ref: true, dep: el_types::deps(ft) }));
                   if rtag == null {
                     return null;
                   }
@@ -1667,7 +1669,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   return null;
                 }
                 if nwrap >= 0 && !e.first_pass {
-                  rtag = el_ex_slot::read_through_tag(e, vars, ex(read!, ir::TyEnum { n: nwrap, is_ref: true, dep: el_types::deps(ft) }));
+                  rtag = el_tag_read::read_through_tag(e, vars, ex(read!, ir::TyEnum { n: nwrap, is_ref: true, dep: el_types::deps(ft) }));
                   if rtag == null {
                     return null;
                   }

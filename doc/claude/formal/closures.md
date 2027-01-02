@@ -142,7 +142,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  never frees at all — the fn-ref type carries its frame dep so the scope sweep
                  skips it — so there the frame's release is the store's only one, and where a record
                  that may leave, on some path and under any name, captured the same value, the
-                 one left behind only borrows it (loft#3254).  In a loop
+                 one left behind only borrows it (loft#3254).  A local that only some paths rebind
+                 behind the closure owns what such a rebind gives it; on the others it still names
+                 the record's store, and releases nothing.  In a loop
                  the pass is the frame of what it binds: a record that ends with its pass
                  lets go of every capture bound outside it, and a `return` inside the loop is
                  the frame's end on that path, where the leaving record takes its captures.  A closure

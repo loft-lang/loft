@@ -12,6 +12,7 @@ use ir;
 use syntax;
 use lex;
 use el;
+use el_length;
 use el_own_files;
 use el_ir;
 use el_advice;
@@ -1151,6 +1152,40 @@ fn with_block_names(p: syntax::Syntax, stmts: vector<integer>, loop_defined: vec
 // operand of `??` (`lifted`) is read into a temp of its own, which the variable borrows, so it
 // leaves no view behind.  A member of a call's result has no container to view and stays a
 // copy; every other value is judged as the bound value itself.
+// The local `name` where a path of its rebind `rhs` may end in it and keep what it has, "" where that is a copy:
+// `v = v`, and a list whose value may leave the statement, which is built beside the list (`_value_N`).
+fn own_tail_name(p: syntax::Syntax, def_body: ir::Body, rhs: integer, name: text) -> text {
+  if names_whole(p, checked_value(p, rhs), name) {
+    return "";
+  }
+  if el_types::base(find_var_type(def_body.variables, name)) is TyVector && may_leave(p, rhs, false) { "" } else { name }
+}
+
+fn names_whole(p: syntax::Syntax, idx: integer, name: text) -> boolean {
+  if idx < 0 || idx >= len(p.nodes) {
+    return false;
+  }
+  match p.nodes[idx]! { SName { name: n, member: m } => m == "" && n == name, _ => false }
+}
+
+// May `idx` be left by a jump: a `return`, or a `break` or `continue` of a loop around it?
+fn may_leave(p: syntax::Syntax, idx: integer, looped: boolean) -> boolean {
+  inner = match p.nodes[idx] {
+    SJump { kind } => return kind == "return" || !looped,
+    SVarAttr { attr } => return attr == "break" || attr == "continue",
+    SFor => true,
+    SWhile => true,
+    SLambda => return false,
+    _ => looped
+  };
+  for k in el_length::children_in(p, idx) {
+    if may_leave(p, k, inner) {
+      return true;
+    }
+  }
+  false
+}
+
 fn check_bind_slot(
   e: el::El,
   b: ir::Bundle,
@@ -1163,6 +1198,7 @@ fn check_bind_slot(
   expr_idx0: integer,
   in_loop: boolean,
   lname: text,
+  own: text,
   lifted: boolean,
   moved_vars: &vector<VarMove>
 ) {
@@ -1190,27 +1226,31 @@ fn check_bind_slot(
     }
     return;
   }
+  // A path of the rebind that ends in the local itself copies nothing (`scope_own_tail`).
+  if own != "" && names_whole(p, expr_idx, own) {
+    return;
+  }
   match p.nodes[expr_idx]! {
     SParen { e: pe } => {
       if pe != null {
-        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, at, pe!, in_loop, lname, lifted, moved_vars);
+        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, at, pe!, in_loop, lname, own, lifted, moved_vars);
       }
     }
     SBlock { stmts } => {
       te = block_tail_expr(p, stmts);
       if te >= 0 {
         te_at = syn_node_at(p, te);
-        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, with_block_names(p, stmts, loop_defined), caller_records, if te_at > 0 { te_at } else { at }, te, in_loop, lname, lifted, moved_vars);
+        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, with_block_names(p, stmts, loop_defined), caller_records, if te_at > 0 { te_at } else { at }, te, in_loop, lname, own, lifted, moved_vars);
       }
     }
     SIf { then, other } => {
       m_then: vector<VarMove> = [for mv in moved_vars { mv }];
       t_at = syn_node_at(p, then);
-      check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if t_at > 0 { t_at } else { at }, then, in_loop, lname, lifted, m_then);
+      check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if t_at > 0 { t_at } else { at }, then, in_loop, lname, own, lifted, m_then);
       if other != null {
         m_else: vector<VarMove> = [for mv in moved_vars { mv }];
         o_at = syn_node_at(p, other!);
-        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if o_at > 0 { o_at } else { at }, other!, in_loop, lname, lifted, m_else);
+        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if o_at > 0 { o_at } else { at }, other!, in_loop, lname, own, lifted, m_else);
         merge_moved_into(moved_vars, m_else);
       }
       merge_moved_into(moved_vars, m_then);
@@ -1222,7 +1262,7 @@ fn check_bind_slot(
         if ab >= 0 {
           m_arm: vector<VarMove> = [for mv in base_mv { mv }];
           ab_at = syn_node_at(p, ab);
-          check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if ab_at > 0 { ab_at } else { at }, ab, in_loop, lname, lifted, m_arm);
+          check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if ab_at > 0 { ab_at } else { at }, ab, in_loop, lname, own, lifted, m_arm);
           merge_moved_into(moved_vars, m_arm);
         }
       }
@@ -1233,8 +1273,8 @@ fn check_bind_slot(
         m_r: vector<VarMove> = [for mv in moved_vars { mv }];
         l_at = syn_node_at(p, l);
         r_at = syn_node_at(p, r);
-        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if l_at > 0 { l_at } else { at }, l, in_loop, lname, true, m_l);
-        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if r_at > 0 { r_at } else { at }, r, in_loop, lname, true, m_r);
+        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if l_at > 0 { l_at } else { at }, l, in_loop, lname, "", true, m_l);
+        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if r_at > 0 { r_at } else { at }, r, in_loop, lname, "", true, m_r);
         merge_moved_into(moved_vars, m_l);
         merge_moved_into(moved_vars, m_r);
       } else {
@@ -1691,7 +1731,7 @@ fn walk_fn_lints(
             }
           } else {
             remove_view_owner(view_owners, lname);
-            check_bind_slot(cx, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, at, rhs!, in_loop, lname, false, moved_vars);
+            check_bind_slot(cx, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, at, rhs!, in_loop, lname, "", false, moved_vars);
           }
           walk_expr_structures(cx, b, def, def_body, rhs!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
         }
@@ -1761,7 +1801,7 @@ fn walk_fn_lints(
               }
             } else {
               remove_view_owner(view_owners, rebind_var);
-              check_bind_slot(cx, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, at, rhs!, in_loop, rebind_var, false, moved_vars);
+              check_bind_slot(cx, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, at, rhs!, in_loop, rebind_var, own_tail_name(cx.p, def_body, rhs!, rebind_var), false, moved_vars);
             }
           } else if op == "=" && !assign_target_is_pointer(b, cx.p, def_body, target) {
             check_structure_slot(cx, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, at, rhs!, true, in_loop, moved_vars);

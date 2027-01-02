@@ -15,12 +15,10 @@ use el_convert;
 use el_fraction;
 use el_trace;
 use el_ex_assign;
-use el_ex_call;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_deliver_syntax;
 use el_ex_proof;
-use el_ex_return;
 use el_ex_tuple;
 use el_ex_format;
 use el_ex_text_return;
@@ -30,6 +28,9 @@ use el_syntax_text;
 use el_expr::*;
 use el_ir_ask;
 use el_deliver_ask;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -170,7 +171,7 @@ fn link_arm_as(e: el::El, vars: el_vars::Vars, arm: Ex, other: ir::TypeT) -> Ex 
   match arm.tp {
     TyRefVar { inner } => {
       if !(other is TyRefVar) && el_types::is_equal(e, inner, other) {
-        cv = el_convert::convert_store(e, vars, arm.code, arm.tp, inner, quiet: true);
+        cv = el_fit::convert_store(e, vars, arm.code, arm.tp, inner, quiet: true);
         if cv != null {
           return ex(cv!, inner);
         }
@@ -566,7 +567,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if !e.first_pass {
       at_tok = el_syntax_text::node_start(e, other!);
       // loft#1094: tell two same-named definitions apart on `else`.
-      if !el_ex_call::report_same_named_pair(e, t.tp, f.tp, "else", at_tok) {
+      if !el_type_text::report_same_named_pair(e, t.tp, f.tp, "else", at_tok) {
         el::diag_error(e, at_tok, "expected {el_type_text::source_type_name(e, t.tp)}, got {el_type_text::source_type_name(e, f.tp)} on else{el_convert::present_list_cure(e, f.tp, t.tp)}");
       }
     }
@@ -612,7 +613,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if el_trace::on() {
       el_trace::route(e, "if_join=null_beside_tagged_slot");
     }
-    tsl = el_ex_return::tag_leaves(e, vars, f.code, tslot, tpt);
+    tsl = el_tag_read::tag_leaves(e, vars, f.code, tslot, tpt);
     tnl = append_or_retail_null(e, el_ir::unspan(t.code), el::cl(e, "OpNullRefSentinel", []), tpt);
     if tsl != null && tnl != null {
       return ex(el_ir::v_if(c.code, tnl!, tsl!), tpt);
@@ -722,7 +723,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if el_trace::on() {
       el_trace::route(e, "if_join=tagged_slot_beside_null");
     }
-    sl = el_ex_return::tag_leaves(e, vars, if f.tp is TyNull { t.code } else { f.code }, slot_t, pt);
+    sl = el_tag_read::tag_leaves(e, vars, if f.tp is TyNull { t.code } else { f.code }, slot_t, pt);
     // (The `null` arm keeps the slot's type where it follows the slot, and takes the pointer's
     // where it comes first — as Rust prints the two orders.)
     nl = retail_null(e, el_ir::unspan(if f.tp is TyNull { f.code } else { t.code }), el::cl(e, "OpNullRefSentinel", []), if f.tp is TyNull { slot_t } else { pt });
@@ -743,7 +744,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       if e.first_pass {
         return ex(el_ir::v_if(c.code, t.code, f.code), cpt);
       }
-      csl = el_ex_return::tag_leaves(e, vars, slot_c.code, slot_c.tp, cpt);
+      csl = el_tag_read::tag_leaves(e, vars, slot_c.code, slot_c.tp, cpt);
       if csl != null {
         // The join borrows what the record arm does too, and a call arm of a view join gets its
         // home in this frame (`own_joined_call_arms`).
@@ -1430,8 +1431,8 @@ pub fn join_tuple_arms(e: el::El, a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
   for x0 in ea {
     y0 = eb[x0#index]!;
     has_slot = el_types::is_nullable_wrapper(e, x0) || el_types::is_nullable_wrapper(e, y0);
-    x = if has_slot { el_ex_tuple::untag_nullable_member(e, x0, keep_deps: true) } else { x0 };
-    y = if has_slot { el_ex_tuple::untag_nullable_member(e, y0, keep_deps: true) } else { y0 };
+    x = if has_slot { el_tuple_read::untag_nullable_member(e, x0, keep_deps: true) } else { x0 };
+    y = if has_slot { el_tuple_read::untag_nullable_member(e, y0, keep_deps: true) } else { y0 };
     xn = el_types::base(x) is TyNull;
     yn = el_types::base(y) is TyNull;
     if xn && yn {
@@ -1521,14 +1522,14 @@ pub fn joined_record(e: el::El, to: ir::TypeT, x: Ex) -> ir::TypeT {
 // which the arms before it are built into (`arm_into_record`), and so is this one where its own
 // members are narrower.  Null where the arm is no such record or the members do not join.
 pub fn join_record_beside_open(e: el::El, vars: el_vars::Vars, open: ir::TypeT, arm: Ex) -> Ex? {
-  own_d = el_ex_tuple::record_tuple_def(e, arm.tp);
+  own_d = el_tuple_read::record_tuple_def(e, arm.tp);
   if own_d < 0 {
     return null;
   }
-  members = el_ex_tuple::tuple_hint_type(e, arm.tp);
+  members = el_tuple_read::tuple_hint_type(e, arm.tp);
   left = match el_types::base(open) { TyTuple { elems } => elems, _ => return null };
   have = match members { TyTuple { elems } => elems, _ => return null };
-  if el_ex_tuple::members_go_whole(e, left, have) && !el_ex_tuple::tuple_misfit(e, vars, arm.tp, open) {
+  if el_ex_tuple::members_go_whole(e, left, have) && !el_tuple_read::tuple_misfit(e, vars, arm.tp, open) {
     return arm;
   }
   joined = join_tuple_arms(e, open, members) ?? return null;
@@ -1551,16 +1552,16 @@ fn joined_tuple_def(e: el::El, elems: vector<ir::TypeT>) -> integer {
 // Answers the members the two join to, which is the one rule for both orders; null where the arm goes
 // whole into the record as it is, or the members do not join.
 fn members_beside_record(e: el::El, so_far: ir::TypeT, tp: ir::TypeT) -> vector<ir::TypeT>? {
-  own_d = el_ex_tuple::record_tuple_def(e, so_far);
+  own_d = el_tuple_read::record_tuple_def(e, so_far);
   if own_d < 0 {
     return null;
   }
-  other = el_ex_tuple::record_tuple_def(e, tp);
+  other = el_tuple_read::record_tuple_def(e, tp);
   if other == own_d {
     return null;
   }
-  want = match el_ex_tuple::tuple_hint_type(e, so_far) { TyTuple { elems } => elems, _ => return null };
-  have = match el_ex_tuple::tuple_hint_type(e, tp) { TyTuple { elems } => elems, _ => return null };
+  want = match el_tuple_read::tuple_hint_type(e, so_far) { TyTuple { elems } => elems, _ => return null };
+  have = match el_tuple_read::tuple_hint_type(e, tp) { TyTuple { elems } => elems, _ => return null };
   if el_ex_tuple::members_go_whole(e, have, want) {
     return null;
   }
@@ -1592,8 +1593,8 @@ pub fn join_wider_record(e: el::El, vars: el_vars::Vars, so_far: ir::TypeT, arm:
 // Is an arm of type `tp` still to be built into the join's record `joined`: a tuple of its own, or
 // another tuple's record (`Parser::arm_takes_join`)?
 pub fn arm_takes_record(e: el::El, tp: ir::TypeT, joined: ir::TypeT) -> boolean {
-  own_d = el_ex_tuple::record_tuple_def(e, tp);
-  el_types::base(tp) is TyTuple || (own_d >= 0 && own_d != el_ex_tuple::record_tuple_def(e, joined))
+  own_d = el_tuple_read::record_tuple_def(e, tp);
+  el_types::base(tp) is TyTuple || (own_d >= 0 && own_d != el_tuple_read::record_tuple_def(e, joined))
 }
 
 // The tuple literal `code` with each bare `null` in it the null of the member of `to` it goes to.
@@ -1717,7 +1718,7 @@ fn widen_within(e: el::El, vars: el_vars::Vars, code: ir::Node, from_tp: ir::Typ
       }
       code
     },
-    _ => el_convert::convert_admitting(e, vars, code, from_tp, target) ?? code
+    _ => el_fit::convert_admitting(e, vars, code, from_tp, target) ?? code
   }
 }
 

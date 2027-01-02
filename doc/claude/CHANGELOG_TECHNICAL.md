@@ -16,6 +16,16 @@ A removal from a linked group binds its record to a work reference, hands it to 
 one ends it.  The reshape refusal walks hidden locals too, so with a drop hook on the record it took that reference for a
 view held across the removal.  `read_beside_removal` (both halves) asks whether anything else reads it.
 
+### What a captured list is rebound to on some paths has an owner of its own (loft#3735)
+
+`(L-CapOwn)` with `(H-DropOnce)`, both halves.  `scopes::capture_binds` cuts a captured list's life where a plain statement
+behind the closure rebinds it.  A rebind in an arm or a loop was no such statement, so one local stood for two owners: the
+closure's list, and what the rebind made.  `owned_from` gives the second a local `o` and makes the name a view:
+`if c { v = f(2) }` is `r = v; if c { o = f(2); r = o }`.  A rebind then releases the value it displaces through `o`, as for any
+local, and a path without one releases nothing of the name's.  The view keeps the mark of a captured local, so handing it on
+stays refused.  A block that ends in the name itself (`v = { v = f(2); v }`) is written as statements first
+(`own_tail::as_statements`).  A later closure borrows the view.  `LOFT_NO_PATH_REBIND_OWNER=1` leaves the old form.
+
 ### A pattern capture ends where any closure writes its place (loft#3777, loft#3770, loft#3769)
 
 `(P-Cap-View)` with `(L-CapWrite)`, both halves.  The walk that ends a capture (`scopes::capture_keep`) knew the writes of a

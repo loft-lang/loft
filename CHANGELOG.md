@@ -1453,6 +1453,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `s.es.remove(0)` stopped the compiler with "cannot remove from `s` while `__ref_1` references a place inside it"; 2026.12.0
 ran it.  `s.by[key] = null`, which that release refused as well, runs now too (loft#3811).
 
+**A captured list that is given a new value on some paths runs each drop hook once.**  After `n = || { len(v) }`, a
+`v = { v = made(2); v }` ran the hook of the new item twice, and `if c { v = made(2) }` ran the hook of the first item twice
+when `c` was false.  Two new values one after the other, as in a loop, lost the hook of the first.  2026.12.0 did the
+same (loft#3735).
+
 **A function value that takes a tuple of three members or more compiles with `--native`.**  `f = fn(t: (integer, integer,
 integer)) -> integer { t.0 + t.2 }; f((1, 2, 3))` stopped with an error of the C compiler, as did such a function kept in a
 list or given to `sort_by`; the interpreter ran it (loft#3805).

@@ -14,7 +14,8 @@ to #3771 from your branch, because #3777 is built on them.  What is left there f
 
 **After that offer, in this order:**
 
-**Your offer of the patch updates and the consumer review is joined**, both as asked.  Your cure of issue #3805 is wanted next, by itself.
+**Your offer of the patch updates and the consumer review is joined**, both as asked.  So is your cure of issue #3805.
+The one for issues #3361, #3806 and #3809 is wanted next, as soon as its port has run: #3809 damages a list of the caller.
 
 1. Three of the oldest issues without a cure, each run on the current line first, because its answer may have changed:
    #3363 (the claim on it is yours, from `laptop`: a file named in a constant table is not packed), #3361 (an absent record written
@@ -22,6 +23,8 @@ to #3771 from your branch, because #3777 is built on them.  What is left there f
    Take the last two with `scripts/claim.py take`.  Both halves, a cell each.
    Then issue #3804: a generator whose handle leaves its function reads released data, and answers wrong without a word.  The cure is a copy
    of the closure, decided at compile time (`D-cor-6` in `formal/coroutines.md`).
+   Beside it issue #3812: with `p = &x`, the compiled `r = x + bump(p)` reads `x` behind the call (16, and 15 is right).  The C writer
+   counts a write through another variable that links to the operand for no operand of an operator; see what `@FR-E-Left` asks.
 2. **Tree copies that need not be made.**  A third of what loft in loft does is copying trees.  `speed` makes the copy itself
    cheaper and writes down which routines make the copies, in the commit text of its offer.  Yours is the step after it: which of those
    copies can go, by your own rule for a lent answer.  Measure `lil_elab` and `lil_middle` before and after.

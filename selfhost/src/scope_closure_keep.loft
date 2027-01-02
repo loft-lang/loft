@@ -3616,8 +3616,8 @@ fn is_lent(f: ir::Function, q: integer) -> boolean {
     return false;
   }
   p = deps[0]!;
-  p != q && !scope_fn::is_captured(f, p)
-    && (scope_fn::name(f, p) == scope_fn::name(f, q) || scope_fn::fn_label(f, q).starts_with(LENT))
+  p != q
+    && (scope_fn::fn_label(f, q).starts_with(LENT) || !scope_fn::is_captured(f, p) && scope_fn::name(f, p) == scope_fn::name(f, q))
 }
 
 // The frame's holders of a capture's store an owner-slot hand-off takes: the owner witness, or

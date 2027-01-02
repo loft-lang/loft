@@ -46,3 +46,5 @@ registered	loft#1615	the write-back arm of `OpGetShortSpare`, which nothing emit
 registered	@FR-Const-Bind	The port refuses the rebind of a `const` binding and lets its contents be written in its assignment elaborator.	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ir_ask.loft
 port	selfhost/src/el_deliver_ask.loft
+port	selfhost/src/el_fit.loft
+port	selfhost/src/el_tuple_read.loft
