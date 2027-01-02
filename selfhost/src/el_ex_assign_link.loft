@@ -38,6 +38,7 @@ use el_ir_ask;
 use el_field_read;
 use el_tuple_copy;
 use el_tag_read;
+use el_slot_write;
 
 fn has_child_rec_read(e: el::El, n: ir::Node) -> boolean {
   u = el_ir::unspan(n);
@@ -442,7 +443,7 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
     return ex(ir::NdNull, ir::TyVoid);
   }
   if e.p.nodes[rhs] is SNull {
-    return ex(el_ex_slot::nullable_set_null(e, vars, syn, ir::NdVar { n: v }), ir::TyVoid);
+    return ex(el_slot_write::nullable_set_null(e, vars, syn, ir::NdVar { n: v }), ir::TyVoid);
   }
   if el_ex_into::literal_of(e, rhs, sd) {
     nb = el_ex_slot::nullable_some_literal(e, vars, syn, rhs);
@@ -453,11 +454,11 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
     if rx == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    return ex(el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, ir::NdVar { n: v }, rx!.code), ir::TyVoid, "nullable_link_write"), ir::TyVoid);
+    return ex(el_ir::v_block(el_slot_write::nullable_slot_write(e, vars, syn, ir::NdVar { n: v }, rx!.code), ir::TyVoid, "nullable_link_write"), ir::TyVoid);
   }
   nx_nl = el_ex_assign::expression(e, vars, rhs);
   if nx_nl.tp is TyNull {
-    return ex(el_ex_slot::nullable_set_null(e, vars, syn, ir::NdVar { n: v }), ir::TyVoid);
+    return ex(el_slot_write::nullable_set_null(e, vars, syn, ir::NdVar { n: v }), ir::TyVoid);
   }
   if el_types::is_nullable_wrapper(e, nx_nl.tp) {
     rs = el_tag_read::read_through_tag(e, vars, nx_nl);
@@ -466,7 +467,7 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
     }
     nx_nl = rs!;
   }
-  ex(el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, ir::NdVar { n: v }, nx_nl.code), ir::TyVoid, "nullable_link_write"), ir::TyVoid)
+  ex(el_ir::v_block(el_slot_write::nullable_slot_write(e, vars, syn, ir::NdVar { n: v }, nx_nl.code), ir::TyVoid, "nullable_link_write"), ir::TyVoid)
 }
 
 pub fn is_store_text_link_rhs(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {

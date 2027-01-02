@@ -160,14 +160,14 @@ follows its element (`LOFT_NO_WALK_CALL_FOLLOW`); each fails only with both set.
 
 ## What holds the parser's files together
 
-61 files of the parser (108,000 lines) reach each other by their `use` lines; 89 before the moves of closed sets, 146
-before the first move.  370 functions, 46,600 lines, call each other around through several files.  All else can move.
+55 files of the parser (100,600 lines) reach each other by their `use` lines; 89 before the moves of closed sets, 146
+before the first move.  352 functions, 46,500 lines, call each other around through several files.  All else can move.
 Counted from the text by `probes/call_circles.py` (`--list` names the functions); a function held in a value or called
 as a method is not seen.
 
 **To decide: may four functions be handed down?**  The lower file then gets the function as a value and no longer names
 the file it is in.  With these four, every circle that is left is under 3,100 lines and fits in one file, so moves can do
-the rest and the group is gone.  With none of them, the 46,600 lines stay one group, however the files are cut.
+the rest and the group is gone.  With none of them, the 46,500 lines stay one group, however the files are cut.
 
 | Function | The question it answers | Named by | The largest circles left, in lines |
 |---|---|---|---|
@@ -185,12 +185,10 @@ What that adds to a whole build is not measured: it needs `expression` handed do
 | Kind | Functions | What takes it out |
 |---|---|---|
 | Which file does this name come from (`use` lines, libraries) | 9 in 3 files, 460 lines | one file |
-| Is this value there, and does it fit (`stored`, `convert_store`, `presence`) | 7 in 5 files, 520 lines | one file |
-| What does a tag read (`tag_leaves`, `read_through_tag`) | 2 in 2 files, 120 lines | one file |
-| Files that hold no function of a circle | `el_headers`, `el_def_types`, `el_ex_place_record`, `el_ex_record_answers`, `el_ex_instance_rewrite`, `el_held_args` | what they need goes below them |
-| Files with a few such functions beside much other work (`el_dispatch`, `el_ex_link`, `el_convert`, `el_definitions`) | 1 or 2 each | the other work goes to a file below |
+| Files that hold no function of a circle | `el_headers`, `el_def_types` | what they need goes below them |
+| Files with a few such functions beside much other work (`el_dispatch`, `el_ex_link`, `el_definitions`, `el_ex_slot`) | 1 or 2 each | the other work goes to a file below |
 
-These go on now.  By estimate they take about ten files out, and fewer lines are built together.
+These go on now.  By estimate they take about five files out, and fewer lines are built together.
 
 **After the decision, by moves:** patterns (16 functions, 2,200 lines) in one file, statements and blocks (4) in one file,
 and the defaults and discharges (pairs) each beside their caller.

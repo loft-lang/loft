@@ -14,21 +14,18 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_schema;
-use el_ex_object;
-use el_ex_generic;
-use el_ex_store;
-use el_ex_literal;
 use binds;
-use el_ex_append;
 use el_ex_text_return;
 use ir_pass_tree;
 use scope_fn;
-use el_ex_slot;
 use el_expr::*;
 use el_ir_ask;
 use el_tret;
 use el_field_read;
 use el_ex_handed;
+use el_answer_views;
+use el_slot_write;
+use el_member_write;
 
 // `Parser::mark_copies_fresh`: every record copy in `n` flagged as writing a fresh destination
 // (`COPY_FRESH_DEST`): the slot the construction just minted has no previous value to release.
@@ -56,7 +53,7 @@ pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
   if bound is TyOptional && !el_types::plain_scalar(b) && !(b is TyText) && !(b is TyEnum) {
     return false;
   }
-  el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && (el_types::struct_ref(e, b) >= 0 || match b { TyReference { n: vdn } => vdn > 0 && el::def(e, vdn).def_type == el::DT_ENUM_VALUE && len(el::def(e, vdn).attributes) > 0, _ => false })) || b is TyVector || b is TyTuple || b is TyFunction
+  el_answer_views::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && (el_types::struct_ref(e, b) >= 0 || match b { TyReference { n: vdn } => vdn > 0 && el::def(e, vdn).def_type == el::DT_ENUM_VALUE && len(el::def(e, vdn).attributes) > 0, _ => false })) || b is TyVector || b is TyTuple || b is TyFunction
 }
 
 // `Parser::nullable_element_binding`: is `t` an element whose null asks for more than its value's own
@@ -80,7 +77,7 @@ pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, s
     if stored {
       return [el::cl(e, "OpCopyRecord", [value, slot, ir::NdInt { n: kt + (if fresh { 16384 } else { 0 }) }])];
     }
-    return el_ex_slot::nullable_slot_write(e, vars, bd, slot, value, fresh);
+    return el_slot_write::nullable_slot_write(e, vars, bd, slot, value, fresh);
   }
   match b {
     TyEnum { n: _ } => {
@@ -88,7 +85,7 @@ pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, s
         return [el::cl(e, "OpCopyRecord", [value, slot, ir::NdInt { n: kt + 16384 }])];
       }
       place = el::cl(e, "OpGetField", [slot, zero, ir::NdInt { n: kt }]);
-      set = el_ex_append::nullable_vec_senum_elem_set(e, vars, place, elem, ex(value, elem));
+      set = el_slot_write::nullable_vec_senum_elem_set(e, vars, place, elem, ex(value, elem));
       if set == null { [] } else { [set!.code] }
     },
     TyReference { n: _ } => {
@@ -192,9 +189,9 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
             return el_ir::v_block([elem, a2[0]!], concrete, "tvtupleelem");
           }
           if cb0 is TyFunction {
-            return el_ex_object::fn_element_put(e, vars, elem, ir::NdInt { n: 0 }, a2[0]!, concrete);
+            return el_member_write::fn_element_put(e, vars, elem, ir::NdInt { n: 0 }, a2[0]!, concrete);
           }
-          return primitive_setter(e, concrete, elem, a2[0]!);
+          return el_member_write::primitive_setter(e, concrete, elem, a2[0]!);
         }
       }
       ir::NdCall { def_nr: def_nr, args: a2 }
@@ -212,7 +209,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       // `parse_insert` at the bound element.
       if bl.name == "tvinsert" && len(bl.operators) == 3 {
         io: vector<ir::Node> = [for o in bl.operators { rewrite_vector_writes(e, vars, o, stale, bound) }];
-        iw = el_ex_store::vector_insert(e, vars, io[0]!, io[1]!, ex(io[2]!, bound), el_types::list_element(e, el_types::without_deps(bound)), bl.result[0] ?? ir::TyVoid);
+        iw = el_member_write::vector_insert(e, vars, io[0]!, io[1]!, ex(io[2]!, bound), el_types::list_element(e, el_types::without_deps(bound)), bl.result[0] ?? ir::TyVoid);
         if iw != null {
           return iw!;
         }
@@ -236,49 +233,6 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
     NdDrop { inner } => ir::NdDrop { inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
     NdYield { inner } => ir::NdYield { inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
     _ => n
-  }
-}
-
-// `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
-pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src_in: ir::Node) -> ir::Node {
-  zero = ir::NdInt { n: 0 };
-  src = if el_ir_ask::calls(e, el_ir::unspan(src_in), "OpNullRefSentinel") {
-    match el_types::base(t) {
-      TyInteger { spec: _ } => el::cl(e, "OpConvIntFromNull", []),
-      TyFloat => el::cl(e, "OpConvFloatFromNull", []),
-      TySingle => el::cl(e, "OpConvSingleFromNull", []),
-      TyBoolean => el::cl(e, "OpConvBoolFromNull", []),
-      TyCharacter => el::cl(e, "OpConvCharacterFromNull", []),
-      TyFunction { args: _ } => zero,
-      TyEnum { n: en } => el::cl(e, "OpConvEnumFromNull", [ir::NdInt { n: el::def(e, en).known_type }]),
-      _ => el::cl(e, "OpConvTextFromNull", [])
-    }
-  } else {
-    src_in
-  };
-  match el_types::base(t) {
-    TyInteger { spec } => {
-      if ((t is TyOptional) && el_types::narrow_width(spec) > 0) || el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {
-        return el_ex_literal::elem_write(e, t, at, src);
-      }
-      // (`narrow_elm_write`: a one-byte element stores `val - min`, a four-byte signed one its
-      // two's complement.)
-      if el_types::narrow_width(spec) == 1 {
-        return el::cl(e, "OpSetByte", [at, zero, ir::NdInt { n: spec.min }, src]);
-      }
-      if el_types::int4(spec) {
-        return el::cl(e, "OpSetInt4", [at, zero, src]);
-      }
-      el::cl(e, "OpSetInt", [at, zero, src])
-    },
-    TyFloat => el::cl(e, "OpSetFloat", [at, zero, src]),
-    TySingle => el::cl(e, "OpSetSingle", [at, zero, src]),
-    // (A `boolean?`'s null is a byte of its own, which the setter that takes a boolean stores.)
-    TyBoolean => if t is TyOptional { el::cl(e, "OpSetBoolean", [at, zero, src]) } else { el::cl(e, "OpSetByte", [at, zero, zero, el_ir::v_if(src, ir::NdInt { n: 1 }, zero)]) },
-    TyCharacter => el::cl(e, "OpSetCharacter", [at, zero, src]),
-    TyFunction { args: _ } => el::cl(e, "OpSetInt4", [at, zero, src]),
-    TyEnum { n: _ } => el::cl(e, "OpSetEnum", [at, zero, src]),
-    _ => el::cl(e, "OpSetText", [at, zero, src])
   }
 }
 
@@ -384,14 +338,14 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
       // has no value to release.)
       out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, el_types::type_def_nr(e, cb)).known_type | fresh }])];
     } else if cb is TyTuple { elems } {
-      tw_el = el_ex_object::tuple_field_set(e, vars, elems, at, 0, src, concrete, "tuple_elem_set");
+      tw_el = el_member_write::tuple_field_set(e, vars, elems, at, 0, src, concrete, "tuple_elem_set");
       if tw_el != null {
         out += [tw_el!];
       }
     } else if cb is TyFunction {
-      out += [el_ex_object::fn_element_put(e, vars, at, ir::NdInt { n: 0 }, src, concrete)];
+      out += [el_member_write::fn_element_put(e, vars, at, ir::NdInt { n: 0 }, src, concrete)];
     } else {
-      out += [primitive_setter(e, concrete, at, src)];
+      out += [el_member_write::primitive_setter(e, concrete, at, src)];
     }
     out += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }])];
     skip = 2;
@@ -709,7 +663,7 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
   vars = el_vars::load(el::body(e, d).variables);
   ctx0 = e.context;
   e.context = d;
-  views = el_ex_generic::owned_return_views(e, vars, d, g, code);
+  views = el_answer_views::owned_return_views(e, vars, d, g, code);
   e.context = ctx0;
   yielded: vector<integer> = [];
   for a in el::def(e, d).attributes {
@@ -762,7 +716,7 @@ pub fn fill_return_copy(e: el::El, vars: el_vars::Vars, body: ir::Block, owned: 
   }
   ops = copy_pass(e, vars, ops, -1, yielded, copy, rec, true, owned);
   n = len(ops);
-  ops = [for vo in ops { el_ex_generic::copy_returned_views_into(e, vars, vo, copy, filled, rec, views, vo#index + 1 == n) }];
+  ops = [for vo in ops { el_answer_views::copy_returned_views_into(e, vars, vo, copy, filled, rec, views, vo#index + 1 == n) }];
   bl.operators = [el_ir::v_set(copy, ir::NdNull)] + ops;
   bl.result = [owned];
   bl

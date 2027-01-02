@@ -999,3 +999,22 @@ pub fn slot_call_def(e: el::El, n: ir::Node) -> integer {
     _ => -1
   }
 }
+
+// `Data::copies_as`: a record copies as another of its own definition or variant family.
+pub fn copies_as(e: el::El, dst: integer, src: integer) -> boolean {
+  s = el::def(e, src);
+  t = el::def(e, dst);
+  dst == src || (s.def_type == el::DT_ENUM_VALUE && s.parent == dst) || (t.def_type == el::DT_ENUM_VALUE && t.parent == src)
+}
+
+pub fn is_place_return_call(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdCall { def_nr } => def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref,
+    NdCallRef { var } => var >= 0 && var < len(vars.vars) && match el_types::base(el_vars::tp(vars, var)) {
+      TyFunction { consts } => ((consts >> 32) & 1) != 0,
+      _ => false
+    },
+    NdBlock { block } => (block[0].name == "amp arg setup" || block[0].name == "amp slot write-back" || block[0].name == "captured_fn_ref_call" || block[0].name == "place_ref_call" || block[0].name == "place_ref_ret") && len(block[0].operators) > 0 && is_place_return_call(e, vars, block[0].operators[-1]!),
+    _ => false
+  }
+}

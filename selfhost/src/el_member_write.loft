@@ -1,0 +1,790 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — A value written to an element of a list or to a member of a tuple in a record: a
+// plain one, a function, a tuple in turn, and the element an insert makes room for.
+
+use ir;
+use el;
+use el_vars;
+use el_expr::*;
+use el_ir;
+use narrow;
+use el_types;
+use el_ex_base;
+use el_captures;
+use el_convert;
+use el_field_places;
+use el_field_read;
+use el_field_write;
+use el_fit;
+use el_group;
+use el_group_ask;
+use el_group_several;
+use el_ir_ask;
+use el_layout_ask;
+use el_schema;
+use el_slot_write;
+use el_tuple_copy;
+use el_tuple_members;
+use el_tuple_read;
+use per_file;
+use scope_tuple_members;
+
+// (@C116, `@FR-L-Escape`).
+pub const CAPTURING_IN_COLLECTION = "a capturing closure cannot be stored in a collection: a collection has one element layout and each capture set is its own record shape — hold it in a struct field, or store a non-capturing fn that reads the state from a struct field";
+
+// port: refuse_closure_in_stored_tuple (`@FR-L-Escape`, `@FR-L-Ref`): a stored tuple keeps a
+// function's number in the member's slot and has no place for what a closure captured.
+pub const CAPTURING_IN_STORED_TUPLE = "a capturing closure cannot be stored in a tuple that is a collection element, a struct field, a capture, or a returned value with a text, a collection or a record in it: the member holds a plain function — store a non-capturing fn and pass it the state it needs (`t.1(x, t.0)`), or hold the closure in a struct's `fn` field";
+
+// `Parser::stage_insert_arguments` (`@FR-F-Args`): `insert(v, i, x)` is a call, so `i` and then
+// `x` are VALUES before the vector grows.  Where the element reads the container's root, both
+// are evaluated first, in order: the index into a work ref (a literal or a local is a value
+// already), a scalar, a text or a tuple into an `ins_val`, a record COPIED into a store of its
+// own (a view names a slot the insertion moves), a vector copied into an `_ins_src` of its own.
+// Every other insert is untouched: an element that does not read its container cannot see the
+// growth.
+pub struct StagedInsert { steps: vector<ir::Node>, index: ir::Node, elem: ir::Node, staged: boolean }
+
+// `named_fn_value` of the function numbered `d`, of type `tp`.
+pub fn fn_number_value(e: el::El, d: integer, tp: ir::TypeT) -> ir::Node {
+  if e.context >= 0 && per_file::body_travels(e.b, e.context) {
+    ir::NdFnRef { def_nr: d, var: el::NO_TYPE, t: [tp] }
+  } else {
+    ir::NdInt { n: d }
+  }
+}
+
+// `Data::type_elm`: the definition a type's values are sized and stored by, or -1.
+pub fn elm_def(e: el::El, t: ir::TypeT) -> integer {
+  match el_types::base(t) {
+    TyInteger { spec: _ } => el::source_nr(e, el::STD_SOURCE, "integer"),
+    TyBoolean => el::source_nr(e, el::STD_SOURCE, "boolean"),
+    TyFloat => el::source_nr(e, el::STD_SOURCE, "float"),
+    TyText { dep: _ } => el::source_nr(e, el::STD_SOURCE, "text"),
+    TySingle => el::source_nr(e, el::STD_SOURCE, "single"),
+    TyCharacter => el::source_nr(e, el::STD_SOURCE, "character"),
+    TyEnum { n } => n,
+    TyReference { n } => if el_types::type_var(e, el_types::base(t)) >= 0 { -1 } else { n },
+    TyRoutine { n } => n,
+    TyVector { inner } => match inner { TyReference { n } => n, _ => el_types::type_def_nr(e, inner) },
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyHash { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    _ => -1
+  }
+}
+
+// `Parser::vector_elem_iter_stride`: the bytes one element takes in a vector's buffer — a linked
+// record's 4-byte pointer, a narrow integer's width, else the element type's size.  -1 for an
+// element this port does not size yet.
+pub fn elem_stride(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyReference { n: d } => {
+      k = el::def(e, d).known_type;
+      if el::def(e, d).def_type != el::DT_STRUCT || k == el::NO_TYPE {
+        return -1;
+      }
+      kt = e.b.types[k]!;
+      if kt.linked { 4 } else { kt.size }
+    },
+    TyInteger { spec } => {
+      w = narrow::byte_width(spec, false);
+      if w == 1 || w == 2 || w == 4 { w } else { 8 }
+    },
+    TyFloat => 8,
+    // Any other scalar: its stored size (`vector_element_type`'s layout).
+    TyBoolean => scalar_stored_size(e, t),
+    TyCharacter => scalar_stored_size(e, t),
+    TySingle => scalar_stored_size(e, t),
+    TyText { dep: _ } => scalar_stored_size(e, t),
+    // (A function's number, whatever it captures: a list holds plain ones, @C116; loft#3737.)
+    TyFunction { args: _ } => 4,
+    TyEnum { n: en, is_ref } => {
+      k = el::def(e, en).known_type;
+      if is_ref {
+        if k == el::NO_TYPE { -1 } else if e.b.types[k]!.linked { 4 } else { e.b.types[k]!.size }
+      } else {
+        if k == el::NO_TYPE { 1 } else { e.b.types[k]!.size }
+      }
+    },
+    TyTuple { elems } => {
+      td = el_types::tuple_def_of(e, [for tm in elems { el_types::without_deps(tm) }]);
+      k = if td >= 0 { el::def(e, td).known_type } else { el::NO_TYPE };
+      if k == el::NO_TYPE { -1 } else { e.b.types[k]!.size }
+    },
+    TyOptional { inner } => {
+      nw = match inner { TyInteger { spec } => el_types::nullable_width(spec), _ => 0 };
+      if nw > 0 {
+        nw
+      } else {
+        inner_s = elem_stride(e, inner);
+        inner_s
+      }
+    },
+    // `element_store_size` (`@FR-H-Stride`): a NESTED vector element is the inner vector's
+    // handle, measured by the row the outer storage is registered with — never the inner
+    // element's width.
+    TyVector { inner: _ } => {
+      if e.first_pass {
+        4
+      } else {
+        vr = el_schema::content_type(e, t);
+        if vr >= 0 && vr < len(e.b.types) { e.b.types[vr]!.size } else { -1 }
+      }
+    },
+    _ => -1
+  }
+}
+
+pub fn scalar_stored_size(e: el::El, t: ir::TypeT) -> integer {
+  d = elm_def(e, t);
+  kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
+  if kt == el::NO_TYPE { -1 } else { e.b.types[kt]!.size }
+}
+
+// `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
+pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src_in: ir::Node) -> ir::Node {
+  zero = ir::NdInt { n: 0 };
+  src = if el_ir_ask::calls(e, el_ir::unspan(src_in), "OpNullRefSentinel") {
+    match el_types::base(t) {
+      TyInteger { spec: _ } => el::cl(e, "OpConvIntFromNull", []),
+      TyFloat => el::cl(e, "OpConvFloatFromNull", []),
+      TySingle => el::cl(e, "OpConvSingleFromNull", []),
+      TyBoolean => el::cl(e, "OpConvBoolFromNull", []),
+      TyCharacter => el::cl(e, "OpConvCharacterFromNull", []),
+      TyFunction { args: _ } => zero,
+      TyEnum { n: en } => el::cl(e, "OpConvEnumFromNull", [ir::NdInt { n: el::def(e, en).known_type }]),
+      _ => el::cl(e, "OpConvTextFromNull", [])
+    }
+  } else {
+    src_in
+  };
+  match el_types::base(t) {
+    TyInteger { spec } => {
+      if ((t is TyOptional) && el_types::narrow_width(spec) > 0) || el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {
+        return el_slot_write::elem_write(e, t, at, src);
+      }
+      // (`narrow_elm_write`: a one-byte element stores `val - min`, a four-byte signed one its
+      // two's complement.)
+      if el_types::narrow_width(spec) == 1 {
+        return el::cl(e, "OpSetByte", [at, zero, ir::NdInt { n: spec.min }, src]);
+      }
+      if el_types::int4(spec) {
+        return el::cl(e, "OpSetInt4", [at, zero, src]);
+      }
+      el::cl(e, "OpSetInt", [at, zero, src])
+    },
+    TyFloat => el::cl(e, "OpSetFloat", [at, zero, src]),
+    TySingle => el::cl(e, "OpSetSingle", [at, zero, src]),
+    // (A `boolean?`'s null is a byte of its own, which the setter that takes a boolean stores.)
+    TyBoolean => if t is TyOptional { el::cl(e, "OpSetBoolean", [at, zero, src]) } else { el::cl(e, "OpSetByte", [at, zero, zero, el_ir::v_if(src, ir::NdInt { n: 1 }, zero)]) },
+    TyCharacter => el::cl(e, "OpSetCharacter", [at, zero, src]),
+    TyFunction { args: _ } => el::cl(e, "OpSetInt4", [at, zero, src]),
+    TyEnum { n: _ } => el::cl(e, "OpSetEnum", [at, zero, src]),
+    _ => el::cl(e, "OpSetText", [at, zero, src])
+  }
+}
+
+// port: absent_enum_member_write — `@FR-L-Null-Tag`: the write of an `E?` member into its slot at
+// `mpos` of `r`.  The slot says it is absent by a zero tag, which is what an absent value writes:
+// copied as a record, nothing was, and the member kept the value it had.
+pub fn absent_enum_member_write(e: el::El, vars: el_vars::Vars, r: ir::Node, mpos: ir::Node, mt: ir::TypeT, value: ir::Node, kt: ir::Node) -> vector<ir::Node> {
+  clear = el::cl(e, "OpSetInt4", [r, mpos, ir::NdInt { n: 0 }]);
+  if el_ir_ask::calls(e, el_ir::unspan(value), "OpNullRefSentinel") {
+    return [clear];
+  }
+  slot = el::cl(e, "OpGetField", [r, mpos, kt]);
+  if !member_may_be_absent(vars, value) {
+    return [el::cl(e, "OpCopyRecord", [value, slot, kt])];
+  }
+  ops: vector<ir::Node> = [];
+  source = value;
+  if !(el_ir::unspan(value) is NdVar | NdTupleGet) && !el_field_read::repeatable_place(e, el_ir::unspan(value)) {
+    named = el_vars::work_ref(vars, mt);
+    if !(el_ir::unspan(value) is NdCall && el_ir_ask::gives_away_its_store(e, value)) {
+      el_vars::set_skip_free(vars, named, "maybe_absent_source");
+    }
+    el_vars::mark_inline(vars, named, "maybe_absent_source");
+    ops += [el_ir::v_set(named, value)];
+    source = ir::NdVar { n: named };
+  }
+  absent = el_field_read::enum_null_test(e, vars, source, mt) ?? el::cl(e, "OpRefIsNull", [source]);
+  ops += [el_ir::v_if(absent, clear, el::cl(e, "OpCopyRecord", [source, slot, kt]))];
+  ops
+}
+
+// port: fn_element_put — `fn_element_write` of a value known to hold no captures: one read out of
+// a list, or a local whose source was asked.
+pub fn fn_element_put(e: el::El, vars: el_vars::Vars, at: ir::Node, pos: ir::Node, src: ir::Node, ft: ir::TypeT) -> ir::Node {
+  match el_ir::unspan(src) {
+    NdVar { n: pv } => { return el::cl(e, "OpSetInt4", [at, pos, ir::NdFnRefDnr { n: pv }]); },
+    _ => {}
+  }
+  w = fn_number_write(e, vars, at, pos, src, ft, item: true);
+  if w == null {
+    el::refuse(e, "a list item of a function type from this value");
+    return ir::NdNull;
+  }
+  w!
+}
+
+// port: fn_element_write — the write of function value `src` into the list element `at` names
+// (`@FR-H-Stride`): its number.  One that holds captures is refused, as in a list literal (@C116).
+pub fn fn_element_write(e: el::El, vars: el_vars::Vars, at: ir::Node, pos: ir::Node, src: ir::Node, ft: ir::TypeT) -> ir::Node {
+  if !e.first_pass && el_captures::fn_ref_source_captures(e, vars, src) {
+    el::diag_error(e, -1, CAPTURING_IN_COLLECTION);
+    return ir::NdNull;
+  }
+  fn_element_put(e, vars, at, pos, src, ft)
+}
+
+// The write of a stored tuple's function member at `pos` of `r`: its number (`@FR-L-Ref`), a
+// capturing closure refused (`@FR-L-Escape`).  Null for a value whose number is not carried.
+pub fn fn_member_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Node, item: ir::Node, ft: ir::TypeT) -> ir::Node? {
+  if el_captures::stored_tuple_member_captures(e, vars, item) {
+    el::diag_error(e, -1, CAPTURING_IN_STORED_TUPLE);
+    return ir::NdNull;
+  }
+  // A member of a tuple local goes as it is (the writer pushes the number alone); a name or a fn
+  // local as a struct field's fn does, a named function by the number its `FnRef` holds.
+  if el_ir::unspan(item) is NdTupleGet {
+    return el::cl(e, "OpSetInt4", [r, pos, item]);
+  }
+  fn_number_write(e, vars, r, pos, match el_ir::unspan(item) { NdFnRef { def_nr: fd } => ir::NdInt { n: fd }, _ => item }, ft)
+}
+
+// `fn_number_write` (@PLN199 G0b-2): a named function stored at `pos` of `r` — bound to a
+// `__fn_ref_tmp` first, so the write is that variable's projection (`FnRefDnr`).  Null for a
+// value that is no bare function name (a local, a lambda, a call: not carried).  `h.f = inc`
+// writes the field's place, as its literal does (loft#1072).  A list `item` takes its number from
+// any value, a choice, a tuple's member or a call through a function value too (`@FR-H-Stride`):
+// the caller has asked what it captures.
+pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Node, val: ir::Node, ft: ir::TypeT, item: boolean = false) -> ir::Node? {
+  // A function-value LOCAL is written as its own projection (`fn_ref_slot_dnr`'s variable arm).
+  match el_ir::unspan(val) {
+    NdVar { n: fv } => {
+      if el_types::base(el_vars::tp(vars, fv)) is TyFunction && !el_captures::fn_local_captures(vars, fv, 0) {
+        return el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: fv }]);
+      }
+      return null;
+    },
+    _ => {}
+  }
+  // A named function, a call's answer and a fn read out of a struct field (`[p.f]`, a whole fn
+  // value as a call's is) go through the temporary (`fn_ref_slot_through_temp`).
+  through_temp = match el_ir::unspan(val) {
+    NdInt { n: _ } => true,
+    NdFnRef { def_nr: _, var: fw } => fw == el::NO_TYPE,
+    NdCall { def_nr: _, args: _ } => true,
+    NdBlock { block: vb } => vb[0].name == "fn_ref_field_read" || vb[0].name == "fn_ref_field_base" || item,
+    NdIf { cond: _ } => item,
+    NdCallRef { var: _ } => item,
+    NdTupleGet { var: _ } => item,
+    _ => false
+  };
+  if !through_temp {
+    return null;
+  }
+  tmp = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(el_types::base(ft), []));
+  el_vars::set_defined(vars, tmp);
+  el_vars::set_skip_free(vars, tmp, "fn_ref_slot_dnr");
+  src = match el_ir::unspan(val) {
+    NdInt { n: d } => if d > 0 { fn_number_value(e, d, el_types::with_deps(el_types::base(ft), [])) } else { val },
+    _ => val
+  };
+  el_ir::v_block([el_ir::v_set(tmp, src), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, if item { "fn_ref_slot_set" } else { "fn_number_write" })
+}
+
+// `Parser::keyed_member_write` (loft#1675, `@FR-T-Cons`): a whole value written into a keyed
+// member of a record.  A keyed source is copied (`OpReplaceKeyed`); a plain vector is inserted
+// record by record after the member is cleared (`OpClearKeyed`, `OpFillKeyed` naming the member
+// itself, field `u16::MAX`) — a vector read as the keyed type answered empty or unsorted.
+pub fn keyed_member_write(e: el::El, vars: el_vars::Vars, field_ref: ir::Node, value: ir::Node, kt: integer) -> ir::Node {
+  if !plain_vector_value(e, vars, value) {
+    return el::cl(e, "OpReplaceKeyed", [value, field_ref, ir::NdInt { n: kt }]);
+  }
+  ir::NdInsert { items: [el::cl(e, "OpClearKeyed", [field_ref, ir::NdInt { n: kt }]), el::cl(e, "OpFillKeyed", [field_ref, value, ir::NdInt { n: kt }, ir::NdInt { n: kt }, ir::NdInt { n: 65535 }])] }
+}
+
+// port: member_may_be_absent — a literal is there, and so is what a dense variable or a dense
+// member of a tuple holds; any other value is asked.
+pub fn member_may_be_absent(vars: el_vars::Vars, value: ir::Node) -> boolean {
+  match el_ir::unspan(value) {
+    NdBlock { block } => block[0].name != "Object" && (len(block[0].operators) == 0 || member_may_be_absent(vars, block[0].operators[-1]!)),
+    NdInsert { items } => len(items) == 0 || member_may_be_absent(vars, items[-1]!),
+    NdVar { n } => el_vars::tp(vars, n) is TyOptional,
+    NdTupleGet { var: tv, idx } => match el_types::base(el_vars::tp(vars, tv)) {
+      TyTuple { elems } => (elems[idx] ?? ir::TyVoid) is TyOptional,
+      _ => true
+    },
+    _ => true
+  }
+}
+
+// The record a tuple member holds whole: a struct, or one variant of an enum (a generic's
+// member at the type argument `A`); -1 for any other.
+pub fn member_record(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyReference { n } => if n > 0 && el::def(e, n).def_type == el::DT_ENUM_VALUE { n } else { el_types::struct_ref(e, t) },
+    _ => -1
+  }
+}
+
+// `Parser::value_is_plain_vector`: is the value written into a keyed member a plain VECTOR — a
+// local, a tuple local's member, a call's answer or a block's — rather than a keyed collection?
+pub fn plain_vector_value(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  tp = match el_ir::unspan(n) {
+    NdVar { n: pv } => if pv >= 0 && pv < len(vars.vars) { el_vars::tp(vars, pv) } else { ir::TyVoid },
+    NdTupleGet { var: pt, idx: pi } => if pt >= 0 && pt < len(vars.vars) { match el_types::base(el_vars::tp(vars, pt)) { TyTuple { elems: pes } => pes[pi] ?? ir::TyVoid, _ => ir::TyVoid } } else { ir::TyVoid },
+    NdCall { def_nr: pd } => if pd >= 0 && pd < len(e.b.data.definitions) { el::def(e, pd).returned[0] ?? ir::TyVoid } else { ir::TyVoid },
+    NdBlock { block: pb } => pb[0].result[0] ?? ir::TyVoid,
+    _ => ir::TyVoid
+  };
+  el_types::base(tp) is TyVector
+}
+
+// `LOFT_NO_TUPLE_COLLECT_MOVE=1`: a tuple or a list local written whole into a place is copied out of
+// a local that keeps it.
+pub fn tuple_collect_move_off() -> boolean {
+  env_variable("LOFT_NO_TUPLE_COLLECT_MOVE") != null
+}
+
+// `emit_tuple_set_ops`: a tuple field written member by member, each at the field's position
+// plus its own in the `__tuple<…>` struct.  Null where the value is no tuple of the field's
+// shape, or a member is no plain scalar or text.
+pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, r: ir::Node, base: integer, val: ir::Node, vt: ir::TypeT, copy_name: text) -> ir::Node? {
+  name = tuple_write_name(e, vars, val, copy_name);
+  td = el_types::tuple_def_of(e, elems);
+  if td < 0 && !e.first_pass {
+    td = el_types::tuple_def(e, elems, el::pos_at(e, if e.at >= 0 { e.at } else { 0 }));
+    if td >= 0 && el::def(e, td).known_type == el::NO_TYPE {
+      el_schema::lay_out_late(e, td);
+    }
+  }
+  // `@FR-T-Record`: a tuple read out of a record of this shape is written as that record; the store
+  // of a call's answer goes with the copy.
+  whole = el_tuple_members::record_of_unbox(e, vars, val, td);
+  if whole != null {
+    wkt = el::def(e, td).known_type;
+    wfree = if el_ir_ask::gives_away_its_store(e, whole!, vars: vars) { 32768 } else { 0 };
+    return el_ir::v_block([el::cl(e, "OpCopyRecord", [whole!, el::cl(e, "OpGetField", [r, ir::NdInt { n: base }, ir::NdInt { n: wkt }]), ir::NdInt { n: wkt + wfree }])], ir::TyVoid, name);
+  }
+  items = match el_ir::unspan(val) { NdTuple { items: vi } => vi, _ => [] };
+  vts = match vt { TyTuple { elems: ve } => ve, _ => [] };
+  ops: vector<ir::Node> = [];
+  // A tuple LOCAL gives its members (`x.0`); any other tuple value — a call's — is held in a
+  // work ref first, named on both passes.
+  if len(items) == 0 && len(vts) == len(elems) {
+    tv = match el_ir::unspan(val) { NdVar { n: lv } => lv, _ => -1 };
+    if tv < 0 && (el_ir::unspan(val) is NdCall || el_ir::unspan(val) is NdCallRef || el_ir::unspan(val) is NdBlock || el_ir::unspan(val) is NdIf || el_ir::unspan(val) is NdTupleGet) {
+      // (Typed as the slot's members, not as the value's: what an unboxed value borrows is the
+      // work ref its block binds.)
+      held_tp = ir::TyTuple { elems: if e.first_pass { elems } else { el_tuple_members::unboxed_member_types(val, elems) } };
+      tv = el_vars::work_ref(vars, el_types::with_deps(held_tp, []));
+      if !e.first_pass {
+        // `@FR-O-Borrow` — a member read out of a tuple is a view of that tuple, whose records
+        // stay its own: held as their owner, the temporary freed them a second time where `t`
+        // of `t = ((K { … }, 2), 1)` is returned (loft#3086).
+        proj = scope_tuple_members::tuple_projection_of(val);
+        // (Joined as every bind's type is: a list named by two of its parts is named once.)
+        el_vars::change_var_type(e, vars, tv, if proj >= 0 { el_types::with_deps(held_tp, [proj / 65536]) } else { held_tp });
+      }
+      ops += [el_ir::v_set(tv, val)];
+    }
+    if tv >= 0 {
+      for m in elems {
+        items += [ir::NdTupleGet { var: tv, idx: m#index }];
+      }
+    }
+  }
+  if e.first_pass {
+    return ir::NdNull;
+  }
+  if td >= 0 && el_types::is_open_instance(e, td) {
+    return el_ir::v_block(if base != 0 { [r, val, ir::NdInt { n: base }] } else { [r, val] }, ir::TyTuple { elems: elems }, "tvtupleelem");
+  }
+  if td >= 0 && match el_types::base(vt) { TyReference { n: vtd } => vtd == td, _ => false } {
+    tkt = ir::NdInt { n: el::def(e, td).known_type };
+    // (One with a hook keeps the owner that runs it.)
+    tfree = if el_ir_ask::gives_away_its_store(e, val, vars: vars) && !el_types::type_owns(e, ir::TyReference { n: td, dep: [] }, []) { 32768 } else { 0 };
+    return el_ir::v_block([el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [r, ir::NdInt { n: base }, tkt]), ir::NdInt { n: el::def(e, td).known_type + tfree }])], ir::TyVoid, name);
+  }
+  if td < 0 || len(items) != len(elems) || len(vts) != len(elems) {
+    return null;
+  }
+  for m in elems {
+    mt = el_types::base(m);
+    ht = el_types::base(vts[m#index]!);
+    ta = el::def(e, td).attributes[m#index]!;
+    mpos = ir::NdInt { n: base + el_field_places::field_position(e, td, ta.name) };
+    match m {
+      TyTuple { elems: sub_elems } => {
+        sub_blk = tuple_field_set(e, vars, sub_elems, r, base + el_field_places::field_position(e, td, ta.name), items[m#index]!, vts[m#index]!, "tuple_field_set");
+        if sub_blk == null {
+          return null;
+        }
+        match sub_blk! {
+          NdBlock { block: sbs } => { ops += sbs[0].operators; },
+          _ => { ops += [sub_blk!]; }
+        }
+        continue;
+      },
+      _ => {}
+    }
+    ta_tp = ta.typedef[0] ?? ir::TyVoid;
+    // @FR-L-OutOfLine, @C182 — an out-of-line tuple member is a 4-byte link word at the tuple's
+    // base plus the member's offset (`mpos`); writing without `base` overwrote earlier fields.
+    if el_layout_ask::out_of_line(e, td, m#index) {
+      ol_fd = el_layout_ask::out_of_line_content(e, el_types::base(ta_tp));
+      ol_kt = if e.first_pass || ol_fd < 0 { 65535 } else { el::def(e, ol_fd).known_type };
+      ol_item = items[m#index]!;
+      ol_val = if el_ir::unspan(ol_item) is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { ol_item };
+      ol_tp = if !e.first_pass && (el_ir::unspan(ol_val) is NdCall) && !el_ir_ask::calls(e, el_ir::unspan(ol_val), "OpRefFromChildRec") && el_ir_ask::gives_away_its_store(e, ol_val) { ol_kt + 32768 } else { ol_kt };
+      ops += [el::cl(e, "OpSetChildRec", [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: ol_kt }]), ol_val, ir::NdInt { n: ol_tp }])];
+      continue;
+    }
+    if el_types::is_nullable_wrapper(e, ta_tp) && !el_types::is_nullable_wrapper(e, m) {
+      nsyn = el_types::struct_enum_def(ta_tp);
+      nkt = ir::NdInt { n: el::def(e, nsyn).known_type };
+      nslot = el::cl(e, "OpGetField", [r, mpos, nkt]);
+      if el_slot_write::in_slot_form(e, vars, nsyn, items[m#index]!) || (el_types::is_nullable_wrapper(e, vts[m#index]!) && el_types::struct_enum_def(vts[m#index]!) == nsyn) {
+        ops += [el::cl(e, "OpCopyRecord", [items[m#index]!, nslot, nkt])];
+      } else {
+        ops += el_slot_write::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!);
+      }
+      continue;
+    }
+    is_ptr_mt = mt is TyReference && (el_types::is_pointer(mt) || el_types::is_pointer(ta_tp));
+    ptr_fit = is_ptr_mt && ((m is TyOptional && ht is TyNull) || (ht is TyReference && el_types::struct_ref(e, mt) == el_types::struct_ref(e, ht)));
+    rec_fit = !is_ptr_mt && !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && member_record(e, mt) >= 0 && member_record(e, mt) == member_record(e, ht);
+    // (`@FR-C-Var`: a variant literal's record lands in its enum's member.)
+    var_of = match ht { TyReference { n: hvn } => if hvn >= 0 && el::def(e, hvn).def_type == el::DT_ENUM_VALUE { el::def(e, hvn).parent } else { -1 }, _ => -1 };
+    // (`@FR-L-Null-Tag`: an `E?` member is absent where its slot's tag is zero.)
+    sen_null = (m is TyOptional) && el_types::struct_enum(mt) && ((ht is TyNull) || (el_ir::unspan(items[m#index]!) is NdNull));
+    sen_fit = sen_null || ((m is TyOptional) || !(vts[m#index]! is TyOptional)) && el_types::struct_enum(mt) && ((el_types::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht)) || (var_of >= 0 && var_of == el_types::struct_enum_def(mt)));
+    pen_fit = !el_types::struct_enum(mt) && mt is TyEnum && ht is TyEnum && el_types::is_equal(e, mt, ht);
+    vec_fit = ((m is TyOptional) || !(vts[m#index]! is TyOptional)) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
+    // (A keyed member takes a vector of its records too, filled in by key: loft#1675.)
+    key_vec = el_types::keyed_kind(mt) && !(mt is TyVector) && match ht { TyVector { inner: khin } => el_types::is_unknown(khin) || el_types::struct_ref(e, el_types::base(khin)) == el_types::keyed_elem(mt), _ => false };
+    key_fit = ((m is TyOptional) || !(vts[m#index]! is TyOptional)) && el_types::keyed_kind(mt) && !(mt is TyVector) && ((ht is TyNull) || key_vec || el_types::is_equal(e, el_types::without_deps(mt), el_types::without_deps(ht)));
+    fn_fit = mt is TyFunction && ht is TyFunction;
+    iter_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyIterator && ht is TyIterator;
+    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || ptr_fit || rec_fit || sen_fit || pen_fit || vec_fit || key_fit || fn_fit || iter_fit;
+    item = items[m#index]!;
+    if (m is TyOptional) && ((ht is TyNull) || (el_ir::unspan(item) is NdNull)) {
+      if mt is TyText {
+        item = el::cl(e, "OpConvTextFromNull", []);
+        fits = true;
+      } else if mt is TyEnum && !el_types::struct_enum(mt) {
+        pen0 = match mt { TyEnum { n: pen_n } => pen_n, _ => -1 };
+        if pen0 >= 0 {
+          item = ir::NdEnum { ord: 0, tp: el::def(e, pen0).known_type };
+          fits = true;
+        }
+      } else {
+        mnl = el_expr::null_of(e, mt);
+        if mnl != null {
+          item = mnl!;
+          fits = true;
+        }
+      }
+    }
+    // `@FR-C-Tuple` over `@FR-C-Num`: an integer member widens into a float one.
+    plain_int = match ht { TyInteger { spec: hs } => hs.forced_size == 0 && el_types::narrow_width(hs) == 0, _ => false };
+    if mt is TyFloat && plain_int {
+      item = el::cl(e, "OpConvFloatFromInt", [item]);
+      fits = true;
+    } else if mt is TySingle && plain_int {
+      item = el::cl(e, "OpConvSingleFromInt", [item]);
+      fits = true;
+    } else if mt is TyFloat && ht is TySingle {
+      item = el::cl(e, "OpConvFloatFromSingle", [item]);
+      fits = true;
+    }
+    if !fits {
+      return null;
+    }
+    if ptr_fit || rec_fit || sen_fit {
+      rkt_d = if ptr_fit { el_types::struct_ref(e, mt) } else if rec_fit { member_record(e, mt) } else { el_types::struct_enum_def(mt) };
+      rkt = ir::NdInt { n: el::def(e, rkt_d).known_type };
+      src_rec = if sen_null || (ptr_fit && ht is TyNull) { el::cl(e, "OpNullRefSentinel", []) } else { item };
+      if sen_fit && (m is TyOptional) {
+        ops += absent_enum_member_write(e, vars, r, mpos, mt, src_rec, rkt);
+      } else {
+        ops += [el::cl(e, "OpCopyRecord", [src_rec, el::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
+      }
+    } else if key_fit {
+      kkt = el_schema::keyed_type(e, el_types::without_deps(mt));
+      kfref = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: kkt }]);
+      kempty = match el_ir::unspan(item) {
+        NdNull => true,
+        NdInsert { items: kii } => len([for ko in kii if !(el_ir::unspan(ko) is NdNull) { 1 }]) == 0,
+        _ => false
+      };
+      // (A vector member is read from its source, not from the frame-local copy a tuple literal
+      // wraps it in — loft#1109.)
+      ops += [if kempty { el::cl(e, "OpClearKeyed", [kfref, ir::NdInt { n: kkt }]) } else { keyed_member_write(e, vars, kfref, if key_vec { el_tuple_copy::tuple_member_copy_source(e, item) ?? item } else { item }, kkt) }];
+    } else if vec_fit {
+      mvin2 = match mt { TyVector { inner: vi2 } => vi2, _ => ir::TyVoid };
+      vkt = el_schema::vector_type(e, el_schema::content_type(e, mvin2));
+      fref = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: vkt }]);
+      vempty = match el_ir::unspan(item) {
+        NdNull => true,
+        NdInsert { items: vii } => len([for vo in vii if !(el_ir::unspan(vo) is NdNull) { 1 }]) == 0,
+        _ => false
+      };
+      // A vector member's write replaces what it held (loft#1689), a no-op when the value is
+      // the member's own vector (`@FR-H-CopySelf`); an empty literal is the clear.
+      if (m is TyOptional) && ((ht is TyNull) || (el_ir::unspan(item) is NdNull)) {
+        // (`@FR-L-Null`: a member declared `?` written `null` is absent, not empty.)
+        ops += [el::cl(e, "OpReplaceVector", [fref, el::cl(e, "OpNullRefSentinel", []), ir::NdInt { n: el_ex_base::append_row(e, mvin2) }])];
+      } else if vempty {
+        ops += [el::cl(e, "OpClearVector", [fref])];
+      } else {
+        ops += [el::cl(e, "OpReplaceVector", [fref, item, ir::NdInt { n: el_ex_base::append_row(e, mvin2) }])];
+      }
+    } else if fn_fit {
+      fw = fn_member_write(e, vars, r, mpos, item, m);
+      if fw == null {
+        return null;
+      }
+      ops += [fw!];
+    } else {
+      if mt is TyInteger && ht is TyInteger && m#index < len(vts) {
+        if m is TyOptional {
+          cn = el_convert::implicit_checked_narrow(e, vars, item, vts[m#index]!, m);
+          if cn != null {
+            item = cn!;
+          } else if !el_convert::null_source(e, item) {
+            item = el_convert::guard_range(e, item, m, vts[m#index]!, true);
+          }
+        } else {
+          is_ncc_m = match el_ir::unspan(item) { NdBlock { block: nccb } => nccb[0].name == "ncc", _ => false };
+          if !e.first_pass && !is_ncc_m && el_convert::narrowing_store(ht, mt) && !el_convert::value_fits(e, vars, item, mt) {
+            _ = el_convert::report_narrowing_if_applicable(e, vars, item, vts[m#index]!, m);
+          } else {
+            item = el_convert::guard_discharge(e, vars, item, mt) ?? el_convert::guard_range(e, item, mt, vts[m#index]!, false);
+          }
+        }
+      }
+      ops += [el_field_write::write_at(e, ta, r, mpos, item)];
+    }
+  }
+  el_ir::v_block(ops, ir::TyVoid, name)
+}
+
+// The name of the block that writes the tuple `val` into a place member by member: a tuple local
+// written WHOLE, whose items own a resource, moves there as `u = t` does, and the scope pass and the
+// copy check read the move off the name (`@FR-H-Move`).  A by-value parameter is written from its
+// shadow `__tp_<name>`, whose whole copy the check refuses.
+pub fn tuple_write_name(e: el::El, vars: el_vars::Vars, val: ir::Node, copy: text) -> text {
+  t = match el_ir::unspan(val) { NdVar { n } => n, _ => -1 };
+  if t < 0 || t >= len(vars.vars) || tuple_collect_move_off() || (el_vars::is_compiler_generated(vars, t) && !el_vars::label(vars, t).starts_with("__tp_")) {
+    return copy;
+  }
+  tt = el_vars::tp(vars, t);
+  if tt is TyTuple && el_types::type_owns(e, tt, []) { "tuple_member_move" } else { copy }
+}
+
+// `place` is the list as it was written, `vec` where the write reads it from.
+pub fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, place: ir::Node, vec: ir::Node, index: ir::Node, val0: ir::Node, xel_tp: ir::TypeT, it: ir::TypeT, ib: ir::TypeT, vec_tp: ir::TypeT, stride: integer, db: integer, ed: integer, grouped: boolean) -> ir::Node? {
+  root = el_ex_base::place_root(e, el_ir::unspan(vec));
+  staged = stage_insert_arguments(e, vars, place, index, val0, it);
+  val = staged.elem;
+  vdeps: vector<integer> = [for vd in el_types::deps(vec_tp) { vd }];
+  match el_ir::unspan(vec) {
+    NdVar { n: vv } => if !vdeps.contains(vv) { vdeps += [vv]; },
+    _ => {}
+  }
+  if root >= 0 && len(vdeps) == 0 {
+    vdeps += [root];
+  }
+  tmp = el_vars::create_unique(vars, "ins", ir::TyReference { n: ed, dep: vdeps });
+  el_vars::set_defined(vars, tmp);
+  at = ir::NdVar { n: tmp };
+  // A tuple element is written member by member (`emit_tuple_set_ops`), whichever spelling —
+  // the stack tuple or the stored `__tuple<…>` — the slot carries.
+  telems: vector<ir::TypeT> = match ib {
+    TyTuple { elems: te } => te,
+    TyReference { n: td } => if starts_with(el::def(e, td).name, "__tuple<") { [for ta in el::def(e, td).attributes { ta.typedef[0] ?? ir::TyVoid }] } else { [] },
+    _ => []
+  };
+  set: ir::Node = ir::NdNull;
+  match ib {
+    TyVector { inner: vin } => {
+      // A vector element is a vector FIELD at offset 0 of the fresh slot, the value copied into
+      // it element by element — the lowering `vv[i] = w` has, with nothing to clear.
+      set = el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: db }]), val, ir::NdInt { n: el_ex_base::append_row(e, vin) }]);
+    },
+    _ => {
+      if len(telems) > 0 {
+        vt = match ib { TyTuple { elems: _ } => xel_tp, _ => it };
+        tw = tuple_field_set(e, vars, telems, at, 0, val, if staged.staged { ir::TyTuple { elems: telems } } else { vt }, if ib is TyTuple { "tuple_field_set" } else { "tuple_elem_set" });
+        if tw == null {
+          return null;
+        }
+        set = tw!;
+      } else if record_elem_def(e, ib) >= 0 {
+        // (A record — a struct or a struct enum — is copied into the element.)
+        k = ir::NdInt { n: el::def(e, record_elem_def(e, ib)).known_type };
+        set = el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, k]), k]);
+      } else if ib is TyFunction {
+        set = fn_element_write(e, vars, at, ir::NdInt { n: 0 }, val, it);
+      } else {
+        set = primitive_setter(e, it, at, val);
+      }
+    }
+  }
+  // The new slot is set to the defaults of its row, a tuple's too: it holds the bytes of the element that stood there,
+  // and a hash written over them would release that element's.
+  hs: vector<el_group_ask::Holder> = if grouped { el_group::holders(e, vars, el_ir::unspan(vec)) } else { [] };
+  if len(hs) > 0 && !(hs[0]!.link is NdNull) {
+    return el_ir::v_block(ahead + staged.steps + el_group_several::inserted(e, vars, hs[0]!, staged.index, tmp, set), ir::TyVoid, "insert");
+  }
+  ops = staged.steps + [el_ir::v_set(tmp, el::cl(e, "OpInsertVector", [vec, ir::NdInt { n: stride }, staged.index, ir::NdInt { n: db }])), set];
+  // `@FR-Col-Group`: a record entering through any member is in every member.  An insert
+  // reaches no `OpFinishRecord`, so the new element is handed to the keyed siblings here, once
+  // its fields (and so its key) are written (`group_elem_write`'s relink, loft#1670).
+  if grouped {
+    ops += el_group::owed_where_present(e, vars, vec, el_group::relink(e, vars, el_ir::unspan(vec), at));
+  }
+  el_ir::v_block(ahead + ops, ir::TyVoid, "insert")
+}
+
+// Does `elem` read a variable that a call in `n` which answers a link is handed?
+pub fn reads_what_a_link_call_reads(e: el::El, n: ir::Node, elem: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && el::def(e, def_nr).returned_ref {
+        for a in args {
+          if shares_a_variable(a, elem) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if reads_what_a_link_call_reads(e, c, elem) {
+      return true;
+    }
+  }
+  false
+}
+
+// The record definition of a record element — a struct, or a struct enum held as its record — or
+// -1 for any other element.
+pub fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyEnum { n, is_ref } => if is_ref && n >= 0 { n } else { -1 },
+    _ => el_types::struct_ref(e, t)
+  }
+}
+
+pub fn shares_a_variable(n: ir::Node, elem: ir::Node) -> boolean {
+  if match n { NdVar { n: v } => el_ir::reads_var(elem, v), _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if shares_a_variable(c, elem) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, place: ir::Node, index: ir::Node, elem: ir::Node, elm_tp: ir::TypeT) -> StagedInsert {
+  root = el_ex_base::place_root(e, el_ir::unspan(place));
+  // A list in what a call answers a link to lies in something the call was handed.
+  if !(if root >= 0 { el_ir::reads_var(elem, root) } else { reads_what_a_link_call_reads(e, place, elem) }) {
+    return StagedInsert { steps: [], index: index, elem: elem, staged: false };
+  }
+  steps: vector<ir::Node> = [];
+  idx = index;
+  ui = el_ir::unspan(index);
+  if !(ui is NdInt || ui is NdLong || ui is NdVar) {
+    it = el_ex_base::count_type(e);
+    t = el_vars::work_ref(vars, it);
+    el_vars::set_var_type(vars, t, it);
+    steps += [el_ir::v_set(t, index)];
+    idx = ir::NdVar { n: t };
+  }
+  eb = el_types::base(elm_tp);
+  rd = record_elem_def(e, eb);
+  if eb is TyFunction {
+    if !e.first_pass && el_captures::fn_ref_source_captures(e, vars, elem) {
+      // Refused where it is written.
+      return StagedInsert { steps: steps, index: idx, elem: elem, staged: false };
+    }
+    t4 = el_vars::create_unique(vars, "ins_val", elm_tp);
+    el_vars::set_defined(vars, t4);
+    el_vars::set_skip_free(vars, t4, "stage_insert_arguments");
+    steps += [el_ir::v_set(t4, elem)];
+    return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t4 }, staged: true };
+  }
+  if eb is TyText || eb is TyTuple || el_types::plain_scalar(eb) || match eb { TyEnum { is_ref } => !is_ref, _ => false } {
+    t2 = el_vars::create_unique(vars, "ins_val", elm_tp);
+    el_vars::set_defined(vars, t2);
+    steps += [el_ir::v_set(t2, elem)];
+    return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t2 }, staged: true };
+  }
+  if rd >= 0 && (el::def(e, rd).def_type == el::DT_STRUCT || el::def(e, rd).def_type == el::DT_ENUM) {
+    rec_tp = match eb { TyEnum { n: en } => ir::TyEnum { n: en, is_ref: true, dep: [] }, _ => ir::TyReference { n: rd, dep: [] } };
+    w = el_vars::work_ref(vars, rec_tp);
+    kt = ir::NdInt { n: el::def(e, rd).known_type };
+    steps += [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, kt]), el::cl(e, "OpCopyRecord", [elem, el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: 0 }, kt]), kt])];
+    return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: w }, staged: true };
+  }
+  match eb {
+    TyVector { inner: vin } => {
+      owned = ir::TyVector { inner: vin, dep: [] };
+      t3 = el_vars::create_unique(vars, "_ins_src", owned);
+      steps += [el_ir::v_set(t3, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: t3 }, elem, ir::NdInt { n: el_ex_base::append_row(e, vin) }])];
+      return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t3 }, staged: true };
+    },
+    _ => {}
+  }
+  StagedInsert { steps: steps, index: idx, elem: elem, staged: false }
+}
+
+// The element is a store into the vector's element slot (`stored`): converted as every element
+// write is, a narrowing refused (`@FR-I-Narrow`).
+pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT, vec_tp: ir::TypeT = ir::TyVoid) -> ir::Node? {
+  it = el_types::without_deps(inner);
+  ib = el_types::base(it);
+  // (A tuple element read — `tv[1]` — is the stack tuple its members are, unboxed from the
+  // element's record (`tuple_unbox`), before it is stored or staged.)
+  xel = elem;
+  if ib is TyTuple {
+    ux = el_tuple_read::unbox_tuple_element(e, vars, elem);
+    if ux != null {
+      xel = ux!;
+    }
+  }
+  val0: ir::Node? = if ib is TyFunction { xel.code } else { el_fit::stored(e, vars, xel, inner) };
+  stride = elem_stride(e, inner);
+  db = el_schema::content_type(e, ib);
+  ed = el_types::type_def_nr(e, ib);
+  if val0 == null || stride < 0 || db < 0 || ed < 0 {
+    return null;
+  }
+  opened = el_group::open_checked(e, vars, into, vec_tp, beside: [index, elem.code]);
+  vec = opened.place;
+  grouped = !e.first_pass && el_group::grouped(e, vars, el_ir::unspan(vec));
+  write = insert_at(e, vars, opened.ahead, into, vec, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, true);
+  if write == null {
+    return null;
+  }
+  if grouped && el_group::needs_alone_form(e, vars, into, [index, val0!]) {
+    alone = insert_at(e, vars, [], into, into, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, false);
+    if alone != null {
+      return el_group::wrap_group_write(into, [index, val0!], write!, alone!, ir::TyVoid);
+    }
+  }
+  write
+}

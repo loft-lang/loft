@@ -195,28 +195,6 @@ fn subst_default_params(n: ir::Node, given: vector<ir::Node>) -> ir::Node {
   }
 }
 
-// `Parser::call_nr` through `process_call_args`, for a definition whose parameters each take
-// their argument as it is (`convert`'s equal case) and whose result is a scalar: the call and
-// its declared result.  Defaults, hidden buffers, conversions and heap results are refused.
-// A `&` to a heap kind the write-back re-points:
-// a record, a struct enum, a vector or a keyed collection.
-pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
-  match t {
-    TyRefVar { inner } => match el_types::base(inner) {
-      TyReference { n: _ } => true,
-      TyEnum { is_ref } => is_ref,
-      TyVector { inner: _ } => true,
-      TyHash { n: _ } => true,
-      TySorted { n: _ } => true,
-      TyIndex { n: _ } => true,
-      TyRadix { n: _ } => true,
-      TyTrie { n: _ } => true,
-      _ => false
-    },
-    _ => false
-  }
-}
-
 // `Parser::constant_arg_needs_copy` (loft#1729): argument `nr` of a call to `callee` is a
 // top-level vector constant's view handed to a by-value vector parameter of a loft function that
 // may write it — asked on both passes; a callee parsed at or after the caller is assumed to write.

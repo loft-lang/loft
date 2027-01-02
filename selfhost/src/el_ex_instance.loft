@@ -24,7 +24,6 @@ use el_par;
 use el_dispatch;
 use el_trace;
 use own;
-use el_ex_assign;
 use el_ex_assign_link;
 use el_ex_object;
 use el_ex_member;
@@ -45,7 +44,6 @@ use el_walk_replace;
 use el_compare;
 use el_ex_tuple;
 use el_ex_instance_rewrite;
-use param_walk;
 use el_ex_substitute;
 use el_ex_report;
 use el_type_text;
@@ -58,6 +56,9 @@ use el_field_read;
 use el_fit;
 use el_tag_read;
 use el_tuple_read;
+use el_answer_views;
+use el_tuple_members;
+use el_member_write;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -141,19 +142,19 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   }
   record = match bound { TyReference { n } => (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE) && el_types::type_var(e, bound) < 0 && !el::def(e, n).name.starts_with("__"), _ => false };
   // A nullable binding is carried for a plain scalar (`integer?`), text, record, enum, vector or tuple.
-  nullable_ok = match bound { TyOptional { inner } => el_ex_generic::scalar_type(inner) || inner is TyText || el_types::struct_ref(e, inner) >= 0 || el_types::struct_enum_def(inner) >= 0 || match inner { TyEnum { n: _, is_ref: _ } => true, TyVector { inner: _ } => true, TyTuple { elems: _ } => true, _ => false }, _ => false };
+  nullable_ok = match bound { TyOptional { inner } => el_answer_views::scalar_type(inner) || inner is TyText || el_types::struct_ref(e, inner) >= 0 || el_types::struct_enum_def(inner) >= 0 || match inner { TyEnum { n: _, is_ref: _ } => true, TyVector { inner: _ } => true, TyTuple { elems: _ } => true, _ => false }, _ => false };
   // A plain enum is a byte, a scalar like any other; a struct enum is the record its variants
   // share, bound as a record is.
   plain_enum = match bound { TyEnum { n: _, is_ref } => !is_ref, _ => false };
   struct_enum = match bound { TyEnum { n: _, is_ref } => is_ref, _ => false };
   // A vector of plain scalars, texts, structs, struct-enums, tuples, function refs or nested vectors is bound as the collection it is.
-  scalar_vec = match bound { TyVector { inner: vi } => el_ex_generic::scalar_type(vi) || vi is TyText || el_types::struct_ref(e, vi) >= 0 || el_types::struct_enum_def(vi) >= 0 || vi is TyVector || vi is TyTuple || vi is TyFunction, _ => false };
+  scalar_vec = match bound { TyVector { inner: vi } => el_answer_views::scalar_type(vi) || vi is TyText || el_types::struct_ref(e, vi) >= 0 || el_types::struct_enum_def(vi) >= 0 || vi is TyVector || vi is TyTuple || vi is TyFunction, _ => false };
   // A tuple of carried members is bound as the value it is.
   scalar_tuple = match bound { TyTuple { elems: te } => len(te) > 0 && len([for m in te if bound_refused(e, m) != "" { m }]) == 0, _ => false };
   // A keyed collection is bound as the collection it is (`@FR-G-Sat-Eq`: `==` compares its
   // content, `OpEqContent`).
   keyed = el_types::keyed_kind(bound) && !(bound is TyVector);
-  if !(el_ex_generic::scalar_type(bound) || nullable_ok || bound is TyText || record || plain_enum || struct_enum || scalar_vec || scalar_tuple || keyed || bound is TyIterator || bound is TyFunction) || (bound is TyOptional && !nullable_ok) || el_dispatch::open_identity(e, bound) == "" {
+  if !(el_answer_views::scalar_type(bound) || nullable_ok || bound is TyText || record || plain_enum || struct_enum || scalar_vec || scalar_tuple || keyed || bound is TyIterator || bound is TyFunction) || (bound is TyOptional && !nullable_ok) || el_dispatch::open_identity(e, bound) == "" {
     // A reference says which definition kind it names: a struct-enum variant, a tuple's or a
     // nullable's synthetic record, a type variable not yet bound.
     kind = match bound { TyReference { n } => "TyReference of a {def_kind(el::def(e, n))}", _ => el_types::type_kind(bound) };
@@ -727,12 +728,12 @@ fn unbox_boxed_callback_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, boxed
 // record the unbox keeps.
 fn retype_unboxed(vars: el_vars::Vars, v: integer, was: ir::Node, now: ir::Node) {
   none: vector<integer> = [];
-  if len(el_ex_tuple::unbox_sources(was, none)) > 0 {
+  if len(el_tuple_members::unbox_sources(was, none)) > 0 {
     return;
   }
   match el_types::base(el_vars::tp(vars, v)) {
     TyTuple { elems } => {
-      held = el_ex_tuple::unboxed_member_types(now, elems);
+      held = el_tuple_members::unboxed_member_types(now, elems);
       if held != elems {
         whole = ir::TyTuple { elems: held };
         // (`@FR-L-Null` — a name that may hold no tuple keeps its `?`.)
@@ -1754,7 +1755,7 @@ fn patch_short_tret_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, promoted:
 fn derive_monomorph_deps(e: el::El, d: integer, g: integer) {
   rt = el::def(e, d).returned[0] ?? ir::TyVoid;
   rb = el_types::base(el_types::peel_link(rt));
-  if len(el_types::deps(rt)) != 0 || !(rb is TyText || el_ex_assign::dbref_type(rb)) || el_types::lists_answered_whole(rt) {
+  if len(el_types::deps(rt)) != 0 || !(rb is TyText || el_answer_views::dbref_type(rb)) || el_types::lists_answered_whole(rt) {
     return;
   }
   f = el::body(e, d).variables;
@@ -1770,7 +1771,7 @@ fn derive_monomorph_deps(e: el::El, d: integer, g: integer) {
         bv = v#index;
       }
     }
-    if bv >= 0 && !sets_var(code, bv) && leaves_view(e, code, [bv], [d, g], whole) {
+    if bv >= 0 && !sets_var(code, bv) && el_answer_views::leaves_view(e, code, [bv], [d, g], whole) {
       e.b.data.definitions[d].returned = [el_types::with_deps(rt, [base])];
       return;
     }
@@ -1871,7 +1872,7 @@ fn has_open_tv_block(n: ir::Node) -> boolean {
 pub fn tv_lowered(e: el::El, bound: ir::TypeT) -> boolean {
   b = el_types::base(bound);
   rn = match b { TyReference { n } => n, _ => -1 };
-  el_ex_generic::scalar_type(b) || b is TyText || b is TyTuple || b is TyEnum || b is TyVector || b is TyIterator || b is TyFunction || el_types::keyed_kind(b) || (rn >= 0 && rn < len(e.b.data.definitions) && (el_types::struct_ref(e, b) >= 0 || el::def(e, rn).def_type == el::DT_ENUM_VALUE))
+  el_answer_views::scalar_type(b) || b is TyText || b is TyTuple || b is TyEnum || b is TyVector || b is TyIterator || b is TyFunction || el_types::keyed_kind(b) || (rn >= 0 && rn < len(e.b.data.definitions) && (el_types::struct_ref(e, b) >= 0 || el::def(e, rn).def_type == el::DT_ENUM_VALUE))
 }
 
 // A deferred `x?` default at the bound type `b`, `construct_default` of it (`@FR-N-Default`).
@@ -2319,7 +2320,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         // An element being appended is a new one: no member of its value reads it.
         appended = match el_ir::unspan(ops[0]!) { NdVar { n: tev } => tev >= 0 && tev < len(vars.vars) && vars.inline_refs.contains(tev), _ => false };
         tes_out = if appended {
-          el_ex_object::tuple_field_set(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
+          el_member_write::tuple_field_set(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
         } else {
           el_ex_place::tuple_place_write(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
         };
@@ -2731,54 +2732,6 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
   }
 }
 
-pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>, w: &param_walk::ParamWalk) {
-  match el_ir::unspan(n) {
-    NdCall { def_nr: callee, args } => if callee >= 0 && callee < len(e.b.data.definitions) {
-      cd = el::def(e, callee);
-      for a in args {
-        match el_ir::unspan(a) {
-          NdCall { def_nr: op, args: cargs } => if el::def(e, op).name == "OpCreateStack" && len(cargs) > 0 {
-            match el_ir::unspan(cargs[0]!) {
-              NdVar { n: v } => if !out.contains(v) && a#index < len(cd.attributes) && el_ex_call::amp_rebindable_heap(cd.attributes[a#index].typedef[0] ?? ir::TyVoid) && (param_walk::query(e.b, callee, w)[a#index] ?? false) {
-                out += [v];
-              },
-              _ => {}
-            }
-          },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  for c in el_ir::children(n) {
-    collect_amp_rebound(e, c, out, w);
-  }
-}
-
-// `every_return_leaf_views_one_of`: every return leaf of the body views one of `xs` — a positive
-// proof read off the rules for each leaf, the tail, each `return` and each branch arm (loft#1484).
-pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector<integer>, whole: boolean) -> boolean {
-  sets: vector<el_ir_ask::BoundSet> = [];
-  el_ir_ask::collect_sets(code, sets);
-  rebound: vector<integer> = [];
-  pw = param_walk::new(param_walk::REBINDS_OWNED);
-  collect_amp_rebound(e, code, rebound, pw);
-  kept: vector<integer> = [];
-  for x in xs {
-    if !rebound.contains(x) && len([for s in sets if s.v == x && !(el_ir::unspan(s.rhs) is NdNull) { 1 }]) == 0 {
-      kept += [x];
-    }
-  }
-  if len(kept) == 0 {
-    return false;
-  }
-  w = ViewCtx { sets: sets, xs: kept, selfs: selfs, whole_bind_views: whole };
-  acc = Leaves { found: false, all: true };
-  el_ex_substitute::walk_leaves(e, w, code, true, acc);
-  acc.found && acc.all
-}
-
 // `derive_monomorph_return_deps` for a record answer: the one heap parameter every return leaf
 // views (`Own::Borrowed { base }`), else the set of them (`monomorph_views_of_params`), else none.
 // A self call is read by induction (`selfs`): a recursion that only hands its argument's view
@@ -2787,16 +2740,16 @@ pub fn answer_borrows(e: el::El, f: ir::Function, code: ir::Node, selfs: vector<
   params: vector<integer> = [];
   for v in f.variables {
     t = el_types::base(el_types::peel_link(v.type_def[0] ?? ir::TyVoid));
-    if v.argument && !own::label_of(v).starts_with("__") && (t is TyText || el_ex_assign::dbref_type(t)) {
+    if v.argument && !own::label_of(v).starts_with("__") && (t is TyText || el_answer_views::dbref_type(t)) {
       params += [v#index];
     }
   }
   for p in params {
-    if leaves_view(e, code, [p], selfs, whole) {
+    if el_answer_views::leaves_view(e, code, [p], selfs, whole) {
       return [p];
     }
   }
-  if len(params) > 1 && leaves_view(e, code, params, selfs, whole) {
+  if len(params) > 1 && el_answer_views::leaves_view(e, code, params, selfs, whole) {
     return params;
   }
   []

@@ -29,7 +29,6 @@ use el_ex_deliver_syntax;
 use el_ex_loop;
 use el_ex_tuple;
 use el_ex_proof;
-use el_ex_object;
 use el_ex_place_literal;
 use diagnostics;
 use el_ex_substitute;
@@ -47,6 +46,8 @@ use el_deliver_ask;
 use el_def_place_return;
 use el_tag_read;
 use el_tuple_read;
+use el_slot_write;
+use el_member_write;
 
 fn note_absent_subject_match(e: el::El, at_tok: integer) {
   if e.first_pass || at_tok < 0 {
@@ -2649,9 +2650,9 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
       el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, ir::NdVar { n: elm }, ir::NdInt { n: el_ex_loop::element_vector_known(e, elem) + 32768 }])
     } else if elem is TyTuple {
       stes = match elem { TyTuple { elems: ste1 } => ste1, _ => [] };
-      el_ex_object::tuple_field_set(e, vars, stes, ir::NdVar { n: elm }, 0, ir::NdVar { n: xv }, elem, "tuple_elem_set") ?? ir::NdNull
+      el_member_write::tuple_field_set(e, vars, stes, ir::NdVar { n: elm }, 0, ir::NdVar { n: xv }, elem, "tuple_elem_set") ?? ir::NdNull
     } else {
-      el_ex_literal::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv })
+      el_slot_write::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv })
     };
     append = el_ir::v_block([
       el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: buf }, vk, ir::NdInt { n: 65535 }])),

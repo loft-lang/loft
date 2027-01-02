@@ -37,7 +37,6 @@ use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_deliver_exit;
 use el_ex_substitute;
-use el_ex_slot;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
@@ -52,6 +51,8 @@ use el_deliver_ask;
 use el_tuple_copy;
 use el_fit;
 use el_tuple_read;
+use el_slot_write;
+use el_member_write;
 
 // `Parser::parse_code`: the body of the current definition, its result its declared return.
 
@@ -342,7 +343,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       syn = el_types::struct_enum_def(full);
       already_some = match um2 { NdBlock { block: nsb } => nsb[0].name == "NullableSome", _ => false };
       mtp = member_tps[m#index] ?? ir::TyVoid;
-      slot_already = el_ex_slot::in_slot_form(e, vars, syn, m) || (el_types::is_nullable_wrapper(e, mtp) && el_types::struct_enum_def(mtp) == syn);
+      slot_already = el_slot_write::in_slot_form(e, vars, syn, m) || (el_types::is_nullable_wrapper(e, mtp) && el_types::struct_enum_def(mtp) == syn);
       if already_some {
         ops += [el_field_write::set_field(e, td, m#index, ir::NdVar { n: w }, raw_m)];
       } else if slot_already {
@@ -352,7 +353,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       } else {
         nslot = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: el_field_places::field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
         nmval = if um2 is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { raw_m };
-        ops += el_ex_slot::nullable_slot_write(e, vars, syn, nslot, nmval);
+        ops += el_slot_write::nullable_slot_write(e, vars, syn, nslot, nmval);
       }
       continue;
     }
@@ -367,7 +368,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       kkt = el_schema::keyed_type(e, mt);
       if kkt >= 0 {
         kplace = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: el_field_places::field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: kkt }]);
-        kw = el_ex_object::keyed_member_write(e, vars, kplace, raw_m, kkt);
+        kw = el_member_write::keyed_member_write(e, vars, kplace, raw_m, kkt);
         ops += match kw { NdInsert { items: kwi } => kwi, _ => [kw] };
         continue;
       }
@@ -379,7 +380,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
     if mt is TyTuple {
       sub_e = match mt { TyTuple { elems: bse } => bse, _ => [] };
       sub_vt = if !((member_tps[m#index] ?? ir::TyVoid) is TyVoid) { member_tps[m#index]! } else { full };
-      tfs = el_ex_object::tuple_field_set(e, vars, sub_e, ir::NdVar { n: w }, el_field_places::field_position(e, td, def.attributes[m#index]!.name), raw_m, sub_vt, "tuple_field_set");
+      tfs = el_member_write::tuple_field_set(e, vars, sub_e, ir::NdVar { n: w }, el_field_places::field_position(e, td, def.attributes[m#index]!.name), raw_m, sub_vt, "tuple_field_set");
       if tfs == null {
         return null;
       }
@@ -389,7 +390,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       continue;
     }
     if mt is TyFunction && !(um2 is NdNull) {
-      fmw = el_ex_object::fn_member_write(e, vars, ir::NdVar { n: w }, ir::NdInt { n: el_field_places::field_position(e, td, def.attributes[m#index]!.name) }, raw_m, full);
+      fmw = el_member_write::fn_member_write(e, vars, ir::NdVar { n: w }, ir::NdInt { n: el_field_places::field_position(e, td, def.attributes[m#index]!.name) }, raw_m, full);
       if fmw != null {
         ops += [fmw!];
         continue;

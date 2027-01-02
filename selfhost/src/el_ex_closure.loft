@@ -29,7 +29,6 @@ use el_ex_place_record;
 use el_ex_place_literal;
 use el_ex_place_type;
 use el_ex_object;
-use el_ex_generic;
 use el_head_cells;
 use ir_vr_shape;
 use el_ex_vector;
@@ -39,13 +38,11 @@ use el_ex_deliver_syntax;
 use el_ex_assign;
 use el_ex_proof;
 use el_ex_name;
-use el_ex_bind;
 use scope_fn;
 use opt_length;
 use el_vp_census;
 use diagnostics;
 use el_walk_replace;
-use el_ex_slot;
 use el_ex_literal;
 use el_expr::*;
 use el_type_text;
@@ -58,6 +55,9 @@ use el_field_read;
 use el_group_ask;
 use el_syntax_text;
 use el_field_write;
+use el_answer_views;
+use el_slot_write;
+use el_member_write;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -669,7 +669,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if (env_variable("LOFT_ELAB_REFUSE_SHARED_VECTOR_LAMBDA") ?? "") == "" && answer != null && (el_types::base(answer!) is TyVector || el_types::keyed_kind(el_types::base(answer!))) {
         shares = false;
       }
-      if shares && answer != null && !el_types::is_unknown(answer!) && !el_ex_generic::scalar_type(answer!) && !(el_types::base(answer!) is TyText) && !(el_types::base(answer!) is TyIterator) && !(el_types::base(answer!) is TyFunction) && !(answer! is TyVoid) && !record_type(e, answer!) && !el_types::struct_enum(el_types::base(answer!)) {
+      if shares && answer != null && !el_types::is_unknown(answer!) && !el_answer_views::scalar_type(answer!) && !(el_types::base(answer!) is TyText) && !(el_types::base(answer!) is TyIterator) && !(el_types::base(answer!) is TyFunction) && !(answer! is TyVoid) && !record_type(e, answer!) && !el_types::struct_enum(el_types::base(answer!)) {
         return refuse_lambda(e, vars, at, params, names, body, "a lambda answering a record or a collection beside a shared capture", ret_at: ret);
       }
       // (`next_lambda_name`: numbered in the enclosing FUNCTION's sequence, a lambda inside a
@@ -1411,7 +1411,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     // is copied in whole.
     cte = match el_types::base(if a >= 0 { el::def(e, rd).attributes[a]!.typedef[0] ?? ir::TyVoid } else { c.tp }) { TyTuple { elems: ce0 } => ce0, _ => [] };
     if len(cte) > 0 && cv >= 0 {
-      twr = el_ex_object::tuple_field_set(e, vars, cte, ir::NdVar { n: w }, el_field_places::field_position(e, rd, cslot), ir::NdVar { n: cv }, c.tp, "tuple_field_set");
+      twr = el_member_write::tuple_field_set(e, vars, cte, ir::NdVar { n: w }, el_field_places::field_position(e, rd, cslot), ir::NdVar { n: cv }, c.tp, "tuple_field_set");
       if twr == null {
         el::refuse(e, "a lambda capture written into its closure record");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1599,7 +1599,7 @@ pub fn heap_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: inte
   src_ok = if shared_enum {
     el_types::struct_enum_def(el_types::base(x.tp)) == rd || match el_types::base(x.tp) { TyReference { n: vn } => vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == rd, _ => false }
   } else {
-    el_types::struct_ref(e, el_types::base(x.tp)) >= 0 && el_ex_bind::copies_as(e, rd, el_types::struct_ref(e, el_types::base(x.tp)))
+    el_types::struct_ref(e, el_types::base(x.tp)) >= 0 && el_ir_ask::copies_as(e, rd, el_types::struct_ref(e, el_types::base(x.tp)))
   };
   if !src_ok || x.tp is TyOptional {
     return null;
@@ -1767,7 +1767,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
   if ft is TyFunction && op == "=" {
     fx = el_ex_assign::expression(e, vars, rhs);
     if el_captures::fn_ref_source_captures(e, vars, fx.code) {
-      el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+      el::diag_error(e, -1, el_member_write::CAPTURING_IN_COLLECTION);
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (`convert` answers for plain scalars alone: a function value fits its slot or it does not.)
@@ -2172,7 +2172,7 @@ fn inline_capture_fill(e: el::El, vars: el_vars::Vars, rd: integer, cslot: text,
         return [el::cl(e, "OpCopyRecord", [el::cl(e, "OpGetField", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }, skt]), slot, skt])];
       }
       src = if relayed { el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }]) } else { ir::NdVar { n: cv } };
-      el_ex_slot::nullable_slot_write(e, vars, syn, slot, src, fresh: true)
+      el_slot_write::nullable_slot_write(e, vars, syn, slot, src, fresh: true)
     },
     _ => {
       vd = match el_types::base(ft) { TyReference { n } => n, _ => -1 };

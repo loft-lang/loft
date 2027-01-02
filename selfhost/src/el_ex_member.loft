@@ -19,7 +19,6 @@ use el_vars;
 use el_types;
 use el_variant_answers;
 use binds;
-use el_schema;
 use el_default;
 use el_convert;
 use el_definitions;
@@ -72,6 +71,8 @@ use el_yield_fn;
 use el_held_defaults;
 use el_fit;
 use el_tag_read;
+use el_answer_views;
+use el_member_write;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -1555,9 +1556,9 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
         }
       }
     }
-    if len(ds) == 0 && vars.vars[v].argument && el_ex_assign::dbref_type(el_types::base(rt)) && !scope_inline_returns::value_call_answers_owned(ft) {
+    if len(ds) == 0 && vars.vars[v].argument && el_answer_views::dbref_type(el_types::base(rt)) && !scope_inline_returns::value_call_answers_owned(ft) {
       for g in given {
-        if el_ex_assign::dbref_type(el_types::base(g.tp)) {
+        if el_answer_views::dbref_type(el_types::base(g.tp)) {
           match el_ir::unspan(g.code) {
             NdVar { n: gv } => {
               if !ds.contains(gv) {
@@ -3310,84 +3311,16 @@ pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::Ty
       return ex(el::cl(e, "OpSizeStruct", list + [ir::NdInt { n: e.b.types[df.known_type]!.size }]), wide);
     },
     TyVector { inner } => {
-      w = elem_stride(e, inner);
+      w = el_member_write::elem_stride(e, inner);
       return if w < 0 { null } else { ex(el::cl(e, "OpSizeVector", list + [ir::NdInt { n: w }]), wide) };
     },
     TySorted { n: d } => {
-      w = elem_stride(e, ir::TyReference { n: d, dep: [] });
+      w = el_member_write::elem_stride(e, ir::TyReference { n: d, dep: [] });
       return if w < 0 { null } else { ex(el::cl(e, "OpSizeVector", list + [ir::NdInt { n: w }]), wide) };
     },
     _ => {}
   }
   null
-}
-
-// `Parser::vector_elem_iter_stride`: the bytes one element takes in a vector's buffer — a linked
-// record's 4-byte pointer, a narrow integer's width, else the element type's size.  -1 for an
-// element this port does not size yet.
-pub fn elem_stride(e: el::El, t: ir::TypeT) -> integer {
-  match t {
-    TyReference { n: d } => {
-      k = el::def(e, d).known_type;
-      if el::def(e, d).def_type != el::DT_STRUCT || k == el::NO_TYPE {
-        return -1;
-      }
-      kt = e.b.types[k]!;
-      if kt.linked { 4 } else { kt.size }
-    },
-    TyInteger { spec } => {
-      w = byte_width(spec, false);
-      if w == 1 || w == 2 || w == 4 { w } else { 8 }
-    },
-    TyFloat => 8,
-    // Any other scalar: its stored size (`vector_element_type`'s layout).
-    TyBoolean => scalar_stored_size(e, t),
-    TyCharacter => scalar_stored_size(e, t),
-    TySingle => scalar_stored_size(e, t),
-    TyText { dep: _ } => scalar_stored_size(e, t),
-    // (A function's number, whatever it captures: a list holds plain ones, @C116; loft#3737.)
-    TyFunction { args: _ } => 4,
-    TyEnum { n: en, is_ref } => {
-      k = el::def(e, en).known_type;
-      if is_ref {
-        if k == el::NO_TYPE { -1 } else if e.b.types[k]!.linked { 4 } else { e.b.types[k]!.size }
-      } else {
-        if k == el::NO_TYPE { 1 } else { e.b.types[k]!.size }
-      }
-    },
-    TyTuple { elems } => {
-      td = el_types::tuple_def_of(e, [for tm in elems { el_types::without_deps(tm) }]);
-      k = if td >= 0 { el::def(e, td).known_type } else { el::NO_TYPE };
-      if k == el::NO_TYPE { -1 } else { e.b.types[k]!.size }
-    },
-    TyOptional { inner } => {
-      nw = match inner { TyInteger { spec } => el_types::nullable_width(spec), _ => 0 };
-      if nw > 0 {
-        nw
-      } else {
-        inner_s = elem_stride(e, inner);
-        inner_s
-      }
-    },
-    // `element_store_size` (`@FR-H-Stride`): a NESTED vector element is the inner vector's
-    // handle, measured by the row the outer storage is registered with — never the inner
-    // element's width.
-    TyVector { inner: _ } => {
-      if e.first_pass {
-        4
-      } else {
-        vr = el_schema::content_type(e, t);
-        if vr >= 0 && vr < len(e.b.types) { e.b.types[vr]!.size } else { -1 }
-      }
-    },
-    _ => -1
-  }
-}
-
-pub fn scalar_stored_size(e: el::El, t: ir::TypeT) -> integer {
-  d = el_ex_name::elm_def(e, t);
-  kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
-  if kt == el::NO_TYPE { -1 } else { e.b.types[kt]!.size }
 }
 
 // The instance of generic `d` the argument types bind (`Data::mangle_instance`:

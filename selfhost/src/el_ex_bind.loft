@@ -64,7 +64,7 @@ pub fn record_copy_type(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer
       w = if sm == "" { el_vars::var(vars, sn, el_vars::node_kind(smade)) } else { -1 };
       dd = el_ir_ask::heap_def(el_vars::tp(vars, v));
       vd = if w >= 0 { el_ir_ask::heap_def(el_vars::tp(vars, w)) } else { -1 };
-      if dd >= 0 && vd >= 0 && copies_as(e, dd, vd) && !(el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == vd) {
+      if dd >= 0 && vd >= 0 && el_ir_ask::copies_as(e, dd, vd) && !(el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == vd) {
         el_vars::make_independent(vars, v, w);
         bare = el_types::without_deps(el_types::base(el_vars::tp(vars, v)));
         return if tp is TyOptional { ir::TyOptional { inner: bare } } else { bare };
@@ -1134,13 +1134,6 @@ pub fn is_link(e: el::El, n: integer) -> boolean {
     SUnary { op } => op == "&",
     _ => false
   }
-}
-
-// `Data::copies_as`: a record copies as another of its own definition or variant family.
-pub fn copies_as(e: el::El, dst: integer, src: integer) -> boolean {
-  s = el::def(e, src);
-  t = el::def(e, dst);
-  dst == src || (s.def_type == el::DT_ENUM_VALUE && s.parent == dst) || (t.def_type == el::DT_ENUM_VALUE && t.parent == src)
 }
 
 // `Parser::parse_assign`'s tail: a bind of an owned join moves it (`bind_moves_owned_join`), the

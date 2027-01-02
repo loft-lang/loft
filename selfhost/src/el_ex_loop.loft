@@ -46,7 +46,6 @@ use el_diag;
 use el_ex_builtin;
 use el_ex_key_range;
 use ir_pass_tree;
-use el_ex_slot;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
@@ -60,6 +59,8 @@ use el_tuple_copy;
 use el_fit;
 use el_tag_read;
 use el_tuple_read;
+use el_slot_write;
+use el_member_write;
 
 STEP_ITEM = "tvstepitem";
 
@@ -2603,7 +2604,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     absent = b.tp is TyNull && el_types::is_nullable_wrapper(e, in_t);
     steps += [el_ir::v_set(comp, if absent { el::cl(e, "OpNullRefSentinel", []) } else { b_code }), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, ak, ir::NdInt { n: 65535 }]))];
     if el_types::is_nullable_wrapper(e, in_t) {
-      steps += [el_ex_slot::nullable_slot_write_from(e, vars, el_types::enum_context(e, in_t), ir::NdVar { n: celm }, comp, true)];
+      steps += [el_slot_write::nullable_slot_write_from(e, vars, el_types::enum_context(e, in_t), ir::NdVar { n: celm }, comp, true)];
     } else {
       // (A template's `T?`: each instance writes the form its element has, `writes_carried`.)
       steps += [el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, ir::NdVar { n: celm }, ir::NdInt { n: el::def(e, made_d).known_type + 16384 }])];
@@ -2612,7 +2613,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   } else if made_tup {
     tek = ir::NdInt { n: el_ex_base::made_row(e, r) };
     handed = collected_local(e, vars, cbody_code, in_t, lv, steps);
-    tfs_c = el_ex_object::tuple_field_set(e, vars, tup_elems, ir::NdVar { n: celm }, 0, ir::NdVar { n: if handed >= 0 { handed } else { comp } }, if handed >= 0 { el_vars::tp(vars, handed) } else { comp_slot_tp }, "tuple_elem_set");
+    tfs_c = el_member_write::tuple_field_set(e, vars, tup_elems, ir::NdVar { n: celm }, 0, ir::NdVar { n: if handed >= 0 { handed } else { comp } }, if handed >= 0 { el_vars::tp(vars, handed) } else { comp_slot_tp }, "tuple_elem_set");
     if tfs_c == null {
       el::refuse(e, "a comprehension of this element type: {el_types::type_kind(in_t)}");
       return ex(ir::NdNull, ir::TyVoid);
@@ -2627,7 +2628,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     wr = if text_el {
       el::cl(e, "OpSetText", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdVar { n: comp }])
     } else if made_narrow {
-      el_ex_literal::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp })
+      el_slot_write::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp })
     } else {
       mk = el::def(e, made_d).known_type;
       mcp = el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, el::cl(e, "OpGetField", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: mk }]), ir::NdInt { n: mk + 16384 }]);
@@ -2680,10 +2681,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     wk = ir::NdInt { n: el_ex_base::made_row(e, r) };
-    steps += [el_ir::v_set(comp, cbody_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, wk, ir::NdInt { n: 65535 }])), el_ex_literal::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp }), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, wk, ir::NdInt { n: 65535 }])];
+    steps += [el_ir::v_set(comp, cbody_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, wk, ir::NdInt { n: 65535 }])), el_slot_write::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp }), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, wk, ir::NdInt { n: 65535 }])];
   } else if fn_el {
     if !e.first_pass && el_captures::fn_ref_source_captures(e, vars, cbody_code) {
-      el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+      el::diag_error(e, -1, el_member_write::CAPTURING_IN_COLLECTION);
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (A list keeps the function's number.)
@@ -3763,7 +3764,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     ops = [el_ir::v_set(acc, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp_b }])];
     // (A call answers its tuple as a record; the fitted initial value is its members.)
     init_tp = if !heap_acc && el_types::base(types[1]!) is TyReference { ir::TyTuple { elems: boxed_elems } } else { types[1]! };
-    tfs_b = el_ex_object::tuple_field_set(e, vars, boxed_elems, ir::NdVar { n: acc }, 0, init_code, init_tp, "tuple_field_set");
+    tfs_b = el_member_write::tuple_field_set(e, vars, boxed_elems, ir::NdVar { n: acc }, 0, init_code, init_tp, "tuple_field_set");
     if tfs_b == null {
       el::refuse(e, "a `reduce` into an unsupported tuple accumulator");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -4645,7 +4646,7 @@ fn collected_local(e: el::El, vars: el_vars::Vars, body: ir::Node, in_t: ir::Typ
   match el_ir::unspan(body) {
     NdBlock { block } => {
       ops = block[0].operators;
-      if e.first_pass || len(ops) == 0 || el_ex_object::tuple_collect_move_off() || !el_types::type_owns(e, in_t, []) {
+      if e.first_pass || len(ops) == 0 || el_member_write::tuple_collect_move_off() || !el_types::type_owns(e, in_t, []) {
         return -1;
       }
       n = match el_ir::unspan(ops[-1]!) { NdVar { n: t } => t, _ => -1 };

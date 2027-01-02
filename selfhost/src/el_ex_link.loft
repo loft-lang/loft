@@ -22,7 +22,6 @@ use el_ex_tuple;
 use el_expressions;
 use el_ex_substitute;
 use types;
-use el_ex_slot;
 use el_type_text;
 use el_expr::*;
 use el_field_places;
@@ -32,6 +31,7 @@ use el_tuple_copy;
 use el_fit;
 use el_tag_read;
 use el_tuple_read;
+use el_slot_write;
 
 // `Parser::variants_own_heap`: is `v` a struct-enum one of whose variants owns heap?
 pub fn variants_own_heap(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
@@ -299,7 +299,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       el_ir::v_set(tmp, sentinel),
       el_ir::v_if(present, ir::NdInsert { items: [el::cl(e, "OpDatabase", [ir::NdVar { n: tmp }, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: view }, ir::NdVar { n: tmp }, kt])] }, ir::NdNull)
     ];
-    back = el_ex_slot::nullable_slot_write_from(e, vars, ns_enum, arg, tmp);
+    back = el_slot_write::nullable_slot_write_from(e, vars, ns_enum, arg, tmp);
     vars.arg_posts += [
       back,
       el::cl(e, "OpFreeRef", [ir::NdVar { n: tmp }]),
@@ -1158,18 +1158,6 @@ pub fn fnref_slot_return(e: el::El, ret: ir::TypeT, consts: integer, params: vec
   if syn >= 0 && !cell { tagged_slot_spelling(syn, ret) } else { ret }
 }
 
-pub fn is_place_return_call(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
-  match el_ir::unspan(code) {
-    NdCall { def_nr } => def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref,
-    NdCallRef { var } => var >= 0 && var < len(vars.vars) && match el_types::base(el_vars::tp(vars, var)) {
-      TyFunction { consts } => ((consts >> 32) & 1) != 0,
-      _ => false
-    },
-    NdBlock { block } => (block[0].name == "amp arg setup" || block[0].name == "amp slot write-back" || block[0].name == "captured_fn_ref_call" || block[0].name == "place_ref_call" || block[0].name == "place_ref_ret") && len(block[0].operators) > 0 && is_place_return_call(e, vars, block[0].operators[-1]!),
-    _ => false
-  }
-}
-
 // Does the operand `n` of a `&` that a field stores name a place, `code` its value?  One asserted
 // present (`&x!`) names the place it asserts, and its value is that place or a halt
 // (`@FR-B-Ref-StoredRef`, `@FR-N-Present`).
@@ -1177,7 +1165,7 @@ pub fn names_place(e: el::El, vars: el_vars::Vars, n: integer, code: ir::Node) -
   match e.p.nodes[n] {
     SParen { e: pe } => pe != null && names_place(e, vars, pe!, code),
     SPostfix { op, e: pe } => op == "!" && pe != null && names_place(e, vars, pe!, asserted_value(code)),
-    _ => el_def_place_return::is_amp_place(e, code) || (is_place_return_call(e, vars, code) && place_return_borrows_place(e, code))
+    _ => el_def_place_return::is_amp_place(e, code) || (el_ir_ask::is_place_return_call(e, vars, code) && place_return_borrows_place(e, code))
   }
 }
 
