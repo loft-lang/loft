@@ -11,6 +11,7 @@ use ir;
 use el;
 use el_vars;
 use el_ir;
+use diagnostics;
 
 // Is local `name` bound anywhere in `i` from an `if` (`name = if …`, `name: τ = if …`)?
 pub fn bound_from_if(e: el::El, i: integer, name: text) -> boolean {

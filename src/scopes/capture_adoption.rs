@@ -10,7 +10,7 @@ use super::capture_builds::{CaptureBuilds, capture_build_backings};
 use super::insert_free::expr_ends_in_return;
 use super::returns::{collect_return_sources, last_non_free_result};
 use super::tuple_fn_mirror::{given_to, is_mirror, mirror_read, mirrors_of};
-use crate::data::{Data, DefType, Type, Value, v_if, v_set};
+use crate::data::{Data, DefType, Deps, Type, Value, v_if, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
@@ -171,6 +171,7 @@ pub(super) fn mark_borrowed_captures(
             }
         }
     }
+    placed_borrowed_slots(data, &mut borrowed, &mut owned_by_takeover);
     for &(record, a) in &borrowed {
         data.mark_capture_borrowed(record, a);
         let own = owned_by_takeover
@@ -183,6 +184,36 @@ pub(super) fn mark_borrowed_captures(
     }
     prune_empty_cascades(data);
     cascade_before_record_frees(data, database, fresh);
+}
+
+/// `@FR-L-CapOwn` — the slots a placed file's closures only borrow in a record closures of several
+/// files share (`Parser::settle_field_fills`), added to `borrowed`: that file's scope pass decided
+/// it, and this one writes the release of the whole record.  One with an owner slot beside it is
+/// released through that slot.
+fn placed_borrowed_slots(
+    data: &Data,
+    borrowed: &mut Vec<(u32, usize)>,
+    owned_by_takeover: &mut Vec<(u32, usize)>,
+) {
+    for f in &data.field_fills {
+        if !data.def(f.record).is_program_record()
+            || !data.placed_sources.contains(&data.def(f.lambda).source)
+        {
+            continue;
+        }
+        for (_, slot) in &f.slots {
+            let a = data.attr(f.record, slot);
+            let marked = a != usize::MAX
+                && (data.attr_type(f.record, a).deps_ref()).is_some_and(Deps::is_borrowed_share);
+            if !marked || borrowed.contains(&(f.record, a)) {
+                continue;
+            }
+            borrowed.push((f.record, a));
+            if data.attr(f.record, &format!("{slot}__own")) != usize::MAX {
+                owned_by_takeover.push((f.record, a));
+            }
+        }
+    }
 }
 
 /// `@FR-L-CapOwn` — the slots of a fn field's union record that a build in a lambda fills from
@@ -637,6 +668,8 @@ fn prune_empty_cascades(data: &mut Data) {
             if pruned.contains(&d)
                 || data.def(d).def_type != DefType::Function
                 || !data.def(d).name.ends_with("_OpDropAll")
+                // Every file calls it, whatever its own closures borrow.
+                || data.is_cascade_of_program_record(d)
             {
                 continue;
             }

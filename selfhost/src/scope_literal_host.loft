@@ -158,7 +158,7 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, code: ir::Nod
   } else {
     []
   };
-  plans = admitted(b, code, f, o!, named);
+  plans = admitted(b, d.name, code, f, o!, named);
   out = code;
   for p in plans {
     out = apply(out, p, o!);
@@ -281,18 +281,25 @@ fn top_list(code: ir::Node) -> vector<ir::Node>? {
 }
 
 // The literals of `code`'s top statement list the rewrite admits.
-fn admitted(b: ir::Bundle, code: ir::Node, f: ir::Function, o: Ops, named: vector<integer>) -> vector<Plan> {
+fn admitted(b: ir::Bundle, name: text, code: ir::Node, f: ir::Function, o: Ops, named: vector<integer>) -> vector<Plan> {
   plans: vector<Plan> = [];
   list = top_list(code);
   if list == null {
     return plans;
   }
+  // `LOFT_TRACE_PLACE=1` names each literal taken into its vector's store, and each kept apart with the reason.
+  traced = env_variable("LOFT_TRACE_PLACE") != null;
   for at in 0..len(list!) {
     c = candidate(f, list!, at, o);
     if c == null {
       continue;
     }
-    if check(b, f, code, list!, c!, o, named) != "" {
+    why = check(b, f, code, list!, c!, o, named);
+    if traced {
+      said = if why != "" { "DECLINED — {why}" } else { "ADMITTED — built in `{f.variables[c!.owner]!.name}`'s store, `{f.variables[c!.src]!.name}` moved" };
+      eprintln("[literal-host] fn={name} v={f.variables[c!.cur]!.name}: {said}");
+    }
+    if why != "" {
       continue;
     }
     dup = false;

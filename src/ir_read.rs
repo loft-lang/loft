@@ -850,6 +850,7 @@ pub fn read_definition(stores: &Stores, r: Record, br: Record, bodies: bool) -> 
                 f.add_ref_evacuation(a, b, c, d);
             }
             f.made_def = r.field_bool(stores, ds::DEF_MADE);
+            f.def_source = r.field_int(stores, ds::DEF_SOURCE) as u16;
             f
         },
     };

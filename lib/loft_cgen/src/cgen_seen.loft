@@ -34,7 +34,7 @@ fn from_declaration(b: ir::Bundle, d: integer) -> boolean {
 
 fn split_file(x: Cx, d: integer) -> text? {
   def = x.b.data.definitions[d]!;
-  if x.per_file && (def.name == "n___upgrade_drain" || def.name == "n___upgrade_register") {
+  if x.per_file && (def.name == "n___upgrade_drain" || def.name == "n___upgrade_register" || per_file::is_cascade_of_program_record(x.b, d)) {
     return null;
   }
   if x.per_file && (opt_names::is_stdlib(def) || per_file::is_made_for_calls(def) || per_file::is_cascade_of_spelled_type(x.b, d) || from_declaration(x.b, d)) {

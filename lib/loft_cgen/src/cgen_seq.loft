@@ -1,0 +1,194 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// A run of statements, with the loop peeled where its seeds say so.
+// A part of the C generator in loft, `@I68`.
+
+use cgen_apart;
+use cgen_arg;
+use cgen_ask;
+use cgen_dest;
+use cgen_hoist;
+use cgen_recptr;
+use cgen_ref;
+use cgen_refop;
+use cgen_rotate;
+use ir;
+use loop_shape;
+use cgen_cx::*;
+use cgen_w::*;
+
+// `peel::seeds`: the counter seeds the (at most two) statements before `ops[i]` set to a
+// constant, when `ops[i]` is a loop.
+pub fn peel_seeds(ops: vector<ir::Node>, i: integer) -> vector<Seed> {
+  out: vector<Seed> = [];
+  match loop_shape::unspan(ops[i]!) {
+    NdLoop { block: _ } => {},
+    _ => { return out; },
+  }
+  first = if i >= 2 { i - 2 } else { 0 };
+  for k in rev(first..i) {
+    match loop_shape::unspan(ops[k]!) {
+      NdSet { var, inner } => {
+        match loop_shape::unspan(inner) {
+          NdInt { n } => { out += [Seed { var: var, value: n }]; },
+          NdLong { n } => { if n != null { out += [Seed { var: var, value: n }]; } },
+          _ => {},
+        }
+      },
+      _ => {},
+    }
+  }
+  out
+}
+
+// `ops` for their effect, returning the value a `tail_capture` names (`ops_stmt`).
+fn ops_stmt(x: Cx, w: W, ops: vector<ir::Node>, ind: integer) {
+  at = cgen_ask::tail_capture(x.b, w, ops);
+  if at < 0 {
+    stmts(x, w, ops, ind);
+    return;
+  }
+  ret = cgen_ask::last_before(x.b, ops, len(ops), false);
+  stmts_upto(x, w, ops, at, ind);
+  r = temp(w, w.ret);
+  x.up.assign(x, w, ops[at]!, r, w.ret, ind);
+  flush(w, ind);
+  for o in ops {
+    if o#index > at && o#index < ret {
+      x.up.stmt(x, w, o, ind);
+    }
+  }
+  match loop_shape::unspan(ops[ret]!) {
+    NdReturn { inner } => x.up.stmt(x, w, inner, ind),
+    _ => {},
+  }
+  cgen_arg::ret_held(w, r, ind);
+}
+
+// A block's statements in order (`stmts`, `stmts_in`).
+fn stmts(x: Cx, w: W, ops: vector<ir::Node>, ind: integer) {
+  // The record pointers and view headers this block bound close with it.
+  held = len(w.rec_ptrs);
+  frames = len(w.headers);
+  grid_bound = len(w.grid_binds);
+  stmts_upto(x, w, ops, len(ops), ind);
+  w.grid_binds = w.grid_binds[0..grid_bound];
+  w.rec_ptrs = w.rec_ptrs[0..held];
+  if len(w.headers) > frames {
+    w.headers = w.headers[0..frames];
+  }
+}
+
+// `ops[..end]`, the statements of a list whose remainder the caller writes (`stmts_upto`).
+// The statements just before a loop seed its counters (`@FR-R-Peel`).
+#long "inherited"
+fn stmts_upto(x: Cx, w: W, ops: vector<ir::Node>, end: integer, ind: integer) {
+  // `@FR-R-DecodeView`'s structure clause: a positional body is its statements one by one — no
+  // run of them is rewritten as a whole, so each meets the clause's hooks.
+  if w.ps.mode != PS_NONE {
+    for o in ops {
+      if o#index >= end || w.why != "" {
+        break;
+      }
+      x.up.stmt(x, w, o, ind);
+    }
+    return;
+  }
+  // The end of the push run a reservation was made for, and whether a push header is open
+  // for it.
+  run_end = 0;
+  run_head = false;
+  // The statements a held push run already wrote.
+  skip_to = 0;
+  for o in ops {
+    if o#index >= end || w.why != "" {
+      break;
+    }
+    if o#index < skip_to {
+      continue;
+    }
+    if run_head && o#index >= run_end {
+      w.push_heads = w.push_heads[0..len(w.push_heads) - 1];
+      run_head = false;
+    }
+    if o#index >= run_end && plain_rules() && len(w.push_heads) > 0 {
+      past = cgen_hoist::held_push_run(x, w, ops, o#index, end, ind);
+      if past >= 0 {
+        for i in o#index..past {
+          cgen_hoist::refresh_grown(x, w, ops[i]!, ind);
+        }
+        skip_to = past;
+        continue;
+      }
+    }
+    if o#index >= run_end && plain_rules() {
+      opened = false;
+      reserved = cgen_refop::reserve_push_run(x, w, ops, o#index, end, ind, opened);
+      if reserved >= 0 {
+        run_end = reserved;
+        run_head = opened;
+      }
+    }
+    // A clear of a vector the next statement mints anew releases nothing that is kept.
+    if cgen_ref::clear_before_mint(x.b, w, ops, o#index, end) {
+      continue;
+    }
+    // `@FR-R-Apart` instance 2: a construction run builds its value as a whole.
+    if cgen_apart::av_any(w) {
+      av_next = cgen_apart::av_construction(x, w, ops, o#index, end, ind);
+      if av_next >= 0 {
+        for i in o#index..av_next {
+          cgen_hoist::refresh_grown(x, w, ops[i]!, ind);
+        }
+        skip_to = av_next;
+        continue;
+      }
+    }
+    if plain_rules() {
+      last = cgen_rotate::rotate_site(x, w, ops, o#index, ind);
+      if last >= 0 {
+        for i in o#index..last + 1 {
+          cgen_hoist::refresh_grown(x, w, ops[i]!, ind);
+        }
+        skip_to = last + 1;
+        continue;
+      }
+      dest_last = cgen_dest::destination_site(x, w, ops, o#index, ind);
+      if dest_last >= 0 {
+        skip_to = dest_last + 1;
+        continue;
+      }
+    }
+    if plain_rules() {
+      match loop_shape::unspan(o) {
+        NdSet { var: bound_var, inner: bound_to } => cgen_hoist::grid_bind(x, w, bound_var, bound_to),
+        _ => {},
+      }
+    }
+    w.peel_seeds = peel_seeds(ops, o#index);
+    if plain_rules() {
+      cgen_hoist::range_facts(x, w, ops, o#index);
+      cgen_hoist::range_ends(w, ops, o#index);
+    }
+    // A loop's first statement is its iterator: no guard of that loop admits its operators.
+    if o#index == 0 && w.iter_pending {
+      w.iter_pending = false;
+      w.in_iter += 1;
+      w.list_stmt = true;
+      x.up.stmt(x, w, o, ind);
+      w.in_iter -= 1;
+    } else {
+      w.list_stmt = true;
+      x.up.stmt(x, w, o, ind);
+    }
+    if plain_rules() && w.why == "" {
+      cgen_recptr::bind_record_ptr(x, w, ops, o#index, ind);
+      cgen_hoist::bind_view_header(x, w, ops, o#index, ind);
+    }
+  }
+  if run_head {
+    w.push_heads = w.push_heads[0..len(w.push_heads) - 1];
+  }
+}

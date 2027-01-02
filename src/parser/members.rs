@@ -2697,7 +2697,13 @@ impl Parser {
                     if prev == u32::MAX {
                         self.data.definitions[d_nr as usize].attributes[f_nr]
                             .assigned_lambda_d_nr = lambda_d_u;
-                    } else if prev != lambda_d_u && self.first_pass {
+                    }
+                    if self.data.per_file && self.first_pass {
+                        // Which files write into the field is known once all are read
+                        // (`settle_field_fills`).
+                        let field = self.data.attr_name(d_nr, f_nr);
+                        self.deferred_lambda_fields.push((d_nr, field, lambda_d_u));
+                    } else if prev != u32::MAX && prev != lambda_d_u && self.first_pass {
                         // `@FR-L-Escape` — a field holds any closure, so every lambda
                         // written into it shares ONE closure record: the union of their captures,
                         // each lambda reading its own by name.  The field's child record then has

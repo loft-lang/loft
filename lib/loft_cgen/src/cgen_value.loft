@@ -35,7 +35,8 @@ pub fn vr_ptr_params(x: Cx, d: integer) -> vector<integer> {
   body = if len(def.code) == 0 { ir::NdNull } else { def.code[0]! };
   // An `__apv` twin's call site writes its own arguments: such a function keeps every value
   // record by value.
-  if (cgen_apart::value_plan(x).twin_rec[d] ?? -1) >= 0 {
+  cgen_apart::ask_value_plan(x);
+  if (x.ap2.twin_rec[d] ?? -1) >= 0 {
     return out;
   }
   // `@FR-R-ValueRecord`'s parameters of three or more members the body only reads.

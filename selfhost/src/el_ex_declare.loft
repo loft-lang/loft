@@ -120,7 +120,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   if v < 0 {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  declared = el_types::parse_type(e, tn);
+  declared = el_schema::parse_type(e, tn);
   if declared == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -315,7 +315,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if v < 0 {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  declared = el_types::parse_type(e, tn!);
+  declared = el_schema::parse_type(e, tn!);
   if declared == null {
     return ex(ir::NdNull, ir::TyVoid);
   }

@@ -34,10 +34,10 @@ class Compare(unittest.TestCase):
         os.chmod(path, 0o755)
         return path
 
-    def run_it(self, old, new, src="fn main() {}\n", known=""):
+    def run_it(self, old, new, src="fn main() {}\n", known="", more=()):
         prog = self.file("p.loft", src)
         said = io.StringIO()
-        args = ["x", "--old", self.loft("old", old), "--new", self.loft("new", new), prog]
+        args = ["x", "--old", self.loft("old", old), "--new", self.loft("new", new), *more, prog]
         with mock.patch.object(sys, "argv", args), mock.patch.object(rc, "KNOWN", self.file("known", known.replace("P", prog))), \
                 mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), contextlib.redirect_stdout(said):
             with self.assertRaises(SystemExit) as end:
@@ -73,6 +73,27 @@ class Compare(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("2001.2.3: 0", said)
         self.assertIn("now: 1", said)
+
+    def test_more_stores_left_behind_are_a_change_and_fewer_are_none(self):
+        def left(n):
+            return f"echo a; echo 'Warning: {n} stores not freed at program exit: R' >&2"
+        code, said = self.run_it(left(1), left(3))
+        self.assertEqual(code, 1)
+        self.assertIn("stores left behind: 1 on 2001.2.3, 3 now", said)
+        self.assertEqual(self.run_it(left(3), left(1))[0], 0)
+
+    def test_a_file_whose_tests_left_stores_on_the_release_is_still_compared(self):
+        tests = "fn test_a() {}\n"
+        fails = '[ -n "$LOFT_LEAK_CHECK" ] && exit 1; '
+        self.assertIn("1 answer the same", self.run_it(fails + "exit 0", fails + "exit 0", tests)[1])
+        self.assertEqual(self.run_it(fails + "exit 0", "exit 1", tests)[0], 1)
+
+    def test_a_second_compiled_run_that_fails_is_a_change(self):
+        again = 'case "$p" in *first.loft) exit;; esac; echo a; [ -e "$p.kept" ] && exit 3; : > "$p.kept"'
+        code, said = self.run_it("echo a", again, more=["--native"])
+        self.assertEqual(code, 1)
+        self.assertIn("exit code 3 now", said)
+        self.assertEqual(self.run_it("echo a", again)[0], 0)
 
 
 if __name__ == "__main__":

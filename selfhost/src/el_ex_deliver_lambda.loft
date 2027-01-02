@@ -25,6 +25,7 @@ use el_ex_deliver;
 use el_ex_deliver_syntax;
 use el_ex_deliver_arms;
 use el_retpromo;
+use el_walk;
 
 // The exits of a lambda answering a vector, on the second pass, where its buffer `rb` exists
 // (`ref_return` at the body's tail, `@FR-F-Ret`).  Every earlier `return` of a local copies it into

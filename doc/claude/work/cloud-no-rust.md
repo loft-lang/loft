@@ -19,14 +19,21 @@ the last reds of the corpus is joined, with its cells in the language suite.
 4. The scope pass begins once the offers that change `scope_*` are joined; this page will say so.  The other agents are
    told to offer what they have in those files now, and to leave them alone while you cut.
 
-**Offer the finished cut of the C writer now**, with the traces, the recorded answers and the stack frame's file that stand
-on top of it.  You need not build and compare a port first: the next integration pass builds the tools from it and runs the
-corpus.  Give the commit a `Ready-to-merge:` line and say in it what has not run.  While you wait, read the scope group by
-the rules of the cut and write its list, as you did in `C_WRITER_CUT.md`.
+**The cut of the C writer is joined**, with the traces, the recorded answers and `called_prompt_test`; the next integration
+pass builds the tools from it, and a red of it is yours first.  The scope pass waits for two offers that are close, the large
+one of `projects` and the generics of `fixer`.  Until this page says that both are in: read the scope group by the rules of
+the cut and write its list, as you did in `C_WRITER_CUT.md`, and change no file of `scope_*` yet.
 
-The January release goes on beside this and asks nothing of you but the reds that are yours.  One has no holder yet:
-`selfhost/tests/called_prompt_test.loft` was red in the last corpus round with the Rust itself (`test_what_a_session_keeps`), so it
-may be a recorded answer that is old, like the five you cured.
+**The list of the scope cut, `SCOPE_CUT.md`, is joined.**  While the cut waits, three issues that touch no `scope_*` file, in this
+order, both halves each, offered together: issue #3780 (`:j` writes an enum value without fields as a bare name, which
+is no JSON), issue #3781 (`:j` in a generic bounded by `Printable` is refused), issue #3345 (a refused constant
+gives a second, untrue error at each use), issue #3782 (the error for printing a companion type names a bound that can not be
+written).  Claim each before you begin.  The scope cut goes before them the moment this page
+says that it may start.
+
+**With the scope cut: the missing `use` lines.**  A file that names another module without a `use` line of its own hides an edge
+from the tree of files.  `nouse.py` lists them and `--add` writes the lines; it comes into `scripts/` with the next offer of
+`projects`.  Yours are `scope_*` and the C writer.
 
 The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds
 of a pass that are yours come in between.

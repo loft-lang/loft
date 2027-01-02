@@ -4302,6 +4302,9 @@ cells `loft-suite/attic/scripts/a-reduction-loop-is-one-kernel-call.loft`.
                  a plain local's first bind, @PLN164 B1) is paired for the guarded
                  free alone and NOT allocated here: handed non-null to a callee that
                  rebinds its promoted local from a call, it is freed by that rebind.
+                 Nor is a buffer whose record is copied out to the holder of a stored
+                 reference (H-RefHome): the copy is made once in the life of a store,
+                 so each call's record needs a store of its own (loft#3740).
                  Every other buffer keeps its per-call mint.  A reused record is
                  REFILLED, so each reuse releases what the record held first
                  (H-ClearRelease, its record clause).

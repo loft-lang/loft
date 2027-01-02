@@ -46,45 +46,21 @@ const ANY = -1;
 // The kind of a struct definition (`DefType`).
 const STRUCT = 5;
 
-// The operations that tell a copy, and the record they read a file by.
-struct Sites {
-  eq: integer,
-  ne: integer,
-  sentinel: integer,
-  file: integer,
-  files: vector<integer>,
-}
-
 // The types a body tells, and the functions it calls or builds a closure of, each once.
-struct Told { types: vector<integer>, called: vector<integer> }
+pub struct Told { types: vector<integer>, called: vector<integer> }
 
-fn sites_of(b: ir::Bundle) -> Sites {
-  file = own::def_nr(b, "File");
-  s = Sites {
-    eq: own::def_nr(b, "OpEqRef"),
-    ne: own::def_nr(b, "OpNeRef"),
-    sentinel: own::def_nr(b, "OpNullRefSentinel"),
-    file: file,
-    files: [],
-  };
-  for d in b.data.definitions {
-    if d.name.starts_with("Op") {
-      for a in d.attributes {
-        if names_record(a.typedef[0] ?? ir::TyVoid, file) {
-          s.files += [d#index];
-          break;
-        }
-      }
+// The record of the file that operation `d` takes, or -1: an operation reads a file by the position
+// its record holds.
+fn file_taken(b: ir::Bundle, d: integer) -> integer {
+  for a in b.data.definitions[d]!.attributes {
+    match binds::base(a.typedef[0] ?? ir::TyVoid) {
+      TyReference { n } => if own::def_name(b, n) == "File" {
+        return n;
+      },
+      _ => {}
     }
   }
-  s
-}
-
-fn names_record(t: ir::TypeT, d: integer) -> boolean {
-  match binds::base(t) {
-    TyReference { n } => n == d,
-    _ => false
-  }
+  -1
 }
 
 // Add a record, or any (`ANY`) where none is named.
@@ -139,10 +115,10 @@ fn record_named(n: ir::Node, f: ir::Function) -> integer {
 }
 
 // The null a test asks for, or a local of the compiler's, which it compares for what to release.
-fn asks_presence(s: Sites, n: ir::Node, f: ir::Function) -> boolean {
+fn asks_presence(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(n) {
     NdNull => true,
-    NdCall { def_nr, args } => def_nr == s.sentinel && len(args) == 0,
+    NdCall { def_nr, args } => len(args) == 0 && own::def_name(b, def_nr) == "OpNullRefSentinel",
     NdVar { n: v } => scope_fn::is_compiler_generated(f, v),
     _ => false
   }
@@ -163,20 +139,27 @@ fn is_any_reference(b: ir::Bundle, t: ir::TypeT) -> boolean {
 }
 
 // Add what `n` tells itself to `told`, and the functions it calls and the lambdas it builds.
-fn read(b: ir::Bundle, s: Sites, n: ir::Node, f: ir::Function, told: Told) {
+fn read(b: ir::Bundle, n: ir::Node, f: ir::Function, told: Told) {
   lambda = built_lambda(n, len(b.data.definitions));
   if lambda >= 0 {
     add(told.called, lambda);
   }
   match n {
-    NdCall { def_nr, args } => if def_nr == s.eq || def_nr == s.ne {
-      if len(args) == 2 && !asks_presence(s, args[0]!, f) && !asks_presence(s, args[1]!, f) {
-        left = record_named(args[0]!, f);
-        add(told.types, if left != ANY { left } else { record_named(args[1]!, f) });
+    NdCall { def_nr, args } => if def_nr >= 0 && own::def_name(b, def_nr).starts_with("Op") {
+      // By name, each where it stands: the numbers would be looked up among all definitions again
+      // for every body read.
+      if len(args) == 2 && (own::def_name(b, def_nr) == "OpEqRef" || own::def_name(b, def_nr) == "OpNeRef") {
+        if !asks_presence(b, args[0]!, f) && !asks_presence(b, args[1]!, f) {
+          left = record_named(args[0]!, f);
+          add(told.types, if left != ANY { left } else { record_named(args[1]!, f) });
+        }
+      } else {
+        file = file_taken(b, def_nr);
+        if file >= 0 {
+          add(told.types, file);
+        }
       }
-    } else if s.files.contains(def_nr) {
-      add(told.types, s.file);
-    } else if def_nr >= 0 && !own::def_name(b, def_nr).starts_with("Op") {
+    } else if def_nr >= 0 {
       add(told.called, def_nr);
       if !has_body(b, def_nr) && own::placed_fact(b, def_nr, FACT) == null {
         for at in b.data.definitions[def_nr]!.attributes {
@@ -190,36 +173,36 @@ fn read(b: ir::Bundle, s: Sites, n: ir::Node, f: ir::Function, told: Told) {
   }
   // Each child where it lies: `scope_fn::children` answers a copy of them.
   match n {
-    NdSpan { inner } => read(b, s, inner, f, told),
-    NdCall { args } => read_all(b, s, args, f, told),
-    NdCallRef { args } => read_all(b, s, args, f, told),
-    NdBlock { block } => read_all(b, s, block[0]!.operators, f, told),
-    NdLoop { block } => read_all(b, s, block[0]!.operators, f, told),
-    NdInsert { items } => read_all(b, s, items, f, told),
-    NdTuple { items } => read_all(b, s, items, f, told),
-    NdSet { inner } => read(b, s, inner, f, told),
-    NdReturn { inner } => read(b, s, inner, f, told),
-    NdDrop { inner } => read(b, s, inner, f, told),
-    NdYield { inner } => read(b, s, inner, f, told),
-    NdTuplePut { inner } => read(b, s, inner, f, told),
+    NdSpan { inner } => read(b, inner, f, told),
+    NdCall { args } => read_all(b, args, f, told),
+    NdCallRef { args } => read_all(b, args, f, told),
+    NdBlock { block } => read_all(b, block[0]!.operators, f, told),
+    NdLoop { block } => read_all(b, block[0]!.operators, f, told),
+    NdInsert { items } => read_all(b, items, f, told),
+    NdTuple { items } => read_all(b, items, f, told),
+    NdSet { inner } => read(b, inner, f, told),
+    NdReturn { inner } => read(b, inner, f, told),
+    NdDrop { inner } => read(b, inner, f, told),
+    NdYield { inner } => read(b, inner, f, told),
+    NdTuplePut { inner } => read(b, inner, f, told),
     NdIf { cond, t, f: other } => {
-      read(b, s, cond, f, told);
-      read(b, s, t, f, told);
-      read(b, s, other, f, told);
+      read(b, cond, f, told);
+      read(b, t, f, told);
+      read(b, other, f, told);
     },
     NdIter { create, next, init } => {
-      read(b, s, create, f, told);
-      read(b, s, next, f, told);
-      read(b, s, init, f, told);
+      read(b, create, f, told);
+      read(b, next, f, told);
+      read(b, init, f, told);
     },
-    NdParallel { arms } => read_all(b, s, arms, f, told),
+    NdParallel { arms } => read_all(b, arms, f, told),
     _ => {}
   }
 }
 
-fn read_all(b: ir::Bundle, s: Sites, items: vector<ir::Node>, f: ir::Function, told: Told) {
+fn read_all(b: ir::Bundle, items: vector<ir::Node>, f: ir::Function, told: Told) {
   for c in items {
-    read(b, s, c, f, told);
+    read(b, c, f, told);
   }
 }
 
@@ -272,10 +255,9 @@ fn is_told(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT, types: vector
 }
 
 // Fills `mask`, from `from` on, with the parameters each function of the program tells from a copy:
-// one sum for each circle of calls, callees first.
+// one sum for each circle of calls, callees first.  A function made after `mask` was sized has no place in it.
 pub fn fill(b: ir::Bundle, mask: vector<integer>, from: integer) {
-  s = sites_of(b);
-  nd = len(b.data.definitions);
+  nd = len(mask) - from;
   starts: vector<integer> = [];
   callees: vector<integer> = [];
   own_starts: vector<integer> = [];
@@ -295,8 +277,10 @@ pub fn fill(b: ir::Bundle, mask: vector<integer>, from: integer) {
     } else if has_body(b, d) {
       told = Told { types: [], called: [] };
       body = &b.data.bodies[d]!;
-      read(b, s, body.code[0]!, body.variables, told);
-      callees += told.called;
+      read(b, body.code[0]!, body.variables, told);
+      for c in told.called {
+        if c < nd { callees += [c]; } else { give(b, c, made_since(b, c), told.types); }
+      }
       own_types += told.types;
     }
   }
@@ -361,22 +345,54 @@ pub fn made_since(b: ir::Bundle, d: integer) -> integer {
   bits
 }
 
-// The locals of `code` that name another variable's place, and that it can tell from a copy of it,
-// by the masks of `mask` from `from` on.  A value with a drop hook is left out: whether that one may
-// be copied is no matter of this.
-pub fn told_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, mask: vector<integer>, from: integer) -> vector<integer> {
-  told = Told { types: [], called: [] };
-  read(b, sites_of(b), code, f, told);
-  for d in told.called {
-    give(b, d, mask[from + d] ?? made_since(b, d), told.types);
-  }
-  if len(told.types) == 0 {
-    return [];
-  }
-  variants: vector<integer> = [];
+// The locals of `f` that name another variable's place and hold a record: the ones a copy of which
+// can be told.  A value with a drop hook is left out: whether that one may be copied is no matter of
+// this.
+pub fn names_of_places(b: ir::Bundle, f: ir::Function) -> vector<integer> {
   // @FR-O-Proxy asks copy: whether the local is bound to another variable's place at all.
   [for v in 0..scope_fn::count(f) if !scope_fn::is_argument(f, v)
     && len(scope_fn::depend(scope_fn::tp(f, v))) > 0
-    && is_told(b, variants, scope_fn::tp(f, v), told.types)
+    && holds_a_record(scope_fn::tp(f, v))
     && !type_hooks::owns_droppable(b, scope_fn::tp(f, v)) { v }]
+}
+
+// What the body `code` tells itself, and the functions it calls.
+pub fn told_by(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Told {
+  told = Told { types: [], called: [] };
+  read(b, code, f, told);
+  told
+}
+
+// Can a parameter of a function in `told.called` hold what one of `names` does?  Where none can, no
+// callee tells one of them, and nobody asks what the functions of the program tell.  A function past
+// the first `known` was made since and counts as telling its hidden buffers too (`made_since`).
+pub fn callees_matter(b: ir::Bundle, f: ir::Function, names: vector<integer>, told: Told, known: integer) -> boolean {
+  records: vector<integer> = [];
+  for d in told.called {
+    for a in b.data.definitions[d]!.attributes {
+      if holds_a_record(a.typedef[0] ?? ir::TyVoid) && (d >= known || !a.name.starts_with("__") || a.name == "__closure") {
+        add(records, record_of(a.typedef[0] ?? ir::TyVoid));
+      }
+    }
+  }
+  variants: vector<integer> = [];
+  for v in names {
+    if is_told(b, variants, scope_fn::tp(f, v), records) {
+      return true;
+    }
+  }
+  false
+}
+
+// Adds to `told` what the functions it calls tell, by the masks of `mask` from `from` on.
+pub fn add_callees(b: ir::Bundle, told: Told, mask: vector<integer>, from: integer) {
+  for d in told.called {
+    give(b, d, mask[from + d] ?? made_since(b, d), told.types);
+  }
+}
+
+// Those of `names` that a body telling `told` tells from a copy.
+pub fn told_among(b: ir::Bundle, f: ir::Function, names: vector<integer>, told: Told) -> vector<integer> {
+  variants: vector<integer> = [];
+  [for v in names if is_told(b, variants, scope_fn::tp(f, v), told.types) { v }]
 }

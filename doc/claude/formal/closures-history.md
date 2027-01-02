@@ -1880,3 +1880,17 @@ spellings read the build-time one. Both are "the closure kept its `DbRef`"; what
 whether a rebind mints. Measured on all three keyed kinds, both backends, and unchanged by
 loft#1324's fix — the store-lifetime half is correct either way, so this is a contract question
 rather than a leak, and it is open.
+
+## `D-clo-57`, `D-clo-58` and most of `D-clo-54`, closed 2027-01-01
+
+Measured on main @ 3effb36abe, interpreted and with `--native`, under `LOFT_POISON=1` and the leak check.
+
+- **D-clo-57** (loft#3011, loft#3012), `(L-CapWrite)`: a write through a captured link to a scalar or a text field is
+  refused, and the message names the way out.  Guards: `L-CapLink/3012-a-write-through-a-captured-link-to-a-scalar-is-refused`,
+  `L-CapScalar/3011-a-link-to-a-text-field-is-captured-as-the-text-it-reads`.
+- **D-clo-58** (loft#3016), `(L-CapHeap)` with `(B-Copy)`: a returned closure over a plain bind of a place in a
+  parameter's value keeps what it read.  Guard: `L-CapOwn/3016-a-captured-bind-of-a-parameters-place-is-a-copy`.
+- **D-clo-54** (loft#2929, loft#3002): each form its text named answers right and leaves nothing behind — the closure
+  returned while the frame reads the captured value, the captured name given another value after the build, two
+  closures of one pass in opposite arms, a struct moved on after the loop, and a local that a branch gives a call's
+  closure or a lambda.  Guards: the `2929…` and `3002…` cells of `L-CapOwn`.  What stays open is the order of two hooks.

@@ -186,7 +186,7 @@ def main(argv=None):
         return 2
 
     cmd0 = args[0]
-    if cmd0 == "--elab":
+    if cmd0 in ("--elab", "--emit-raw"):
         return _run_passthrough([elab, *args])
     if cmd0 in ("--defs", "--scoped", "--passed"):
         return _run_passthrough([middle, *args])

@@ -202,6 +202,11 @@ pub struct TemplateBody {
   pub variables: ir::Function,
 }
 
+pub struct AskLine {
+  pub source: integer,
+  pub line: text,
+}
+
 pub struct PlacedState {
   pub per_file: boolean,
   pub scoped: boolean,
@@ -232,14 +237,18 @@ pub struct PlacedState {
   // The `walk_effects` line of each function here, by definition number, "" for none: found as
   // the parse ends (`el_walk_effects::header_texts`), written with the header.
   pub walk_effects: vector<text>,
-  // The `list_form` line of each followed form a file makes of its functions for the callers in other files
-  // (`el_place_list_form::make_list_forms`), likewise.
-  pub list_forms: vector<text>,
+  // What the files of this build ask of other files' functions and answer of their own (`program_asks`), each line
+  // with the file it is written beside.
+  pub asks: vector<AskLine>,
   // The `compound` line of each function here, likewise (`el_headers::note_copied_callees`).
   pub compound: vector<text>,
   // Each closure record's attribute that shares a captured vector (`El::shared_vecs`), written with
   // the header of the record's file.
   pub shared: vector<SharedAttr>,
+  // Each closure a file read here writes into a function field, by field and file, once the fields are settled
+  // (`el_field_fills::settle`), and those of the files placed from their headers, until then.
+  pub fills: vector<FieldFill>,
+  pub placed_fills: vector<FieldFill>,
   // The types files name from their importers (`El::importer_types`), for the header's `@reaches`.
   pub importer_types: vector<ImporterUse>,
   // By definition number: does an importer of its file receive it (`Data::passes_on`)?  A definition
@@ -389,6 +398,50 @@ pub struct ImporterUse {
   pub def: integer
 }
 
+// `FieldFill`: closure `lambda`, written in function `frame`, goes into field `field` of the type `host` names
+// (`program_fills::host_key`).  It captured into the record `own`, and is built as `record`, where its slots
+// have other names if another closure took theirs; -1 for a frame this build does not know.
+pub struct FieldFill {
+  pub host: text,
+  pub field: text,
+  pub lambda: integer,
+  pub own: integer,
+  pub record: integer,
+  pub frame: integer,
+  pub slots: vector<FillSlot>
+}
+
+pub struct FillSlot {
+  pub own: text,
+  pub at: text
+}
+
+// The name of a record that closures of several files share starts so: the program's, no one file's
+// (`el_field_fills::settle`).
+pub PROGRAM_RECORD = "__closure_0u_0p_";
+
+// The name of a record that stands for one whose file is not read here; what follows the last `_` says what the
+// record holds, `h` a hook and `g` a generator.
+pub STAND_IN = "__unread_";
+
+pub fn is_program_record(b: ir::Bundle, d: integer) -> boolean {
+  d >= 0 && d < len(b.data.definitions) && ir::def_label(b.data.definitions[d]!).starts_with(PROGRAM_RECORD)
+}
+
+// Does `def` stand for a record of another file that holds `mark`?
+pub fn stand_in_holds(def: ir::Definition, mark: text) -> boolean {
+  def.made && def.name.starts_with(STAND_IN) && def.name[(def.name.rfind("_") ?? 0) + 1..].contains(mark)
+}
+
+// Is `d` the cascade of a record that closures of several files share?  What it releases is a fact of them all.
+pub fn is_cascade_of_program_record(b: ir::Bundle, d: integer) -> boolean {
+  if !is_synthesized_cascade(b, d) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  len(def.attributes) > 0 && is_program_record(b, type_def_of(def.attributes[0]!.typedef[0] ?? ir::TyVoid))
+}
+
 pub struct SharedAttr {
   pub rec: integer,
   pub name: text,
@@ -478,9 +531,11 @@ pub fn empty_placed_state() -> PlacedState {
     ref_targets: [],
     copied_callees: [],
     walk_effects: [],
-    list_forms: [],
+    asks: [],
     compound: [],
     shared: [],
+    fills: [],
+    placed_fills: [],
     importer_types: [],
     passed_on: [],
     marks: [],
@@ -1073,6 +1128,9 @@ pub fn format_placed(st: PlacedState) -> text {
   if st.whole_only != "" {
     lines += ["whole_only\t{esc_field(st.whole_only)}"];
   }
+  for a in st.asks {
+    lines += ["asks\t{a.source}\t{esc_field(a.line)}"];
+  }
   if len(st.link_homes) > 0 {
     lines += ["link_homes\t{join_ints(st.link_homes)}"];
   }
@@ -1140,6 +1198,8 @@ pub fn parse_placed_text(raw: text) -> PlacedState {
       st.bodied_elsewhere = parse_ints(cols[1] ?? "");
     } else if tag == "whole_only" {
       st.whole_only = unesc_field(cols[1] ?? "");
+    } else if tag == "asks" {
+      st.asks += [AskLine { source: cols[1] as integer ?? 0, line: unesc_field(cols[2] ?? "") }];
     } else if tag == "link_homes" {
       st.link_homes = parse_ints(cols[1] ?? "");
     } else if tag == "ref_targets" {

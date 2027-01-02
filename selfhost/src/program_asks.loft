@@ -1,0 +1,244 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: what the files of a per-file build ask of each other
+//
+// `@FR-E-Place`, `@FR-F-Order` — a call that moves the list a written place lies in goes to a form of the function
+// that follows the element, and the file that owns the function makes the form (`el_place_list_form`).  Each
+// file's asks, with the answers it was built with, and the answers it gives lie beside its header
+// (`<label>.hdr.asks`); those of the program's own file, which has no header, in `program.asks`.  The program
+// is built when every ask has the answer its owner gives and every form has an ask (`unsettled`); a file where
+// that does not hold is built again.
+
+use ir;
+use per_file;
+
+const MAIN = "program.asks";
+
+// The program's own file.
+const MAIN_SOURCE = 1;
+
+// The answer to an ask whose owner has not been built with it.
+pub const UNANSWERED = "?";
+
+// An ask of the function `function` of file `source` of this build.
+pub struct Given {
+  pub source: integer,
+  pub function: text,
+  pub place: text,
+  pub writes: boolean
+}
+
+// An ask, as `ask_text` spells it, and its answer.
+pub struct Answered {
+  pub ask: text,
+  pub answer: text
+}
+
+struct Asked {
+  owner: text,
+  ask: text,
+  answer: text
+}
+
+// One file's asks as they are stored, beside the header `name`.
+struct Stored {
+  name: text,
+  asked: vector<Asked>,
+  given: vector<Answered>
+}
+
+// A file that is built again for the asks: by its label, empty for the program's own.
+pub struct Unsettled {
+  pub label: text,
+  pub why: text
+}
+
+pub fn ask_text(function: text, place: text, writes: boolean) -> text {
+  "{function}\t{place}\t{if writes { "write" } else { "walk" }}"
+}
+
+pub fn line(what: text, ask: text, answer: text) -> text {
+  "{what}\t{ask}\t{answer}\n"
+}
+
+fn read_asks(dir: text, name: text) -> Stored {
+  out = Stored { name: name, asked: [], given: [] };
+  for l in (file("{dir}/{name}").content() ?? "").split('\n') {
+    cols = l.split('\t');
+    if len(cols) != 5 {
+      continue;
+    }
+    ask = "{cols[1]!}\t{cols[2]!}\t{cols[3]!}";
+    if cols[0]!.starts_with("ask ") {
+      out.asked += [Asked { owner: cols[0]![4..], ask: ask, answer: cols[4]! }];
+    } else {
+      out.given += [Answered { ask: ask, answer: cols[4]! }];
+    }
+  }
+  out
+}
+
+fn file_name(label: text) -> text {
+  "{label.replace("::", ".")}.hdr.asks"
+}
+
+pub fn asks_file(header: text) -> text {
+  "{header}.asks"
+}
+
+// The asks of file `source` and the answers it gives, as the text beside its header.
+pub fn text_of(st: per_file::PlacedState, source: integer) -> text {
+  lines: vector<text> = [for a in st.asks if a.source == source { a.line }];
+  lines.sort();
+  [for l in lines if l#index == 0 || lines[l#index - 1]! != l { l }].join("")
+}
+
+// Store the asks of the program's own file into `dir`; false where that fails.
+pub fn store_main(dir: text, st: per_file::PlacedState) -> boolean {
+  now = text_of(st, MAIN_SOURCE);
+  path = "{dir}/{MAIN}";
+  (file(path).content() ?? "") == now || file(path).write(now).ok()
+}
+
+// The asks files of `dir`, by name.
+fn stored(dir: text) -> vector<Stored> {
+  names: vector<text> = [for n in list_dir(dir) ?? [] if n == MAIN || n.ends_with(".hdr.asks") { n }];
+  names.sort();
+  [for n in names { read_asks(dir, n) }]
+}
+
+// What the files of the program whose headers lie in `dir` ask of the files this build reads, each once, by the
+// file that owns the function.
+pub fn given(dir: text, b: ir::Bundle, st: per_file::PlacedState) -> vector<Given> {
+  here: vector<integer> = [];
+  labels: vector<text> = [];
+  for d in b.data.definitions {
+    if d.source > 0 && !st.placed_sources.contains(d.source) && !here.contains(d.source) {
+      here += [d.source];
+      labels += [per_file::get_source_label(st, b, d.source)];
+    }
+  }
+  // The files read here say themselves what they ask.
+  own: vector<text> = [for l in labels { file_name(l) }];
+  if len(per_file::unit_use_binds()) == 0 {
+    own += [MAIN];
+  }
+  lines: vector<text> = [];
+  for s in stored(dir) {
+    if own.contains(s.name) {
+      continue;
+    }
+    for a in s.asked {
+      for l in labels {
+        if l == a.owner {
+          lines += ["{here[l#index]!:06}\t{a.ask}"];
+        }
+      }
+    }
+  }
+  lines.sort();
+  out: vector<Given> = [];
+  for l in lines {
+    if l#index > 0 && lines[l#index - 1]! == l {
+      continue;
+    }
+    cols = l.split('\t');
+    out += [Given { source: cols[0]! as integer ?? 0, function: cols[1]!, place: cols[2]!, writes: cols[3]! == "write" }];
+  }
+  out
+}
+
+// The answers of the placed file `source` beside its header in `dir`.
+pub fn answers_of(dir: text, b: ir::Bundle, st: per_file::PlacedState, source: integer) -> vector<Answered> {
+  read_asks(dir, file_name(per_file::get_source_label(st, b, source))).given
+}
+
+fn answer_in(given: vector<Answered>, ask: text) -> text? {
+  for g in given {
+    if g.ask == ask {
+      return g.answer;
+    }
+  }
+  null
+}
+
+fn given_by(all: vector<Stored>, label: text) -> vector<Answered> {
+  name = file_name(label);
+  for s in all {
+    if s.name == name {
+      return s.given;
+    }
+  }
+  []
+}
+
+// Why the answers `given` of the file `label` are not the ones the program `all` asks for; "" where they are.
+fn owner_moved(all: vector<Stored>, label: text, given: vector<Answered>) -> text {
+  wanted: vector<text> = [];
+  for s in all {
+    for a in s.asked {
+      if a.owner == label {
+        wanted += [a.ask];
+      }
+    }
+  }
+  wanted.sort();
+  for w in wanted {
+    if answer_in(given, w) == null {
+      return "the form of {described(w)} is asked for";
+    }
+  }
+  for g in given {
+    // An answer that made no form is no part of the unit.
+    if !g.answer.starts_with("-") && !g.answer.starts_with("!") && !wanted.contains(g.ask) {
+      return "the form of {described(g.ask)} is no longer asked for";
+    }
+  }
+  ""
+}
+
+// Which answer `s` was built with is another now; "" for none.
+fn answer_moved(all: vector<Stored>, s: Stored) -> text {
+  for a in s.asked {
+    now = answer_in(given_by(all, a.owner), a.ask);
+    if now != null && now! != a.answer {
+      return "{a.owner} answers for {described(a.ask)} now";
+    }
+  }
+  ""
+}
+
+// The files of the program whose headers lie in `dir` that were built with other asks or answers than the program
+// has now, each once.  `labels` are its library files'.
+pub fn unsettled(dir: text, labels: vector<text>) -> vector<Unsettled> {
+  all = stored(dir);
+  out: vector<Unsettled> = [];
+  for label in labels {
+    why = owner_moved(all, label, given_by(all, label));
+    if why != "" {
+      out += [Unsettled { label: label, why: why }];
+    }
+  }
+  for s in all {
+    label = if s.name == MAIN { "" } else { [for l in labels if file_name(l) == s.name { l }][0] ?? continue };
+    why = answer_moved(all, s);
+    if why != "" && len([for u in out if u.label == label { 1 }]) == 0 {
+      out += [Unsettled { label: label, why: why }];
+    }
+  }
+  out
+}
+
+// `ask` as a message names it: the function, and the path of the place from its parameter.
+fn described(ask: text) -> text {
+  cols = ask.split('\t');
+  name = cols[0]![0..cols[0]!.find("@") ?? cols[0]!.size()];
+  if name.starts_with("n_") {
+    name = name[2..];
+  }
+  places: vector<text> = [for p in cols[1]!.split(' ') {
+    parts = p.split('=');
+    "parameter {parts[0]!}, {(parts[1] ?? "").replace("|", ".")}"
+  }];
+  "`{name}` that follows a place ({places.join("; ")})"
+}

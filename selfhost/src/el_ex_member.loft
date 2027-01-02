@@ -70,6 +70,8 @@ use el_ex_slot;
 use el_ex_text_return;
 use el_place_node;
 use el_ex_report;
+use el_ex_tuple;
+use el_held_args;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The

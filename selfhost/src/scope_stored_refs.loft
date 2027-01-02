@@ -10,6 +10,8 @@
 use ir;
 use scope_fn;
 use ir_pass_tree;
+use own;
+use type_hooks;
 
 // A variable bound to a call handed a place
 // buffer holds the record claimed in the holder's store: the frees the pass emitted for it go.
@@ -91,7 +93,9 @@ struct EvacOps {
   get_db_ref: integer,
   distinct: integer,
   // Every `OpDrop` / `OpDropAll` / `OpDropAllExcept` of the program.
-  drops: vector<integer>
+  drops: vector<integer>,
+  // The owners whose record has a hook to run.
+  hooked: vector<integer>
 }
 
 // Every free of a copied-out home's owner is
@@ -122,9 +126,16 @@ pub fn insert_evacuations(b: ir::Bundle, code: ir::Node, f: ir::Function, record
     evacuate: scope_fn::def_nr(b, "OpEvacuate"),
     get_db_ref: scope_fn::def_nr(b, "OpGetDbRef"),
     distinct: scope_fn::def_nr(b, "OpDistinctStore"),
-    drops: [for d in b.data.definitions if d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) { d#index }]
+    drops: [for d in b.data.definitions if d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) { d#index }],
+    hooked: [for o in evs if o#index % 4 == 2 && has_hook(b, f, o) { o }]
   };
   visit_evacuations(code, evs, ops)
+}
+
+// Has the record of `v` a drop hook, of its own or of a member?
+fn has_hook(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+  td = own::heap_def_nr(scope_fn::tp(f, v));
+  td != null && type_hooks::drop_cascade_nr(b, td!) != type_hooks::NONE
 }
 
 // `deps`, and with them every local a value bound to `v` in `code` may lie in.
@@ -201,15 +212,11 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
     i = 0;
     #decreases len(operators) - i
     while i < len(operators) {
+      owner = freed_owner(operators[i]!, ops);
+      if owner >= 0 && i > 0 {
+        operators[i - 1] = kept_undropped(operators[i - 1]!, owner, evs, ops);
+      }
       operators[i] = visit_evacuations(operators[i]!, evs, ops);
-      owner = match scope_fn::unspan(operators[i]!) {
-        NdCall { def_nr, args } => if (def_nr == ops.free_ref || def_nr == ops.free_distinct) && len(args) > 0 {
-          match scope_fn::unspan(args[0]!) { NdVar { n: o } => o, _ => -1 }
-        } else {
-          -1
-        },
-        _ => -1
-      };
       before: vector<ir::Node> = [];
       if owner >= 0 {
         mine: vector<integer> = [];
@@ -227,18 +234,6 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
           before += [ir::NdCall { def_nr: ops.evacuate, args: [ir::NdVar { n: mine[m]! }, ir::NdInt { n: mine[m + 1]! }, ir::NdVar { n: mine[m + 2]! }, ir::NdInt { n: mine[m + 3]! }] }];
           m += 4;
         }
-        // loft#2597 — guard the owner's preceding `OpDrop` so it runs only where no holder took
-        // the record.
-        if len(mine) > 0 && i > 0 && drops_var(operators[i - 1]!, owner, ops.drops) {
-          stmt = operators[i - 1]!;
-          m = 0;
-          #decreases len(mine) - (m + 3)
-          while m + 3 < len(mine) {
-            stmt = not_evacuated(stmt, mine[m]!, mine[m + 1]!, mine[m + 2]!, ops);
-            m += 4;
-          }
-          operators[i - 1] = stmt;
-        }
       }
       n = len(before);
       if n > 0 {
@@ -253,11 +248,64 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
     }
     return with_statements(node, operators);
   }
+  // A release under a test (`if OpDistinctStore(p, buf) OpFreeRef(p)`) stands in no list: it
+  // gets one, so the copy-out runs where the release does.
+  if node is NdIf { cond, t, f } {
+    return ir::NdIf {
+      cond: visit_evacuations(cond, evs, ops),
+      t: visit_evacuations(listed_release(t, evs, ops), evs, ops),
+      f: visit_evacuations(listed_release(f, evs, ops), evs, ops)
+    };
+  }
   kids = scope_fn::children(node);
   if len(kids) == 0 {
     return node;
   }
   ir_pass_tree::with_children(node, [for c in kids { visit_evacuations(c, evs, ops) }])
+}
+
+// `arm` as a list of its one statement, where that releases a variable with a copy-out.
+// `@FR-H-Drop` — not for a record with a hook: the next pass of a loop may displace the copy from
+// its holder, which then has nothing that leads to it and runs no hook.
+fn listed_release(arm: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::Node {
+  owner = freed_owner(arm, ops);
+  if owner >= 0 && !scope_fn::has(ops.hooked, owner) {
+    for o in evs {
+      if o#index % 4 == 2 && o == owner {
+        return ir::NdInsert { items: [arm] };
+      }
+    }
+  }
+  arm
+}
+
+// loft#2597 — `stmt`, guarded where it is `owner`'s `OpDrop` before its release, so it runs only
+// where no holder took the record.
+fn kept_undropped(stmt: ir::Node, owner: integer, evs: vector<integer>, ops: EvacOps) -> ir::Node {
+  kept = stmt;
+  if drops_var(stmt, owner, ops.drops) {
+    k = 0;
+    #decreases len(evs) - (k + 3)
+    while k + 3 < len(evs) {
+      if evs[k + 2]! == owner {
+        kept = not_evacuated(kept, evs[k]!, evs[k + 1]!, owner, ops);
+      }
+      k += 4;
+    }
+  }
+  kept
+}
+
+// The variable whose store `stmt` releases, -1 where it is no such release.
+fn freed_owner(stmt: ir::Node, ops: EvacOps) -> integer {
+  match scope_fn::unspan(stmt) {
+    NdCall { def_nr, args } => if (def_nr == ops.free_ref || def_nr == ops.free_distinct) && len(args) > 0 {
+      match scope_fn::unspan(args[0]!) { NdVar { n: o } => o, _ => -1 }
+    } else {
+      -1
+    },
+    _ => -1
+  }
 }
 
 // Does `stmt` call a drop hook on `owner` itself?

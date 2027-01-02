@@ -7,7 +7,7 @@
 //! (`<name>@pl_0i`) with one statement more.  A sort no written place stands beside is as it was.
 
 use super::{
-    Body, Cond, DefType, Event, Follow, Given, Handed, HashSet, Move, Ops, Parser, Stopped, Value,
+    Body, Cond, DefType, Event, Follow, Given, Handed, Move, Ops, Parser, Seen, Stopped, Value,
     below, v_set,
 };
 use crate::data::{Data, Deps, IntegerSpec, STD_SOURCE, Type};
@@ -65,7 +65,7 @@ impl Parser {
         if handed.is_empty() {
             Event::None
         } else if matches!(self.data.body(d).code.unspan(), Value::Null) {
-            self.bodyless_event(d, handed)
+            Event::Unknown(super::OTHER_FILE)
         } else {
             Event::Call(d, handed)
         }
@@ -94,7 +94,7 @@ impl Parser {
                 d,
                 &Given::nothing(self.data.def(d).attributes().len() - closure),
                 handed,
-                &mut HashSet::new(),
+                &mut Seen::new(),
             )
             .map(|e| e.moves)
         };

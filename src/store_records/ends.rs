@@ -652,10 +652,7 @@ impl Run<'_> {
     /// The slots the cascade of closure record type `d` frees: the offsets its live
     /// `_OpDropAll` releases (`OpFreeRef(OpGetDbRef(self, off))`), none for a retired cascade.
     pub(super) fn type_cascade_frees(&self, d: u32) -> BTreeSet<i32> {
-        let name = self.data.def(d).label();
-        let drop = self
-            .data
-            .def_nr(&format!("t_{}{name}_OpDropAll", name.len()));
+        let drop = self.data.drop_cascade_nr(d);
         let mut offs = BTreeSet::new();
         if drop != u32::MAX {
             let (free, get) = (

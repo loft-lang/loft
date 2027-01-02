@@ -3,11 +3,12 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """The programs that were right on the last release and answer otherwise now.
 
-    scripts/release_compare.py --new BIN [--old BIN] [--shard i/n] [--jobs N] [PROGRAM …]
+    scripts/release_compare.py --new BIN [--old BIN] [--native] [--shard i/n] [--jobs N] [PROGRAM …]
 
 It runs each program on the last release's published binary and on the new build, and lists those
-whose output or exit code changed.  A job of `ready-round.yml` runs it; it reports to whoever merges,
-and is no step of anybody else's work.  A line of the report is one program with both answers:
+whose output or exit code changed, or that leave more stores behind at their end.  A job of
+`ready-round.yml` runs it and reports to whoever merges; a leg of `release-gate.yml` runs it on both
+backends.  A line of the report is one program with both answers:
 that program is the whole test of a cure.
 
   programs   `tests/scripts`, `tests/docs`, `examples` and the suite's `rules/` (`LOFT_SUITE_DIR`),
@@ -20,6 +21,11 @@ that program is the whole test of a cure.
   changed    the exit code or the standard output differs, and both sides gave the same answer
              twice.  A program that disagrees with itself (a time, an address) is counted apart.
              One that has no `main` runs as `--tests`, and only its exit code is compared.
+  left       how many stores a program says are not freed when it ends: more than on the release is a
+             change, as many or fewer is none.  A test that leaves one behind fails, so a file whose
+             tests did that on the release already is compared without the question.
+  --native   the compiled programs.  The new build runs each twice, the second time from what the first
+             has kept in its cache, and a second run that fails is a change too.
   on purpose a line of `scripts/release_compare.known.tsv` (release, program, why) keeps a change
              quiet.  A line of another release is not read, so the list empties at each one.
 
@@ -48,6 +54,7 @@ ARGS = re.compile(r"^\s*//\s*@ARGS:(.*)$", re.M)
 LIMITS = [(re.compile(rf"^\s*//\s*@{word}:\s*(\d+)", re.M), var) for word, var in
           (("STORE_LIMIT", "LOFT_STORE_LIMIT"), ("LIMIT", "LOFT_LIMIT"), ("FRAME_LIMIT", "LOFT_FRAME_LIMIT"))]
 MARKS = re.compile(r"^[ \t]*#(?:test|ends|decreases)\b.*$", re.M)
+LEFT = re.compile(r"(\d+) stores not freed at program exit")
 MAIN = re.compile(r"^\s*(?:pub\s+)?fn main\s*\(", re.M)
 
 
@@ -118,40 +125,65 @@ def version_of(binary):
     return m[0] if m else "?"
 
 
-def answer(side, program, src, limit):
-    """What the program answers on `side` (a binary and its copies): (exit code, standard output),
-    or None out of time."""
+def answer(side, program, src, limit, native=False, leaks=True):
+    """What the program answers on `side` (a binary and its copies): (exit code, standard output,
+    stores it left behind), or None out of time."""
     binary, roots = side
     cwd = roots[program[0]]
     env = {k: v for k, v in os.environ.items() if not k.startswith("LOFT_")}
-    env.update(LOFT_NO_CACHE="1", LOFT_TIMEOUT=str(limit))
+    env["LOFT_TIMEOUT"] = str(limit)
+    if native:
+        env["XDG_CACHE_HOME"] = roots[-1] + ".cache"
+    else:
+        env["LOFT_NO_CACHE"] = "1"
+    if leaks:
+        env.update(LOFT_LEAK_CHECK="1", LOFT_NATIVE_LEAK_CHECK="1")
     for pattern, var in LIMITS:
         if m := pattern.search(src):
             env[var] = m[1]
     has_main = MAIN.search(src) is not None
     args = [w for line in ARGS.findall(src) for w in line.split()]
-    cmd = [binary, "--no-warnings", "--interpret" if has_main else "--tests", *args, os.path.join(cwd, program[1])]
+    how = ([] if has_main else ["--tests"]) + (["--native"] if native else ["--interpret"] if has_main else [])
+    cmd = [binary, "--no-warnings", *how, *args, os.path.join(cwd, program[1])]
     try:
         p = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=limit + 5)
     except subprocess.TimeoutExpired:
         return None
-    return p.returncode, p.stdout.decode("utf-8", "replace").replace(cwd, "") if has_main else ""
+    left = LEFT.search(p.stderr.decode("utf-8", "replace")) if has_main else None
+    said = p.stdout.decode("utf-8", "replace").replace(cwd, "") if has_main else ""
+    return p.returncode, said, int(left[1]) if left else 0
 
 
-def compare(old, new, program, limit):
+def worse(before, now):
+    """Is `now` another answer than `before`, or are there more stores left behind?"""
+    return now is None or now[:2] != before[:2] or now[2] > before[2]
+
+
+def compare(old, new, program, limit, native=False):
     """`same`, `skipped`, `unsteady`, or the two answers of a program that changed."""
     with open(os.path.join(new[1][program[0]], program[1]), encoding="utf-8", errors="replace") as f:
         src = f.read()
     if EXPECTS.search(src):
         return "skipped", None
-    before = answer(old, program, src, limit)
+    leaks = True
+    before = answer(old, program, src, limit, native)
+    if before is not None and before[0] != 0 and not MAIN.search(src):
+        leaks = False
+        before = answer(old, program, src, limit, native, leaks)
     if before is None or before[0] != 0:
         return "skipped", None
-    now = answer(new, program, src, limit)
-    if now == before:
+    now = answer(new, program, src, limit, native, leaks)
+    again = None
+    if native and not worse(before, now):
+        again = now = answer(new, program, src, limit, native, leaks)
+    if now is None:
+        now = answer(new, program, src, limit, native, leaks)
+    if not worse(before, now):
         return "same", None
-    # Once more: a time or an address differs from itself.
-    if answer(new, program, src, limit) != now or answer(old, program, src, limit) != before:
+    # Once more: a time or an address differs from itself.  A build that fails once has changed.
+    if answer(old, program, src, limit, native, leaks) != before:
+        return "unsteady", None
+    if again is None and now and now[0] == 0 and answer(new, program, src, limit, native, leaks) != now:
         return "unsteady", None
     return "changed", (before, now)
 
@@ -176,6 +208,8 @@ def shown(release, name, before, now):
     at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
     if now[0] != 0:
         lines.append(f"right on {release}; exit code {now[0]} now")
+    if now[2] > before[2]:
+        lines.append(f"stores left behind: {before[2]} on {release}, {now[2]} now")
     if a != b:
         lines.append(f"output, from line {at + 1}:")
         lines += [f"    {release}: {x[:200]}" for x in a[at:at + 3] or ["(ends)"]]
@@ -187,11 +221,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--new", required=True, help="the loft of this commit")
     p.add_argument("--old", help="the release's loft; fetched when not given")
+    p.add_argument("--native", action="store_true", help="the compiled programs, not the interpreter")
     p.add_argument("--shard", default="0/1")
     p.add_argument("--jobs", type=int, default=os.cpu_count())
-    p.add_argument("--timeout", type=int, default=30, help="seconds for one run")
+    p.add_argument("--timeout", type=int, help="seconds for one run: 30, with --native 60")
     p.add_argument("program", nargs="*")
     a = p.parse_args()
+    a.timeout = a.timeout or (60 if a.native else 30)
     start = time.monotonic()
     index, _, of = a.shard.partition("/")
     index, of = int(index), int(of)
@@ -200,15 +236,21 @@ def main():
         release, old = (version_of(a.old), os.path.abspath(a.old)) if a.old else last_release(into)
         old = (old, copies(os.path.join(into, "old"), a.program, True))
         new = (os.path.abspath(a.new), copies(os.path.join(into, "new"), a.program, False))
+        if a.native:   # the standard library once, before every program waits for it
+            for side in (old, new):
+                at = os.path.join(side[1][-1], "first.loft")
+                with open(at, "w", encoding="utf-8") as f:
+                    f.write("fn main() {}\n")
+                answer(side, (len(homes()), "first.loft"), "fn main() {}", 300, True)
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-            found = list(pool.map(lambda x: compare(old, new, x, a.timeout), chosen))
+            found = list(pool.map(lambda x: compare(old, new, x, a.timeout, a.native), chosen))
     known = known_changes(release)
     changed = [(x[2], *f[1]) for x, f in zip(chosen, found) if f[0] == "changed"]
     count = {k: sum(f[0] == k for f in found) for k in ("same", "skipped", "unsteady")}
     if count["same"] + len(changed) == 0:
         sys.exit(f"no program was right on {release}: the binaries or the programs are not where they should be")
     report = [shown(release, *c) for c in changed if c[0] not in known]
-    report.append(f"{len(chosen)} programs beside {release}: {count['same']} answer the same, {len(report)} changed, "
+    report.append(f"{len(chosen)} programs{' --native' if a.native else ''} beside {release}: {count['same']} answer the same, {len(report)} changed, "
                   f"{len(changed) - len(report)} changed on purpose, {count['skipped']} not right or refused there, "
                   f"{count['unsteady']} never answer the same twice; {time.monotonic() - start:.0f} s")
     text = "\n\n".join(report)

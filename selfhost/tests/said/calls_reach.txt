@@ -1,0 +1,444 @@
+=== a_package_names_no_library_it_does_not_declare
+--- file libs/words/loft.toml
+[package]
+name = "words"
+version = "0.1.0"
+
+[triggers]
+enabled = true
+--- file libs/words/src/words.loft
+pub fn shouted(self: text) -> text { "{self}!" }
+pub fn seven() -> integer { 7 }
+--- file libs/pk/loft.toml
+[package]
+name = "pk"
+version = "0.1.0"
+
+[dependencies]
+--- file libs/pk/src/pk.loft
+pub fn answer() -> integer { words::seven() }
+--- file libs/pk/src/beside.loft
+pub fn five() -> integer { 5 }
+--- file prog/p.loft
+use pk;
+fn main() { println("{pk::answer()}"); }
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`words::` names a library this file does not `use`
+fix: add `use words;` to this file
+, and declare `words` under `[dependencies]` in the `loft.toml` of `pk`
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`words::` names a library this file does not `use`
+fix: add `use words;` to this file
+, and declare `words` under `[dependencies]` in the `loft.toml` of `pk`
+--- file libs/pk/src/pk.loft
+pub fn answer() -> text { "hey".shouted() }
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+text has no method `shouted`
+write `use words::*;` to use it
+, and declare `words` under `[dependencies]` in the `loft.toml` of `pk`
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+text has no method `shouted`
+write `use words::*;` to use it
+, and declare `words` under `[dependencies]` in the `loft.toml` of `pk`
+=== a_library_the_program_loads_is_not_the_packages
+--- file libs/words/loft.toml
+[package]
+name = "words"
+version = "0.1.0"
+
+[triggers]
+enabled = true
+--- file libs/words/src/words.loft
+pub fn shouted(self: text) -> text { "{self}!" }
+pub fn seven() -> integer { 7 }
+--- file libs/pk/loft.toml
+[package]
+name = "pk"
+version = "0.1.0"
+
+[dependencies]
+--- file libs/pk/src/pk.loft
+pub fn answer() -> integer { words::seven() }
+--- file libs/pk/src/beside.loft
+pub fn five() -> integer { 5 }
+--- file prog/p.loft
+use words;
+use pk;
+fn main() { println("{pk::answer()} {words::seven()}"); }
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`words::` names a library this file does not `use`
+, and declare `words` under `[dependencies]` in the `loft.toml` of `pk`
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`words::` names a library this file does not `use`
+, and declare `words` under `[dependencies]` in the `loft.toml` of `pk`
+--- file prog/p.loft
+use pk;
+use words;
+fn main() { println("{pk::answer()} {words::seven()}"); }
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`words::` names a library this file does not `use`
+, and declare `words` under `[dependencies]` in the `loft.toml` of `pk`
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`words::` names a library this file does not `use`
+, and declare `words` under `[dependencies]` in the `loft.toml` of `pk`
+=== a_package_loads_what_it_declares_and_its_own_modules
+--- file libs/words/loft.toml
+[package]
+name = "words"
+version = "0.1.0"
+
+[triggers]
+enabled = true
+--- file libs/words/src/words.loft
+pub fn shouted(self: text) -> text { "{self}!" }
+pub fn seven() -> integer { 7 }
+--- file libs/pk/loft.toml
+[package]
+name = "pk"
+version = "0.1.0"
+
+[dependencies]
+words = { path = "../words" }
+--- file libs/pk/src/pk.loft
+pub fn answer() -> integer { words::seven() }
+--- file libs/pk/src/beside.loft
+pub fn five() -> integer { 5 }
+--- file prog/p.loft
+use pk;
+fn main() { println("{pk::answer()}"); }
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+7
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+7
+--- file libs/pk/src/pk.loft
+pub fn answer() -> text { "hey".shouted() }
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+hey!
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+hey!
+--- file libs/pk/loft.toml
+[package]
+name = "pk"
+version = "0.1.0"
+
+[dependencies]
+--- file libs/pk/src/pk.loft
+pub fn answer() -> integer { beside::five() }
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+5
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+5
+=== a_program_and_a_file_of_no_package_load_what_they_name
+--- file libs/words/loft.toml
+[package]
+name = "words"
+version = "0.1.0"
+
+[triggers]
+enabled = true
+--- file libs/words/src/words.loft
+pub fn shouted(self: text) -> text { "{self}!" }
+pub fn seven() -> integer { 7 }
+--- file libs/pk/loft.toml
+[package]
+name = "pk"
+version = "0.1.0"
+
+[dependencies]
+--- file libs/pk/src/pk.loft
+pub fn answer() -> integer { words::seven() }
+--- file libs/pk/src/beside.loft
+pub fn five() -> integer { 5 }
+--- file prog/p.loft
+fn main() { println("{"hey".shouted()} {words::seven()}"); }
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+hey! 7
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+hey! 7
+--- file prog/p.loft
+use near;
+fn main() { println("{near::both()}"); }
+--- file prog/near.loft
+pub fn both() -> text { "{"hey".shouted()} {words::seven()}" }
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+hey! 7
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+hey! 7
+=== a_packages_directory_serves_no_other_file
+--- file far/bb/loft.toml
+[package]
+name = "bb"
+version = "0.1.0"
+
+[dependencies]
+--- file far/bb/src/bb.loft
+pub fn g() -> integer { 1 }
+--- file far/cc/loft.toml
+[package]
+name = "cc"
+version = "0.1.0"
+
+[dependencies]
+--- file far/cc/src/cc.loft
+pub fn h() -> integer { 2 }
+--- file shared/cc/loft.toml
+[package]
+name = "cc"
+version = "0.1.0"
+
+[dependencies]
+--- file shared/cc/src/cc.loft
+pub fn h() -> integer { 99 }
+--- file libs/aa/loft.toml
+[package]
+name = "aa"
+version = "0.1.0"
+
+[dependencies]
+bb = { path = "../../far/bb" }
+--- file libs/aa/src/aa.loft
+use bb;
+pub fn f() -> integer { bb::g() }
+--- file prog/p.loft
+use aa;
+use cc;
+fn main() { println("{aa::f()} {cc::h()}"); }
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+1 99
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+1 99
+--- file prog/p.loft
+use cc;
+use aa;
+fn main() { println("{aa::f()} {cc::h()}"); }
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+1 99
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+1 99
+=== a_dependency_of_a_dependency_is_declared_where_it_is_used
+--- file far/bb/loft.toml
+[package]
+name = "bb"
+version = "0.1.0"
+
+[dependencies]
+--- file far/bb/src/bb.loft
+pub fn g() -> integer { 1 }
+--- file libs/low/loft.toml
+[package]
+name = "low"
+version = "0.1.0"
+
+[dependencies]
+bb = { path = "../../far/bb" }
+--- file libs/low/src/low.loft
+use bb;
+pub fn d() -> integer { bb::g() }
+--- file libs/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[dependencies]
+low = { path = "../low" }
+--- file libs/mid/src/mid.loft
+use bb;
+use low;
+pub fn m() -> integer { low::d() + bb::g() }
+--- file prog/p.loft
+use mid;
+fn main() { println("{mid::m()}"); }
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+Library 'bb' not found
+declare `bb` under `[dependencies]` in the `loft.toml` of `mid`
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+Library 'bb' not found
+declare `bb` under `[dependencies]` in the `loft.toml` of `mid`
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs --lib <d>/far <d>/prog/p.loft >out 2>said
+--- has out
+2
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs --lib <d>/far <d>/prog/p.loft >out 2>said
+--- has out
+2
+=== two_paths_for_one_library_are_refused
+--- file p1/nn/loft.toml
+[package]
+name = "nn"
+version = "0.1.0"
+
+[dependencies]
+--- file p1/nn/src/nn.loft
+pub fn n() -> integer { 10 }
+--- file p2/nn/loft.toml
+[package]
+name = "nn"
+version = "0.1.0"
+
+[dependencies]
+--- file p2/nn/src/nn.loft
+pub fn n() -> integer { 20 }
+--- file libs/one/loft.toml
+[package]
+name = "one"
+version = "0.1.0"
+
+[dependencies]
+nn = { path = "../../p1/nn" }
+--- file libs/one/src/one.loft
+use nn;
+pub fn o() -> integer { nn::n() }
+--- file libs/two/loft.toml
+[package]
+name = "two"
+version = "0.1.0"
+
+[dependencies]
+nn = { path = "../../p2/nn" }
+--- file libs/two/src/two.loft
+use nn;
+pub fn t() -> integer { nn::n() }
+--- file prog/p.loft
+use one;
+use two;
+fn main() { println("{one::o()} {two::t()}"); }
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`two` declares `nn` at
+`one` declares
+one copy of a library
+--lib
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`two` declares `nn` at
+`one` declares
+one copy of a library
+--lib
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs --lib <d>/p1/nn <d>/prog/p.loft >out 2>said
+--- has out
+10 10
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs --lib <d>/p1/nn <d>/prog/p.loft >out 2>said
+--- has out
+10 10
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs --lib <d>/p2 <d>/prog/p.loft >out 2>said
+--- has out
+20 20
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs --lib <d>/p2 <d>/prog/p.loft >out 2>said
+--- has out
+20 20
+--- file prog/p.loft
+use two;
+use one;
+fn main() { println("{one::o()} {two::t()}"); }
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`one` declares `nn` at
+`two` declares
+one copy of a library
+--lib
+--- loft 3 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+`one` declares `nn` at
+`two` declares
+one copy of a library
+--lib
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs --lib <d>/p1/nn <d>/prog/p.loft >out 2>said
+--- has out
+10 10
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs --lib <d>/p1/nn <d>/prog/p.loft >out 2>said
+--- has out
+10 10
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs --lib <d>/p2 <d>/prog/p.loft >out 2>said
+--- has out
+20 20
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs --lib <d>/p2 <d>/prog/p.loft >out 2>said
+--- has out
+20 20
+--- file libs/two/loft.toml
+[package]
+name = "two"
+version = "0.1.0"
+
+[dependencies]
+nn = { path = "../one/../../p1/nn" }
+--- file libs/two/src/two.loft
+use nn;
+pub fn t() -> integer { nn::n() }
+--- file prog/p.loft
+use one;
+use two;
+fn main() { println("{one::o()} {two::t()}"); }
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+10 10
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+10 10
+--- file prog/p.loft
+use two;
+use one;
+fn main() { println("{one::o()} {two::t()}"); }
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+10 10
+--- loft 0 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --native --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has out
+10 10
+=== packages_that_share_a_component_each_own_their_functions
+--- file libs/upper/loft.toml
+[package]
+name = "upper"
+version = "0.1.0"
+
+[native]
+component = "net"
+
+[dependencies]
+under = { path = "../under" }
+--- file libs/upper/src/upper.loft
+use under;
+fn up() -> integer;
+#native
+pub fn both() -> integer { up() + under::low() }
+--- file libs/under/loft.toml
+[package]
+name = "under"
+version = "0.1.0"
+
+[native]
+component = "net"
+
+[dependencies]
+--- file libs/under/src/under.loft
+fn below() -> integer;
+#native
+pub fn low() -> integer { below() }
+--- file prog/p.loft
+use upper;
+fn main() { println("{upper::both()}"); }
+--- loft 1 @prog LOFT_OFFLINE=1 LOFT_LIB=<d>/shared LOFT_TIMEOUT=120 --interpret --lib <d>/libs <d>/prog/p.loft >out 2>said
+--- has said
+this program calls `below`, `up` with no implementation

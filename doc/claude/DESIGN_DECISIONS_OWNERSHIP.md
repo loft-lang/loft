@@ -142,18 +142,16 @@ ownership query (the `ownership_of` oracle) replacing the gate's special cases, 
 **Revisit when.** The `ownership_of` oracle graduates from observer to authority; making it the
 free-emission authority is then a fresh plan.  Decided 2026-07-09 — [record](DESIGN_DECISIONS-history.md#c88--the-scope-exit-free-gate-stays-dep-derived-simplify-it-if-ever-by-promoting-pln94s-ownership-oracle-to-authority-not-by-pln79s-drop-the-gate-half--rely-on-idempotent-free-pln79-closed).
 
-## C111 — a drop cascade reaches a container's death, not an element's removal
+## C111 — a drop runs where its value is replaced, removed or ends
 
-**Decision.** A drop runs when the value's OWNER dies, not when the value is taken out.  Moving a
-droppable into a struct field, enum payload, collection element or another variable transfers the
-release to that container's death (a copy whose source stays in use takes its own lease or is
-refused — @C121).  A rebind releases the record it displaces.  Removing or overwriting a collection
-element (`v.remove(i)`, `v[i] = x`) does NOT run its drop: close it first.  **Why.** Element removal
-releases through the runtime free cascade; running user code there re-enters the interpreter from
-the path the heap invariant rests on, for a drop that cannot fail or report.
+**Decision.** (owner) Replacing or removing a record drops it, at that statement: a local, a field, an element, a whole list, a
+`hash` that stands alone.  The new value is computed first.  Moving a droppable into a struct field, enum payload, collection
+element or another variable transfers the release to that container (a copy whose source stays in use takes its own lease or
+is refused — @C121).  What only refers to a record drops nothing.  **Why.** A resource outside loft must go when the program
+lets go of it, and one list that owns with references elsewhere is how a program keeps both in step.  The type is known where
+the statement stands, so the compiler writes the release there and no free calls into loft code.
 
-**Revisit when.** A consumer churns a long-lived collection of live resources (a connection pool
-that evicts, a cache of open handles).  Decided 2026-08-11, revised by @C121 — [record](DESIGN_DECISIONS-history.md#c111--a-drop-cascade-reaches-a-containers-death-not-an-elements-removal).
+**Revisit when.** Not stated.  Decided 2026-08-11, revised by @C121 and 2027-01-02 — [record](DESIGN_DECISIONS-history.md#c111--a-drop-runs-where-its-value-is-replaced-removed-or-ends).
 **Holds at:** `formal/heap.md` (H-Drop), (H-Drop-Not); `scopes::copy_moves_drop_from`;
 `loft-suite/rules/ownership/O-Latest/a-whole-value-copy-of-a-droppable-releases-once.loft`.
 **Catalogue:** @F-drop (`OpDrop`, @PLN125 arc B) · loft#849
@@ -176,7 +174,8 @@ Holds at `(L-CapRef)` and `(L-CapLink)`, [formal/closures.md](formal/closures.md
 
 **Decision.** A `vector` or keyed collection over a fn type refuses a capturing closure, at the
 literal, at an element assignment, and at a call's argument whose callee keeps that parameter
-in a collection or a fn field (loft#2492: the callee cannot see what its caller passes).  Per-element state goes in a struct FIELD, which may hold
+in a collection or a fn field (loft#2492: the callee cannot see what its caller passes).  A function that
+stores a function it is given is called by its name: it cannot be used as a value.  Per-element state goes in a struct FIELD, which may hold
 one: `Stepper { advance: fn(x: integer) -> integer { x + step } }`.  **Why.** A collection has one
 element layout and a closure's environment differs per lambda; carrying it would widen every
 fn-typed collection and give the collection a second ownership discipline.  A struct field

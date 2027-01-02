@@ -1404,6 +1404,21 @@ impl Parser {
             .iter()
             .map(|a| (a.name.clone(), a.typedef.clone(), a.value_const))
             .collect();
+        self.merge_closure_slots(into, attrs, lambda, frame, from);
+    }
+
+    /// [`Self::merge_closure_attrs`] with the slots `attrs` of record `from`, which is no record
+    /// of this process where another file's closure fills them (`field_fills`).
+    pub(super) fn merge_closure_slots(
+        &mut self,
+        into: u32,
+        attrs: Vec<(String, Type, bool)>,
+        lambda: u32,
+        frame: u32,
+        from: u32,
+    ) {
+        let captures: std::collections::HashSet<String> =
+            attrs.iter().map(|(name, ..)| name.clone()).collect();
         for (name, tp, value_const) in attrs {
             let spelled = self.spelled_slot(lambda, &name);
             let beside = BESIDE_A_CAPTURE.iter().find_map(|end| {
@@ -1411,7 +1426,7 @@ impl Parser {
                 let slot = self
                     .capture_alias
                     .get(&(lambda, self.spelled_slot(lambda, capture)))?;
-                (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
+                captures.contains(capture).then(|| format!("{slot}{end}"))
             });
             if let Some(slot) = &beside {
                 self.capture_alias

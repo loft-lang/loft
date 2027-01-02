@@ -354,3 +354,26 @@ fn main() {
 }
 --- loft 0 LOFT_NO_CACHE=1 --interpret <d>/filed_on.loft
 c=40
+=== a_bind_beside_a_reading_lambda_is_a_view
+--- file p.loft
+struct Item { k: integer, t: text }
+struct Box { l: vector<Item> }
+struct Outer { b: Box }
+fn give(i: Item, depth: integer, f: fn(Item)) { f(i); if depth > 0 { give(i, depth - 1, f); } }
+fn reads(b: Box) { n = [0]; give(b.l[0]!, 2, |x| { n += [x.k]; }); print("{n}"); }
+fn writes(b: Box) { give(b.l[0]!, 2, |x| { x.k = 9; }); }
+fn beside_reads(o: Outer) -> integer { l = o.b.l; reads(o.b); l[0]!.k + len(l) }
+fn beside_writes(o: Outer) -> integer { l = o.b.l; writes(o.b); l[0]!.k + len(l) }
+fn main() {
+  o = Outer { b: Box { l: [Item { k: 1, t: "a" }, Item { k: 2, t: "b" }] } };
+  println(" {beside_reads(o)} {beside_writes(o)} {o.b.l[0]!.k}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/p.loft
+[0,1,1,1] 3 3 9
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/p.loft
+[0,1,1,1] 3 3 9
+--- loft 0 LOFT_NO_CACHE=1 --native-emit <d>/out.c <d>/p.loft >out 2>said
+--- counts out.c n_beside_reads__fr
+0 loft_vec_replace
+--- counts out.c n_beside_writes__fr
+1 loft_vec_replace

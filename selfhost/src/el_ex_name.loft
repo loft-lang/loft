@@ -322,7 +322,7 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
   }
   t: ir::TypeT = ir::TyUnknown { n: 0 };
   if plain_name == "" || (d >= 0 && el::def(e, d).def_type != el::DT_ENUM_VALUE) {
-    pt = el_types::parse_type(e, st!);
+    pt = el_schema::parse_type(e, st!);
     if pt == null {
       return ex(ir::NdNull, text_t);
     }
@@ -375,7 +375,7 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
       return ex(ir::NdNull, int_t);
     }
     if plain_name == "" || tv_found || (d >= 0 && el::def(e, d).def_type != el::DT_ENUM_VALUE) {
-      t = el_types::parse_type(e, st!);
+      t = el_schema::parse_type(e, st!);
       if t == null {
         return ex(ir::NdNull, int_t);
       }
@@ -2196,7 +2196,7 @@ pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT, all: 
   tbinds = if len(all) > 0 { all } else { [el_types::TypeBinding { holder: h, bound: bound }] };
   if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 {
     pd = el::def(e, d).parent;
-    ct = el_types::close_open(e, ir::TyEnum { n: pd, is_ref: true, dep: [] }, tbinds);
+    ct = el_schema::close_open(e, ir::TyEnum { n: pd, is_ref: true, dep: [] }, tbinds);
     cpd = match ct { TyEnum { n: cn } => cn, _ => pd };
     vd = el::variant_of(e, cpd, el::def(e, d).name);
     if vd >= 0 {
@@ -2207,7 +2207,7 @@ pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT, all: 
     }
     return d;
   }
-  ct2 = el_types::close_open(e, ir::TyReference { n: d, dep: [] }, tbinds);
+  ct2 = el_schema::close_open(e, ir::TyReference { n: d, dep: [] }, tbinds);
   cd = match ct2 { TyReference { n: cn2 } => cn2, TyEnum { n: en2 } => en2, _ => d };
   if cd >= 0 && !el_types::is_open_instance(e, cd) && el::def(e, cd).known_type == el_schema::NO_TYPE {
     if el::def(e, cd).def_type == el::DT_STRUCT {

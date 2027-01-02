@@ -232,6 +232,7 @@ scripts/night.py	--help
 scripts/nightly_plan.py	--help
 scripts/nightly_report.py	--help
 scripts/nightly_test.py	--help
+scripts/nouse.py	--help
 scripts/null_text_matrix.py	--help
 scripts/nullable_road.py	--help
 scripts/offer_queue.py	--help

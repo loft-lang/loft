@@ -145,10 +145,7 @@ part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`),
 as it is asked to; `LOFT_TRACE_PER_FILE` names the refusal.  A function a file's own build
 leaves out of its unit, because the C refuses its reach and nothing that build runs reaches it,
 is carried by the file's header as refused (`headers::add_c_refusals`): a build that reaches it
-from another file is refused there, never linked to a unit that lacks it.  So is a build that
-assigns a capturing lambda to a fn field of a type another file declares: the field holds the
-lambda's closure record beside it, so the type's layout follows from the lambda's file, which
-a unit built alone never reads (`c::layout_from_another_file`).  A check (`--check --native`) builds as
+from another file is refused there, never linked to a unit that lacks it.  A check (`--check --native`) builds as
 a run of the program builds, so a live rebuild finds the units the running build left; the
 running world's layout it is handed (`LOFT_CHECK_WORLD`) is checked by the program's process,
 never a library's.  The state is the program's: builds of one program in one directory take
@@ -178,7 +175,7 @@ names agree with every other unit's.
   | a `T?` slot keeps its payload in a record of its own | a stored `reference<T>` in any file | handed to the job, compared |
   | the drop and copy hooks of a type | its own file, or the program's (`@FR-Op-Hook`) | compared; an edit of the type's own file builds every file again where the hook is the program's |
   | size, alignment, field offsets, variants, value struct | the declaring file, through what its fields hold | `@api` rebuilds the users, compared |
-  | a closure record beside a fn field | the file that assigns the lambda | refused: the program is built whole (`c::layout_from_another_file`) |
+  | the closure record beside a fn field of another file's type | every file that writes a capturing lambda into it, each noted in its header (`@fills`) | handed to the job (`program.fills`), compared; the record's release is in the link unit (`Parser::settle_field_fills`) |
   | the body a call through a value hands a closure to | the file of the function the value names | that file always writes the version that owns them, its header names it, and the dispatcher in the link unit calls it (`Definition::is_owning_version`) |
   | the body a function value calls, where the function answers a part of its parameter | the file that takes the value | made from the function's body, or, where its file is placed, as a call of it and a copy (`variants::record_forwarder`); the file's header names it (`Definition::is_value_body`) |
   | the record behind an untyped `reference` that is stored or loaded | the caller, in any file | the link unit tells the store's sidecar by its type (`c::sidecar_chooser`) |
@@ -186,6 +183,19 @@ names agree with every other unit's.
   | a function no one file owns | the files that reach it | copies compared (`check_copies`) |
 
   Guards: `tests/per_file_layouts.rs`.
+- **A file asks the file that owns a function for a form of it** (`@FR-E-Place`, `src/program_asks.rs`).
+  A written place, or a walk, whose list a function of another file moves needs the form of that
+  function that carries the element's position along.  The caller's file reads in the function's
+  header that the list may move, names the place it needs followed, and is built with the answer.  Asks
+  and answers lie beside each header (`<header>.asks`), the program's own in `hdr/program.asks`.
+  The driver builds a file again when it is asked for a form it has not made, when nothing asks
+  for a form of it, and when an answer it was built with is another now, until every
+  ask has its answer.  The asks are sorted and a file's forms follow from them alone, so a fresh build and a
+  build after edits write the same C.  A fresh build reads every file together and needs no extra
+  round.  A form that is still missing after its file was built for it stops the build with the
+  file, the function and the place.  In a place of more than one level, or one reached through
+  two parameters, the warning that a write is lost is not given for a function of another file.
+  Guard: `tests/per_file_asks.rs`.
 - **Why a file built apart equals its cut:** a placed function answers every question a
   caller asks of its body from its header (`@fact` lines, `src/scopes/placed_facts.rs`), with
   the answer its body gave where it was compiled.  The whole build asks the same answer of a

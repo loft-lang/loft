@@ -84,6 +84,15 @@ static void loft_sock_close(loft_cx *cx, int fd) {
 #endif
 }
 
+/* Nothing more is written to `fd`; what the peer sends can still be read. */
+static void loft_sock_end_write(loft_cx *cx, int fd) {
+#if defined(_WIN32)
+    shutdown((SOCKET) fd, SD_SEND);
+#else
+    shutdown(fd, SHUT_WR);
+#endif
+}
+
 /* The last socket call's failure, as POSIX names it: interrupted, would block, in progress. */
 static int loft_sock_interrupted(loft_cx *cx) {
 #if defined(_WIN32)

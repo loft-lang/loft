@@ -43,6 +43,7 @@ use el_ex_member;
 use el_diag;
 use el_walk_replace;
 use el_ex_report;
+use diagnostics;
 
 // `handle_operator`'s `as`: the target read as a type, the value converted the way an implicit
 // store converts it (`convert` in its explicit-cast mode: a narrowing that a constant provably
@@ -194,7 +195,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     },
     _ => {}
   }
-  t = el_types::variant_or_type(e, tn!);
+  t = el_schema::variant_or_type(e, tn!);
   if t == null {
     _ = el_ex_assign::expression(e, vars, ae!);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

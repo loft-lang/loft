@@ -16,6 +16,7 @@ use ir;
 use type_hooks;
 use lib_ids;
 use per_file;
+use program_fills;
 
 const NO_TYPE = 65535;
 const DT_ENUM = 3;
@@ -166,6 +167,12 @@ fn fields_text(tn: lib_ids::TypeNames, b: ir::Bundle, fields: vector<ir::DbField
   [for f in fields { " {f.name}@{f.position}:{lib_ids::key(tn, b, f.content)}/{b.types[f.content]!.size}" }].join("")
 }
 
+// A slot of a record that closures of several files share has another name and type in a process that does not
+// read its file (`el_field_fills`).  Whether any of them holds a hook decides how each file fills and drops it.
+fn shared_text(b: ir::Bundle, d: integer, fields: vector<ir::DbField>) -> text {
+  " ={program_fills::marks_of(b, ir::TyReference { n: d, dep: [] })}{[for f in fields { " @{f.position}/{b.types[f.content]!.size}" }].join("")}"
+}
+
 // Every declared type of the program with what generated code reads of its layout, as text: its
 // size and alignment, whether its collections hold record ids, where each field lies and what
 // lies there, whether it is copied as a value, and which drop and copy hooks run for it: a hook
@@ -193,7 +200,7 @@ fn layouts(b: ir::Bundle, st: per_file::PlacedState) -> vector<Layout> {
       "{bit(b.data.definitions[d]!.value_struct)} {bit(type_hooks::drop_hook_nr(b, d) != type_hooks::NONE)}{bit(type_hooks::drop_cascade_nr(b, d) != type_hooks::NONE)}{bit(type_hooks::copy_hook_nr(b, d) != type_hooks::NONE)}{bit(type_hooks::copy_cascade_nr(b, d) != type_hooks::NONE)}"
     };
     inner = match t.parts[0] ?? ir::PtBase {
-      PtStruct { fields } => fields_text(tn, b, fields),
+      PtStruct { fields } => if per_file::is_program_record(b, d) { shared_text(b, d, fields) } else { fields_text(tn, b, fields) },
       PtEnumValue { value, fields } => " #{value}{fields_text(tn, b, fields)}",
       PtEnum { values } => [for v in values { " {v.name}" }].join(""),
       _ => ""

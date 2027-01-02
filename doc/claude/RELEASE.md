@@ -264,9 +264,9 @@ programs we have.
 
 | # | Conclusive for | The check | What it cannot show |
 |---|---|---|---|
-| 1 | The programs of the corpus, on the interpreter, on Linux | `scripts/release_compare.py`, a job of `ready-round.yml` | A program that the last release refuses or gets wrong, about half of the corpus.  A change on `--native`, on Windows or macOS, in a message, or a store left behind: it compares the output and the exit code only |
+| 1 | The programs of the corpus, on the interpreter and compiled, on Linux | `scripts/release_compare.py`, a leg of the release gate; `ready-round.yml` runs its interpreted half | A program that the last release refuses or gets wrong, about half of the corpus.  A change on Windows or macOS, or in a message: it compares the output, the exit code and the number of stores left behind |
 | 1 | The examples of the open issues | Each run once on the last release: right there means a regression | **Not built.**  An issue without an example stays a judgement |
-| 2 | The commit it ran on, completely | `make release-gate`, one verdict | Nothing within its legs.  The lifetime scan and the comparison of row 1 are no legs of it yet |
+| 2 | The commit it ran on, completely | `make release-gate`, one verdict | Nothing within its legs |
 | 3, games and libraries | What their own tests run | `consumer-main-health.yml` and `revalidate-libs.yml`, both in the gate | What their tests do not reach; a `hit-by:` label of a project says that it met a bug |
 | 3, saved files | The pairs of an old and a new definition in `tests/store_upgrade.rs` | That test, in `ci.yml` | Any other pair.  No file written by the last release itself is kept and read |
 | 3, sandbox | Each way around a policy that is known, once it has a test | `tests/sandbox_cli.rs` and the suite's `rules/capabilities/` | That there is no other way.  This one is never conclusive |
@@ -279,8 +279,6 @@ table did not have: its example becomes a cell of the suite, and the next compar
 
 **Owed, so that the table holds without a person:**
 
-- the lifetime scan and `release_compare.py` as legs of the release gate;
-- `release_compare.py` on `--native` too, with the stores that are left compared;
 - the examples of the open issues run on the last release;
 - a store file written by the last release, kept and read by the candidate;
 - a check of the release text against the open issues, and of the start against their dates.
@@ -407,7 +405,8 @@ oracle, every `miri.yml` sanitizer and invariant gate, `revalidate-libs` (both
 backends: a native failure gates unless the library's manifest declares
 `[native] build-deps` the runner may lack — `revalidate_matrix.py
 --native-policy`), `browser-threads`, `repro-build`, `switch-ab` (every optimisation both
-backends run, on against off), and `consumer-main-health`
+backends run, on against off), `release-compare` (every program beside the last release, and the
+lifetime report of every program), and `consumer-main-health`
 (every package of the applications built with loft, both backends — the same
 file `release.yml` calls at the tag, here BEFORE the candidate is chosen) — and a
 `verdict` job goes

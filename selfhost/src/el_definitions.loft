@@ -42,6 +42,7 @@ use el_ex_member;
 use el_late_borrows;
 use el_ex_generic;
 use el_ex_closure;
+use el_field_fills;
 use el_ex_base;
 use consts;
 use el_ex_assign;
@@ -82,6 +83,8 @@ use el_ex_text_return;
 use el_exposed_write;
 use el_ex_substitute;
 use abstract_alias;
+use el_ex_return;
+use el_link_records;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -594,7 +597,7 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
       continue;
     }
     if fgs.stub >= 0 && el::def(e, fgs.stub).def_type == el::DT_TYPE_TEMPLATE && fgs.fn_nr >= 0 && fgs.fn_nr < len(e.b.data.definitions) {
-      inst = el_types::instance_def(e, fgs.stub, fgs.args);
+      inst = el_schema::instance_def(e, fgs.stub, fgs.args);
       if inst >= 0 {
         if lay_out {
           if el_types::is_open_instance(e, inst) {
@@ -625,7 +628,7 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
                   fgs_binds = [for tpi in 0..len(fgs_tps) { el_types::TypeBinding { holder: fgs_tps[tpi]!, bound: e.b.data.definitions[id_fg]!.instance_args[tpi]! } }];
                   fgs_ia = el_ex_base::attr_nr(el::def(e, id_fg), fgs_anm);
                   if fgs_ia >= 0 {
-                    e.b.data.definitions[id_fg].attributes[fgs_ia].typedef = [el_types::close_open(e, ra_fg!, fgs_binds)];
+                    e.b.data.definitions[id_fg].attributes[fgs_ia].typedef = [el_schema::close_open(e, ra_fg!, fgs_binds)];
                   }
                 }
               }
@@ -876,7 +879,11 @@ fn settle_late_supers(e: el::El) {
 
 // The field exits and the layouts the first pass deferred, once every stub is resolved.
 fn lay_out_deferred(e: el::El) {
-  el_ex_closure::share_variant_closures(e);
+  if e.placed.per_file {
+    el_field_fills::settle(e);
+  } else {
+    el_ex_closure::share_variant_closures(e);
+  }
   el_ex_closure::add_field_exit_slots(e);
   lay_from = if e.deferred_layout_from >= 0 { e.deferred_layout_from } else { 0 };
   e.deferred_layout_from = -1;
@@ -885,7 +892,7 @@ fn lay_out_deferred(e: el::El) {
   di = 0;
   while di < dn {
     if el::def(e, di).def_type == el::DT_TYPE_TEMPLATE {
-      el_types::refresh_instances(e, di);
+      el_schema::refresh_instances(e, di);
     } else if el::def(e, di).def_type == el::DT_INTERFACE {
       for sb in el::def(e, di).bounds {
         if sb < 0 || el::def(e, sb).def_type != el::DT_INTERFACE {
@@ -1337,13 +1344,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         prev_ipa = e.in_param_attr;
         e.in_param_attr = len(arguments);
-        t = el_types::variant_or_type(e, tp ?? 0);
+        t = el_schema::variant_or_type(e, tp ?? 0);
         e.in_param_attr = prev_ipa;
         if t == null {
           e.pending_param_stubs = saved_pps;
           return "";
         }
-        if init == null && (!e.default || !(el_types::base(t!) is TyVector)) { el_types::refuse_unclear(e, pn, t!); }
+        if init == null && (!e.default || !(el_types::base(t!) is TyVector)) { el_convert::refuse_unclear(e, pn, t!); }
         // `Parser::ref_var_type`: a `&T` parameter is a link to the caller's `T`.  A tuple
         // whose every member a struct field can hold (`ref_tuple_is_record`: no `τ?`, no
         // function, no nested tuple) is a link to its `__tuple<…>` RECORD, as a `&S` is
@@ -1732,14 +1739,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if ret != null {
     prev_irt = e.in_return_type;
     e.in_return_type = true;
-    t = el_types::parse_type(e, ret ?? 0);
+    t = el_schema::parse_type(e, ret ?? 0);
     e.in_return_type = prev_irt;
     if t == null {
       e.context = -1;
       return "";
     }
     declared = t!;
-    if !e.default { el_types::refuse_unclear(e, ret!, t!); }
+    if !e.default { el_convert::refuse_unclear(e, ret!, t!); }
     if ret_amp {
       // @FR-B-RefType-Return — scalar/text returns wrap in `TyRefVar`; tuple returns box.  The
       // `base` peel meets no `?` on a tuple, which is never nullable (`@FR-T-Absent`).
@@ -2518,6 +2525,26 @@ fn captured_by_slot(e: el::El, lam: integer, slot: text) -> text {
   if slot.starts_with(by_frame) { slot[size(by_frame)..] } else { slot }
 }
 
+// Does another closure of `lambda`'s own file, read before this, go into the fn field that `lambda` goes
+// into?  Their record is a union, which a file built on its own makes only between the passes
+// (`el_field_fills::settle`).
+fn fills_a_shared_field(e: el::El, lambda: integer) -> boolean {
+  if !e.placed.per_file {
+    return false;
+  }
+  source = el::def(e, lambda).source;
+  for own in e.deferred_lambda_fields {
+    if own.lambda == lambda {
+      for other in e.deferred_lambda_fields {
+        if other.stub == own.stub && other.field == own.field && other.lambda != lambda && el::def(e, other.lambda).source == source {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
 // `add_capture_owner_slots` (`@FR-L-CapOwn`, `@FR-O-Witness`), at a function's pass-1 body end:
 // each closure record of a lambda it made gets, beside every record capture of a LOCAL, a hidden
 // owner slot `<name>__own` of the same shared record type — what the scope pass hands the
@@ -2532,6 +2559,9 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
     // static adoption, and the lambda's own record is no longer the one it builds.
     lam = el::made_nr(e, "n___lambda_{rec_nm[10..]}");
     if lam >= 0 && el::def(e, lam).closure_record >= 0 && el::def(e, lam).closure_record != el::NONE && starts_with(ir::def_label(el::def(e, el::def(e, lam).closure_record)), "__closure_0u_") {
+      continue;
+    }
+    if lam >= 0 && fills_a_shared_field(e, lam) {
       continue;
     }
     slots: vector<el::Capture> = [];

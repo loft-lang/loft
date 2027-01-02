@@ -55,7 +55,7 @@ use lil_test_diag;
 use lil_stage_wire;
 use per_file;
 use el_headers;
-use el_place_captures;
+use el_place_list_form;
 
 struct TestBaseSlot {
   key: text,
@@ -199,7 +199,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_chain_settle::run(e, observes_entries: observes);
   el_walk_position::register_moved_vector_walks(e);
-  el_place_captures::follow_written_places(e);
+  el_place_list_form::follow_written_places(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
@@ -619,7 +619,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_walk_replace::isolate_replaced_walk_sources(e);
     el_chain_settle::run(e);
     el_walk_position::register_moved_vector_walks(e);
-    el_place_captures::follow_written_places(e);
+    el_place_list_form::follow_written_places(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     el_refhome::check_stored_reference_homes(e);
     el_closure_flow::check_closure_keeps(e);

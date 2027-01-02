@@ -5,6 +5,7 @@ port	lib/loft_cgen/src/cgen_loop.loft
 port	lib/loft_opt/src/opt_hoist.loft
 port	lib/loft_opt/src/opt_writes.loft
 port	lib/loft_cgen/src/cgen_hoist.loft
+port	lib/loft_cgen/src/cgen_refop.loft
 registered	@FR-R-BoundedNest	The port keeps the rule in this file.	selfhost/src/ir_passes.loft
 registered	@PLN200	A plan tag, which the port does not write.
 registered	NATIVE_SWITCHES.md	A page the comment points at.

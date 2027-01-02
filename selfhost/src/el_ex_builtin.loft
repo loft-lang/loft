@@ -25,6 +25,8 @@ use el_ex_tuple;
 use el_ex_object::(CLEAR_KEYED_VIEW);
 use el_ex_frame_release;
 use el_ex_substitute;
+use el_ex_null;
+use el_ex_pattern;
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other

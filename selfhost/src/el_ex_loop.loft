@@ -60,6 +60,7 @@ use ir_pass_tree;
 use el_ex_text_return;
 use el_ex_substitute;
 use el_ex_slot;
+use el_ex_member;
 
 STEP_ITEM = "tvstepitem";
 

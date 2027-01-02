@@ -8,9 +8,9 @@ use ir;
 use per_file;
 use written_params;
 use call_groups;
-use el_buffer_exits;
-use el_closure_flow;
-use el_refhome;
+use scope_buffer_exits;
+use scope_closure_keeps;
+use scope_refhome;
 use binds;
 use opt_native_refusal;
 use opt_non_sentinel;
@@ -72,7 +72,6 @@ pub const FACT_VECTOR_WRITES = "vector_writes";
 pub const FACT_KEEPS_OFFERED = "keeps_offered";
 pub const FACT_WALK_EFFECTS = "walk_effects";
 // What the followed form of a function does to the element it follows, and which it removes (`@FR-E-Place`).
-pub const FACT_LIST_FORM = "list_form";
 // Running the function has no effect but its answer (`scope_held_places::place_call_repeats`): how many
 // calls one under another it runs.
 pub const FACT_ONLY_READS = "only_reads";
@@ -108,7 +107,6 @@ pub const ALL_FACT_NAMES = [
   "host_answers",
   "vector_writes",
   "walk_effects",
-  "list_form",
   "only_reads",
   "buffer_exits",
   "fills_buffer",
@@ -283,7 +281,6 @@ pub struct ProgramFacts {
   pub par_write: vector<text>,
   pub tuple_reads: vector<text>,
   pub walk_effects: vector<text>,
-  pub list_forms: vector<text>,
   pub compound: vector<text>,
   pub stored_pairs: vector<text>,
   pub unseen: vector<boolean>,
@@ -301,9 +298,8 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     par_write: scope_par_writes::par_write_facts(b),
     tuple_reads: opt_tuple_reads::tuple_read_facts(b),
     walk_effects: st.walk_effects,
-    list_forms: st.list_forms,
     compound: st.compound,
-    stored_pairs: el_refhome::pair_facts(b),
+    stored_pairs: scope_refhome::pair_facts(b),
     unseen: unseen_code::of_program(b, scope_fn::kids_of(b)).runs,
     walker: scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b)),
   }
@@ -336,7 +332,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   if scope_link_reaim::callee_appends_only(b, d, seen) {
     out += [FactPair { name: FACT_APPENDS_ONLY, answer: "" }];
   }
-  if el_buffer_exits::callee_forwards_foreign_store(b, d) {
+  if scope_buffer_exits::callee_forwards_foreign_store(b, d) {
     out += [FactPair { name: FACT_FORWARDS_FOREIGN, answer: "" }];
   }
   add_answer(out, FACT_SWAPS, program.swaps, d);
@@ -389,11 +385,10 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     out += [FactPair { name: FACT_VECTOR_WRITES, answer: vw }];
   }
   add_answer(out, FACT_WALK_EFFECTS, program.walk_effects, d);
-  add_answer(out, FACT_LIST_FORM, program.list_forms, d);
   if scope_held_places::only_reads(b, d) {
     out += [FactPair { name: FACT_ONLY_READS, answer: "1" }];
   }
-  exits = el_buffer_exits::callee_buffer_exits(b, null, d, []);
+  exits = scope_buffer_exits::callee_buffer_exits(b, d, []);
   if exits != null {
     out += [FactPair { name: FACT_BUFFER_EXITS, answer: if exits! { "exits" } else { "fills" } }];
   }
@@ -404,7 +399,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "" }];
   }
   add_answer(out, FACT_TUPLE_READS, program.tuple_reads, d);
-  kept = el_closure_flow::closure_keeps_fact(b, d);
+  kept = scope_closure_keeps::closure_keeps_fact(b, d);
   if kept != "" {
     out += [FactPair { name: FACT_KEEPS_CLOSURE, answer: kept }];
   }
