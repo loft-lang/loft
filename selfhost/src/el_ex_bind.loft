@@ -23,7 +23,6 @@ use el_ex_place;
 use el_ex_place_type;
 use el_ex_place_write;
 use el_ex_null;
-use el_ex_binary;
 use el_ex_if;
 use el_ex_literal;
 use el_ex_for;
@@ -37,6 +36,7 @@ use el_field_places;
 use el_layout_ask;
 use el_ir_ask;
 use el_tuple_copy;
+use el_fit;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
 // field read off a record local that owns its store.
@@ -343,7 +343,7 @@ fn scalar_seeded(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>) -> ir:
     return null;
   }
   store = el_ex_place_type::place_write(e, place, el_ex_null::scalar_default(e, base));
-  there = el_ex_binary::present_check(e, vars, place, base, false, false);
+  there = el_fit::present_check(e, vars, place, base, false, false);
   if store == null || there == null {
     return null;
   }
@@ -1498,7 +1498,7 @@ pub fn widened(e: el::El, vars: el_vars::Vars, op: text, x: Ex, v: integer) -> E
     want_te = match cur_vt { TyTuple { elems: wte } => wte, _ => [] };
     prev_tw = e.nstore_what;
     e.nstore_what = "this tuple";
-    td_c = el_ex_closure::tuple_declared(e, vars, x, want_te);
+    td_c = el_fit::tuple_declared(e, vars, x, want_te);
     e.nstore_what = prev_tw;
     if td_c != null {
       return ex(el_convert::guard_null_members(e, td_c!, want_te), el_ex_closure::converted_tuple_type(td_c!, x, want_te));

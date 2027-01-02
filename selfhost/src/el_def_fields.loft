@@ -25,6 +25,7 @@ use el_type_text;
 use el_syntax_text;
 use el_expr;
 use el_tuple_copy;
+use el_fit;
 
 #long "inherited"
 pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vector<integer>, fields: vector<integer>) {
@@ -1646,13 +1647,13 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
     return x.code;
   }
   if el_types::base(x.tp) is TyTuple && el_types::base(pt) is TyTuple {
-    tc = el_convert::convert_store(e, vars, x.code, x.tp, el_types::base(pt));
+    tc = el_fit::convert_store(e, vars, x.code, x.tp, el_types::base(pt));
     if tc == null { default_does_not_fit(e, init, pt, x.tp); }
     return tc;
   }
   stood = e.at;
   e.at = el::past_node(e, init) - 1;
-  c = el_convert::convert_store(e, vars, x.code, x.tp, pt);
+  c = el_fit::convert_store(e, vars, x.code, x.tp, pt);
   e.at = stood;
   if c == null { default_does_not_fit(e, init, pt, x.tp); }
   c

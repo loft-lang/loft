@@ -98,3 +98,4 @@ port	selfhost/src/el_ir_ask.loft
 port	selfhost/src/el_tret.loft
 port	selfhost/src/el_field_read.loft
 port	selfhost/src/el_ex_operator.loft
+port	selfhost/src/el_tuple_read.loft

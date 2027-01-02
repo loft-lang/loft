@@ -290,3 +290,73 @@ pub fn fewer_parameters_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text 
     _ => ""
   }
 }
+
+pub fn collect_declared_defs(t: ir::TypeT, out: &vector<integer>) {
+  match t {
+    TyReference { n } => { out += [n]; },
+    TyEnum { n } => { out += [n]; },
+    TyHash { n } => { out += [n]; },
+    TySorted { n } => { out += [n]; },
+    TyIndex { n } => { out += [n]; },
+    TyRadix { n } => { out += [n]; },
+    TyTrie { n } => { out += [n]; },
+    TyOptional { inner } => collect_declared_defs(inner, out),
+    TyVector { inner } => collect_declared_defs(inner, out),
+    TyRefVar { inner } => collect_declared_defs(inner, out),
+    TyRewritten { inner } => collect_declared_defs(inner, out),
+    TyIterator { step, inner } => { collect_declared_defs(step, out); collect_declared_defs(inner, out); },
+    TyTuple { elems } => { for m in elems { collect_declared_defs(m, out); } },
+    TyFunction { args, result } => { for m in args { collect_declared_defs(m, out); } collect_declared_defs(result, out); },
+    _ => {}
+  }
+}
+
+// loft#2435 / @C101 (`@FR-G-Key`): report two different declared types that `want_tp` and
+// `have_tp` hold at the same position under one display name.
+// loft#2435: the pair may sit inside a former (`vector<Fill>`); the message names both declarations.
+// loft#1094: two definitions that render one name are told apart by where each is declared.
+pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT, ctx_s: text, sn_tok: integer) -> boolean {
+  if display_type_name(e, want_tp) != display_type_name(e, have_tp) {
+    return false;
+  }
+  snp = same_named_pair(e, want_tp, have_tp);
+  if len(snp) != 2 {
+    return false;
+  }
+  if !e.first_pass {
+    want_nr = snp[0]!;
+    // `@C101`: where one of the pair is the standard library's, the error adds the cure, write `std::X`.
+    have_nr = snp[1]!;
+    want_s = display_type_name(e, want_tp);
+    named_s = if want_nr == el_types::type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
+    former_s = if want_nr == el_types::type_def_nr(e, want_tp) { "" } else { "`{want_s}` with " };
+    std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
+      "; the program's `{named_s}` shadows the standard library's — write `std::{named_s}` where the standard library's is meant"
+    } else {
+      ""
+    };
+    pw = el::def(e, want_nr).position;
+    ph = el::def(e, have_nr).position;
+    el::diag_error(e, sn_tok, "expected {former_s}the `{named_s}` declared at {pw.file}:{pw.line}:{pw.pos}, got the one declared at {ph.file}:{ph.line}:{ph.pos} — two different types share this name on {ctx_s}{std_cure}");
+  }
+  true
+}
+
+// loft#2435 (`@FR-G-Key`): first two different declared types that `a` and `b` hold at the same
+// position under one name (`[want_nr, have_nr]`, or `[]`).
+pub fn same_named_pair(e: el::El, a: ir::TypeT, b: ir::TypeT) -> vector<integer> {
+  da: vector<integer> = [];
+  db: vector<integer> = [];
+  collect_declared_defs(a, da);
+  collect_declared_defs(b, db);
+  if len(da) != len(db) {
+    return [];
+  }
+  for x in da {
+    y = db[x#index]!;
+    if x != y && x >= 0 && y >= 0 && x < len(e.b.data.definitions) && y < len(e.b.data.definitions) && el::def(e, x).name == el::def(e, y).name {
+      return [x, y];
+    }
+  }
+  []
+}

@@ -10,6 +10,22 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The record a removal looks up is no view at risk (loft#3811)
+
+A removal from a linked group binds its record to a work reference, hands it to each member's `OpHashRemove`, and the last
+one ends it.  The reshape refusal walks hidden locals too, so with a drop hook on the record it took that reference for a
+view held across the removal.  `read_beside_removal` (both halves) asks whether anything else reads it.
+
+### What a captured list is rebound to on some paths has an owner of its own (loft#3735)
+
+`(L-CapOwn)` with `(H-DropOnce)`, both halves.  `scopes::capture_binds` cuts a captured list's life where a plain statement
+behind the closure rebinds it.  A rebind in an arm or a loop was no such statement, so one local stood for two owners: the
+closure's list, and what the rebind made.  `owned_from` gives the second a local `o` and makes the name a view:
+`if c { v = f(2) }` is `r = v; if c { o = f(2); r = o }`.  A rebind then releases the value it displaces through `o`, as for any
+local, and a path without one releases nothing of the name's.  The view keeps the mark of a captured local, so handing it on
+stays refused.  A block that ends in the name itself (`v = { v = f(2); v }`) is written as statements first
+(`own_tail::as_statements`).  A later closure borrows the view.  `LOFT_NO_PATH_REBIND_OWNER=1` leaves the old form.
+
 ### A pattern capture ends where any closure writes its place (loft#3777, loft#3770, loft#3769)
 
 `(P-Cap-View)` with `(L-CapWrite)`, both halves.  The walk that ends a capture (`scopes::capture_keep`) knew the writes of a
@@ -28,6 +44,15 @@ closure called by its own name in the function that made it.  Three things were 
 A capture that no write reaches stays a view: a write through it reaches the variable.  The notice that a name was copied says
 "a closure" where it named the compiler's own function.  In the port a captured `&` link to an enum with fields is shared, as
 one to a record is, and the questions about a call's argument moved from `scope_view_walk.loft` to `scope_view_args.loft`.
+
+### The store records follow a loop past a test their relation has lost (loft#3736)
+
+Checker only, both halves.  `pair_arms` refines the two arms of `OpDistinctStore` by the combinations a slot and a local can
+have.  Where the slot is written through a field's record, the relation could have none for either arm; the walk then ended at
+the test, and the double free of loft#3736 behind it went unreported where the loop makes the field's first closure.  Such a
+relation decides nothing now.  A store that an op makes where its local was null also carries that op's own site, not the site
+of the store made again in place on another path, so the graphs can answer for it.  `LOFT_NO_OWNER_SLOT_BESIDE=1` switches the
+cure of that double free off, and the cell `3736e` is caught with it.  The 3886 suite programs give no report.
 
 ### A choice whose arms differ in who owns the value has one owner (loft#3349)
 

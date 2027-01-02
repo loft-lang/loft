@@ -1883,12 +1883,28 @@ fn own_native(e: el::El, b: ir::Bundle, cfg: SandboxConfig, dfn: DesigFn) -> tex
 // `@FR-Cap-Call` — a release runs the hook of what it frees, and which releases a function has the
 // scope pass decides: so this asks after that pass what `run_admission` could not see before it.
 pub fn judge_releases(e: el::El, b: ir::Bundle, cfg: SandboxConfig, cap_info: SyntaxCapInfo) -> vector<text> {
-  errs: vector<text> = [];
-  if !cfg.active { return errs; }
+  if !cfg.active { return []; }
   designated = designated_in(e, b, cfg);
-  nrs = [for d in designated { d.def_nr }];
-  for dfn in designated { judge_reached(e, b, cfg, cap_info, dfn, nrs, true, errs); }
-  [for err in sort_cap_errors(errs) { "{ADMISSION}{err}" }]
+  if len(designated) == 0 { return []; }
+  desig_nrs = [for d in designated { d.def_nr }];
+  judged = sandbox_total::with_lambdas(b, [for d in designated { sandbox_total::Judged { nr: d.def_nr, profile: d.profile } }]);
+  for j in judged[len(designated)..] {
+    designated += [DesigFn { def_nr: j.nr, fn_name: display_def_name(b.data.definitions[j.nr]!.name), profile: j.profile }];
+    desig_nrs += [j.nr];
+  }
+  caps = with_library_links(e, cap_info);
+  cap_errs: vector<text> = [];
+  for dfn in designated { judge_reached(e, b, cfg, caps, dfn, desig_nrs, false, cap_errs); }
+  raw_errs: vector<text> = sort_cap_errors(cap_errs);
+  raw_errs += beyond_their_rights(e, b, cfg, caps, designated, desig_nrs);
+  raw_errs += sandbox_total::totality(e, b, judged);
+  raw_errs += sandbox_total::envelope(b, judged, [for p in cfg.profiles { sandbox_total::Envelope { name: p.name, budget: p.data_budget, max_n: p.max_input_n, max_string: p.max_string_len } }]);
+  formatted: vector<text> = [];
+  for err in raw_errs {
+    line = "{ADMISSION}{err}";
+    if !formatted.contains(line) { formatted += [line]; }
+  }
+  formatted
 }
 
 // The functions of the program that a line of the policy names, by themselves or by their file.  An
@@ -1900,7 +1916,7 @@ fn designated_in(e: el::El, b: ir::Bundle, cfg: SandboxConfig) -> vector<DesigFn
     // (A line of the policy names the program's functions, never the standard library's of that name.)
     if d.source == el::STD_SOURCE && !d.name.starts_with("i_") { continue; }
     template = d.def_type == el::DT_GENERIC;
-    if (d.def_type != el::DT_FUNCTION && !template) || d.name.starts_with("Op") || (d.name.starts_with("n___") && el_ex_substitute::iface_default_method(d.name) == "") { continue; }
+    if (d.def_type != el::DT_FUNCTION && !template) || d.name.starts_with("Op") || upgrade_names::compiler_wrote(d) || (d.name.starts_with("n___") && el_ex_substitute::iface_default_method(d.name) == "") { continue; }
     fnm = author_name(d);
     prof_name = designation_for(cfg, fnm, if d.position.file != "" { d.position.file } else { e.file });
     if prof_name != "" && (template || d.name.starts_with("i_")) && declared_in_std(b, d.position.file) { continue; }

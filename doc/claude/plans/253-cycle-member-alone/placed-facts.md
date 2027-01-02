@@ -50,7 +50,6 @@ reads that one (`Bundle.scoped`, Rust's `Data::scoped`).  `return_class` has no 
 | `hands_on` | `scopes/call_writes.rs` | written and read |  |
 | `tells_copy` | `tells_copy.rs` | written and read | |
 | `runs_unseen` | `unseen_code.rs` | written and read | `unseen_code` |
-| `no_place_form` | `c/place_form.rs` | written and read | `opt_mixed_link` |
 | `rebind_safe` | `rebind_place.rs` | written and read | |
 | `tuple_reads` | `c/mod.rs` | written and read | |
 | none: which parameters a function hands to a `par` worker | `parser/closure_flow.rs` (`worker_params_here`) | open in both: a placed function's body is not here to read, so a record holding a closure that writes its capture passes. No program reaches it while the file holding such a closure is built together with the file that runs it; a member built alone (step 4) is where it would | |
@@ -62,14 +61,6 @@ types its own body tells and those of each parameter it hands to a function that
 of a circle all tell the sum of their own parts, so the order they are read in does not count.  A
 parameter is told where its type can hold such a record or be a part of one.  A function value is not
 asked: `hands_on` says such a place counts as written.
-
-**`no_place_form`: a function whose `&` parameters cannot be places in a store.**  Its file writes a
-second form of a function with `&integer` parameters and the like, which a caller in another file uses to
-hand over a field (`c/place_form.rs`).  In C a link is a place or the address of a variable, for the whole
-function.  So a function in which one link names such a parameter and then a variable has no second form,
-nor has one that hands the parameter on to it, or to a function value, which may run any function.  A
-caller that hands a field there is refused by name.  A link that holds either kind would take the fact
-away, and with it the refusal a whole build gives for a field handed inside one file.
 
 **A narrower `hands_on`, not in the header yet.**  Inside its own file a function also knows
 `hands_on_unknown`: of the parameters it hands to a function value, those that go to another one than a

@@ -66,11 +66,12 @@ use el_fn_sources;
 use el_field_places;
 use el_ir_ask;
 use el_overloads;
-use el_ex_operator;
 use el_ex_member;
 use el_field_read;
 use el_yield_fn;
 use el_held_defaults;
+use el_fit;
+use el_tag_read;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -232,7 +233,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       }
     }
     if fv < 0 && fd < 0 && field_path_of_local(e, vars, re!) {
-      fpx = el_ex_slot::read_through_tag(e, vars, el_ex_assign::expression(e, vars, re!));
+      fpx = el_tag_read::read_through_tag(e, vars, el_ex_assign::expression(e, vars, re!));
       fd = if fpx == null { -1 } else { el_types::struct_ref(e, el_types::base(fpx!.tp)) };
     }
     // (…and of a struct-enum local, the field of the first variant declaring it, `e.f()`; the
@@ -276,7 +277,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       _ => el_ex_assign::expression(e, vars, re!)
     };
     if is_idx_recv && el_types::is_nullable_wrapper(e, hx.tp) {
-      rth = el_ex_slot::read_through_tag(e, vars, hx);
+      rth = el_tag_read::read_through_tag(e, vars, hx);
       if rth != null {
         hx = rth!;
       }
@@ -339,7 +340,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // (A guard's proof is of the slot — the receiver as it was written, before the tag's read.)
   slot_code = x.code;
   if el_types::is_nullable_wrapper(e, x.tp) {
-    rx = el_ex_slot::read_through_tag(e, vars, x);
+    rx = el_tag_read::read_through_tag(e, vars, x);
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -1507,7 +1508,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     // A list slot or a field of `S?` handed to an `S?` parameter is read through its tag, as a
     // named function's argument is (`@FR-L-Null-Which`).
     x = el_ex_slot::dense_read(e, vars, x, if pt is TyOptional && !e.first_pass { el_types::base(pt) } else { pt });
-    c = el_ex_operator::stored(e, vars, x, pt);
+    c = el_fit::stored(e, vars, x, pt);
     if c == null && fn_value_arg_refused(e, vars, x, pt, len(list), v) {
       list += [x.code];
       continue;
@@ -1529,7 +1530,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     }
     given += [x];
     if !e.first_pass {
-      list += [el_ex_operator::stored(e, vars, x, pts[len(list)] ?? ir::TyVoid) ?? x.code];
+      list += [el_fit::stored(e, vars, x, pts[len(list)] ?? ir::TyVoid) ?? x.code];
     }
   }
   // `fnref_result_type`: the result's borrows, named by parameter, become what those arguments
@@ -2799,7 +2800,7 @@ fn host_statements(host: ir::Node, first: &vector<ir::Node>) -> ir::Node {
 pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: integer, name: text, args: vector<integer>) -> Ex {
   // (A tagged `__nullable<S>` slot receiver — a `vector<S?>` element, an `S?` field — is read as
   // the `S?` it holds (`read_through_tag`): the overload set selects on that.)
-  rx = el_ex_slot::read_through_tag(e, vars, x0);
+  rx = el_tag_read::read_through_tag(e, vars, x0);
   if rx == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

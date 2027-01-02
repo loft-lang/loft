@@ -2286,6 +2286,15 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
         site = skey_site(sk);
       }
     }
+    // Null on some paths and a store on others, the local names two stores now: the one made again
+    // in place, and the one this op makes where it was null.
+    made = site;
+    here_site = if call_nid >= 0 && call_nid < len(r.site_of) { r.site_of[call_nid]! } else { -1 };
+    for sk in stores_of(cur_pts) {
+      if here_site >= 0 && !skey_older(sk) && skey_site(sk) == here_site {
+        made = here_site;
+      }
+    }
     rn = var_name(r, rv);
     caller: integer? = null;
     for p in cur_pts {
@@ -2319,7 +2328,7 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
       gt = g_get(g, rv);
       if is_node_tgt(gt) && iset_has(ended, gt) {
         old = gt;
-        t = mint_node(r, g, site);
+        t = mint_node(r, g, made);
         g_put(g, rv, t);
         g_kind_put(g, rv, HOLD_OWNS);
         facts_bind(r, g, rv, t, old);
@@ -2332,7 +2341,7 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
         g.nodes[gt] = GraphNode { site: site, freed: ND_LIVE, slots: [], param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
         note_step(r, g, true, "`{rn}` re-initialised in place: {label_tgt(r, g, gt)}");
       } else {
-        t = mint_node(r, g, site);
+        t = mint_node(r, g, made);
         g_put(g, rv, t);
         g_kind_put(g, rv, HOLD_OWNS);
         facts_bind(r, g, rv, t, TGT_NULL);

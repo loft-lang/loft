@@ -17,11 +17,11 @@ use el_ex_match;
 use el_ex_pattern;
 use el_ex_operator;
 use diagnostics;
-use el_ex_slot;
 use el_type_text;
 use el_expr::*;
 use el_ir_ask;
 use el_syntax_text;
+use el_tag_read;
 
 // What a pattern below the arm adds to it: its own test, the tests its fields add, its bindings
 // and the names they took.  The two kinds of test are apart because a field asks its
@@ -288,7 +288,7 @@ fn alternatives(e: el::El, pn: integer) -> vector<integer> {
 fn record_read(e: el::El, vars: el_vars::Vars, read: ir::Node, ft: ir::TypeT, src: integer) -> Ex? {
   borrows: vector<integer> = if src >= 0 { [src] } else { [] };
   if el_types::is_nullable_wrapper(e, ft) {
-    el_ex_slot::read_through_tag(e, vars, ex(read, ir::TyEnum { n: el_types::struct_enum_def(ft), is_ref: true, dep: borrows }))
+    el_tag_read::read_through_tag(e, vars, ex(read, ir::TyEnum { n: el_types::struct_enum_def(ft), is_ref: true, dep: borrows }))
   } else {
     ex(read, el_types::with_deps(ft, borrows))
   }

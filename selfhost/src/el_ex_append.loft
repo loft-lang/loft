@@ -39,10 +39,10 @@ use el_expr::*;
 use el_syntax_text;
 use el_layout_ask;
 use el_ir_ask;
-use el_ex_operator;
 use el_field_read;
 use el_group_ask;
 use el_tuple_copy;
+use el_fit;
 
 // `field += [items]` on a collection field of a record local (`parse_vector_inner` with
 // `is_field`): no room made first; a scalar item pushed onto the field's place; a text or a
@@ -316,7 +316,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           ev_rep_x = item_ahead(e, vars, ev_rep_x, ir::TyInteger { spec: wide_spec() }, ops);
         }
         for ev in evals {
-          evs = el_ex_operator::stored(e, vars, ev, ev_inner);
+          evs = el_fit::stored(e, vars, ev, ev_inner);
           if evs == null {
             refuse_known(e, ev.tp, "an item appended to an element of another type: {el_types::type_kind(ev.tp)}");
             return ex(ir::NdNull, ir::TyVoid);
@@ -351,7 +351,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         }
         evatt = ir::NdVar { n: evelmt };
         for evt in evalst {
-          evst = el_ex_operator::stored(e, vars, evt, ev_inner);
+          evst = el_fit::stored(e, vars, evt, ev_inner);
           if evst == null {
             refuse_known(e, evt.tp, "an item appended to an element of another type: {el_types::type_kind(evt.tp)}");
             return ex(ir::NdNull, ir::TyVoid);
@@ -406,7 +406,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
             ev_ld = if ev_rd >= 0 { ev_rd } else { ev_vid };
             evfs = match e.p.nodes[evit2] { SStructLit { fields: lfs } => lfs, _ => [] };
             el_ex_literal::name_fields(e, ev_ld, evfs);
-            evbody = el_ex_into::fields_at(e, vars, evelm2, evat2, ev_ld, evfs);
+            evbody = el_ex_into::fields_at(e, vars, evelm2, evat2, ev_ld, evfs, lit_node: evit2);
             if evbody == null {
               return ex(ir::NdNull, ir::TyVoid);
             }
@@ -753,7 +753,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         el_ex_literal::first_pass_fields(e, vars, vvd, vvfs);
         continue;
       }
-      vvbody = el_ex_into::fields_at(e, vars, elm, at, vvd, vvfs);
+      vvbody = el_ex_into::fields_at(e, vars, elm, at, vvd, vvfs, lit_node: it);
       if vvbody == null {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -778,7 +778,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         SStructLit { fields: fs } => { fields = fs; },
         _ => {}
       }
-      fl = el_ex_into::object_fields(e, vars, elm, sd, fields);
+      fl = el_ex_into::object_fields(e, vars, elm, sd, fields, lit_node: it);
       if fl == null {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -967,7 +967,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         nbody += [el::cl(e, "OpPreAllocVector", [at, ir::NdInt { n: len(subs) }, ir::NdInt { n: elem_size(in2) }])];
       }
       for sx in sxs {
-        sv = el_ex_operator::stored(e, vars, sx, in2);
+        sv = el_fit::stored(e, vars, sx, in2);
         if sv == null {
           refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {el_types::type_kind(sx.tp)}");
           return ex(ir::NdNull, ir::TyVoid);
@@ -1023,7 +1023,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       } else if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, in_t, x.tp) {
         prev_nwhat = e.nstore_what;
         e.nstore_what = "element {it#index} of this vector literal";
-        cx_it = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
+        cx_it = if e.first_pass { x.code } else { el_fit::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
         e.nstore_what = prev_nwhat;
         if !e.first_pass && el_ir::is_null(cx_it) {
           el::refuse(e, "a vector item of another type than the field's: {el_type_text::display_type_name(e, inner)} then {el_type_text::display_type_name(e, x.tp)}");
@@ -1038,7 +1038,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     } else if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, in_t, x.tp) && !variant_of(e, el_types::base(in_t), x.tp) {
       prev_nwhat2 = e.nstore_what;
       e.nstore_what = "element {it#index} of this vector literal";
-      cx_it2 = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
+      cx_it2 = if e.first_pass { x.code } else { el_fit::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
       e.nstore_what = prev_nwhat2;
       if !e.first_pass && el_ir::is_null(cx_it2) {
         el::refuse(e, "a vector item of another type than the field's: {el_type_text::display_type_name(e, inner)} then {el_type_text::display_type_name(e, x.tp)}");

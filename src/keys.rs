@@ -4073,6 +4073,14 @@ pub fn displaced_owner_release_off() -> bool {
     *OFF.get_or_init(|| env_set("LOFT_NO_DISPLACED_OWNER_RELEASE"))
 }
 
+/// `LOFT_NO_OWNER_SLOT_BESIDE=1` — a captured struct stays with the frame where the closure's
+/// record has no owner slot for it (`scopes::displaced_owner`).
+#[must_use]
+pub fn owner_slot_beside_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_OWNER_SLOT_BESIDE"))
+}
+
 /// `LOFT_NO_RECORD_SNAPSHOT_RELEASES=1` — a closure build releases a displaced capture slot
 /// itself unless that CAPTURE's type owns a droppable (`vectors.rs`), though the displaced
 /// record's snapshot releases every slot once the record owns one: a second free.

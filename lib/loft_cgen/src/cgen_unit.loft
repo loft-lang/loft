@@ -555,7 +555,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   // A split body keeps the wrapper's storage: its parts are not one unit with it.
   // A split body, and one on a call cycle, keep the wrapper's storage (`on_call_cycle`).
   storage = if wr.split || on_call_cycle(x, t.d) { wr.storage } else { cgen_fn::body_storage(wr.storage) };
-  x.gen_decls += ["{storage} {wr.ret} {wr.name}__fr({wr.list});\n"];
+  x.gen_decls += ["{storage} {wr.ret} {wr.name}__fr({wr.list}{if wr.room == "" { "" } else { ", loft_ref loft_room" }});\n"];
   p.protos += ["{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n"];
   x.gen_bodies += [if sfile != null { wrap_split_fn(sfile, wr.text) } else { "\n{wr.text}" }];
   dv_root = if t.dv { -1 } else { cgen_decode_view::root_frame(x, t.d) };

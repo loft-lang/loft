@@ -44,6 +44,7 @@ use cgen_parse;
 use cgen_recptr;
 use cgen_ref;
 use cgen_reltable;
+use cgen_room;
 use cgen_rotate;
 use cgen_ser;
 use cgen_show;

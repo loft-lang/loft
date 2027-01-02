@@ -2526,6 +2526,8 @@ Printable  — `operator to_text`: `"{x}"` interpolation and `x as text`
 Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard library's
              `tree_walk` is bounded by it, so defining `children` on your own
              type gets you a breadth-first walk without writing one
+Steps      — `operator next`: `for x in c` and `c#next` over your own iterator type;
+             the type of its items is `T.Item`
 </code></pre>
 <p>Reach for <code>Ordered + Addable</code> when you want <code>+</code> and a comparison.</p>
 <p>Unary <code>-a</code> (<code>operator negate</code>, <code>Numeric</code>) and binary <code>a - b</code> (<code>operator minus</code>, <code>Subtractable</code>) are separate operators and separate bounds: <code>&lt;T: Numeric&gt;</code> gives you <code>-a</code>, <code>&lt;T: Subtractable&gt;</code> gives you <code>a - b</code>, and <code>&lt;T: Numeric + Subtractable&gt;</code> gives you both.  A user type defines <code>operator negate</code> and <code>operator minus</code> independently (see <code>Money</code> below) to satisfy either or both bounds.</p>
@@ -2576,9 +2578,9 @@ Subtractable operator minus(self: T, other: T) -&gt; T           (binary `-`)
 Numeric      operator times(self: T, other: T) -&gt; T           (`*`)
              operator negate(self: T) -&gt; T                    (unary `-`)
 Scalable     fn scale(self: T, factor: integer) -&gt; integer
-Printable    every scalar, struct, enum and vector has it structurally (`"{x}"` and
-             `"{x:j}"`) — a `hash` or a `sorted` does not; `operator to_text(self: T)
-             -&gt; text` replaces the `"{x}"` and `x as text` form, never `"{x:j}"`
+Printable    every type that `"{x}"` can print has it: scalars, structs, enums, tuples
+             and collections; `operator to_text(self: T) -&gt; text` replaces the
+             `"{x}"` and `x as text` form, never `"{x:j}"`
 Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 </code></pre>
 <p><code>compare</code> answers <code>Less</code>, <code>Equal</code> or <code>Greater</code>, and <code>a &lt;=&gt; b</code> is that answer; every built-in ordered type has one, so <code>self.cents &lt;=&gt; other.cents</code> is the whole body for one field. <code>Equatable</code> is met by every type: <code>==</code> always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.</p>
@@ -4869,7 +4871,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">yield_frame</a></span>()</code></pre>
-<p>Ends the current frame and hands control back to the host's frame loop: in the browser the next animation frame, under the interpreter the loop that resumes the program.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; <code>gl_swap_buffers</code> ends a frame the same way. A <code>--native</code> build has no host loop to return to: there the call returns at once and the program runs straight through.</p>
+<p>Ends the current frame and hands control back to the loop that runs the program under the interpreter; in a page that runs the interpreter, that is the next animation frame.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; <code>gl_swap_buffers</code> ends a frame the same way. A compiled program (<code>--native</code>, <code>--html</code>) has no such loop: there the call returns at once and the program runs straight through, so a page that draws ends its frame with a swap.</p>
 </div>
 <h2 id="stdlib-vector-aggregates">Vector aggregates</h2>
 <div class="item">

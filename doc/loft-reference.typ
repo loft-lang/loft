@@ -608,7 +608,7 @@ Loft and Python share a similar surface syntax — assignment without type annot
 x = 42;          // integer — fixed at first assignment
 x += 1;
 name = "Bob";    // text — a different variable, not a rebind
-// x = "oops";   // compile error: cannot assign text to integer
+// x = "oops";   // compile error: x cannot change type from integer to text
 ```
 
 ```python
@@ -659,8 +659,8 @@ Downside The default is the safe one — a field is non-null unless its type say
 struct Point { x: float, y: float }
 p = Point { x: 1.0, y: 2.0 };
 p.x += 0.5;
-// p.z;          // compile error: no field z on Point
-// p.x = "hi";   // compile error: cannot assign text to float
+// p.z;          // compile error: Unknown field Point.z
+// p.x = "hi";   // compile error: Cannot assign text to a field of type float
 
 fn distance(self: const Point) -> float {
     sqrt(self.x * self.x + self.y * self.y) ?? 0.0
@@ -793,7 +793,7 @@ scores: sorted<Score[user]> = [];
 scores += [Score { user: "ann", points: 95 }];  // keyed insert: binary search, kept in key order
 
 // Element type is enforced at compile time:
-// nums += ["x"];  // compile error: expected integer
+// nums += ["x"];  // compile error: cannot store text elements in a vector<integer>
 ```
 
 ```python
@@ -1089,7 +1089,7 @@ only = next(big, <span class="nm">0</span>)              <span class="cm"># 2</s
 pairs = zip(names, ages)         <span class="cm"># also chain, islice, takewhile, ...</span>
 ```
 
-Upside A generator is written as in Python: yield hands out one value and yield from forwards another generator's values. g\#next takes one item, and a for over the same generator goes on where that step stopped. Any source a for walks becomes a cursor with as iterator\<T\>, and the item type is checked at compile time. map and filter over a generator are lazy, as in Python; over a vector they give a vector. Three things Python needs a library for are built in: peek(it) looks one item ahead, it\#count says how many items were taken, and x\#remove removes the current element while the loop runs. Adding to a vector inside the loop that walks it is a compile error, where Python goes on and visits the new elements.
+Upside A generator is written as in Python: yield hands out one value and yield from forwards another generator's values. g\#next takes one item, and a for over the same generator goes on where that step stopped. Any source a for walks becomes a cursor with as iterator\<T\>, and the item type is checked at compile time. map and filter over a generator are lazy, as in Python; over a vector they give a vector. Three things Python needs a library for are built in: peek(it) looks one item ahead, it\#count says how many items were taken (of a cursor made as iterator\<integer\[\#count\]\>), and x\#remove removes the current element while the loop runs. Adding to a vector inside the loop that walks it is a compile error, where Python goes on and visits the new elements.
 
 Downside The standard library has no zip, chain, islice or takewhile; each is a generator of a few lines, and the registry's iter package has zip, take and more. A generator has no return value and no send(): a value goes in through a record the generator and its consumer share. There is no for … else, and a generator cannot be copied for a second pass, as itertools.tee does. next(g) is refused: the step is written g\#next.
 
@@ -5621,6 +5621,8 @@ Printable  — `operator to_text`: `"{x}"` interpolation and `x as text`
 Walkable   — the method `children() -> vector<Self>`.  The standard library's
              `tree_walk` is bounded by it, so defining `children` on your own
              type gets you a breadth-first walk without writing one
+Steps      — `operator next`: `for x in c` and `c#next` over your own iterator type;
+             the type of its items is `T.Item`
 ```
 
 Reach for `Ordered + Addable` when you want `+` and a comparison.
@@ -5688,9 +5690,9 @@ Subtractable operator minus(self: T, other: T) -> T           (binary `-`)
 Numeric      operator times(self: T, other: T) -> T           (`*`)
              operator negate(self: T) -> T                    (unary `-`)
 Scalable     fn scale(self: T, factor: integer) -> integer
-Printable    every scalar, struct, enum and vector has it structurally (`"{x}"` and
-             `"{x:j}"`) — a `hash` or a `sorted` does not; `operator to_text(self: T)
-             -> text` replaces the `"{x}"` and `x as text` form, never `"{x:j}"`
+Printable    every type that `"{x}"` can print has it: scalars, structs, enums, tuples
+             and collections; `operator to_text(self: T) -> text` replaces the
+             `"{x}"` and `x as text` form, never `"{x:j}"`
 Walkable     fn children(self: T) -> vector<T>
 ```
 
@@ -9151,7 +9153,7 @@ The byte footprint of a trie: its tree's node array, room included. Allocation-l
 pub fn yield_frame()
 ```
 
-Ends the current frame and hands control back to the host's frame loop: in the browser the next animation frame, under the interpreter the loop that resumes the program.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; `gl\_swap\_buffers` ends a frame the same way. A `--native` build has no host loop to return to: there the call returns at once and the program runs straight through.
+Ends the current frame and hands control back to the loop that runs the program under the interpreter; in a page that runs the interpreter, that is the next animation frame.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; `gl\_swap\_buffers` ends a frame the same way. A compiled program (`--native`, `--html`) has no such loop: there the call returns at once and the program runs straight through, so a page that draws ends its frame with a swap.
 
 == Vector aggregates
 

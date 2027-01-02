@@ -1082,6 +1082,30 @@ pub(super) fn def_reshape_refusals(
     def_reshape_hazards(data, d_nr, removed, disturbed, database, None)
 }
 
+/// Does `n` read `v` anywhere but as the record an `OpHashRemove` (`remove`) takes out?
+fn read_beside_removal(n: &Value, v: u16, remove: u32) -> bool {
+    match n {
+        Value::Var(x) | Value::CallRef(x, _) | Value::TupleGet(x, _) | Value::FnRef(_, x, _)
+            if *x == v =>
+        {
+            return true;
+        }
+        Value::Call(d, args)
+            if *d == remove
+                && matches!(args.get(1).map(Value::unspan), Some(Value::Var(x)) if *x == v) =>
+        {
+            return args
+                .iter()
+                .enumerate()
+                .any(|(i, a)| i != 1 && read_beside_removal(a, v, remove));
+        }
+        _ => {}
+    }
+    let mut found = false;
+    n.for_each_child(&mut |c| found = found || read_beside_removal(c, v, remove));
+    found
+}
+
 /// [`def_reshape_refusals`], and each call it refuses for an argument inside another one the
 /// callee disturbs, into `hazards`.
 #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -1206,7 +1230,11 @@ pub(super) fn def_reshape_hazards(
         let stash = matches!(d.cause, ViewCause::Released)
             && crate::keys::child_write_moves()
             && function.label(view).starts_with("__ref_");
-        if (!amp && !drops) || (amp && copy_event) || held_for_a_group || stash {
+        // `@FR-Col-Group` — a removal from a linked group looks its record up once and hands it to
+        // each member's removal, the last of which ends it: no statement reads it after that.
+        let removed_record = function.label(view).starts_with("__ref_")
+            && !read_beside_removal(&def_body.code, view, data.def_nr("OpHashRemove"));
+        if (!amp && !drops) || (amp && copy_event) || held_for_a_group || stash || removed_record {
             continue;
         }
         // The names the author wrote: a second binding of one name carries a `#N` suffix.

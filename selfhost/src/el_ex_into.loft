@@ -35,12 +35,10 @@ use el_diag;
 use el_ex_literal;
 use el_ex_copy;
 use el_ex_bind;
-use el_ex_closure;
 use el_ex_place_literal;
 use el_ex_place_type;
 use el_ex_name;
 use el_ex_proof;
-use el_ex_tuple;
 use opt_length;
 use scope_fn;
 use el_ex_slot;
@@ -55,11 +53,13 @@ use el_field_places;
 use el_layout_ask;
 use el_ir_ask;
 use el_overloads;
-use el_ex_operator;
 use el_field_read;
 use el_group_ask;
 use el_field_write;
 use el_return_buffer;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in
@@ -1106,11 +1106,15 @@ pub fn skip_free_named(vars: el_vars::Vars, n: text) {
   }
 }
 
+pub fn check_literal_node(e: el::El, lit_node: integer, d: integer) {
+  el_diag::check_literal_node_visibility(e, lit_node, d);
+}
+
 // The literal's build into record local `v`: nulled, given a record of the struct's store type,
 // then its fields (`fields_at`).  Null when a field is refused.
-pub fn object_fields(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
+pub fn object_fields(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fields: vector<integer>, lit_node: integer = -1) -> vector<ir::Node>? {
   r = ir::NdVar { n: v };
-  body = fields_at(e, vars, v, r, d, fields);
+  body = fields_at(e, vars, v, r, d, fields, lit_node: lit_node);
   if body == null {
     return null;
   }
@@ -1580,7 +1584,10 @@ fn captures_a_record(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 #long "inherited"
-pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
+pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>, lit_node: integer = -1) -> vector<ir::Node>? {
+  if lit_node >= 0 {
+    el_diag::check_literal_node_visibility(e, lit_node, d);
+  }
   prev_fa_eh = vars.enum_hint;
   prev_fa_wlo = vars.wide_lit_ok;
   res = fields_at_inner(e, vars, v, r, d, fields);
@@ -2030,7 +2037,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           if !e.first_pass && rroot >= 0 && rroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, rroot) {
             literal_route(e, fe!, "literal_into_place=in_place(place)");
           }
-          built = fields_at(e, vars, v, place, vd, sub);
+          built = fields_at(e, vars, v, place, vd, sub, lit_node: fe!);
           if built == null {
             return null;
           }
@@ -2046,7 +2053,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             SStructLit { fields: fs } => { sub = fs; },
             _ => {}
           }
-          built = fields_at(e, vars, v, place, fd, sub);
+          built = fields_at(e, vars, v, place, fd, sub, lit_node: fe!);
           if built == null {
             return null;
           }
@@ -2199,13 +2206,13 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             found += [fname];
             continue;
           }
-          xu = if e.first_pass { x } else { el_ex_tuple::unbox_for_declared(e, vars, x, el_types::base(at)) };
+          xu = if e.first_pass { x } else { el_tuple_read::unbox_for_declared(e, vars, x, el_types::base(at)) };
           if !e.first_pass && (xu.tp is TyTuple) && !el_types::is_equal(e, xu.tp, el_types::base(at)) {
             prev_fw = e.nstore_what;
             prev_fat = e.at;
             e.nstore_what = "the field";
             e.at = e.p.nodes[fe!].at;
-            td_f = el_ex_closure::tuple_declared(e, vars, xu, match el_types::base(at) { TyTuple { elems: fte } => fte, _ => [] });
+            td_f = el_fit::tuple_declared(e, vars, xu, match el_types::base(at) { TyTuple { elems: fte } => fte, _ => [] });
             e.nstore_what = prev_fw;
             e.at = prev_fat;
             if td_f != null {
@@ -2235,7 +2242,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           prev_fat2 = e.at;
           e.nstore_what = "the field";
           e.at = e.p.nodes[fe!].at;
-          fc = el_ex_operator::stored(e, vars, x, at);
+          fc = el_fit::stored(e, vars, x, at);
           e.nstore_what = prev_fw2;
           e.at = prev_fat2;
         }
@@ -3138,7 +3145,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   }
   from_tag = el_types::is_nullable_wrapper(e, x.tp);
   if from_tag {
-    rt = el_ex_slot::read_through_tag(e, vars, x);
+    rt = el_tag_read::read_through_tag(e, vars, x);
     if rt == null {
       return null;
     }
@@ -4702,7 +4709,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           return null;
         }
         if el_types::base(at) is TyText {
-          c = el_ex_operator::stored(e, vars, x, at);
+          c = el_fit::stored(e, vars, x, at);
           if c == null {
             refuse_known(e, x.tp, "an update field value its type converts: {el_type_text::display_type_name(e, x.tp)} to {el_type_text::display_type_name(e, at)}");
             return null;
@@ -4711,7 +4718,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
         } else if el_types::plain_scalar(el_types::base(at)) || el_types::plain_enum(el_types::base(at)) || (el_types::base(at) is TyFunction) {
           // (A nullable scalar, `n: integer?`, is written through its plain twin's op, a `null`
           // as its sentinel: `stored` converts to the declared `τ?`.)
-          c = if el_types::base(at) is TyFunction { x.code } else { el_ex_operator::stored(e, vars, x, at) };
+          c = if el_types::base(at) is TyFunction { x.code } else { el_fit::stored(e, vars, x, at) };
           if c == null {
             if el_types::plain_scalar(el_types::base(at)) && el_types::plain_scalar(el_types::base(x.tp)) {
               if !e.first_pass {

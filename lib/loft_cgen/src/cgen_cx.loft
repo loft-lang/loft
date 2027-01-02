@@ -685,6 +685,11 @@ pub struct W {
   // `store_links`: the `&` locals (and place-twin parameters) that link a store place — a
   // `loft_ref` read and written through the place's own get and set (`link_access`).
   store_links: vector<boolean>,
+  // The variables a store link names beside other places (`cgen_room`), the store links with
+  // them, and the bytes of the record they lie in, as C writes them.
+  rooms: vector<Room>,
+  in_store: vector<boolean>,
+  room_size: text,
   bound: vector<boolean>,
   // `@FR-R-BufferReturn`'s bind clause: the work buffers a `__wr` call of the current
   // statement filled that were made for that call alone.
@@ -878,6 +883,19 @@ pub struct W {
 }
 
 // A function's body as C, or why it was not written (`refused` is "" for a written one).
+// A variable in the record the frame makes for its body: `field` where it is read and written as a
+// field of its narrow type, and where it lies.
+pub struct Room {
+  pub v: integer,
+  pub field: boolean,
+  pub at: text,
+  // The member of the tuple `v` that lies there, as a field of its narrow type, where the tuple
+  // itself does not; -1 for the variable.
+  pub member: integer = -1,
+  // What reads and writes that field, `get,set,min` (`cgen_place::place_ops`).
+  pub ops: text,
+}
+
 pub struct Written {
   pub text: text,
   pub refused: text,
@@ -888,6 +906,8 @@ pub struct Written {
   pub ret: text,
   pub list: text,
   pub storage: text,
+  // The bytes of the record its roomed variables lie in, which the wrapper makes; "" for none.
+  pub room: text,
   // `@FR-R-CSplit`: the body is over its budget — written whole, its MSVC parts not carried.
   pub split: boolean,
   // `@FR-R-Transient`: the body without its frame wrapper, which a transient twin is.

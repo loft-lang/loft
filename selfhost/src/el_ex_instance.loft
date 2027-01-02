@@ -44,11 +44,9 @@ use el_ex_call;
 use el_walk_replace;
 use el_compare;
 use el_ex_tuple;
-use el_ex_binary;
 use el_ex_instance_rewrite;
 use param_walk;
 use el_ex_substitute;
-use el_ex_slot;
 use el_ex_report;
 use el_type_text;
 use el_expr::*;
@@ -57,6 +55,9 @@ use el_overloads;
 use el_tret;
 use el_ex_place;
 use el_field_read;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -677,7 +678,7 @@ fn unbox_boxed_callback_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, boxed
         return call;
       }
       elems = [for a in el::def(e, td).attributes { a.typedef[0] ?? ir::TyVoid }];
-      ub = el_ex_tuple::unbox_tuple_dbref(e, vars, call, td, elems);
+      ub = el_tuple_read::unbox_tuple_dbref(e, vars, call, td, elems);
       if ub == null { call } else { ub!.code }
     },
     NdSet { var, inner } => {
@@ -2148,7 +2149,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           return if nm == "OpRefIsNull" { el::cl(e, "OpNot", [cnode]) } else { cnode };
         }
         if cb is TyTuple {
-          tc = el_ex_binary::present_check(e, vars, a2[0]!, cb, false, false);
+          tc = el_fit::present_check(e, vars, a2[0]!, cb, false, false);
           if tc != null {
             return if nm == "OpRefIsNull" { el::cl(e, "OpNot", [tc!]) } else { tc! };
           }
@@ -2402,7 +2403,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         e.first_pass = false;
         er_out = ops[0]!;
         if el_types::is_nullable_wrapper(e, er_slot) {
-          er_out = (el_ex_slot::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp))), src_tp: er_tp) ?? ex(ops[0]!, er_tp)).code;
+          er_out = (el_tag_read::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp))), src_tp: er_tp) ?? ex(ops[0]!, er_tp)).code;
         } else if el_types::struct_enum_def(er_slot) >= 0 {
           er_kt = el::def(e, el_types::struct_enum_def(er_slot)).known_type;
           er_place = if el_ir_ask::calls(e, el_ir::unspan(ops[0]!), "OpGetField") { ops[0]! } else { el::cl(e, "OpGetField", [ops[0]!, ir::NdInt { n: 0 }, ir::NdInt { n: er_kt }]) };
@@ -2425,7 +2426,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           }
           saved_fp = e.first_pass;
           e.first_pass = false;
-          trub = el_ex_tuple::unbox_tuple_dbref(e, vars, ops[0]!, trtd, trelems);
+          trub = el_tuple_read::unbox_tuple_dbref(e, vars, ops[0]!, trtd, trelems);
           e.first_pass = saved_fp;
           if trub != null {
             return trub!.code;
@@ -2488,7 +2489,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           return ir::NdBlock { block: [bl] };
         }
         tnc = el_types::base(tnc0);
-        t = el_ex_binary::present_check(e, vars, ops[0]!, tnc, tnc is TyReference && el_types::type_var(e, tnc) < 0, tnc is TyVector || el_types::keyed_kind(tnc));
+        t = el_fit::present_check(e, vars, ops[0]!, tnc, tnc is TyReference && el_types::type_var(e, tnc) < 0, tnc is TyVector || el_types::keyed_kind(tnc));
         if t != null {
           return t!;
         }

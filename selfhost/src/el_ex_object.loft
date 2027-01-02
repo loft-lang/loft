@@ -39,7 +39,6 @@ use el_diag;
 use diagnostics;
 use el_ex_generic;
 use el_ex_bind;
-use el_ex_closure;
 use el_ex_tuple;
 use el_ex_slot;
 use el_type_text;
@@ -51,11 +50,13 @@ use el_field_places;
 use el_layout_ask;
 use el_ir_ask;
 use el_overloads;
-use el_ex_operator;
 use el_field_read;
 use el_field_write;
 use el_tuple_copy;
 use el_group_ask;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -180,7 +181,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       // (A record literal item is built in the element the buffer carves: its field values read.)
       if e.p.nodes[it] is SStructLit {
         sfs = match e.p.nodes[it] { SStructLit { fields: slf } => slf, _ => [] };
-        if el_ex_into::fields_at(e, vars, elm, ir::NdVar { n: elm }, el_ir_ask::heap_def(inner), sfs) == null {
+        if el_ex_into::fields_at(e, vars, elm, ir::NdVar { n: elm }, el_ir_ask::heap_def(inner), sfs, lit_node: it) == null {
           return null;
         }
         continue;
@@ -313,7 +314,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       // The item is built in the slot `OpNewRecord` carves out of the vector and finished
       // there, never in a record of its own (loft#660).
       at = ir::NdVar { n: elm };
-      body = el_ex_into::fields_at(e, vars, elm, at, ird, fs);
+      body = el_ex_into::fields_at(e, vars, elm, at, ird, fs, lit_node: it);
       if body == null {
         return null;
       }
@@ -342,7 +343,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         continue;
       }
       vat = ir::NdVar { n: elm };
-      vbody = el_ex_into::fields_at(e, vars, elm, vat, vd, vfs);
+      vbody = el_ex_into::fields_at(e, vars, elm, vat, vd, vfs, lit_node: it);
       if vbody == null {
         return null;
       }
@@ -390,7 +391,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         nbody += [el::cl(e, "OpPreAllocVector", [nat, ir::NdInt { n: len(subs) }, ir::NdInt { n: elem_size(in2) }])];
       }
       for sx in sxs {
-        sv = el_ex_operator::stored(e, vars, sx, in2);
+        sv = el_fit::stored(e, vars, sx, in2);
         if sv == null {
           refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {el_types::type_kind(sx.tp)}");
           return null;
@@ -446,7 +447,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     }
     x = el_ex_tuple::item_for(e, vars, it, inner);
     if !e.first_pass && (el_types::base(inner) is TyTuple) && (x.tp is TyTuple) && !el_types::is_equal(e, el_types::adopted(e, inner), x.tp) {
-      declared_x = el_ex_closure::tuple_declared(e, vars, x, match el_types::base(inner) { TyTuple { elems: dte } => dte, _ => [] });
+      declared_x = el_fit::tuple_declared(e, vars, x, match el_types::base(inner) { TyTuple { elems: dte } => dte, _ => [] });
       if declared_x != null {
         x = ex(declared_x!, el_types::adopted(e, inner));
       }
@@ -470,7 +471,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       } else {
         prev_nwhat_fv = e.nstore_what;
         e.nstore_what = "element {it#index} of this vector literal";
-        fcx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_ad) ?? ir::NdNull };
+        fcx = if e.first_pass { x.code } else { el_fit::convert_store(e, vars, x.code, x.tp, in_ad) ?? ir::NdNull };
         e.nstore_what = prev_nwhat_fv;
         if !e.first_pass && el_ir::is_null(fcx) {
           el::refuse(e, "a vector item of another type than the field's: {el_type_text::display_type_name(e, inner)} then {el_type_text::display_type_name(e, x.tp)}");
@@ -2070,7 +2071,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
           TyReference { n: rtd } => {
             if starts_with(el::def(e, rtd).name, "__tuple<") {
               rtelems = [for ra in el::def(e, rtd).attributes { ra.typedef[0] ?? ir::TyVoid }];
-              rtub = el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: rtv }, rtd, rtelems, force_p1: true, keep_elem_deps: false);
+              rtub = el_tuple_read::unbox_tuple_dbref(e, vars, ir::NdVar { n: rtv }, rtd, rtelems, force_p1: true, keep_elem_deps: false);
               if rtub != null {
                 rt_mtps = [for rtm in rtelems { if el_ex_generic::scalar_type(rtm) { rtm } else { el_types::with_deps(el_types::without_deps(rtm), [rtv]) } }];
                 x = ex(rtub!.code, ir::TyTuple { elems: rt_mtps });
@@ -2092,7 +2093,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     is_ve = if e.first_pass { rhs != null && (e.p.nodes[rhs!] is SIndex) } else { el_ir_ask::calls(e, el_ir::unspan(x.code), "OpGetVector") || el_ir_ask::calls(e, el_ir::unspan(x.code), "OpGetVectorNullable") };
     if is_ve && ve_td >= 0 {
       dense_ve = match el_ir::unspan(x.code) { NdCall { def_nr: ved, args: vea } => if el::def(e, ved).name == "OpGetVectorNullable" { el::cl(e, "OpGetVector", vea) } else { x.code }, _ => x.code };
-      ub_ve = el_ex_tuple::unbox_tuple_dbref(e, vars, dense_ve, ve_td, ve_elems, force_p1: true, by_root: true);
+      ub_ve = el_tuple_read::unbox_tuple_dbref(e, vars, dense_ve, ve_td, ve_elems, force_p1: true, by_root: true);
       if ub_ve != null {
         x = ub_ve!;
       }
@@ -2173,13 +2174,13 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         bmval: ir::Node? = null;
         if el_ex_place::nullable_narrow_read(e, brd) {
           vars.assign_seam = true;
-          bmval = el_ex_operator::stored(e, vars, ex(braw, bt), bpx.tp);
+          bmval = el_fit::stored(e, vars, ex(braw, bt), bpx.tp);
           vars.assign_seam = false;
           if bmval != null {
             bmval = el_convert::guard_range(e, bmval!, bpx.tp, el_convert::guard_source(vars, bmval!, bt), true);
           }
         } else {
-          bmval = el_ex_operator::stored(e, vars, ex(braw, bt), el_types::base(bpx.tp));
+          bmval = el_fit::stored(e, vars, ex(braw, bt), el_types::base(bpx.tp));
         }
         bpw = if bmval == null { null } else { el_ex_place_type::place_write(e, brd, bmval!) };
         if bpw == null {
@@ -2222,7 +2223,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         // (A tagged `S?` member: the payload viewed through its tag, `read_through_tag`.)
         if !e.first_pass {
           btk = ir::NdInt { n: el::def(e, el_types::struct_enum_def(bt)).known_type };
-          btr = el_ex_slot::read_through_tag(e, vars, ex(el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, btk]), bt));
+          btr = el_tag_read::read_through_tag(e, vars, ex(el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, btk]), bt));
           if btr == null {
             return ex(ir::NdNull, ir::TyVoid);
           }
@@ -2351,7 +2352,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     }
     raw_et = elems[i] ?? ir::TyVoid;
     // `@FR-L-Null-Which` — a tagged `__nullable<S>` member is read through its tag into the name.
-    member = if el_types::is_nullable_wrapper(e, raw_et) { el_ex_slot::read_through_tag(e, vars, ex(ir::NdTupleGet { var: tmp, idx: i }, raw_et)) } else { null };
+    member = if el_types::is_nullable_wrapper(e, raw_et) { el_tag_read::read_through_tag(e, vars, ex(ir::NdTupleGet { var: tmp, idx: i }, raw_et)) } else { null };
     et = if member == null { raw_et } else { member!.tp };
     nm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
     etb = el_types::base(et);
@@ -2410,13 +2411,13 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       mval: ir::Node? = null;
       if el_ex_place::nullable_narrow_read(e, rd_pl) {
         vars.assign_seam = true;
-        mval = el_ex_operator::stored(e, vars, msrc, px.tp);
+        mval = el_fit::stored(e, vars, msrc, px.tp);
         vars.assign_seam = false;
         if mval != null {
           mval = el_convert::guard_range(e, mval!, px.tp, el_convert::guard_source(vars, mval!, et), true);
         }
       } else {
-        mval = el_ex_operator::stored(e, vars, msrc, el_types::base(px.tp));
+        mval = el_fit::stored(e, vars, msrc, el_types::base(px.tp));
       }
       pw = if mval == null { null } else { el_ex_place_type::place_write(e, rd_pl, mval!) };
       if pw == null {
@@ -2465,7 +2466,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       }
       prev_dw = e.nstore_what;
       e.nstore_what = "the local `{nm}`";
-      dc = el_convert::convert_store(e, vars, dsrc, et, dt);
+      dc = el_fit::convert_store(e, vars, dsrc, et, dt);
       e.nstore_what = prev_dw;
       if dc == null {
         if !diagnostics::has_errors(e.diags) {

@@ -33,7 +33,7 @@ so a write lands per combination even where the local may name several records:
 | any other change of what a place names | the pairs are forgotten; a narrowing needs nothing, as every read filters by the places' current values |
 | a join | each side's combinations, the product where a side kept none |
 | `demote` | the keys are renamed; two places that both named the current store name ONE older store |
-| the identity test | each arm keeps the combinations that can take it and narrows both places to them; an arm with none cannot run |
+| the identity test | each arm keeps the combinations that can take it and narrows both places to them; an arm with none cannot run; where NEITHER has one the relation has lost the run and decides nothing (`LOFT_RECORDS_NO_ARM_LEFT=1` ends the walk there) |
 | a cascade that ends a store the slot holds on SOME combinations | a MAY end: the store stays live where another name holds it, and the pair's local is no stale name of it unless a combination has both naming it |
 | `k = fn() …`, a build that fills the record `r` | each capture slot of `r` is paired with `k` as they stand; a call through `k` reads what a slot holds while `k` names `r`.  A loop fills one record in every pass, so where a pass skips the build the slot still names an earlier capture, beside a `k` that is another closure (`LOFT_RECORDS_NO_CALLED_SLOT=1`) |
 

@@ -12,8 +12,8 @@ use el_vars;
 use el_types;
 use el_ex_null;
 use el_ex_operator;
-use el_ex_tuple;
 use el_expr::*;
+use el_tuple_read;
 
 // `Parser::tuple_compare` — two tuples compared element by element (`==`, `!=`, `<`, `<=`, `>`,
 // `>=`): equality is every element equal, ordering is lexicographic, each element by its own
@@ -109,7 +109,7 @@ pub fn bind_tuple_operand(e: el::El, vars: el_vars::Vars, value: ir::Node, tp: i
     clean = [for m in elems { el_types::without_deps(m) }];
     tuple_tp = ir::TyTuple { elems: clean };
     td = match el_types::base(tp) { TyReference { n } => n, _ => -1 };
-    ub = el_ex_tuple::unbox_tuple_dbref(e, vars, value, td, clean);
+    ub = el_tuple_read::unbox_tuple_dbref(e, vars, value, td, clean);
     tmp = el_vars::create_unique(vars, name, tuple_tp);
     el_vars::set_defined(vars, tmp);
     rhs_val = value;

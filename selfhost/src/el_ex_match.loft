@@ -19,7 +19,6 @@ use el_ex_assign;
 use el_ex_call;
 use el_ex_operator;
 use el_ex_if;
-use el_ex_return;
 use el_ex_pattern;
 use el_ex_subpattern;
 use el_ex_literal;
@@ -46,6 +45,8 @@ use el_field_read;
 use el_field_write;
 use el_deliver_ask;
 use el_def_place_return;
+use el_tag_read;
+use el_tuple_read;
 
 fn note_absent_subject_match(e: el::El, at_tok: integer) {
   if e.first_pass || at_tok < 0 {
@@ -466,7 +467,7 @@ fn ref_tuple_subject(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     return null;
   }
   elems: vector<ir::TypeT> = [for a in el::def(e, td).attributes { a.typedef[0] ?? ir::TyVoid }];
-  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, td, elems);
+  ub = el_tuple_read::unbox_tuple_dbref(e, vars, x.code, td, elems);
   if ub == null {
     return null;
   }
@@ -599,7 +600,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     uve = if e.first_pass { e.p.nodes[subject] is SIndex } else { el_ir_ask::calls(e, el_ir::unspan(x.code), "OpGetVector") || el_ir_ask::calls(e, el_ir::unspan(x.code), "OpGetVectorNullable") };
     if uve && utd >= 0 {
       udense = match el_ir::unspan(x.code) { NdCall { def_nr: uvd, args: uva } => if el::def(e, uvd).name == "OpGetVectorNullable" { el::cl(e, "OpGetVector", uva) } else { el_ir::unspan(x.code) }, _ => x.code };
-      uub = el_ex_tuple::unbox_tuple_dbref(e, vars, udense, utd, ue, force_p1: true);
+      uub = el_tuple_read::unbox_tuple_dbref(e, vars, udense, utd, ue, force_p1: true);
       if uub != null {
         x = ex(el_ir::respan(x.code, uub!.code), uub!.tp);
       }
@@ -1376,7 +1377,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   for a in rev(out) {
     ac = if a#index > first_answer && a.tp is TyNever && !(result is TyNever) && !(result is TyVoid) && a.code is NdBlock { el_ex_if::block_typed(a.code, result) } else { a.code };
     if !e.first_pass && el_types::is_nullable_wrapper(e, a.tp) && !el_types::is_nullable_wrapper(e, result) {
-      atl = el_ex_return::tag_leaves(e, vars, ac, a.tp, result);
+      atl = el_tag_read::tag_leaves(e, vars, ac, a.tp, result);
       if atl != null {
         ac = atl!;
       }
@@ -1397,7 +1398,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // match is the POINTER `S?`, viewing the slot's owner; nothing is read after the join.
   if !e.first_pass && el_types::is_nullable_wrapper(e, result) && len([for a in out if a.tp is TyNull { 1 }]) > 0 {
     npt = ir::TyOptional { inner: ir::TyReference { n: el_types::nullable_payload(e, el_types::struct_enum_def(result)), dep: el_types::deps(result) } };
-    tl = el_ex_return::tag_leaves(e, vars, chain, result, npt);
+    tl = el_tag_read::tag_leaves(e, vars, chain, result, npt);
     if tl != null {
       chain = tl!;
       result = npt;
@@ -3301,7 +3302,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   if !e.first_pass && !el_types::is_nullable_wrapper(e, result) {
     for a in out {
       if el_types::is_nullable_wrapper(e, slot_arms[a#index]!) {
-        stl = el_ex_return::tag_leaves(e, vars, a.code, slot_arms[a#index]!, result);
+        stl = el_tag_read::tag_leaves(e, vars, a.code, slot_arms[a#index]!, result);
         if stl != null {
           out[a#index].code = stl!;
         }
@@ -3493,7 +3494,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     if e.first_pass {
       result = npt;
     } else {
-      tl = el_ex_return::tag_leaves(e, vars, chain, result, npt);
+      tl = el_tag_read::tag_leaves(e, vars, chain, result, npt);
       if tl != null {
         chain = tl!;
         result = npt;
@@ -4130,12 +4131,12 @@ fn bind_slice_element(e: el::El, vars: el_vars::Vars, p: SlicePlace, name: text,
   if len(members) == 0 {
     return el_ir::v_set(bv, slice_elem(e, p.elm, at));
   }
-  whole = el_ex_tuple::unbox_tuple_dbref(e, vars, at, p.td, members, force_p1: true);
+  whole = el_tuple_read::unbox_tuple_dbref(e, vars, at, p.td, members, force_p1: true);
   if whole == null {
     return null;
   }
   if before_pattern {
-    _ = el_ex_tuple::unbox_cursor(e, vars, p.td, at);
+    _ = el_tuple_read::unbox_cursor(e, vars, p.td, at);
   }
   el_ir::v_set(bv, whole!.code)
 }
@@ -4312,14 +4313,14 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       }
       names += tp!.names;
       if tp!.cond != null {
-        asked = el_ex_tuple::unbox_tuple_dbref(e, vars, at, place.td, ptes, force_p1: true);
+        asked = el_tuple_read::unbox_tuple_dbref(e, vars, at, place.td, ptes, force_p1: true);
         if asked == null {
           return null;
         }
         conds += [el_ir::v_block([el_ir::v_set(ptmp, asked!.code), tp!.cond!], ir::TyBoolean, "tuple element test")];
       }
       if len(tp!.binds) > 0 {
-        bound = el_ex_tuple::unbox_tuple_dbref(e, vars, at, place.td, ptes, force_p1: true);
+        bound = el_tuple_read::unbox_tuple_dbref(e, vars, at, place.td, ptes, force_p1: true);
         if bound == null {
           return null;
         }
