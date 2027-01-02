@@ -1520,6 +1520,31 @@ impl FnWriter<'_> {
         Some(format!("loft_field(cx, loft_room, {at}{member})"))
     }
 
+    /// The declaration of the local `v`, unless it lies in a room.
+    fn declare_local(&self, v: usize, out: &mut String) {
+        let (c, n) = (self.shapes[v], v as u16);
+        if self.room(n).is_some() {
+            return;
+        }
+        let _ = if self.store_links[v] {
+            let name = var_name(self.cx, self.d, n);
+            writeln!(out, "    loft_ref {name} = {{ 0xFFFF, 0, 0, 0 }};")
+        } else if self.links[v] {
+            let name = var_name(self.cx, self.d, n);
+            writeln!(out, "    {} *{name} = 0;", held(self.cx, c))
+        } else if self.borrowed[v] && c == CType::Text {
+            writeln!(out, "    loft_str {} = {{ 0, 0 }};", self.var(n))
+        } else {
+            writeln!(
+                out,
+                "    {} {} = {};",
+                held(self.cx, c),
+                self.var(n),
+                self.cx.initial(c)
+            )
+        };
+    }
+
     /// The declarations of the variables in their rooms.
     fn declare_rooms(&self, out: &mut String) {
         for (v, room, at) in &self.rooms {
@@ -1771,31 +1796,7 @@ impl FnWriter<'_> {
                     && !self.undeclared.contains(&(*v as u16))
             })
         {
-            let c = self.shapes[v];
-            if self.room(v as u16).is_some() {
-                continue;
-            }
-            if self.store_links[v] {
-                let name = var_name(self.cx, self.d, v as u16);
-                let _ = writeln!(out, "    loft_ref {name} = {{ 0xFFFF, 0, 0, 0 }};");
-                continue;
-            }
-            if self.links[v] {
-                let name = var_name(self.cx, self.d, v as u16);
-                let _ = writeln!(out, "    {} *{name} = 0;", held(self.cx, c));
-                continue;
-            }
-            if self.borrowed[v] && c == CType::Text {
-                let _ = writeln!(out, "    loft_str {} = {{ 0, 0 }};", self.var(v as u16));
-                continue;
-            }
-            let _ = writeln!(
-                out,
-                "    {} {} = {};",
-                held(self.cx, c),
-                self.var(v as u16),
-                self.cx.initial(c)
-            );
+            self.declare_local(v, &mut out);
         }
         self.declare_rooms(&mut out);
         self.declare_temps(&mut out);

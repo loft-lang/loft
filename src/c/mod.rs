@@ -6986,6 +6986,32 @@ pub(crate) fn framed_plain(
     framed(cx, d, name, params, ret, body, "static", None)
 }
 
+/// The body without the size of the record its roomed variables lie in, that size, and the
+/// parameters with the record among them.  The record is the frame's: made before the body,
+/// released after it.
+fn take_room<'a>(
+    body: &'a str,
+    params: &'a str,
+) -> (&'a str, Option<&'a str>, std::borrow::Cow<'a, str>) {
+    let room = body
+        .strip_prefix(body::ROOM)
+        .and_then(|b| b.split_once("*/\n"));
+    match room {
+        Some((size, after)) => (
+            after,
+            Some(size),
+            format!("{params}, loft_ref loft_room").into(),
+        ),
+        None => (body, None, params.into()),
+    }
+}
+
+fn room_made(size: &str) -> String {
+    format!(
+        "    loft_ref loft_room = loft_ref_null(cx);\n    loft_database(cx, &loft_room, (uint32_t) ({size}));\n"
+    )
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one wrapper: the function's name, signature and body, its storage, and the frame a decode root names"
@@ -7000,19 +7026,8 @@ fn framed(
     storage: &str,
     dv_frame: Option<&str>,
 ) -> String {
-    // The record its roomed variables lie in is the frame's: made before the body, released after.
-    let room = body
-        .strip_prefix(body::ROOM)
-        .and_then(|b| b.split_once("*/\n"));
-    let (body, room, with_room) = match room {
-        Some((size, rest)) => (rest, Some(size), format!("{params}, loft_ref loft_room")),
-        None => (body, None, String::new()),
-    };
-    let params = if room.is_some() {
-        with_room.as_str()
-    } else {
-        params
-    };
+    let (body, room, params) = take_room(body, params);
+    let params = params.as_ref();
     // `@FR-R-CSplit`: a body over the size budget goes out as a chain of parts.
     let fr = format!("{name}__fr");
     let mut parts = split::split(cx.whole, storage, &held(cx, ret).clone(), &fr, params, body);
@@ -7115,10 +7130,7 @@ fn framed(
     push.push_str(walk_enter);
     release.push_str(walk_leave);
     if let Some(size) = room {
-        let _ = writeln!(
-            push,
-            "    loft_ref loft_room = loft_ref_null(cx);\n    loft_database(cx, &loft_room, (uint32_t) ({size}));"
-        );
+        push.push_str(&room_made(size));
         release.push_str("    loft_free_ref(cx, loft_room);\n");
     }
     if ret == CType::Void {
