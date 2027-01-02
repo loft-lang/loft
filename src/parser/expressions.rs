@@ -7895,7 +7895,7 @@ use a separate collection or add after the loop"
             && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
         {
             self.vars.set_amp_link(var_nr);
-            if !self.first_pass && s_type.is_optional() && self.element_is_dense(code) {
+            if !self.first_pass && s_type.is_optional() && self.place_is_dense(code) {
                 self.vars.set_dense_link(var_nr);
             }
             // `@FR-Col-Assign` — a link to an element of a keyed collection: its place sits
@@ -9330,7 +9330,7 @@ use a separate collection or add after the loop"
                 };
                 self.nstore_unwrap_report_as(
                     &inner,
-                    slot_tp,
+                    slot_tp.base(),
                     &what,
                     None,
                     false,

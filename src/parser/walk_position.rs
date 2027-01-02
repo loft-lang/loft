@@ -2381,14 +2381,19 @@ impl Parser {
         (at != usize::MAX).then(|| crate::data::capture_type(&self.data, *rec, at))
     }
 
-    /// `@FR-N-Store` — is `node` an element of a list whose elements hold no null, whatever the
-    /// index answers?  (An `E?` element is read through the holder it is kept in, a field.)
-    pub(crate) fn element_is_dense(&self, node: &Value) -> bool {
-        let place = self.replace_place_of(node);
-        place
-            .filter(|p| matches!(p.steps.last(), Some(PlaceStep::Element)))
-            .and_then(|p| self.place_types(&p))
-            .is_some_and(|ts| !ts.is_empty() && !ts.iter().any(Type::is_optional))
+    /// `@FR-N-Store` — is the place `node` reads declared with a type that holds no null, whatever
+    /// its index answers?  (An element with a tag is read as the field at 0 of its slot, so the
+    /// slot is asked as well: that of an `E?` holds the null.)
+    pub(crate) fn place_is_dense(&self, node: &Value) -> bool {
+        let Some(mut p) = self.replace_place_of(node) else {
+            return false;
+        };
+        let holds_none = |p: &ReplacePlace| {
+            self.place_types(p)
+                .is_some_and(|ts| !ts.is_empty() && !ts.iter().any(Type::is_optional))
+        };
+        holds_none(&p)
+            && (!matches!(p.steps.pop(), Some(PlaceStep::Field { .. })) || holds_none(&p))
     }
 
     /// The declared types the place `p` may have, read off its root variable and its steps:

@@ -3896,7 +3896,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el_vars::set_amp_link(vars, v);
     }
   }
-  if amp_place_rhs && !e.first_pass && v >= 0 && x.tp is TyOptional && el_ex_place_type::is_dense_element(e, vars, x.code) && !vars.linked.dense.contains(v) {
+  if amp_place_rhs && !e.first_pass && v >= 0 && x.tp is TyOptional && el_ex_place_type::is_dense_place(e, vars, x.code) && !vars.linked.dense.contains(v) {
     vars.linked.dense += [v];
   }
   if amp_rhs && op == "=" { el_rebind::note_spelled_link(vars, v); }

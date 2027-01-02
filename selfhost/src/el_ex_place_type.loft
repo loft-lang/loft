@@ -327,16 +327,18 @@ fn holder_record_def(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
-// `Parser::element_is_dense` (`@FR-N-Store`): is `n` an element of a list whose elements hold no
-// null, whatever the index answers?
-pub fn is_dense_element(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
-  c = el_ir::unspan(n);
-  read = el_ir_ask::calls(e, c, "OpGetVector") || el_ir_ask::calls(e, c, "OpGetVectorNullable") || el_ir_ask::calls(e, c, "OpVectorRef") || el_ir_ask::calls(e, c, "OpVectorRefNullable");
-  if !read {
+// `Parser::place_is_dense` (`@FR-N-Store`): is the place `n` reads declared with a type that holds no
+// null, whatever its index answers?  (An element with a tag is read as the field at 0 of its slot, so
+// the slot is asked as well: that of an `E?` holds the null.)
+pub fn is_dense_place(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  slot = place_type(e, vars, n);
+  if slot is TyOptional || slot is TyVoid {
     return false;
   }
-  slot = place_type(e, vars, n);
-  !(slot is TyOptional) && !(slot is TyVoid)
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" { !(place_type(e, vars, args[0]) is TyOptional) } else { true },
+    _ => true
+  }
 }
 
 // The type a place node reads: a variable's, a vector place's element, a record place's field

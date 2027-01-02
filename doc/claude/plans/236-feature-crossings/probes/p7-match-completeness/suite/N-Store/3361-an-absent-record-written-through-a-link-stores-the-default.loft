@@ -1,0 +1,159 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3361, `@FR-N-Store`, `@FR-B-Ref-Write`, @C163 — a value that may be absent, written whole
+// through a `&`, is a store in the place the link names.  A dense place has no null, so it takes its
+// type's default and the store is reported, as at `w[0] = …`.  It kept its old record, silently.
+//
+// Axes this file MOVES:  the link (a parameter, a local link to an element, a field, a value under a
+//                        key, a place behind a variable index, a link to another link, a link to a
+//                        local), what the parameter is given (a local, an element, a field), the
+//                        type (a struct, an enum with fields), the value (a call's answer, an
+//                        element, a local), absent and present, once and in a loop; and the places
+//                        declared `P?` and `E?`, which keep the null.
+// Axes it HOLDS FIXED:   the type has a default.
+//
+// @falsified-at: 52563f59a — by hand, on both backends.
+
+struct P { hp: integer = 7, t: text = "none" }
+struct Q { p: P, o: P?, n: integer }
+enum E { A { x: integer }, B { t: text } }
+struct S { e: E, o: E? }
+struct K { a: text, hp: integer = 7 }
+struct T { h: hash<K[a]> }
+
+fn mk(i: integer) -> P { P { hp: i, t: "n{i}" } }
+fn two() -> vector<P> { [mk(1), mk(2)] }
+fn at(v: vector<P>, i: integer) -> P? { v[i] }
+fn shape(v: vector<E>, i: integer) -> E? { v[i] }
+fn shapes() -> vector<E> { [A { x: 1 }, B { t: "b" }] }
+fn no_row() -> K? { null }
+
+// @EXPECT_WARNING: a nullable `P?` is stored into the place that `p` names of the non-null type `P` — when it is null the slot takes `P`'s default, as `?` gives it
+fn set(p: &P, v: vector<P>, i: integer) { p = at(v, i); }
+// @EXPECT_WARNING: a nullable `P?` is stored into the place that `p` names of the non-null type `P` — when it is null the slot takes `P`'s default, as `?` gives it
+fn set_element(p: &P, v: vector<P>, i: integer) { p = v[i]; }
+// @EXPECT_WARNING: a nullable `P?` is stored into the place that `q` names of the non-null type `P` — when it is null the slot takes `P`'s default, as `?` gives it
+fn set_linked(p: &P, v: vector<P>, i: integer) { q = &p; q = at(v, i); }
+// @EXPECT_WARNING: a nullable `E?` is stored into the place that `e` names of the non-null type `E` — when it is null the slot takes `E`'s default, as `?` gives it
+fn set_shape(e: &E, v: vector<E>, i: integer) { e = shape(v, i); }
+fn set_optional(p: &P?, v: vector<P>, i: integer) { p = at(v, i); }
+
+fn test_a_parameter_given_a_local() {
+  a = mk(3);
+  set(a, two(), 5);
+  assert("{a}" == "{{hp:7,t:\"none\"}}", "absent: {a}");
+  v = two();
+  set(a, v, 1);
+  a.hp += 10;
+  assert("{a} {v[1]}" == "{{hp:12,t:\"n2\"}} {{hp:2,t:\"n2\"}}", "present, a copy: {a} {v[1]}");
+}
+
+fn test_a_parameter_given_a_place() {
+  w = two();
+  set(w[1], two(), 5);
+  q = Q { p: mk(4), o: null, n: 9 };
+  set_element(q.p, two(), 5);
+  assert("{w[1]} {w[0]}" == "{{hp:7,t:\"none\"}} {{hp:1,t:\"n1\"}}", "the element: {w}");
+  assert("{q.p} {q.n}" == "{{hp:7,t:\"none\"}} 9", "the field: {q}");
+  set_element(q.p, two(), 0);
+  assert(q.p.t == "n1", "a present element: {q}");
+}
+
+fn test_a_parameter_that_may_hold_null() {
+  q = Q { p: mk(4), o: mk(5), n: 9 };
+  set_optional(q.o, two(), 5);
+  assert(q.o == null and q.p.hp == 4, "a `P?` place holds the null: {q}");
+  set_optional(q.o, two(), 1);
+  assert((q.o.hp ?? 0) == 2, "and takes a record again: {q}");
+}
+
+fn test_a_link_to_a_parameter() {
+  w = two();
+  set_linked(w[0], two(), 5);
+  assert("{w[0]}" == "{{hp:7,t:\"none\"}}", "through the second link: {w}");
+}
+
+fn test_a_shape() {
+  w = shapes();
+  set_shape(w[1], shapes(), 5);
+  f: E = B { t: "f" };
+  set_shape(f, shapes(), 5);
+  assert("{w} {f}" == "[A {{x:1}},A {{x:0}}] A {{x:0}}", "the first variant: {w} {f}");
+  set_shape(f, shapes(), 1);
+  assert("{f}" == "B {{t:\"b\"}}", "a present one: {f}");
+}
+
+fn test_a_link_to_an_element_and_a_field() {
+  w = two();
+  k = &w[0];
+  // @EXPECT_WARNING: a nullable `P?` is stored into the place that `k` names of the non-null type `P` — when it is null the slot takes `P`'s default, as `?` gives it
+  k = at(two(), 5);
+  assert("{w[0]} {k.hp}" == "{{hp:7,t:\"none\"}} 7", "the element: {w}");
+  q = Q { p: mk(4), o: mk(5), n: 9 };
+  f = &q.p;
+  none: P? = at(two(), 5);
+  // @EXPECT_WARNING: a nullable `P?` is stored into the place that `f` names of the non-null type `P` — when it is null the slot takes `P`'s default, as `?` gives it
+  f = none;
+  o = &q.o;
+  o = at(two(), 5);
+  assert("{q.p} {q.n}" == "{{hp:7,t:\"none\"}} 9" and q.o == null, "the fields: {q}");
+}
+
+fn test_a_link_by_an_index_or_a_key() {
+  w = two();
+  i = len(w) - 1;
+  k = &w[i];
+  // @EXPECT_WARNING: a nullable `P?` is stored into the place that `k` names of the non-null type `P` — when it is null the slot takes `P`'s default, as `?` gives it
+  k = at(two(), 5);
+  assert("{w[1]}" == "{{hp:7,t:\"none\"}}", "a variable index: {w}");
+  t = T { h: [K { a: "x", hp: 1 }] };
+  r = &t.h["x"];
+  // @EXPECT_WARNING: a nullable `K?` is stored into the place that `r` names of the non-null type `K` — when it is null the slot takes `K`'s default, as `?` gives it
+  r = no_row();
+  assert((t.h["x"].hp ?? 0) == 7, "under its key: {t}");
+}
+
+fn test_a_link_to_a_shape() {
+  s = S { e: B { t: "s" }, o: B { t: "o" } };
+  e = &s.e;
+  // @EXPECT_WARNING: a nullable `E?` is stored into the place that `e` names of the non-null type `E` — when it is null the slot takes `E`'s default, as `?` gives it
+  e = shape(shapes(), 5);
+  o = &s.o;
+  o = shape(shapes(), 5);
+  assert("{s.e}" == "A {{x:0}}" and s.o == null, "the fields: {s}");
+  w = shapes();
+  i = len(w) - 1;
+  k = &w[i];
+  // @EXPECT_WARNING: a nullable `E?` is stored into the place that `k` names of the non-null type `E` — when it is null the slot takes `E`'s default, as `?` gives it
+  k = shape(shapes(), 5);
+  assert("{w}" == "[A {{x:1}},A {{x:0}}]", "a variable index: {w}");
+  m: vector<E?> = [A { x: 1 }, B { t: "m" }];
+  n = &m[1];
+  n = shape(shapes(), 5);
+  assert(m[1] == null, "a list of `E?` holds the null: {m}");
+}
+
+fn test_in_a_loop() {
+  w = two();
+  k = &w[0];
+  seen = "";
+  for i in 1..4 {
+    // @EXPECT_WARNING: a nullable `P?` is stored into the place that `k` names of the non-null type `P` — when it is null the slot takes `P`'s default, as `?` gives it
+    k = at(two(), i);
+    seen += "{w[0].hp} ";
+  }
+  assert(seen == "2 7 7 ", "each pass: {seen}");
+}
+
+fn test_a_link_to_a_local() {
+  b = mk(3);
+  l = &b;
+  l = at(two(), 5);
+  assert(b == null, "a local holds the null: {b}");
+  c: P = mk(3);
+  m = &c;
+  // @EXPECT_WARNING: a nullable `P?` is stored into the place that `m` names of the non-null type `P` — it becomes null there
+  m = at(two(), 5);
+  assert("{c}" == "null", "as `c = …` does: {c}");
+}

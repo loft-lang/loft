@@ -1,0 +1,113 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3806, `@FR-B-Ref-Write`, `@FR-B-Ref-Alias`, `@FR-O-Owner` — a record written whole through a
+// link that links another link, or a `&` parameter, is written into the place both name.  The place
+// kept its old record, and a store was left behind, freed twice or read after it was gone.
+//
+// Axes this file MOVES:  what the link links (a parameter, a link to an element, a link to a local, a
+//                        link that links one of these itself), what the parameter is given (an
+//                        element, a local), the value (a call's answer, a literal, a local, an
+//                        element, a choice), the type (a struct, an enum with fields), and a loop
+//                        that links again after the write.
+// Axes it HOLDS FIXED:   the value is present; the record holds a number and a text.
+//
+// @falsified-at: 52563f59a — by hand, on both backends.
+
+struct P { hp: integer, t: text }
+enum E { A { x: integer }, B { t: text } }
+
+fn mk(i: integer) -> P { P { hp: i, t: "n{i}" } }
+fn by_call(p: &P) { q = &p; q = mk(5); }
+fn by_literal(p: &P) { q = &p; q = P { hp: 5, t: "five" }; }
+fn by_local(p: &P) { o = mk(5); q = &p; q = o; o.hp = 50; }
+fn by_element(p: &P, v: vector<P>) { q = &p; q = v[0]; q.hp += 1; }
+fn by_choice(p: &P, c: boolean) { q = &p; q = if c { mk(5) } else { P { hp: 6, t: "six" } }; }
+fn by_two(p: &P) { q = &p; r = &q; r = mk(5); }
+fn by_shape(e: &E) { q = &e; q = B { t: "five" }; }
+fn by_element_link(w: vector<P>) { k = &w[0]; q = &k; q = mk(5); }
+fn in_a_loop(p: &P) -> P { b = mk(9); q = &b; for i in 0..3 { q = mk(i); q = &p; } b }
+
+fn test_a_call() {
+  w = [mk(1)];
+  by_call(w[0]);
+  b = mk(1);
+  by_call(b);
+  assert("{w[0]} {b}" == "{{hp:5,t:\"n5\"}} {{hp:5,t:\"n5\"}}", "an element and a local: {w} {b}");
+}
+
+fn test_a_literal() {
+  w = [mk(1)];
+  by_literal(w[0]);
+  b = mk(1);
+  by_literal(b);
+  assert("{w[0]} {b.t}" == "{{hp:5,t:\"five\"}} five", "an element and a local: {w} {b}");
+}
+
+fn test_a_local_is_copied() {
+  w = [mk(1)];
+  by_local(w[0]);
+  b = mk(1);
+  by_local(b);
+  assert("{w[0].hp} {b.hp}" == "5 5", "its later write stays its own: {w} {b}");
+}
+
+fn test_an_element_is_copied() {
+  v = [mk(8)];
+  w = [mk(1)];
+  by_element(w[0], v);
+  assert("{w[0]} {v[0]}" == "{{hp:9,t:\"n8\"}} {{hp:8,t:\"n8\"}}", "the list it came from is as it was: {w} {v}");
+}
+
+fn test_a_choice() {
+  w = [mk(1)];
+  by_choice(w[0], true);
+  b = mk(1);
+  by_choice(b, false);
+  assert("{w[0].t} {b.t}" == "n5 six", "either arm: {w} {b}");
+}
+
+fn test_two_links_on() {
+  w = [mk(1)];
+  by_two(w[0]);
+  b = mk(1);
+  by_two(b);
+  assert("{w[0].hp} {b.t}" == "5 n5", "an element and a local: {w} {b}");
+}
+
+fn test_a_shape() {
+  w: vector<E> = [A { x: 1 }];
+  by_shape(w[0]);
+  e: E = A { x: 1 };
+  by_shape(e);
+  assert("{w[0]} {e}" == "B {{t:\"five\"}} B {{t:\"five\"}}", "an element and a local: {w} {e}");
+}
+
+fn test_a_link_to_an_element() {
+  w = [mk(1), mk(2)];
+  by_element_link(w);
+  assert("{w[0]} {w[1].hp}" == "{{hp:5,t:\"n5\"}} 2", "through the parameter's list: {w}");
+  k = &w[1];
+  q = &k;
+  q = mk(6);
+  assert("{w[1].t} {k.t} {q.t}" == "n6 n6 n6", "the three names: {w} {k} {q}");
+}
+
+fn test_a_link_to_a_local() {
+  b = mk(1);
+  k = &b;
+  q = &k;
+  q = mk(5);
+  assert("{b.t} {k.t} {q.t}" == "n5 n5 n5", "the three names: {b} {k} {q}");
+  q = P { hp: 6, t: "six" };
+  assert("{b.t} {k.hp}" == "six 6", "again: {b} {k}");
+}
+
+fn test_linked_again_after_the_write() {
+  w = [mk(1)];
+  first = in_a_loop(w[0]);
+  assert("{first.t} {w[0].t}" == "n0 n2", "the first write goes to the local: {first} {w}");
+  b = mk(1);
+  first = in_a_loop(b);
+  assert("{first.t} {b.t}" == "n0 n2", "and with a local given: {first} {b}");
+}

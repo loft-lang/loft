@@ -185,13 +185,15 @@ fn in_a_name(b: integer) -> boolean { b >= 48 && b <= 57 || b >= 65 && b <= 90 |
 
 // The text constants the program and its libraries write, read from the unit `whole` and as they are at run
 // time: each is a `loft_lit(cx, "…", n)` behind the runtime's own text.  A string of the runtime is none of
-// them, nor is the source file a fault, a log line or an `assert` names.
+// them, nor is the source file a fault, a log line or an `assert` names.  The texts of its constant tables
+// come last.
 pub fn program_texts(whole: text) -> vector<text> {
   runtime = whole.find(cgen_tidy::RUNTIME_END);
   c = if runtime == null { whole } else { whole[runtime! + cgen_tidy::RUNTIME_END.size()..whole.size()] };
   out: vector<text> = [];
   // The function of every call the text stands in, outermost first.
   calls: vector<text> = [];
+  tabled: vector<text> = [];
   n = c.size();
   i = 0;
   #decreases n - i
@@ -250,11 +252,58 @@ pub fn program_texts(whole: text) -> vector<text> {
         }
         if !place { out += [text_from_bytes(said)]; }
       }
+    } else if b == 108 && c.byte_at(i + 1) == 111 && i >= 9 && i + TABLE.size() <= n && c[i - 9..i] == "uint32_t " && c[i..i + TABLE.size()] == TABLE {
+      i += TABLE.size();
+      table_texts(c, i, tabled);
     } else {
       i += 1;
     }
   }
-  out
+  out + tabled
+}
+
+// What the name of a constant table's words starts with in the C.
+const TABLE = "loft_cwords_";
+
+// The texts of a constant table (`TABLE = ["a.txt", …]`), which the C holds from `at` as the words of its
+// store: pairs of four bytes, the first pair the store's own.  A record opens with its size in pairs, below
+// zero where it is free, and one that is a text has its length behind that, then its bytes.
+fn table_texts(c: text, at: integer, out: &vector<text>) {
+  i = at;
+  #decreases c.size() - i
+  while i < c.size() && c.byte_at(i) != 123 && c.byte_at(i) != 10 { i += 1; }
+  words: vector<integer> = [];
+  w = -1;
+  #decreases c.size() - i
+  while i < c.size() && c.byte_at(i) != 125 && c.byte_at(i) != 10 {
+    b = c.byte_at(i);
+    if b >= 48 && b <= 57 {
+      w = (if w < 0 { 0 } else { w * 10 }) + b - 48;
+    } else if w >= 0 {
+      words += [w];
+      w = -1;
+    }
+    i += 1;
+  }
+  k = 2;
+  #decreases len(words) - k
+  while k + 1 < len(words) {
+    free = words[k]! > 2147483647;
+    size = if free { 4294967296 - words[k]! } else { words[k]! };
+    if size == 0 {
+      break;
+    }
+    length = words[k + 1]!;
+    behind = min(k + 2 * size, len(words));
+    if !free && length > 0 && length <= 4 * (behind - k - 2) {
+      bytes: vector<u8> = [];
+      for j in 0..length {
+        bytes += [((words[k + 2 + j / 4]! >> (8 * (j % 4))) & 255) as u8];
+      }
+      if is_text(bytes) && !bytes.contains(0) { out += [text_from_bytes(bytes)]; }
+    }
+    k += 2 * size;
+  }
 }
 
 fn is_extension(l: text) -> boolean {

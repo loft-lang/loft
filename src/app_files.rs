@@ -120,7 +120,7 @@ fn takes_a_place(function: &str) -> bool {
 
 /// The text constants the program and its libraries write (@C164), read from the unit `c`: each is a
 /// `loft_lit(cx, "…", n)` behind the runtime's own text.  A string of the runtime is none of them, nor is
-/// the source file a fault, a log line or an `assert` names.
+/// the source file a fault, a log line or an `assert` names.  The texts of its constant tables come last.
 pub(crate) fn program_texts(c: &str) -> Vec<String> {
     let c = loft::c::written_for_program(c);
     let mut out = Vec::new();
@@ -171,7 +171,42 @@ pub(crate) fn program_texts(c: &str) -> Vec<String> {
             _ => i += 1,
         }
     }
+    for part in c.split("uint32_t loft_cwords_").skip(1) {
+        let line = part.split('\n').next().unwrap_or_default();
+        if let Some((_, words)) = line.split_once("[] = { ") {
+            table_texts(words, &mut out);
+        }
+    }
     out
+}
+
+/// The texts of a constant table (`TABLE = ["a.txt", …]`), which the C holds as the `words` of its
+/// store: pairs of `u32`, the first pair the store's own.  A record opens with its size in pairs, below
+/// zero where it is free, and one that is a text has its length behind that, then its bytes.
+fn table_texts(words: &str, out: &mut Vec<String>) {
+    let words: Vec<u32> = words
+        .split([',', ' ', 'u', '}', ';'])
+        .filter_map(|w| w.parse().ok())
+        .collect();
+    let mut at = 2;
+    while let Some(&[size, length]) = words.get(at..at + 2) {
+        let size = size.cast_signed();
+        let behind = at + 2 * size.unsigned_abs() as usize;
+        if behind == at {
+            break;
+        }
+        let length = length as usize;
+        let held = words.get(at + 2..behind.min(words.len())).unwrap_or(&[]);
+        if size > 0 && length > 0 && length <= 4 * held.len() {
+            let bytes = held.iter().flat_map(|w| w.to_le_bytes()).take(length);
+            if let Ok(text) = String::from_utf8(bytes.collect())
+                && !text.contains('\0')
+            {
+                out.push(text);
+            }
+        }
+        at = behind;
+    }
 }
 
 /// The C string that opens at `*i`, as it is at run time (a byte that is no printable ASCII is written as
