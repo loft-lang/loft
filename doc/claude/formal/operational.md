@@ -775,7 +775,7 @@ drift apart; verified both backends —
   divergence it catches is filed on its own.
 - **D-op-2** — interpreter/native divergences are test-caught, not definition-caught.  Not
   resolvable in a release, for D-op-1's reason.
-- **D-op-28** — (E-Place-Held), an element of a NESTED list the called function lets grow by a path
+- **D-op-28** *(loft#3482)* — (E-Place-Held), an element of a NESTED list the called function lets grow by a path <!-- doc-lint: ok -->
   with a `!` (`e.defs[0]!.list += […]`).  Handed as a written-out path (`e.defs[0]!.list[1]!`) it is
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
