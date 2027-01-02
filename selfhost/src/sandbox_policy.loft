@@ -29,6 +29,8 @@ pub struct SandboxConfig {
   pub unread: integer,
   pub profiles: vector<SandboxProfile>,
   pub designations: vector<SandboxDesig>,
+  // The directory of the policy: the program's own package, whose functions are the host's.
+  pub home: text = "",
 }
 
 pub fn empty_sandbox_config() -> SandboxConfig {
@@ -179,7 +181,10 @@ pub fn policy_file(f: text) -> text {
 // `sandbox::policy_of`: the policy that judges the program `f`.
 pub fn policy_of(f: text) -> SandboxConfig {
   toml = policy_file(f);
-  if toml == "" { empty_sandbox_config() } else { parse_sandbox_config(file(toml).content() ?? "") }
+  if toml == "" { return empty_sandbox_config(); }
+  cfg = parse_sandbox_config(file(toml).content() ?? "");
+  cfg.home = sb_parent_dir(toml);
+  cfg
 }
 
 // `sandbox::nothing_designated`: what `loft sandbox-check` says of a program in which no code is

@@ -174,6 +174,8 @@ pub struct SandboxConfig {
     /// The first line of the policy that this reader cannot read whole.  The program is refused
     /// for it: the code the line means to guard would run unguarded.
     pub unread: Option<u32>,
+    /// The directory of the policy: the program's own package, whose functions are the host's.
+    pub home: Option<std::path::PathBuf>,
 }
 
 impl SandboxConfig {
@@ -305,10 +307,14 @@ pub fn policy_file(program: &str) -> Option<std::path::PathBuf> {
 /// a program asks this.
 #[must_use]
 pub fn policy_of(program: &str) -> SandboxConfig {
-    policy_file(program)
-        .and_then(|toml| crate::file_access::read_to_string(toml).ok())
+    let Some(toml) = policy_file(program) else {
+        return SandboxConfig::default();
+    };
+    let mut policy = crate::file_access::read_to_string(&toml)
         .map(|content| parse_sandbox_config(&content))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    policy.home = toml.parent().map(std::path::Path::to_path_buf);
+    policy
 }
 
 /// What `loft sandbox-check` says of a `program` in which no code is designated: where it looked
@@ -609,6 +615,41 @@ fn referenced_defs(
     }
 }
 
+/// The functions `from` reaches itself, in order: those it names, and what a load or a function the
+/// compiler wrote runs for it ([`referenced_defs`]).
+pub(crate) fn reached_by(data: &Data, fn_refs: &HashMap<u32, HashSet<u32>>, from: u32) -> Vec<u32> {
+    let mut refs = HashSet::new();
+    referenced_defs(data, fn_refs, from, &mut refs);
+    let mut refs: Vec<u32> = refs
+        .into_iter()
+        .filter(|&d| {
+            !compiler_wrote(data, d)
+                && (!Data::is_bound_stub_name(data.def(d).name()) || !bodiless(data, d))
+        })
+        .collect();
+    refs.sort_unstable();
+    refs
+}
+
+/// Is `d` an instance of a template the standard library writes (`@FR-G-Mono`)?
+pub(crate) fn stdlib_instance(data: &Data, d: u32) -> bool {
+    stdlib_template_files(data).contains(data.def(d).position.file.as_str())
+}
+
+/// The files the standard library's own templates are written in.  Only a written template says so:
+/// a type the program made (`vector<W>`) also counts as the standard library's, and it stands in the
+/// program's own file.
+fn stdlib_template_files(data: &Data) -> HashSet<&str> {
+    data.definitions
+        .iter()
+        .filter(|d| {
+            d.source == crate::data::STD_SOURCE && d.def_type == DefType::Generic && !d.made
+        })
+        .map(|d| d.position.file.as_str())
+        .filter(|f| !f.is_empty())
+        .collect()
+}
+
 /// Is `d` a function the compiler wrote for the program and no program names: the function a
 /// default is computed in, the release or copy of a value with a hook inside it, the drain of a
 /// load?  Admission judges what its body reaches, as part of the function that calls it.  A
@@ -627,6 +668,41 @@ fn compiler_wrote(data: &Data, d: u32) -> bool {
             ]
             .iter()
             .any(|s| name.ends_with(s)))
+}
+
+/// The functions a dispatcher the compiler wrote ([`Data::is_written_dispatcher`]) leads to: what
+/// its body calls beside the operators it chooses by.
+#[must_use]
+pub fn dispatched_to(data: &Data, d: u32) -> Vec<u32> {
+    let mut named = HashSet::new();
+    referenced_by_body(data, d, &mut named, &mut Vec::new());
+    let mut out: Vec<u32> = named
+        .into_iter()
+        .filter(|&f| !data.def(f).is_operator())
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Does anything beside a load call the `upgrade` routine `d`: a function of the program, itself
+/// included?  A load calls it through the one the compiler wrote for it
+/// ([`upgrade_names::routine_name`]).
+#[must_use]
+pub fn called_beside_a_load(data: &Data, d: u32) -> bool {
+    (0..data.definitions.len() as u32).any(|f| {
+        let mut named = HashSet::new();
+        referenced_by_body(data, f, &mut named, &mut Vec::new());
+        named.contains(&d) && !data.def(f).name().starts_with("n___upgrade_")
+    })
+}
+
+/// Is `d` a declaration alone: no body, no native code behind it and no gate?
+fn bodiless(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    matches!(data.body(d).code.unspan(), Value::Null)
+        && def.native().is_empty()
+        && def.c_sig.is_empty()
+        && def.cap().is_empty()
 }
 
 /// Does a call of `d` make values of what a store file or a text says?
@@ -890,6 +966,10 @@ pub enum CapViolation {
         symbol: u32,
         c_symbol: String,
     },
+    /// `from` is itself bound to native code — `c_symbol` for a `#c`, empty for a `#native` —
+    /// and its profile does not set `native_ffi`.  It has no loft body to judge, so designating
+    /// it says nothing about what it does.
+    OwnNative { from: u32, c_symbol: String },
 }
 
 /// @PLN86 — the library a def belongs to, the wholesale-admission key for
@@ -948,19 +1028,20 @@ pub fn admit_capabilities(
     entries.sort_unstable();
     // `@FR-Cap-Safe`, `@FR-G-Mono` — an instance of a stdlib template is that template's body
     // at the program's types: it is declared where the template is, and carries its gate.
-    // Only a written template says so: a type the program made (`vector<W>`) also counts as the
-    // standard library's, and it stands in the program's own file.
-    let std_files: HashSet<&str> = data
-        .definitions
-        .iter()
-        .filter(|d| {
-            d.source == crate::data::STD_SOURCE && d.def_type == DefType::Generic && !d.made
-        })
-        .map(|d| d.position.file.as_str())
-        .filter(|f| !f.is_empty())
-        .collect();
+    let std_files = stdlib_template_files(data);
     for from in entries {
         let profile = config.profiles.get(&sandboxed[&from]);
+        // Machine code is the host's to admit, whoever designated the function bound to it: so
+        // it is asked here, of every designated function, called or not.
+        let own = data.def(from);
+        if (!own.native().is_empty() || !own.c_sig.is_empty())
+            && !profile.is_some_and(|p| p.native_ffi)
+        {
+            violations.push(CapViolation::OwnNative {
+                from,
+                c_symbol: own.c_symbol.clone(),
+            });
+        }
         let mut refs = HashSet::new();
         referenced_defs(data, fn_refs, from, &mut refs);
         let mut refs: Vec<u32> = refs.into_iter().collect();
@@ -969,6 +1050,11 @@ pub fn admit_capabilities(
             // Another sandboxed def: admitted under its own profile, not a leaf.  One the compiler
             // wrote: what it reaches is among `refs`.
             if sandboxed.contains_key(&symbol) || compiler_wrote(data, symbol) {
+                continue;
+            }
+            // `@FR-G-Mono` — what a bound of a template promises is no function: it has no body,
+            // and each instance calls the one its type has and is judged by that.
+            if Data::is_bound_stub_name(data.def(symbol).name()) && bodiless(data, symbol) {
                 continue;
             }
             // LIBRARY-FIRST: a wholesale-allowed library admits every symbol in
@@ -1070,7 +1156,8 @@ impl CapViolation {
             Self::UngrantedCap { from, .. }
             | Self::UntaggedSymbol { from, .. }
             | Self::ExternalFfi { from, .. }
-            | Self::CBinding { from, .. } => *from,
+            | Self::CBinding { from, .. }
+            | Self::OwnNative { from, .. } => *from,
         }
     }
 
@@ -1082,13 +1169,14 @@ impl CapViolation {
             | Self::UntaggedSymbol { symbol, .. }
             | Self::ExternalFfi { symbol, .. }
             | Self::CBinding { symbol, .. } => *symbol,
+            Self::OwnNative { from, .. } => *from,
         }
     }
 }
 
 /// A def's human-readable name for diagnostics: what its author wrote, which is also what the
 /// selector `fn:<name>` of a designation names (loft#3593: a method and a `drop` hook too).
-fn display_name(data: &Data, def_nr: u32) -> String {
+pub(crate) fn display_name(data: &Data, def_nr: u32) -> String {
     let n = data.def(def_nr).name();
     // The two thread starters a program never names: the source construct is what it wrote.
     if n == "OpParallelBegin" {
@@ -1101,10 +1189,33 @@ fn display_name(data: &Data, def_nr: u32) -> String {
     {
         return "for … par(…)".to_string();
     }
-    if n.starts_with("t_") {
-        return data.def(def_nr).original_name();
+    let instance = n.starts_with("t_") || n.starts_with("i_");
+    let written = if instance {
+        data.def(def_nr).original_name()
+    } else {
+        n.strip_prefix("n_").unwrap_or(n).to_string()
+    };
+    // The default of an interface's method goes by the method's name (`@FR-G-Default`).
+    if let Some((_, _, method)) = Data::parse_iface_default_fn(&format!("n_{written}")) {
+        return method.to_string();
     }
-    n.strip_prefix("n_").unwrap_or(n).to_string()
+    if instance {
+        return written;
+    }
+    let n = written.as_str();
+    // A lambda of a template goes by one name in every instance.
+    if n.starts_with("__lambda_")
+        && let Some(at) = n.find("_in_i_")
+    {
+        return n[..at].to_string();
+    }
+    // The function that chooses among the overloads of one name goes by that name.
+    if data.is_written_dispatcher(def_nr)
+        && let Some(at) = n.find("__dyn_").or_else(|| n.find("__sel_"))
+    {
+        return n[..at].to_string();
+    }
+    n.to_string()
 }
 
 /// @PLN86 step 2.5 — the source position of the FIRST reference to `symbol` in
@@ -1262,6 +1373,19 @@ pub fn describe_violation(
              cannot admit this — a capability says what data the script may touch, and a C \
              call runs machine code loft cannot inspect."
         ),
+        CapViolation::OwnNative { c_symbol, .. } => {
+            let how = if c_symbol.is_empty() {
+                "declared with `#native`".to_string()
+            } else {
+                format!("bound by `#c` to the C symbol `{c_symbol}`")
+            };
+            format!(
+                "{pos}: sandboxed `{from_name}` is {how} — native code is not permitted \
+                 (`native_ffi = false`).\n  fix: declare it in a library of the host and name \
+                 that library in `allow_libs` (you vet its native code), or set \
+                 `native_ffi = true` for this profile."
+            )
+        }
     }
 }
 
@@ -2183,9 +2307,13 @@ pub fn describe_list_write_violation(
     format!(
         "{position}: sandboxed `{from}` changes a list it was given with `{callee}` — a sandboxed \
          script may not directly mutate host data.\n  fix: work on a copy (`c = v; \
-         c.{callee}(…);`), or let the host grant `update` on the field that holds the list."
+         c.{callee}(…);`), or let the host grant `update` on the field that holds the list.  {BEHIND_A_REFERENCE}"
     )
 }
+
+/// What the author does about a write refused for the stored reference it goes through.
+const BEHIND_A_REFERENCE: &str = "What a `reference<T>` leads to is taken for the host's: write the \
+     record itself, before the reference to it is made or instead of through it.";
 
 /// @PLN86 step 2.4 — render a no-raw-write violation as an actionable error.
 #[must_use]
@@ -2197,14 +2325,15 @@ pub fn describe_raw_write_violation(data: &Data, v: &RawWriteViolation) -> Strin
          which could break an invariant.\n  fix: mutate only through an allow-listed write \
          operation (a `*.write` capability such as `damage(e, 10)`); construct new values \
          freely.  A write through a link names no field: where the profile grants the field \
-         `r = &x.field` links to, write `x.field = …` itself.",
+         `r = &x.field` links to, write `x.field = …` itself.  {BEHIND_A_REFERENCE}",
         v.position
     )
 }
 
 /// @PLN86 P6.4 (F4) — a sandboxed read of a host field whose `#read` capability the
 /// active profile does not grant.  Reads are default-allow, so this fires only on a
-/// field the host explicitly marked private with a `#read` link.
+/// field the host explicitly marked private with a `#read` link, or on one that holds a function
+/// and carries no link: `token` is then the field's name (`Host.act`), which no profile grants.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldReadViolation {
     pub def: u32,
@@ -2244,9 +2373,20 @@ pub fn field_read_violations(
 #[must_use]
 pub fn describe_field_read_violation(data: &Data, v: &FieldReadViolation) -> String {
     let from = display_name(data, v.def);
+    if !v.token.contains('#') {
+        return format!(
+            "{}: sandboxed `{from}` reads `{}`, a host field that holds a function and carries no \
+             mark — not permitted, since nothing judges what that function does.\n  fix: mark the \
+             field where it is declared (`f: fn(…) group#read`) and add that `group#read` to \
+             `allow`, or hand the function over as a parameter.",
+            v.position, v.token
+        );
+    }
     format!(
         "{}: sandboxed `{from}` reads a host field that needs capability `{}` — not \
-         granted.\n  fix: add `{}` to `allow`, or read only fields the profile permits.",
+         granted.\n  fix: add `{}` to `allow`, or read only fields the profile permits.  \
+         A record or a list put into a record the script built is read as the host's: print the \
+         fields one by one, or a record of plain fields made from them.",
         v.position, v.token, v.token
     )
 }
@@ -2266,10 +2406,10 @@ pub struct FieldUpdateViolation {
 /// @PLN86 P6.4 (F5) — the field-update admission: every recorded sandboxed write of
 /// an `#update`-linked host field whose token the writing def's profile does not grant.
 #[must_use]
-pub fn field_update_violations(
+pub fn field_update_violations<'a>(
     config: &SandboxConfig,
     sandboxed: &HashMap<u32, String>,
-    member_access: &HashMap<(u32, String), Vec<String>>,
+    links: impl Fn(u32, &str) -> &'a [String],
     field_updates: &HashMap<u32, Vec<(u32, String, Position)>>,
 ) -> Vec<FieldUpdateViolation> {
     let mut out = Vec::new();
@@ -2279,10 +2419,8 @@ pub fn field_update_violations(
         }
         let profile = config.profiles.get(&sandboxed[&def]);
         for (struct_def, field, position) in writes {
-            let updates = member_access
-                .get(&(*struct_def, field.clone()))
-                .into_iter()
-                .flatten()
+            let updates = links(*struct_def, field)
+                .iter()
                 .filter(|t| t.ends_with("#update"));
             for token in updates {
                 if !profile.is_some_and(|p| p.allows(token)) {
@@ -2326,10 +2464,10 @@ pub struct FieldAppendViolation {
 /// @PLN86 P6.4 (F6) — the field-append admission: every recorded sandboxed append to an
 /// `#append`-linked host field whose token the writing def's profile does not grant.
 #[must_use]
-pub fn field_append_violations(
+pub fn field_append_violations<'a>(
     config: &SandboxConfig,
     sandboxed: &HashMap<u32, String>,
-    member_access: &HashMap<(u32, String), Vec<String>>,
+    links: impl Fn(u32, &str) -> &'a [String],
     field_appends: &HashMap<u32, Vec<(u32, String, Position)>>,
 ) -> Vec<FieldAppendViolation> {
     let mut out = Vec::new();
@@ -2339,10 +2477,8 @@ pub fn field_append_violations(
         }
         let profile = config.profiles.get(&sandboxed[&def]);
         for (struct_def, field, position) in writes {
-            let appends = member_access
-                .get(&(*struct_def, field.clone()))
-                .into_iter()
-                .flatten()
+            let appends = links(*struct_def, field)
+                .iter()
                 .filter(|t| t.ends_with("#append"));
             for token in appends {
                 if !profile.is_some_and(|p| p.allows(token)) {

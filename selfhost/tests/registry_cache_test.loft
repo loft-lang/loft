@@ -348,7 +348,7 @@ fn test_a_package_in_its_place() {
   has(lil_registry_cache::place_package(cache, "zp", "0.2.0", good).problem, "is not packed as zp-0.2.0/loft.toml; nothing was installed");
   has(lil_registry_cache::place_package(cache, "zq", "0.1.0", lil_registry_cache::bytes_of("no archive")).problem, "extract zq-0.1.0");
   has(lil_registry_cache::place_package(cache, "../zp", "0.1.0", good).problem, "is no name for a package directory");
-  assert([for n in list_dir(cache)! { n }].join(",") == "zp-0.1.0", "nothing else is left: {list_dir(cache)!}");
+  assert([for n in list_dir(cache)! { n }].join(",") == "zp-0.1.0,zp-0.1.0.tar.gz", "the package and its archive, and nothing else: {list_dir(cache)!}");
   found = lil_registry_cache::installed_in(cache);
   assert(len(found) == 1 && found[0]!.name == "zp" && found[0]!.version == "0.1.0", "and it is found: {found}");
   clear(d);

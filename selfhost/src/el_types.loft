@@ -1345,6 +1345,17 @@ pub fn names_type_var(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
+// Is a value of type `t` a function, or a list or a tuple of them?  A record in it is no part of the
+// answer: its own members are asked for where they are read.
+pub fn hands_a_function(t: ir::TypeT) -> boolean {
+  match base(t) {
+    TyFunction => true,
+    TyVector { inner } => hands_a_function(inner),
+    TyTuple { elems } => len([for m in elems if hands_a_function(m) { 1 }]) > 0,
+    _ => false
+  }
+}
+
 pub fn any_names_type_var(e: el::El, ts: vector<ir::TypeT>) -> boolean {
   for t in ts {
     if names_type_var(e, t) {

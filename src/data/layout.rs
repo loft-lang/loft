@@ -690,6 +690,21 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
 /// unresolved or opaque type answers `true`, as in [`type_may_hold`].
 #[must_use]
 pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
+    any_stored_ref(data, from, true, &|_| true)
+}
+
+/// Can a stored reference inside a value of type `from` lead to a value of type `to`?  What is
+/// reached through it lies in no store the value owns (`@FR-B-Ref-StoredRef`).
+#[must_use]
+pub fn stored_ref_leads_to(data: &Data, from: &Type, to: &Type) -> bool {
+    any_stored_ref(data, from, false, &|target| {
+        type_may_hold(data, target, std::slice::from_ref(to))
+    })
+}
+
+/// Is there a stored reference anywhere inside a value of type `from` whose type `wanted` takes?
+/// A type that says nothing about what it holds answers `opaque`.
+fn any_stored_ref(data: &Data, from: &Type, opaque: bool, wanted: &dyn Fn(&Type) -> bool) -> bool {
     let mut seen: Vec<u32> = Vec::new();
     let mut work = vec![from];
     while let Some(t) = work.pop() {
@@ -701,7 +716,8 @@ pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
             other => other,
         };
         // The field's type carries the share marker (`u16::MAX`) that selects its layout.
-        if matches!(t.base(), Type::Reference(_, _)) && t.depend().contains(&u16::MAX) {
+        if matches!(t.base(), Type::Reference(_, _)) && t.depend().contains(&u16::MAX) && wanted(t)
+        {
             return true;
         }
         match t.base() {
@@ -722,7 +738,7 @@ pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
                     work.extend(data.def(r).attributes.iter().map(|a| &a.typedef));
                 }
             }
-            Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
+            Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) if opaque => return true,
             _ => {}
         }
     }

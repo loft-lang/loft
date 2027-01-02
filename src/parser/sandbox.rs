@@ -6,7 +6,8 @@
 //! what the sandboxed code can reach (definitions, FFI bridges, capability links), and the
 //! admission, totality, raw-write and complexity reports a host reads before running it.
 
-use super::{Parser, Value};
+use super::{DefType, Parser, Value};
+use crate::data::STD_SOURCE;
 use std::collections::HashMap;
 
 impl Parser {
@@ -40,19 +41,107 @@ impl Parser {
     /// IS such a def's code — made after parsing (`@FR-R-PureReuse`'s shared-call clause), so
     /// the parse never saw it to designate (loft#2158).  Read as an undesignated helper, it
     /// was refused, or, behind an allowed library, would have escaped the walk.
+    ///
+    /// `@FR-G-Mono`, `@FR-Disp-Trigger` — so are an instance of a designated template, and the
+    /// dispatcher the compiler writes over functions that are ALL designated: a policy names
+    /// what the author wrote.  A form with a source that is not designated stays outside.
     fn designations(&self) -> std::borrow::Cow<'_, HashMap<u32, String>> {
-        let adopted: Vec<(u32, String)> = self
-            .data
-            .twins
-            .ir_origins()
-            .filter_map(|(v, o)| self.def_sandbox.get(&o).map(|p| (v, p.clone())))
-            .collect();
-        if adopted.is_empty() {
+        if self.def_sandbox.is_empty() {
             return std::borrow::Cow::Borrowed(&self.def_sandbox);
         }
         let mut all = self.def_sandbox.clone();
-        all.extend(adopted);
-        std::borrow::Cow::Owned(all)
+        let mut dispatchers: Vec<u32> = (0..self.data.definitions.len() as u32)
+            .filter(|&d| self.data.is_written_dispatcher(d))
+            .collect();
+        // A dispatcher may lead to an instance, a variant be one of either, and an instance come
+        // from a variant: each round adopts what the last one made known.
+        loop {
+            let known = all.len();
+            for (&d, (origin, _)) in self
+                .instance_origins
+                .iter()
+                .chain(&self.sandbox_lambda_forms)
+            {
+                if let Some(p) = all.get(origin).cloned() {
+                    all.entry(d).or_insert(p);
+                }
+            }
+            for (v, o) in self.data.twins.ir_origins() {
+                if let Some(p) = all.get(&o).cloned() {
+                    all.insert(v, p);
+                }
+            }
+            dispatchers.retain(|&d| {
+                let leads_to = crate::sandbox::dispatched_to(&self.data, d);
+                let Some(first) = leads_to.first().and_then(|f| all.get(f)).cloned() else {
+                    return true;
+                };
+                let whole = leads_to.iter().all(|f| all.contains_key(f));
+                if whole {
+                    all.entry(d).or_insert(first);
+                }
+                !whole
+            });
+            if all.len() == known {
+                return std::borrow::Cow::Owned(all);
+            }
+        }
+    }
+
+    /// Record the sandbox profile of the function being parsed, whose author calls it `name`, so
+    /// the admission walk and the nesting guard know it is restricted; its body is parsed
+    /// restricted from here on.  The host decides, by `fn:<name>` or a path selector matching the
+    /// source file (#631), never the source: a script cannot mark itself.  Derived anew on every
+    /// pass (`def_sandbox` is cleared at parse start).
+    pub(super) fn designate(&mut self, name: &str) {
+        let file = self.data.def(self.context).position().file;
+        let profile = (self.sandbox.designation_for(name, file.as_str())).map(str::to_string);
+        // What a library's function does is noted as well, for a mark that is not taken on its word.
+        self.in_sandbox = profile.is_some()
+            || (self.sandbox.is_active() && self.data.def(self.context).source != STD_SOURCE);
+        if let Some(profile) = profile {
+            self.def_sandbox.insert(self.context, profile);
+        }
+    }
+
+    /// `@FR-Cap-Read` — the sandboxed reads of a `#read` field: those recorded where they stand,
+    /// and those of a whole value a template types by a variable, which are known per instance
+    /// ([`Parser::sandbox_open_reads`]).
+    fn all_field_reads(
+        &self,
+        counts: &dyn Fn(u32) -> bool,
+    ) -> HashMap<u32, Vec<(String, crate::lexer::Position)>> {
+        let mut all = self.sandbox_field_reads.clone();
+        for (d, (origin, bindings)) in self
+            .instance_origins
+            .iter()
+            .chain(&self.sandbox_lambda_forms)
+        {
+            if !counts(*d) {
+                continue;
+            }
+            if let Some(members) = self.sandbox_open_fields.get(origin)
+                && bindings
+                    .iter()
+                    .any(|(_, bound)| super::fields::hands_a_function(bound))
+            {
+                all.entry(*d).or_default().extend(members.iter().cloned());
+            }
+            let Some(places) = self.sandbox_open_reads.get(origin) else {
+                continue;
+            };
+            let (mut seen, mut links) = (std::collections::HashSet::new(), Vec::new());
+            for (_, bound) in bindings {
+                self.collect_read_links(bound, &mut seen, &mut links);
+            }
+            let reads = all.entry(*d).or_default();
+            // Filling the instance read the value at its type too, at the place of the call.
+            reads.retain(|(t, _)| !links.contains(t));
+            for at in places {
+                reads.extend(links.iter().map(|t| (t.clone(), *at)));
+            }
+        }
+        all
     }
 
     /// @PLN86 step 1.3 — the sandbox-reachable set: every def reachable from the
@@ -132,7 +221,52 @@ impl Parser {
     /// goes through an allow-listed `*.write` op.
     #[must_use]
     pub fn sandbox_raw_writes(&self) -> Vec<crate::sandbox::RawWriteViolation> {
-        crate::sandbox::raw_write_violations(&self.designations(), &self.sandbox_raw_writes)
+        let mut writes = self.sandbox_raw_writes.clone();
+        for (&routine, at) in &self.sandbox_item_writes {
+            if self.upgrades_as_values.contains(&routine)
+                || crate::sandbox::called_beside_a_load(&self.data, routine)
+            {
+                writes.entry(routine).or_insert(*at);
+            }
+        }
+        crate::sandbox::raw_write_violations(&self.designations(), &writes)
+    }
+
+    /// `@FR-Cap-Own`, `@FR-L-Upgrade-Routine` — the new record of the `upgrade` routine being
+    /// read, its parameter `item`: the load makes that record for the routine to fill, as a
+    /// function makes one of its own.  `None` in any other function, and for a record that holds a
+    /// `reference<T>`: what that names is not the routine's, and no load converts such a record.
+    pub(crate) fn upgrade_item(&self) -> Option<u16> {
+        if !self.in_sandbox || self.context == u32::MAX {
+            return None;
+        }
+        let def = self.data.def(self.context);
+        if def.source_name() != "upgrade"
+            || !Self::upgrade_routine_defs(&self.data)
+                .iter()
+                .any(|r| r.routine == self.context)
+        {
+            return None;
+        }
+        let item = def.attributes.get(2)?;
+        if crate::data::type_holds_stored_ref(&self.data, &item.typedef) {
+            return None;
+        }
+        self.vars
+            .arguments()
+            .into_iter()
+            .find(|&v| self.vars.name(v) == item.name)
+    }
+
+    /// Remember that the `upgrade` routine being read writes `place`, where that lies in the
+    /// record it fills ([`Parser::sandbox_item_writes`]).
+    pub(crate) fn note_item_write(&mut self, place: &Value) {
+        if let Some(item) = self.upgrade_item()
+            && self.place_lies_in(place, &[item])
+        {
+            let pos = *self.lexer.peek_pos();
+            self.sandbox_item_writes.entry(self.context).or_insert(pos);
+        }
     }
 
     /// @PLN86 P6.1 — true iff `group` (the part before `#` in a `group#right`
@@ -207,6 +341,30 @@ impl Parser {
             .collect()
     }
 
+    /// `@FR-Cap-Trusted`, `@FR-Cap-Call` — the calls of a library function that does more than its mark
+    /// says, or than the profile allows where it has none.
+    fn beyond_their_rights(&self, asked: &LibraryQuestions) -> Vec<String> {
+        let noted = crate::sandbox_library::Noted {
+            fn_refs: &self.sandbox_fn_refs,
+            raw_writes: &self.sandbox_raw_writes,
+            raw_changes: &self.sandbox_raw_changes,
+            list_writes: &self.sandbox_list_writes,
+            field_reads: &self.all_field_reads(&|_| true),
+            field_updates: &self.sandbox_field_updates,
+            field_appends: &self.sandbox_field_appends,
+            unbounded_loops: &self.sandbox_unbounded_loops,
+        };
+        let mut found = crate::sandbox_library::beyond_their_rights(
+            &self.data,
+            &self.sandbox,
+            &self.designations(),
+            &noted,
+            asked,
+        );
+        found.sort_by_cached_key(|(at, _)| (at.file.to_string(), at.line, at.pos));
+        found.into_iter().map(|(_, said)| said).collect()
+    }
+
     /// @PLN86 P6.4 — record a `group#right` capability link on a struct field
     /// (`struct def_nr`, field name).  Called as each field's links are parsed.
     pub(crate) fn record_member_link(&mut self, struct_nr: u32, field: &str, token: String) {
@@ -216,13 +374,35 @@ impl Parser {
             .push(token);
     }
 
-    /// @PLN86 P6.4 — the `group#right` capability links on a struct field, or empty
-    /// if the field carries none (read-allow / no-update / no-append by default).
+    /// @PLN86 P6.4 — the `group#right` capability links on the field `field` of the record
+    /// `struct_nr`, or empty if it carries none (read-allow / no-update / no-append by default).
+    /// `@FR-Cap-Read`, `@FR-Cap-Write` — every question about a field's links is asked here: they
+    /// are kept under the declaration that wrote the field ([`Parser::declares_fields_of`]).
     #[must_use]
     pub fn member_links(&self, struct_nr: u32, field: &str) -> &[String] {
         self.member_access
-            .get(&(struct_nr, field.to_string()))
+            .get(&(self.declares_fields_of(struct_nr), field.to_string()))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// The definition whose text declares the fields of `d_nr`: the template of an instance of a
+    /// generic struct (`@FR-G-Type`), the template's variant of that name for a variant of an
+    /// instance of a generic enum, and `d_nr` itself otherwise.
+    pub(crate) fn declares_fields_of(&self, d_nr: u32) -> u32 {
+        let Some(def) = self.data.definitions.get(d_nr as usize) else {
+            return d_nr;
+        };
+        if def.def_type != DefType::EnumValue {
+            return self.data.method_family(d_nr);
+        }
+        let family = self.data.method_family(def.parent);
+        if family == def.parent {
+            return d_nr;
+        }
+        self.data
+            .children_of(family)
+            .find(|&v| self.data.def(v).name() == def.name())
+            .unwrap_or(d_nr)
     }
 
     /// @PLN86 step 2.5 — ALL sandbox admission errors (capability + totality +
@@ -233,7 +413,16 @@ impl Parser {
     pub fn sandbox_admission_errors(&self) -> Vec<String> {
         // In source order, not definition order: a lambda is defined when its body is read,
         // after every header, and the report must not depend on that (`@FR-F-Order`).
+        let asked = LibraryQuestions {
+            parser: self,
+            #[cfg(feature = "registry")]
+            origins: std::cell::RefCell::default(),
+        };
         let mut admit = self.sandbox_admit();
+        admit.retain(|v| {
+            !matches!(v, crate::sandbox::CapViolation::UntaggedSymbol { symbol, .. }
+                if crate::sandbox_library::judged_unmarked(&self.data, &asked, *symbol))
+        });
         admit.sort_by_cached_key(|v| {
             let at = crate::sandbox::reference_position(&self.data, v.from(), v.symbol())
                 .unwrap_or_else(|| *self.data.def(v.from()).position());
@@ -256,17 +445,18 @@ impl Parser {
                 .map(|(def, callee, at)| {
                     crate::sandbox::describe_list_write_violation(&self.data, def, &callee, &at)
                 });
+        let designated = self.designations();
         let field_reads = crate::sandbox::field_read_violations(
             &self.sandbox,
-            &self.designations(),
-            &self.sandbox_field_reads,
+            &designated,
+            &self.all_field_reads(&|d| designated.contains_key(&d)),
         )
         .into_iter()
         .map(|v| crate::sandbox::describe_field_read_violation(&self.data, &v));
         let field_updates = crate::sandbox::field_update_violations(
             &self.sandbox,
             &self.designations(),
-            &self.member_access,
+            |sd, field| self.member_links(sd, field),
             &self.sandbox_field_updates,
         )
         .into_iter()
@@ -274,7 +464,7 @@ impl Parser {
         let field_appends = crate::sandbox::field_append_violations(
             &self.sandbox,
             &self.designations(),
-            &self.member_access,
+            |sd, field| self.member_links(sd, field),
             &self.sandbox_field_appends,
         )
         .into_iter()
@@ -310,8 +500,12 @@ impl Parser {
         )
         .into_iter()
         .map(|v| crate::sandbox::describe_self_allow_list_violation(&self.data, &v));
+        let beyond = self.beyond_their_rights(&asked);
+        // What a template does, each of its instances does at the same place: it is said once.
+        let mut said = std::collections::HashSet::new();
         self_allow
             .chain(caps)
+            .chain(beyond)
             .chain(totality)
             .chain(raw_writes)
             .chain(list_writes)
@@ -321,6 +515,7 @@ impl Parser {
             .chain(param_locks)
             .chain(undeclared)
             .chain(data_env)
+            .filter(|e| said.insert(e.clone()))
             .collect()
     }
 
@@ -389,6 +584,9 @@ impl Parser {
     /// VALUE (a function name used as a value).  No-op outside sandboxed code.
     /// Called at the fn-ref creation site so every flow is caught.
     pub(crate) fn record_sandbox_fn_ref(&mut self, fn_d_nr: u32) {
+        if self.data.def(fn_d_nr).source_name() == "upgrade" {
+            self.upgrades_as_values.insert(fn_d_nr);
+        }
         if self.in_sandbox {
             self.sandbox_fn_refs
                 .entry(self.context)
@@ -449,4 +647,62 @@ impl Parser {
                 .push((token, pos));
         }
     }
+}
+
+/// What the admission of a library's functions asks the parser.
+struct LibraryQuestions<'a> {
+    parser: &'a Parser,
+    #[cfg(feature = "registry")]
+    origins: std::cell::RefCell<crate::library_origin::Origins>,
+}
+
+impl crate::sandbox_library::Asked for LibraryQuestions<'_> {
+    fn taken(&self, d: u32) -> crate::sandbox_library::Taken {
+        use crate::sandbox_library::Taken;
+        const ELSEWHERE: &str =
+            "A library is taken at its marks when it was installed from the registry.";
+        let file = self.parser.data.def(d).position().file;
+        // The program's own package: the host's word.  A policy read from no file has no library.
+        let Some(home) = &self.parser.sandbox.home else {
+            return Taken::Own;
+        };
+        if is_of_package(home, file.as_str()) {
+            return Taken::Own;
+        }
+        #[cfg(feature = "registry")]
+        match self.origins.borrow_mut().of(file.as_str()) {
+            crate::library_origin::Origin::Registry => return Taken::AtItsMark,
+            crate::library_origin::Origin::Unproven(why) => {
+                return Taken::Judged(format!("It is judged by what it does, as {why}."));
+            }
+            crate::library_origin::Origin::Elsewhere => {}
+        }
+        Taken::Judged(ELSEWHERE.to_string())
+    }
+
+    fn template(&self, d: u32) -> Option<u32> {
+        let p = self.parser;
+        p.instance_origins
+            .get(&d)
+            .or_else(|| p.sandbox_lambda_forms.get(&d))
+            .map(|(t, _)| *t)
+    }
+
+    fn links(&self, struct_nr: u32, field: &str) -> &[String] {
+        self.parser.member_links(struct_nr, field)
+    }
+}
+
+/// Is `file` one of the package at `home`: below it, outside its folder of libraries, with no package
+/// of its own between?
+fn is_of_package(home: &std::path::Path, file: &str) -> bool {
+    let plain = crate::file_access::plain_canonical;
+    let (home, file) = (plain(home), plain(std::path::Path::new(file)));
+    file.starts_with(&home)
+        && !file.starts_with(home.join("lib"))
+        && file
+            .ancestors()
+            .skip(1)
+            .take_while(|d| *d != home)
+            .all(|d| !crate::file_access::exists(d.join("loft.toml")))
 }

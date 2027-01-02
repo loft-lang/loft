@@ -1686,6 +1686,8 @@ impl Parser {
         let rec_inst = self.data.def(inst).closure_record();
         let tmpl_code = self.data.bodies[d as usize].code.clone();
         let tmpl_vars = self.data.bodies[d as usize].variables.clone();
+        self.sandbox_lambda_forms
+            .insert(inst, (d, bindings.clone()));
         let mut code = tmpl_code;
         code = self.substitute_bindings_in_value(code, &bindings, &tmpl_vars);
         self.fill_monomorph_body(inst, d, code, &tmpl_vars, &bindings);

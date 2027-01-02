@@ -177,6 +177,36 @@ survive review, because nothing in the output says a check stopped running.
 
 Keep `allow_libs` for host libraries. Designate your own.
 
+### Whose marks are taken
+
+A mark on a library's function (`pub fn log(t: text) io#append`) says what the function does.  Who
+says it decides how a granted one is taken (`@FR-Cap-Call`):
+
+| Where the library comes from | A granted marked function |
+|---|---|
+| the program's own package, or `allow_libs` of the profile | taken at its mark |
+| a release installed from the registry, its files as published | taken at its mark |
+| a `--lib` directory, a `path` in `loft.toml`, the `lib/` folder of the program | admitted when what it does is within the profile |
+
+"What it does" goes through the functions it calls and the function values it names: a gate of the
+standard library, the mark of another function, a marked field.  A write into what the function was
+handed needs a mark with the right `update`; a `+=` to a collection there is covered by `append`
+too; `read` covers neither.  Native code needs `native_ffi` or the library in `allow_libs`.  The
+refusal names the function that does it, the place and the grant that is missing.
+
+A library function without a mark is judged that way wherever the library came from, so one that only
+computes (`pub fn plain(n: integer) -> integer { n + 1 }`) is called as it is.  One that writes into what
+it was handed needs a mark.  Its loops and its recursion are held to what sandboxed code is held to, and
+so is what can end the program: `for i in 0..n` passes, `while` needs a bound the check can see.  A function of the program's own package without a mark stays refused: the
+host designates it, or marks it.
+
+An install keeps the archive of a release beside its folder in `~/.loft/registry`
+(`<name>-<version>.tar.gz`); the admission holds it against the sha256 in the signed index, and the
+folder's files against it.  A copy without an archive fetches it once.  Where that is not possible,
+because there is no network or `LOFT_OFFLINE` is set, the library is judged by what it does, and the
+refusal names the `loft install` that fetches it.  Only a sandboxed function that reaches a granted
+mark of a library asks any of this (`src/library_origin.rs`, `src/sandbox_library.rs`).
+
 ---
 
 ## The validatable invariants
@@ -219,6 +249,10 @@ construction).
 - **Status: 🟢 GREEN (@PLN86 1.4) — interpret-only force DROPPED (2026-06-25).** The
   external-FFI ban stays: `sandbox::reachable_ffi_bridges` rejects a reachable external
   cdylib bridge unless `native_ffi` is granted (that dlopen is the real RCE surface).
+  **A designated function that is itself bound by `#native` or `#c` needs `native_ffi`**,
+  called or not and by whatever selector it is designated (a file, a wildcard, a name):
+  its body is native code, which no rule judges.  A selector names no function of the
+  standard library.
   **A `#c` binding (@PLN24) is gated there too**, and was not: both the ban and the
   bridge scan key on `def.native()`, which a `#c` definition leaves EMPTY by design, so a
   script reaching one under a granted `#cap` ran arbitrary C with `native_ffi = false`.

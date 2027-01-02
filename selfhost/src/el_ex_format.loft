@@ -868,6 +868,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
   w = ir::NdVar { n: var };
   b0 = el_types::base(tp_in);
   tp = match b0 { TyRefVar { inner } => inner, _ => tp_in };
+  el_vars::note_whole_read(e, vars, val_in, tp);
   val = match b0 {
     TyRefVar { inner } => if el_types::base(inner) is TyInteger { el_convert::guard_range(e, val_in, inner, tp_in, inner is TyOptional) } else { val_in },
     _ => val_in,

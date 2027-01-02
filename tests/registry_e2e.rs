@@ -743,6 +743,8 @@ fn concurrent_installs_of_one_package_all_succeed() {
             .into_iter()
             .chain(fa::read_dir(lock_path.parent().unwrap()).unwrap())
             .map(|e| e.file_name().unwrap_or_default().to_string())
+            // (The install keeps the archive beside the folder.)
+            .filter(|n| n != "race-0.1.0.tar.gz")
             .filter(|n| n.contains(".tmp") || n.ends_with(".tar.gz") || n.starts_with(".staging"))
             .collect();
         assert!(

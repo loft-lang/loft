@@ -33,7 +33,6 @@ registered	@FR-B-RefType-OfVar	The port refuses a `&` in a type position (a fiel
 registered	@C110	The port's keyed arms take one record element and its key fields, so `hash<K, V>` reaches the named refusal "a type with arguments, keys, a limit or a member" in `el_types::type_of`.
 registered	@FR-F-Return	The empty-body warning (`empty-body-return`) is the port's syntax-diagnostics walk, not the definitions' elaborator.	selfhost/src/el_diag.loft
 registered	@FR-L-Upgrade-Source	The port records no default sources: their one reader, the layout baseline check, is not ported.
-registered	@FR-L-Upgrade-Routine	The port refuses a store load in a program with `upgrade` routines by name (`synth_upgrade_drain`), so it makes no routine.
 registered	loft#703	A keyed collection field default builds a value, and the port refuses it by name (`field_default_value`: "a field default of this kind").
 registered	@FR-H-Copy-Refuse	The refusal of a copy that reaches a generator handle is the port's post-scope lint, so the copy cascade has no iterator arm to skip.	selfhost/src/post_scope_lints.loft
 registered	loft#2227	the port owes it: it loads no `#native` library of its own (the VM holds the standard library's natives only, `lib/loft_vm/src/native_table.loft`), so a native answering a heap value never reaches this check
