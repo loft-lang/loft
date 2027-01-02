@@ -1180,8 +1180,14 @@ impl Run<'_> {
         }
         // `@FR-H-Copy-Refuse`: a function hands back neither the droppable it was lent nor one it
         // captured, so what a call through a function value answers is its callee's own, and its
-        // copy, whose source is freed bare, is a move.
+        // copy, whose source is freed bare, is a move.  So is the copy of a named function's answer
+        // where that function hands back nothing its caller holds and the bind frees the source
+        // (`h.own = may(n)`, `may` answering `D?`).
+        let minted = crate::use_analysis::call_return_frees_source(data, self.d_nr, val)
+            && crate::use_analysis::callee_of(data, self.d_nr, val)
+                .is_some_and(|f| !crate::use_analysis::may_return_a_borrow(data, f));
         if own_lease
+            || minted
             || matches!(val.unspan(), Value::CallRef(..))
             || matches!(val.unspan(), Value::Var(src)
                 if function.var(crate::variables::VarName::made(&format!("__hoff_{}", function.name(*src)))) != u16::MAX)
