@@ -307,7 +307,7 @@ def scan_lifted(row: TargetRow, closed: set[int]) -> list[str]:
             k in fn_upper for k in ("GOTCHA", "HANDOFF", "WORR", "NOTE")
         )
         if fn_name == "loft.toml":
-            if "component =" not in text and RUST_MANIFEST_RE.search(text):
+            if not re.search(r"^(component|in_binary)\s*=", text, re.M) and RUST_MANIFEST_RE.search(text):
                 findings.append(f"  {rel}: retired Rust native/wasm-bridge manifest key")
             if "[library]" in text and "description" not in text and row.kind in ("library-repo", "in-tree"):
                 findings.append(f"  {rel}: missing `description = ...` in library manifest")

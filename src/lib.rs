@@ -288,6 +288,7 @@ pub mod capture_takeover;
 pub mod cargo_layout;
 mod closure_copy;
 mod closure_depth;
+mod closure_frame;
 pub mod compact;
 pub mod const_fn;
 pub mod const_off;

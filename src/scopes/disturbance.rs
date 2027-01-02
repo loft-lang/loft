@@ -1316,7 +1316,58 @@ fn values_in_place(
     out
 }
 
-/// Does `holder` name a struct-enum's record?
+/// The captured variable `arg` hands on whole to a `&` parameter, through the temporary that is
+/// bound to it, in a capture view ([`capture_view`]).
+fn whole_capture(
+    arg: &Value,
+    captures: &HashMap<u16, u16>,
+    data: &Data,
+) -> Option<(ParamPlace, ContainerAt)> {
+    let Value::Insert(ops) = arg.unspan() else {
+        return None;
+    };
+    let Value::Var(temp) = super::places::peel_stack_ref(ops.last()?, data) else {
+        return None;
+    };
+    ops.iter().find_map(|op| match op.unspan() {
+        Value::Set(t, of) if t == temp => match of.unspan() {
+            Value::Var(v) if captures.contains_key(v) => {
+                Some(((*v, ANY_FIELD), ContainerAt::at(0, None)))
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// What the closure `d_nr` writes into the values it captured where the code holds no copy
+/// ([`values_in_place`]).  Such a place is the closure's record there
+/// ([`crate::use_analysis::capture_place`]): the capture's offset and one in the high half, the
+/// field inside the captured value in the low half.
+fn values_in_captures(
+    data: &Data,
+    d_nr: u32,
+    database: Option<&crate::database::Stores>,
+) -> Vec<(ParamPlace, ParamDisturbance)> {
+    let function = &data.body(d_nr).variables;
+    values_in_place(data, d_nr, database)
+        .into_iter()
+        .filter(|((root, field), _)| *field != ANY_FIELD && function.label(*root) == "__closure")
+        .filter_map(|((_, field), d)| {
+            let off = (field >> 16).checked_sub(1)?;
+            // No offset is the whole value, or its first field: the bytes written tell the two
+            // apart, but not past an element read.
+            let inner = match field & 0xffff {
+                0 if d.at.depth > 0 => ANY_FIELD,
+                inner => inner,
+            };
+            Some(((CAPTURE_SLOT_BIT | (off / 4) as u16, inner), d))
+        })
+        .collect()
+}
+
+/// Does `holder` name a struct-enum's record?  A captured variable counts as one: a text a pattern
+/// captures of a plain record is not written back, so a write to it ends nothing.
 fn holds_a_variant(
     holder: &Value,
     data: &Data,
@@ -1325,6 +1376,7 @@ fn holds_a_variant(
 ) -> bool {
     match holder.unspan() {
         Value::Var(v) => matches!(function.tp(*v).peel_link().base(), Type::Enum(_, true, _)),
+        of if crate::use_analysis::captured_place(data, of).is_some() => true,
         Value::Call(d, args) if data.def(*d).name() == "OpGetField" => {
             matches!(args.get(2).map(Value::unspan), Some(Value::Int(row))
                 if u16::try_from(*row).is_ok_and(|row| db.is_struct_enum(row)))
@@ -1484,6 +1536,11 @@ fn closure_capture_places(
             );
         }
     }
+    if super::capture_keep::enabled() {
+        for (place, d) in values_in_captures(data, d_nr, database) {
+            record_param(&mut out, place, d);
+        }
+    }
     let mut fwd = Vec::new();
     code.walk(&mut |v| {
         let Value::Call(callee, args) = v else { return };
@@ -1492,7 +1549,8 @@ fn closure_capture_places(
         }
         for (i, arg) in args.iter().enumerate() {
             let Ok(i) = u16::try_from(i) else { continue };
-            let Some((place, at)) = call_arg_at(arg, data) else {
+            let handed = call_arg_at(arg, data).or_else(|| whole_capture(arg, &slot_of_var, data));
+            let Some((place, at)) = handed else {
                 continue;
             };
             if let Some(&slot) = slot_of_var.get(&place.0) {

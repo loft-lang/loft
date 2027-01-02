@@ -8587,3 +8587,78 @@ fn a_refused_build_says_where_and_why_and_builds_nothing_else() {
     plain(run("1", "odd", false), "answer 42 106");
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249, `@FR-B-Ref-Repoint` (a link binds again to any place) — a function whose link names
+/// its `&` parameter and then a variable has no form that takes store places, and its header says
+/// so, as does the header of one that hands its parameter on to it.  A caller in another file that
+/// hands either a variable builds and answers; one that hands a field is refused by name, before
+/// any C is compiled.  With the link's second bind taken out of `low`, the same caller builds.
+/// Answers by hand, `n` and `k` starting at 1: `swing` sets `k` to 4 and then only its own
+/// variable, `pass` adds 1 first, so both answer 4; without the second bind `swing` leaves 5.
+/// @falsified-at 0ba264b2a2: the first build says `swing: an & local bound to something other than a variable`.
+///   CHANNEL: the exit code, the output and the refusal's text.
+///   WITNESS: exit 2 at the first build.
+///   HOLDS: a file whose functions have no such link (the test above this one).
+#[test]
+fn a_link_that_names_a_handed_place_and_a_variable_keeps_its_function_from_a_place_form() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("no-place-form");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (file, text) in [
+        (
+            "lib/low.loft",
+            "pub fn swing(a: &integer) { b = 2; p = &a; p = 4; p = &b; p += 1; }\n",
+        ),
+        (
+            "lib/mid.loft",
+            "use low;\n\npub struct El { pub n: integer }\n\n\
+             pub fn pass(a: &integer) { a += 1; low::swing(a); }\n",
+        ),
+        (
+            "main.loft",
+            "use low;\nuse mid;\n\nfn main() {\n  k = 1;\n  e = mid::El { n: 1 };\n  \
+             low::swing(k);\n  mid::pass(k);\n  println(\"{k} {e.n}\");\n}\n",
+        ),
+    ] {
+        fa::write(dir.join(file), text).expect("write a source");
+    }
+    let run = || {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let answers = |t: &str, when: &str| {
+        let (code, out, err) = run();
+        assert_eq!((code, out.as_str()), (Some(0), t), "{when}: {err}");
+    };
+    let refused = |name: &str, when: &str| {
+        let (code, out, err) = run();
+        assert!(
+            code == Some(2)
+                && out.is_empty()
+                && err.contains(&format!(
+                    "a field or an element handed to {name} of another file"
+                )),
+            "{when}: {code:?} {out} {err}"
+        );
+    };
+    answers("4 1", "the first build");
+    edit(&dir, "main.loft", "low::swing(k)", "low::swing(e.n)");
+    refused("swing", "a field handed to it");
+    edit(&dir, "main.loft", "low::swing(e.n)", "low::swing(k)");
+    edit(&dir, "main.loft", "mid::pass(k)", "mid::pass(e.n)");
+    refused("pass", "a field handed on to it");
+    edit(&dir, "lib/low.loft", " p = &b;", "");
+    answers("5 5", "no second bind, so each has the form");
+}
