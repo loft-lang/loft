@@ -4,8 +4,7 @@
 //! @PLN249 — what a file built apart says of a function in its header, and what the link unit
 //! gives back to it, is enough for the files that call it: each program here answers the same when
 //! all its files are built together, when a first build cuts them apart, and when every library
-//! file is built by a job of its own.  None of them may be refused, which would hide the fault
-//! behind a build of the whole program.
+//! file is built by a job of its own.  None of them may be refused, which stops the build.
 //!
 //! `LOFT_CARRY_EXE` names the `loft` to score: the suite's own by default.
 //!
@@ -35,13 +34,8 @@ fn run(dir: &Path, env: (&str, &str)) -> Vec<String> {
         .args(["--native", "--lib", "lib", "main.loft"])
         .output()
         .expect("loft runs");
-    let err = String::from_utf8_lossy(&out.stderr).to_string();
-    let refused = err.lines().find(|l| l.contains("per-file: refused"));
-    assert!(
-        out.status.success() && refused.is_none(),
-        "{env:?}: {}",
-        refused.unwrap_or(&err)
-    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{env:?}: {err}");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(str::to_string)

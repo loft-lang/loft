@@ -84,6 +84,35 @@ following the paths one by one; the 64 it could not place were read in the sourc
   program runs whether the answer lies in the store of its argument, and copies it if so (`t1.store_nr == v0_a.store_nr`).
   The answer is the same; the test is one of the kind [RUNTIME_LIFETIME.md](../../RUNTIME_LIFETIME.md) wants gone.
 
+**One body instead of two, checked by hand.**  The caller always hands in a room that it owns and releases, and a
+hidden value that says whether it keeps the answer.  A new value is built in the room.  A parameter is copied into the
+room where the caller keeps the answer, and answered as its own place where the caller only reads.  The hidden value
+decides a copy, never a release.  Nothing is built; the programs in [`probes/caller_room/`](probes/caller_room/) write
+each shape out in loft, beside the form of today, and answer the same on both backends:
+
+| Shape | Result |
+|---|---|
+| (a) the parameter unchanged, or a new value; a caller that keeps, one that reads | holds |
+| (b) recursion, the inner answer is a part of the new value | holds, and the room has to be the slot the part will stand in |
+| (c) an answer that may be null | holds; the room says `null` itself |
+| (d) a type with a drop hook | holds: a room left empty runs no hook |
+| (e) the parameter changes while the answer is still used | the caller has to ask for a copy |
+
+- **(b), whose room.**  A chain of 1,600 nodes, `--native`: 522 ms today, 802 ms when each inner call gets a room of its
+  own (every level copies twice), 1 ms when the inner call builds in the slot.  A rewrite that answers its parameter when
+  no part changed learns that only after the parts are made.  Its parts stand in a list of its own first, and that list is
+  handed to the new node whole.
+- **(d), counted.**  Without a copy hook the type cannot be answered from a parameter at all: `copy-of-droppable` refuses
+  it.  With one, a caller that keeps runs the hooks of today.  A caller that only reads runs one copy and one drop fewer,
+  so the count changes for a program that watches them, unless such a caller asks for the copy as well.
+- **(e).**  "Only reads" is a statement about the whole time the answer is used, not about the call.  It is the question
+  the compiler answers today where it picks `@cp`.
+- **The price**, per call, `--native`: a caller that reads an answered parameter 85 ns today and 5 ns with the room; one that
+  keeps it 90 and 88.  A new value is 30 and 94, because the hand-written form copies the new value into the room; the
+  compiler would build it there.  An unused room is `null` and makes no store.
+- **Not known:** the cost on the largest of the 265.  In a check of `el_ir.loft` by the port their own code is 0.02% of the
+  time.  The copies of the whole program are about half of it, and the profile does not say who asked for them.
+
 The others, by the same question:
 
 - `@mv`: the parameter comes back on some paths, or never; the caller's old record has to be freed in both cases.  (b).
