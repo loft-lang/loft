@@ -3,7 +3,6 @@
 //
 // Expression elaboration, part: loop-item view splitting (`@FR-I-Item`, `split_loop_item_view`)
 // and ordered keyed walk resumption (`@FR-I-Resume`, `resume_by_key_step`, `resume_range`).
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use lex::*;
@@ -14,6 +13,7 @@ use el_types;
 use el_ir_ask;
 use el_expr;
 use el_walk_ask;
+use el_field_read;
 
 pub struct WalkKeep {
   pub at_var: integer,
@@ -401,7 +401,7 @@ pub fn step_by_position(e: el::El, code: ir::Node) -> ir::Node {
 pub fn keep_reads(e: el::El, keep: vector<WalkKeep>, step_var: integer) -> vector<ir::Node> {
   reads: vector<ir::Node> = [];
   for wk in keep {
-    rd = field_get(e, wk.el_def, wk.f_nr, ir::NdVar { n: step_var });
+    rd = el_field_read::field_get(e, wk.el_def, wk.f_nr, ir::NdVar { n: step_var });
     if rd != null {
       reads += [el_ir::v_set(wk.at_var, rd!)];
     }

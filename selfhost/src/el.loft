@@ -734,7 +734,7 @@ pub struct SlotFrame {
 }
 
 // One rename of a local onto the return buffer at a `return` on pass 1, with what it changed
-// (`MidReturnRename`), so the body's end can take it back (`el_ex_base::unrename_mixed_mid_returns`).
+// (`MidReturnRename`), so the body's end can take it back (`el_ex_tail_view::unrename_mixed_mid_returns`).
 pub struct MidRename {
   pub fn_nr: integer,
   pub local: integer,
@@ -1461,7 +1461,7 @@ pub struct El {
   // body is elaborated (`el_ex_chain::report_callback_writes`).
   pub chain_callbacks: vector<ChainCallback> = [],
   pub refused_type_templates: vector<integer> = [],
-  // The type instances `el_dispatch::check_named_instance` refused, each reported once.
+  // The type instances `el_schema::check_named_instance` refused, each reported once.
   pub refused_shapes: vector<integer> = [],
   // The type instances `el_types::instance_def` is still filling: `Data::instance_def`
   // answers one of them, named again by its own field, as it stands and lays nothing out.

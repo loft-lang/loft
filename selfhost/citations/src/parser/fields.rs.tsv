@@ -38,3 +38,4 @@ registered	loft#1344	The port builds a qualified and a bare unit variant in one 
 registered	loft#1883	The port reads a tuple field's place under a link in `stored_tuple_dest_node` (`tuple_field_place`).	selfhost/src/el_ex_link.loft
 registered	loft#868	The port elaborates a parsed syntax tree, so an unknown or poisoned receiver leaves no member token for a statement parser to trip on.
 port	selfhost/src/el_field_places.loft
+port	selfhost/src/el_field_read.loft

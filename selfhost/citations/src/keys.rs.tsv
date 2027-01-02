@@ -20,7 +20,6 @@ registered	@FR-E-Uncomp-Seen	Cited on a `LOFT_*` switch's function, which the po
 registered	@FR-F-ParamRef	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-G-Assoc	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-Copy	cited where the port stages the source, not in a switch table	selfhost/src/el_ex_place_record.loft
-registered	@FR-H-Copy-Refuse	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-Elide	the switches of the member-view cure (LOFT_NO_UNWRAP_MEMBER_VIEW, LOFT_NO_BUFFER_MEMBER_VIEW) are the Rust compiler's; the port has no switch
 registered	@FR-H-Index	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-RefSet	Cited on a `LOFT_*` switch's function, which the port does not have: the port reads the switch where the rule is ported (`el_ex_into::stage_reference`), and cites the rule there.

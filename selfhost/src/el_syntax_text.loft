@@ -264,3 +264,35 @@ pub fn rename_of(e: el::El, pat: integer) -> text {
     _ => ""
   }
 }
+
+// Does the syntax under `n` read the plain name `name`?
+pub fn syntax_names(e: el::El, n: integer, name: text) -> boolean {
+  match e.p.nodes[n] {
+    SName { name: nm, member } => {
+      if member == "" && nm == name {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if syntax_names(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does the syntax at `n` name `name` anywhere?
+pub fn mentions_name(e: el::El, n: integer, name: text) -> boolean {
+  match e.p.nodes[n] {
+    SName { name: nm, member } => if member == "" && nm == name { return true; },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if mentions_name(e, c, name) {
+      return true;
+    }
+  }
+  false
+}

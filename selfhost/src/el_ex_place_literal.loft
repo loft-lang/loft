@@ -21,7 +21,6 @@ use el_ex_literal;
 use el_ex_vector;
 use el_ex_into;
 use el_ex_append;
-use el_ex_name;
 use opt_vr_disturb;
 use scope_capture_keep;
 use el_ex_place;
@@ -31,6 +30,8 @@ use el_type_text;
 use el_expr::*;
 use el_layout_ask;
 use el_ir_ask;
+use el_field_read;
+use el_syntax_text;
 
 // The item count of a vector literal node, or -1 for any other node.
 pub fn vec_lit_len(e: el::El, n: integer) -> integer {
@@ -148,7 +149,7 @@ pub fn place_literal_route(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs:
   why = apart;
   if why == "" {
     ld = match e.p.nodes[rhs] { SStructLit { name: ln } => el::def_nr(e, ln), _ => -1 };
-    if ld >= 0 && el::def(e, ld).def_type == el::DT_ENUM_VALUE && el_ir_ask::calls(e, place, "OpRefFromChildRec") && el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, root)) {
+    if ld >= 0 && el::def(e, ld).def_type == el::DT_ENUM_VALUE && el_ir_ask::calls(e, place, "OpRefFromChildRec") && el_syntax_text::syntax_names(e, rhs, el_vars::name_of(vars, root)) {
       why = "decline_place:variant_reads_place";
     }
   }
@@ -193,7 +194,7 @@ fn builds_into_element(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: inte
     return false;
   }
   args = match el_ir::unspan(place) { NdCall { args: pa } => pa, _ => [] };
-  if len(args) < 2 || !el_ex_name::repeatable_place(e, el_ir::unspan(args[0]!)) {
+  if len(args) < 2 || !el_field_read::repeatable_place(e, el_ir::unspan(args[0]!)) {
     return false;
   }
   match el_ir::unspan(args[-1]!) {
@@ -380,7 +381,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   covers = !in_place && el_ir_ask::calls(e, place, "OpGetField") && covers_a_capture(e, vars, rd);
   has_proj = !covers && aroot >= 0 && aroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, aroot) && (in_place || projection_place_chain(e, place));
   // (A place that runs code is addressed once: the literal is built apart for it, `is_repeatable_place`.)
-  in_place_dest = in_place || (el_ir_ask::calls(e, place, "OpGetField") && !covers && el_ex_name::repeatable_place(e, place)) || builds_into_element(e, vars, place, rd);
+  in_place_dest = in_place || (el_ir_ask::calls(e, place, "OpGetField") && !covers && el_field_read::repeatable_place(e, place)) || builds_into_element(e, vars, place, rd);
   if !in_place_dest && !covers && !(el_ir_ask::calls(e, place, "OpGetVector") || el_ir_ask::calls(e, place, "OpVectorRef") || el_ir_ask::calls(e, place, "OpGetField")) {
     el::refuse(e, "a record literal written into a field or an element: a place it is built apart for");
     return ex(ir::NdNull, ir::TyVoid);
@@ -467,13 +468,13 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   // `parse_assign_op_inner`'s whole-vector arm for a vector field of a record local (P154, loft#897, loft#939).
 pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
   holder = match place { NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 { el_ir::unspan(args[0]!) } else { ir::NdNull }, _ => ir::NdNull };
-  base = place_root(e, el_ex_append::peel_null_sentinel_if(e, holder));
-  pd = el_ex_append::resolve_field_owner_def(e, vars, place, holder);
+  base = place_root(e, el_ex_place_type::peel_null_sentinel_if(e, holder));
+  pd = el_ex_place_type::resolve_field_owner_def(e, vars, place, holder);
   inner = match el_types::base(pt) { TyVector { inner: i } => i, _ => ir::TyUnknown { n: 0 } };
   if pd >= 0 && (el::def(e, pd).def_type == el::DT_STRUCT || el::def(e, pd).def_type == el::DT_ENUM_VALUE) && el_ir::unspan(x.code) is NdIter {
     iel = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
     if !(iel is TyVoid) && el_types::is_equal(e, iel, inner) {
-      rec0 = el_ex_vector::append_row(e, inner);
+      rec0 = el_ex_base::append_row(e, inner);
       if rec0 < 0 {
         el::refuse(e, "a vector field of this element type bound whole: {el_types::type_kind(inner)}");
         return ex(ir::NdNull, ir::TyVoid);
@@ -523,7 +524,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
     return ex(ir::NdInsert { items: [] }, ir::TyVoid);
   }
   // The row `OpAppendVector` copies by is Rust's `append_elem_tp`: a narrow integer at its width.
-  rec = el_ex_vector::append_row(e, inner);
+  rec = el_ex_base::append_row(e, inner);
   if rec < 0 {
     el::refuse(e, "a vector field of this element type bound whole: {el_types::type_kind(inner)}");
     return ex(ir::NdNull, ir::TyVoid);

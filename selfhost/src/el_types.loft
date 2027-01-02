@@ -2645,3 +2645,101 @@ pub fn linked_vector(t: ir::TypeT) -> ir::TypeT {
     _ => t
   }
 }
+
+// Is one of the two a character and the other an integer?
+pub fn character_and_number(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  pa = peel_link(a);
+  pb = peel_link(b);
+  pa is TyCharacter && pb is TyInteger || pa is TyInteger && pb is TyCharacter
+}
+
+// `Parser::can_convert` or `converts_implicitly` for the values a call passes: one of the
+// standard library's implicit `OpConv…` conversions takes `src` to `should` (`integer` into
+// `float`, a plain enum into its `enumerate`, …).
+pub fn converts(e: el::El, src: ir::TypeT, should: ir::TypeT) -> boolean {
+  check = if plain_enum(src) { ir::TyEnum { n: 0, is_ref: false, dep: [] } } else { src };
+  if !plain_scalar(src) && !plain_enum(src) {
+    return false;
+  }
+  // `@FR-Op-EnumNum`: a plain enum reaches an integer slot only by `as`.
+  if plain_enum(src) && base(should) is TyInteger {
+    return false;
+  }
+  // `@FR-C-Only`: a character and a number are each other's only by `as`.
+  if character_and_number(src, should) {
+    return false;
+  }
+  for d in el::possible(e, "OpConv") {
+    def = el::def(e, d);
+    if ends_with(def.name, "FromNull") || len(def.attributes) != 1 {
+      continue;
+    }
+    at = def.attributes[0].typedef[0];
+    if (is_equal(e, at, check) || is_equal(e, at, src)) && is_equal(e, def.returned[0], should) {
+      return true;
+    }
+  }
+  false
+}
+
+// A plain (not struct) enum's value.
+pub fn plain_enum(t: ir::TypeT) -> boolean {
+  match t {
+    TyEnum { n: _, is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+// `Data::is_type_var_placeholder`: the definition a type variable reads as — a struct with no
+// fields that is its own type — or -1.
+// `Parser::generic_type_name`: inside a template, a reference to a struct with no fields — the
+// variable's placeholder — or -1.
+pub fn generic_holder(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyReference { n } | TyEnum { n } => {
+      if e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC {
+        if is_open_instance(e, n) {
+          return n;
+        }
+        d = el::def(e, n);
+        if d.def_type == el::DT_STRUCT && len(d.attributes) == 0 {
+          return n;
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+// `Stores::is_linked` of a record element's store type: a linked record is held in a vector by
+// its four-byte id (`@FR-H-Stride`), read through `OpVectorRef`.  Known after the first pass.
+pub fn linked_record(e: el::El, t: ir::TypeT) -> boolean {
+  match base(t) {
+    TyReference { n } => {
+      k = el::def(e, n).known_type;
+      k != el::NO_TYPE && (e.b.types[k]!.linked)
+    },
+    // (…and a struct enum's, `reference<Node>` over an enum.)
+    TyEnum { n: en, is_ref: er } => {
+      ek = el::def(e, en).known_type;
+      er && ek != el::NO_TYPE && (e.b.types[ek]!.linked)
+    },
+    _ => false
+  }
+}
+
+// The type a pending reflection asks of, carried in the body: an empty block whose result it is,
+// so a header renumbers it with the block (`Parser::pending_type`).
+pub fn pending_type(t: ir::TypeT) -> ir::Node {
+  el_ir::v_block([], without_deps(t), "tvtype")
+}
+
+pub fn keyed(t: ir::TypeT) -> boolean {
+  t is TyHash || t is TyIndex || t is TySorted || t is TyRadix || t is TyTrie
+}
+
+// A struct-enum variant's ordinal: the value of its `enum` attribute.
+pub fn variant_ord(e: el::El, v: integer) -> integer {
+  match el::def(e, v).attributes[0]!.value[0] ?? ir::NdNull { NdEnum { ord } => ord, _ => -1 }
+}

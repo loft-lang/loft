@@ -15,7 +15,6 @@ use el_ir;
 use el_types;
 use el_schema;
 use el_ex_base;
-use el_ex_name;
 use el_type_text;
 use el_expr;
 
@@ -64,7 +63,7 @@ pub fn call(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::Typ
   }
   op = el::def_nr(e, operator_of(name));
   if el_types::names_type_var(e, types[1]!) {
-    return el_expr::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: PENDING }, el_ex_name::pending_type(types[1]!)] }, ir::TyVoid);
+    return el_expr::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: PENDING }, el_types::pending_type(types[1]!)] }, ir::TyVoid);
   }
   row = row_of(e, name, types[1]!, value_at);
   if row < 0 {

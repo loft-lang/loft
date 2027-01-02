@@ -32,7 +32,6 @@ use el_diag;
 use el_name_style;
 use el_definitions;
 use el_def_fields;
-use el_ex_substitute;
 use el_syntax_text;
 use el_expr;
 use el_overloads;
@@ -793,13 +792,13 @@ fn clear_signature(e: el::El, d: integer, params: vector<integer>, ret: integer?
     match e.p.nodes[pn] {
       SParam { tp, init } => {
         t = if tp == null || init != null { null } else { iface_type(e, d, tp!) };
-        if t != null { el_convert::refuse_unclear(e, pn, t!); }
+        if t != null { el_schema::refuse_unclear(e, pn, t!); }
       },
       _ => {}
     }
   }
   r = if ret == null { null } else { iface_type(e, d, ret!) };
-  if r != null { el_convert::refuse_unclear(e, ret!, r!); }
+  if r != null { el_schema::refuse_unclear(e, ret!, r!); }
 }
 
 // `interface Name (: Super (+ Super)*)? { member… }`               Parser::parse_interface
@@ -1082,7 +1081,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     return;
   }
   rt: ir::TypeT = rt_opt!;
-  key = el_ex_substitute::iface_default_fn_name(iface_name, len(arguments), method);
+  key = el_overloads::iface_default_fn_name(iface_name, len(arguments), method);
   tmpl_nr = -1;
   if e.first_pass {
     tmpl_nr = el::add_made_def(e, key, bpos, el::DT_GENERIC);

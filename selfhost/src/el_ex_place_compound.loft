@@ -23,11 +23,9 @@ use el_ex_loop;
 use el_ex_literal;
 use el_ex_vector;
 use el_ex_assign_link;
-use el_ex_into;
 use el_ex_append;
 use el_vp_census;
 use el_ex_text_return;
-use el_ex_substitute;
 use el_link_records;
 use el_ex_place_record;
 use el_ex_place_type;
@@ -37,6 +35,7 @@ use el_syntax_text;
 use el_field_places;
 use el_ir_ask;
 use el_overloads;
+use el_field_read;
 
 pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
   pl = match el_types::base(place_tp) { TyRefVar { inner } => inner, _ => place_tp };
@@ -72,7 +71,7 @@ pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: 
 pub fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, pb: ir::TypeT, x: Ex, literal_rhs: boolean) -> Ex {
   setup: vector<ir::Node> = [];
   at = place;
-  if !e.first_pass && !(place is NdVar) && el_ex_into::any_user_call(e, [place]) {
+  if !e.first_pass && !(place is NdVar) && el_ir_ask::any_user_call(e, [place]) {
     held = el_vars::create_unique(vars, "_place", pb);
     setup = [el_ir::v_set(held, place)];
     at = ir::NdVar { n: held };
@@ -172,7 +171,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       if e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      row = el_ex_vector::append_row(e, inner);
+      row = el_ex_base::append_row(e, inner);
       if row < 0 {
         el::refuse(e, "an append to a captured vector of items that are no plain scalars");
         return ex(ir::NdNull, ir::TyVoid);
@@ -595,7 +594,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   amp_place = vars.amp_places.contains(v) && !(vt is TyRefVar);
   into_place = compound_writes_place(e, vars, v, el_types::base(lk));
   // (A value of a type variable composes through its bound, `T: Addable`, as `v + x` does.)
-  if el_ex_substitute::generic_holder(e, el_types::base(lk)) >= 0 || (el_types::struct_ref(e, el_types::base(lk)) >= 0 || el_types::struct_enum(el_types::base(lk))) && (el_ex_operator::operator_member(e, el_ex_operator::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
+  if el_types::generic_holder(e, el_types::base(lk)) >= 0 || (el_types::struct_ref(e, el_types::base(lk)) >= 0 || el_types::struct_enum(el_types::base(lk))) && (el_ex_operator::operator_member(e, el_ex_operator::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
     el_vars::drop_use(vars, v);
     // (Not on the first pass beside a struct-literal operand, as at a record place.)
     if e.first_pass && e.p.nodes[rhs] is SStructLit {
@@ -625,7 +624,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   }
   // `@FR-E-Asgn-Compound` step 4: `v op= x` computes `v op x` by `@FR-E-Op`, the operator
   // resolved on the slot's type and the right side's OWN type, as the plain `v op x` is.
-  r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
+  r = el_ex_operator::call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
   r = el_ex_binary::width32_op(e, bin, sv, x.tp, r);
   el_ex_binary::refuse_defaulted_divisor(e, op, target, rhs, el::past_node(e, target), sv, x.tp);
   // The target's mention is taken back once (loft#1816).
@@ -750,8 +749,8 @@ pub fn copy_keeping_keys(e: el::El, vars: el_vars::Vars, place: ir::Node, answer
   el_vars::set_defined(vars, tmp);
   ops: vector<ir::Node> = [el_ir::v_set(tmp, answer)];
   for a in keys {
-    from = el_ex_base::field_get(e, d, a, place) ?? ir::NdNull;
-    to = el_ex_base::field_get(e, d, a, ir::NdVar { n: tmp }) ?? ir::NdNull;
+    from = el_field_read::field_get(e, d, a, place) ?? ir::NdNull;
+    to = el_field_read::field_get(e, d, a, ir::NdVar { n: tmp }) ?? ir::NdNull;
     // (A text key is set as Rust's `call_to_set_op` sets it, `OpSetText`: the answer's own
     // record is freed whole after the copy.)
     ops += [match to { NdCall { def_nr: td, args: ta } => if el::def(e, td).name == "OpGetText" { el::cl(e, "OpSetText", ta + [from]) } else { el_ex_place_type::place_write(e, to, from) ?? ir::NdNull }, _ => el_ex_place_type::place_write(e, to, from) ?? ir::NdNull }];
@@ -793,7 +792,7 @@ pub fn text_payload_mirror(e: el::El, vars: el_vars::Vars, v: integer, assign_co
         mread = el_ir::unspan(vars.mv_origin_reads[mvo#index] ?? ir::NdNull);
         match mread {
           NdCall { def_nr: md, args: ma } => {
-            if el::def(e, md).name == "OpGetText" && len(ma) == 2 && !el_ex_into::any_user_call(e, [ma[0]!]) {
+            if el::def(e, md).name == "OpGetText" && len(ma) == 2 && !el_ir_ask::any_user_call(e, [ma[0]!]) {
               if e.first_pass {
                 // The place the write goes to where only one branch gave the field a new value
                 // (`scope_capture_keep::write_through_places`, loft#3132).

@@ -12,6 +12,11 @@ use el_field_places;
 use el_ir;
 use el_types;
 use el_vars;
+use own;
+use scope_pure;
+
+// A local's definition: what it is set from.
+pub struct BoundSet { pub v: integer, pub rhs: ir::Node }
 
 // Is the type AS IT STANDS a scalar?  `T?` is not: a caller that asks how a value is stored
 // (`@FR-N-Shape`) peels it first.  A value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
@@ -517,4 +522,480 @@ pub fn store_viewers(vars: el_vars::Vars, root: integer) -> vector<integer> {
     }
   }
   out
+}
+
+// `Definition::is_loft_defined`: a function with a body the program or a library wrote.
+pub fn loft_defined(d: ir::Definition, d_body: ir::Body) -> boolean {
+  (binds::loft_named(d.name) || d.instance_of >= 0) && len(d_body.code) > 0 && d_body.code[0]! is NdBlock
+}
+
+// The subject of a `!` read of a record on the first pass, which writes `{#ncr <subject>; _ncr_1 }`
+// and binds the holder on the second (`el_ex_null::postfix`); `NdNull` for any other block.
+pub fn first_pass_subject(bl: ir::Block) -> ir::Node {
+  if bl.name != "ncr" || len(bl.operators) != 2 || !(el_ir::unspan(bl.operators[1]!) is NdVar) || (el_ir::unspan(bl.operators[0]!) is NdSet) {
+    return ir::NdNull;
+  }
+  bl.operators[0]!
+}
+
+// `Parser::is_len_call`: the free `len` or a collection's `len` method.
+pub fn is_len(nm: text) -> boolean {
+  nm == "n_len" || nm == "OpLengthVector" || nm == "OpLengthText" || (nm.starts_with("t_") && nm.ends_with("_len"))
+}
+
+// `vec_key` equality: the same local, or the same field (offset and type) of the same local.
+pub fn same_vector(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
+  x = el_ir::unspan(a);
+  y = el_ir::unspan(b);
+  match x {
+    NdVar { n: na } => y == ir::NdVar { n: na },
+    NdCall { def_nr: da, args: aa } => match y {
+      NdCall { def_nr: db, args: ab } => {
+        da == db && el::def(e, da).name == "OpGetField" && len(aa) == 3 && len(ab) == 3
+          && el_ir::unspan(aa[0]) is NdVar && el_ir::unspan(aa[0]) == el_ir::unspan(ab[0])
+          && el_ir::unspan(aa[1]) == el_ir::unspan(ab[1]) && el_ir::unspan(aa[2]) == el_ir::unspan(ab[2])
+      },
+      _ => false
+    },
+    _ => false
+  }
+}
+
+// `Parser::arm_expectation`: what the else arm is read against — a plain integer as the
+// default integer, a sized one as nothing in particular, anything else as itself.
+// `ends_in_halt`: the halt call itself (`exit`, `panic`), or a block whose last operator does.
+pub fn ends_in_halt(e: el::El, n: ir::Node) -> boolean {
+  cur = el_ir::unspan(n);
+  #ends "cur descends to the last operator of a nested block each round; the IR is a finite tree and any other node returns"
+  while true {
+    match cur {
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return false;
+        }
+        cur = el_ir::unspan(block[0].operators[-1]);
+      },
+      NdCall { def_nr } => { return el::def(e, def_nr).name == "n_exit" || el::def(e, def_nr).name == "n_panic"; },
+      _ => { return false; }
+    }
+  }
+  false
+}
+
+// The call a projection chain (`OpGetField`, `OpGetVector`, …) reads out of, or null.
+pub fn projection_root(e: el::El, n: ir::Node) -> ir::Node? {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if !el_ir::projection_op(el::def(e, def_nr).name) || len(args) == 0 {
+        return null;
+      }
+      b = args[0];
+      match el_ir::unspan(b) {
+        NdCall { def_nr: bd } => {
+          return if el_ir::projection_op(el::def(e, bd).name) { projection_root(e, b) } else { b };
+        },
+        _ => {}
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+// The projection chain `n` with the node it starts from replaced by `by`.
+pub fn replace_projection_root(e: el::El, n: ir::Node, by: ir::Node) -> ir::Node {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if el_ir::projection_op(el::def(e, def_nr).name) && len(args) > 0 {
+        na = args;
+        na[0] = replace_projection_root(e, args[0], by);
+        return ir::NdCall { def_nr: def_nr, args: na };
+      }
+      by
+    },
+    _ => by
+  }
+}
+
+// A call of a loft-defined function that is no projection: its result is a store it mints.
+pub fn minting_call(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => {
+      d = el::def(e, def_nr);
+      !el_ir::projection_op(d.name) && binds::loft_named(d.name) && el::bodied(e, def_nr)
+    },
+    _ => false
+  }
+}
+
+// `ir_has_user_call` over a list: a call of anything but an operator, a call through a
+// function value, or a bind, anywhere inside.
+pub fn any_user_call(e: el::El, ops: vector<ir::Node>) -> boolean {
+  for op in ops {
+    match op {
+      NdSet { var: _ } => { return true; },
+      NdCallRef { var: _ } => { return true; },
+      NdCall { def_nr } => {
+        // (A generator step runs the generator's code and moves it on: read twice, it takes two
+        // items, `@FR-G-Next`.)
+        if !starts_with(el::def(e, def_nr).name, "Op") || el::def(e, def_nr).name == "OpCoroutineNext" {
+          return true;
+        }
+      },
+      _ => {}
+    }
+    if any_user_call(e, el_ir::children(op)) {
+      return true;
+    }
+  }
+  false
+}
+
+// `arms_yield_null`: does a branch answer `null` on some path?
+pub fn branch_yields_null(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => branch_yields_null(e, t) || branch_yields_null(e, f),
+    NdBlock { block } => block[0].name != "Object" && len(block[0].operators) > 0 && branch_yields_null(e, el_ir::last(block[0].operators)),
+    NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel",
+    NdNull => true,
+    _ => false
+  }
+}
+
+// `materialize_return_into`: a branch that can answer null, or that has a leaf that may be
+// absent (`branch_has_nullable_leaf`), is copied ARM BY ARM, a null arm left as it is; any other
+// value is copied whole (`{ w = null; OpDatabase(w, kt); OpCopyRecord(<value>, w, kt); w }`),
+// behind a null test where the value may be absent and can be read again.  Null where a leaf
+// needs its source bound first (`bind_return_source`): not carried.
+// The local a condition proves present: `OpConvBoolFromRef(x)` or `OpNot(OpRefIsNull(x))`; -1.
+pub fn present_tested(e: el::El, c: ir::Node) -> integer {
+  match el_ir::unspan(c) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpConvBoolFromRef" && len(args) == 1 {
+        return match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+      }
+      if nm == "OpNot" && len(args) == 1 {
+        return match el_ir::unspan(args[0]!) {
+          NdCall { def_nr: id, args: ia } => if el::def(e, id).name == "OpRefIsNull" && len(ia) == 1 { match el_ir::unspan(ia[0]!) { NdVar { n } => n, _ => -1 } } else { -1 },
+          _ => -1
+        };
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+// The last statement of a body block, unspanned; null for an empty body or no block.
+pub fn body_tail(code: ir::Node) -> ir::Node {
+  match code {
+    NdBlock { block } => if len(block[0].operators) == 0 { ir::NdNull } else { el_ir::unspan(el_ir::last(block[0].operators)) },
+    _ => ir::NdNull
+  }
+}
+
+// `bound_to_a_value_in`: the variables a value sets to something other than `null` inside it.
+pub fn bound_to_a_value_in(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSet { var: bv, inner: bi } => {
+      if !(el_ir::unspan(bi) is NdNull) && !out.contains(bv) {
+        out += [bv];
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    bound_to_a_value_in(c, out);
+  }
+}
+
+// `Parser::join_arms`: the terminal value of every arm an `if` chain can answer — a block's is
+// its last operator's; an `ncc` block's are its tail `if`'s, its subject's holder read as the
+// subject's assignment — a `??` is a join too (loft#1157), and its holder, owned by nobody else,
+// is never an arm the bracket would protect.
+pub fn join_arms(e: el::El, n: ir::Node, out: vector<ir::Node>) {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => {
+      join_arms(e, t, out);
+      join_arms(e, f, out);
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) == 0 {
+        return;
+      }
+      if bl.name == "ncc" {
+        sv = -1;
+        sval = ir::NdNull;
+        for op in bl.operators {
+          match el_ir::unspan(op) {
+            NdSet { var: hv, inner: hval } => {
+              if sv < 0 && !(el_ir::unspan(hval) is NdNull) {
+                sv = hv;
+                sval = hval;
+              }
+            },
+            _ => {}
+          }
+        }
+        raw: vector<ir::Node> = [];
+        join_arms(e, bl.operators[-1]!, raw);
+        for a in raw {
+          if sv >= 0 && el_ir::unspan(a) == ir::NdVar { n: sv } {
+            out += [sval];
+          } else {
+            out += [a];
+          }
+        }
+        return;
+      }
+      // `f()!` handed on (`hand_over_discharged`) is `f()`: its temp owns nothing, so naming it
+      // protected the store of the argument `f` answered (loft#3252).
+      dv = own::discharged_value(n);
+      if dv != null {
+        out += [dv!];
+        return;
+      }
+      join_arms(e, bl.operators[-1]!, out);
+    },
+    _ => { out += [n]; }
+  }
+}
+
+// `Parser::is_struct_returning_call`: a call of a loft function with a body (`n_…`), or a struct
+// literal's block — what allocates a store of its own.  (`answers_caller_buffer` is a collection
+// return handed a caller buffer: no keyed result has one.)
+pub fn struct_returning_call(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "n_") && !el_ir::is_null(el::body(e, def_nr).code[0] ?? ir::NdNull),
+    NdBlock { block } => block[0].name == "Object",
+    _ => false
+  }
+}
+
+// `nrvo_collapse_defining_call` over the body `bl`: the one top-level `v = f(…, w)` whose last
+// argument is the call's hidden buffer `w` becomes `v = f(…, v)`; null where `v` is bound from a
+// call anywhere else, or by two calls.
+pub fn peel_tail_blocks(n: ir::Node) -> ir::Node {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => if block[0].name == "block" && len(block[0].operators) > 0 { peel_tail_blocks(block[0].operators[-1]!) } else { u },
+    _ => u
+  }
+}
+
+// Is `v` bound, in `env`, to a call that returns a place (`x = first(s)`)?
+pub fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolean {
+  for op in env {
+    match el_ir::unspan(op) {
+      NdSet { var: sv, inner: si } => {
+        if sv == v && match el_ir::unspan(si) { NdCall { def_nr: sd } => sd >= 0 && sd < len(e.b.data.definitions) && el::def(e, sd).returned_ref, _ => false } {
+          return true;
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+// A call's result deps as variables: each attribute the callee's result depends on, read as the
+// variable this call hands it (an argument that is itself a call answers that call's deps).
+pub fn call_result_deps(e: el::El, call: ir::Node) -> vector<integer> {
+  r: vector<integer> = [];
+  match call {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 {
+        return r;
+      }
+      for d in el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid) {
+        // (A hidden attribute — the callee's return buffer — is no dep of the call's value:
+        // Rust's `ls` names the arguments it borrows, and the buffer is `collect_hidden_ref_args`'.)
+        if d >= 0 && d < len(el::def(e, def_nr).attributes) && el::def(e, def_nr).attributes[d]!.hidden {
+          continue;
+        }
+        a = args[d] ?? ir::NdNull;
+        match el_ir::unspan(a) {
+          NdVar { n: av } => { if !r.contains(av) { r += [av]; } },
+          _ => {
+            ic = call_of(a) ?? ir::NdNull;
+            if ic is NdCall {
+              for x in call_result_deps(e, ic) {
+                if !r.contains(x) {
+                  r += [x];
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  r
+}
+
+// The call a lowered value is, through spans, a block's and an insert's last operator.
+pub fn call_of(n: ir::Node) -> ir::Node? {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: _ } => el_ir::unspan(n),
+    NdBlock { block } => if len(block[0].operators) > 0 { call_of(block[0].operators[-1]!) } else { null },
+    NdInsert { items } => if len(items) > 0 { call_of(items[-1]!) } else { null },
+    _ => null
+  }
+}
+
+// A skip-free vector binding with deps: a borrowed view no ownership-derived free is emitted for.
+// `skip_free` is the veto the deps proxy needs, since a borrow whose dep list was never filled
+// reads as owned (loft#723); it is the proxy, not `@FR-O-Oracle`'s independent derivation.
+pub fn marked_vector_borrow(vars: el_vars::Vars, v: integer) -> boolean {
+  x = vars.vars[v];
+  x != null && x!.skip_free && el_types::base(el_vars::tp(vars, v)) is TyVector && len(el_types::deps(el_vars::tp(vars, v))) > 0
+}
+
+// A block arm re-typed as `t` (its result), any other node as it is.
+// `declared_in_loop` (`created_in_loop(v) != u16::MAX`): was the variable made while a loop — a
+// `for` or a `while` — was open?  The first pass's answer stands on the second.
+pub fn made_in_loop(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  vars.loop_made.contains(v) || e.loop_made.contains(e.context * 65536 + v)
+}
+
+// The guard's test: the closure record that captured `v` is live and still holds `v`'s store.
+pub fn cap_rebind_cond(e: el::El, vars: el_vars::Vars, v: integer) -> ir::Node? {
+  kcur = el_vars::tp(vars, v);
+  if !el_types::keyed_kind(el_types::base(kcur)) || kcur is TyRefVar {
+    return null;
+  }
+  for cs in vars.cap_slots {
+    if cs.var == v {
+      cw = ir::NdVar { n: cs.clos };
+      dd = el_ir::v_if(el::cl(e, "OpDistinctStore", [el::cl(e, "OpGetDbRef", [cw, ir::NdInt { n: cs.pos }]), ir::NdVar { n: v }]), ir::NdBoolean { b: false }, ir::NdBoolean { b: true });
+      cc = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [cw]), dd, ir::NdBoolean { b: false });
+      bb = el_ir::v_if(el::cl(e, "OpRefIsNull", [cw]), ir::NdBoolean { b: false }, cc);
+      return el_ir::v_if(bb, ir::NdBoolean { b: true }, ir::NdBoolean { b: false });
+    }
+  }
+  null
+}
+
+// `Parser::addressing_has_effects`: a user call or a bind anywhere (`ir_has_user_call`), a removal that answers
+// (`w[if v.remove(0) { 1 } else { 0 }]`, loft#3685), or a block holding a write (`w[{ c.calls += 1; 1 }]`).
+pub fn addressing_has_effects(e: el::El, n: ir::Node) -> boolean {
+  any_user_call(e, [n]) || block_writes(e, n, false)
+}
+
+pub fn block_writes(e: el::El, n: ir::Node, inside: boolean) -> boolean {
+  removes = match n { NdCall { def_nr: called, args: _ } => el::def(e, called).name.starts_with("OpRemove"), _ => false };
+  if removes {
+    return true;
+  }
+  inb = inside || n is NdBlock || n is NdInsert;
+  if inb {
+    match n {
+      NdCall { def_nr } => {
+        nm = el::def(e, def_nr).name;
+        if starts_with(nm, "Op") && !op_reads_only(nm) {
+          return true;
+        }
+      },
+      NdYield { inner: _ } => { return true; },
+      NdParallel { arms: _ } => { return true; },
+      _ => {}
+    }
+  }
+  for c in el_ir::children(n) {
+    if block_writes(e, c, inb) {
+      return true;
+    }
+  }
+  false
+}
+
+// An operator that only reads its operands and answers a value, each comparison with it.
+pub fn op_reads_only(nm: text) -> boolean {
+  nm.starts_with("OpEq") || nm.starts_with("OpNe") || scope_pure::reads_only(nm)
+}
+
+pub fn collect_sets(n: ir::Node, out: vector<BoundSet>) {
+  match n {
+    NdSet { var, inner } => { out += [BoundSet { v: var, rhs: inner }]; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect_sets(c, out);
+  }
+}
+
+// port: fn projection_roots — the locals a projection chain can be rooted at, through the block of a
+// `!` or a `??` and both arms of a choice; a chain over any other operand names none.
+pub fn projection_holders(e: el::El, n: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => if !out.contains(v) { out += [v]; },
+    NdCall { def_nr, args } => if len(args) > 0 && el_ir::projection_op(el::def(e, def_nr).name) { projection_holders(e, args[0]!, out); },
+    NdBlock { block } => if len(block[0]!.operators) > 0 { projection_holders(e, block[0]!.operators[-1]!, out); },
+    NdInsert { items } => if len(items) > 0 { projection_holders(e, items[-1]!, out); },
+    NdIf { t, f } => { projection_holders(e, t, out); projection_holders(e, f, out); },
+    _ => {}
+  }
+}
+
+// The type of the local that names `n`, of type `t`.  A field read out of what a container, a `!` or
+// a `??` holds (`maybe(1)!.l`) is in that record's store, so the local borrows the holder, or it would
+// free the store beside it (`Parser::viewing_its_holder`, `@FR-B-View`, `@FR-H-FreeTwice`).
+pub fn viewing_its_holder(e: el::El, n: ir::Node, t: ir::TypeT) -> ir::TypeT {
+  projection = match el_ir::unspan(n) { NdCall { def_nr } => el_ir::projection_op(el::def(e, def_nr).name), _ => false };
+  if !projection || len(el_types::deps(t)) > 0 {
+    return t;
+  }
+  holders: vector<integer> = [];
+  projection_holders(e, n, holders);
+  if len(holders) == 0 { t } else { el_types::with_deps(t, holders) }
+}
+
+pub fn arm_projects_call(e: el::El, n: ir::Node) -> boolean {
+  a = el_ir::unspan(n);
+  // A block answers its last statement.
+  for _ in 0..10000 {
+    match a {
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return false;
+        }
+        a = el_ir::unspan(block[0].operators[-1]!);
+      },
+      _ => break
+    }
+  }
+  match a {
+    NdIf { cond: _, t, f } => {
+      either = arm_projects_call(e, t) || arm_projects_call(e, f);
+      either
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef") && len(args) > 0 {
+        r = el_ir::unspan(args[0]!);
+        #ends "r descends into its first argument each round; the IR is a finite tree"
+        while r is NdCall && match r { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet") || el::def(e, rd).name == "OpVectorRef", _ => false } {
+          r = match r { NdCall { args: ra } => el_ir::unspan(ra[0] ?? ir::NdNull), _ => ir::NdNull };
+        }
+        return match r { NdCall { def_nr: cd } => binds::loft_named(el::def(e, cd).name), _ => false };
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+pub fn slot_call_def(e: el::El, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: d, args } => if el::def(e, d).name == "OpGetField" && len(args) > 0 {
+      match el_ir::unspan(args[0]!) {
+        NdCall { def_nr: cd } => if starts_with(el::def(e, cd).name, "Op") { slot_call_def(e, args[0]!) } else { cd },
+        _ => slot_call_def(e, args[0]!)
+      }
+    } else { -1 },
+    _ => -1
+  }
 }

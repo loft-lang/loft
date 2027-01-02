@@ -1,0 +1,248 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What is asked of a group: collections in one record that hold the same records.  Which field is a member,
+// what a variable holds of a group, and which captured link stands at a place.  Part of the parser (`@I58`).
+
+use ir;
+use el;
+use el_captured_slot;
+use el_field_places;
+use el_ir;
+use el_layout_ask;
+use el_vars;
+use el_walk_places;
+
+// A keyed field's place: the schema type of its holder and its byte offset.
+pub struct FieldSite {
+  pub tp: integer,
+  pub off: integer
+}
+
+// One record type a collection field may be read from: `tag` is the ordinal of the variant the value
+// must hold (0 where nothing is to be asked) and `value` that value; `place` is the field read, its
+// guard kept, `base` the record it reads, `tp` the record's schema type, `off` the field's position.
+// `link` is the link the list was named by where it may name another list of the record
+// (`el_group_several`): the member is not known, and the place written is the link's.
+pub struct Holder { pub tag: integer, pub value: ir::Node, pub place: ir::Node, pub base: ir::Node, pub tp: integer, pub off: integer, pub link: ir::Node = ir::NdNull }
+
+// `database::CLEAR_KEYED_VIEW`: an `OpHashRemove` that unlinks and never frees.
+pub CLEAR_KEYED_VIEW = 32768;
+
+// One member of a linked group: its byte offset and its collection's schema type.
+pub struct GroupMember {
+  pub off: integer,
+  pub content: integer,
+  // Does another member own the records (`mark_group_views`)?
+  pub view: boolean = false
+}
+
+// Link `link` names what `bind` says from here on: the field it reads and the syntax of a write to it.
+pub fn aim(vars: el_vars::Vars, link: integer, bind: el::LinkBind) {
+  forget(vars, link);
+  if bind.def >= 0 {
+    record_origin(vars, link, bind.read, bind.def);
+  }
+  if bind.target >= 0 {
+    vars.field_links += [link];
+    vars.field_link_syn += [bind.target];
+  }
+}
+
+// `Stores::field_index_at`: the field of record type `tp` at position `off`, -1 for none.
+pub fn field_at(e: el::El, tp: integer, off: integer) -> integer {
+  for f in el_layout_ask::struct_fields(e, tp) {
+    if f.position == off {
+      return f#index;
+    }
+  }
+  -1
+}
+
+// The holder of the field read `read` in a record of schema type `tp`.
+pub fn field_holder(e: el::El, read: ir::Node, tp: integer) -> vector<Holder> {
+  match read {
+    NdCall { def_nr, args } => {
+      off = match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
+      if el::def(e, def_nr).name != "OpGetField" || off < 0 || field_at(e, tp, off) < 0 {
+        return [];
+      }
+      [Holder { tag: 0, value: ir::NdNull, place: read, base: args[0]!, tp: tp, off: off }]
+    },
+    _ => []
+  }
+}
+
+// Link `link` was bound to a list of which nothing is known.
+pub fn forget(vars: el_vars::Vars, link: integer) {
+  if vars.mv_origins.contains(link) {
+    kept = [for o in vars.mv_origins if o != link { o#index }];
+    vars.mv_origin_reads = [for i in kept { vars.mv_origin_reads[i]! }];
+    vars.mv_origin_defs = [for i in kept { vars.mv_origin_defs[i]! }];
+    vars.mv_origins = [for i in kept { vars.mv_origins[i]! }];
+  }
+  at = el_vars::field_link_at(vars, link);
+  if at >= 0 {
+    vars.field_links = [for f in vars.field_links if f != link { f }];
+    vars.field_link_syn = [for f in vars.field_link_syn if f#index != at { f }];
+  }
+}
+
+// The variable that holds the record of link `link`, -1 for none.
+pub fn held_of(vars: el_vars::Vars, link: integer) -> integer {
+  held = -1;
+  for p in vars.links.held {
+    if link >= 0 && p.link == link {
+      held = p.held;
+    }
+  }
+  held
+}
+
+// The members of the group the held field is in, itself among them; empty for a field of no group.
+pub fn members(e: el::El, h: Holder) -> vector<GroupMember> { keyed_group_members(e, h.tp, h.off) }
+
+// `Parser::owes_a_group`: is the list `bind` names a member of a linked group?
+pub fn owes_a_group(e: el::El, bind: el::LinkBind) -> boolean {
+  if bind.def < 0 || el::def(e, bind.def).known_type == el::NO_TYPE {
+    return false;
+  }
+  if bind.target >= 0 {
+    return true;
+  }
+  len([for h in field_holder(e, el_ir::unspan(bind.read), el::def(e, bind.def).known_type) if len(members(e, h)) >= 2 { 1 }]) > 0
+}
+
+// Link `link` reads its field by `read`, out of a record of `def`.
+pub fn record_origin(vars: el_vars::Vars, link: integer, read: ir::Node, def: integer) {
+  for o in vars.mv_origins {
+    if o == link {
+      vars.mv_origin_reads[o#index] = read;
+      vars.mv_origin_defs[o#index] = def;
+      return;
+    }
+  }
+  vars.mv_origins += [link];
+  vars.mv_origin_reads += [read];
+  vars.mv_origin_defs += [def];
+}
+
+// A write to link `link` is a write to the field `field` of `held` (`Vars.field_links`).
+pub fn record_target(e: el::El, vars: el_vars::Vars, link: integer, held: integer, field: text) {
+  name = el_vars::name_of(vars, held);
+  // (A parameter counts as named by the program, and is found under the name the compiler made for it.)
+  made = el_vars::made(vars, held) || el_vars::var(vars, name, el_vars::Made) == held;
+  e.p.nodes += [SName { at: e.at, name: name, member: "", made: made }];
+  e.p.nodes += [SMember { at: e.at, e: len(e.p.nodes) - 1, name: field, args: [], call: false }];
+  target = len(e.p.nodes) - 1;
+  at = el_vars::field_link_at(vars, link);
+  if at < 0 {
+    vars.field_links += [link];
+    vars.field_link_syn += [target];
+  } else {
+    vars.field_link_syn[at] = target;
+  }
+}
+
+// The read of the slot that holds the captured link `c` itself.
+pub fn captured_link(e: el::El, c: el::Capture) -> ir::Node {
+  slot = "{el_captured_slot::capture_slot(e, e.context, e.closure_rec, c.name)}{el_field_places::LINK_SLOT}";
+  el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: el_field_places::field_position(e, e.closure_rec, slot) }])
+}
+
+// `Parser::captured_record_type`: the type of the record a lambda reads by `place` from the slot of a
+// link it captured; null for any other place.
+pub fn captured_record(e: el::El, place: ir::Node) -> ir::TypeT? {
+  known = el_captured_slot::handed_record(e, place);
+  if known != null {
+    return known;
+  }
+  itself = captured(e, place);
+  if itself != null {
+    return itself!.tp;
+  }
+  c = el_captured_slot::slot_capture(e, place);
+  if c == null || c!.link.held < 0 { null } else { el_captured_slot::link_record(e, c!) }
+}
+
+// The capture whose link itself `place` reads from its slot.
+pub fn captured(e: el::El, place: ir::Node) -> el::Capture? {
+  if e.closure_var < 0 || e.closure_rec < 0 {
+    return null;
+  }
+  for c in e.captures {
+    if c.link.several && captured_link(e, c) == el_ir::unspan(place) {
+      return c;
+    }
+  }
+  null
+}
+
+// `Stores::keyed_group_members`: the field at `off` of struct `s` and the members its
+// `other_indexes` link it to (the view marker `NO_TYPE` skipped), in field order; empty for a
+// field of no group.
+pub fn keyed_group_members(e: el::El, s: integer, off: integer) -> vector<GroupMember> {
+  fields = el_layout_ask::struct_fields(e, s);
+  me = -1;
+  for f in fields {
+    if me < 0 && f.position == off {
+      me = f#index;
+    }
+  }
+  if me < 0 || len(fields[me]!.other_indexes) == 0 {
+    return [];
+  }
+  nrs: vector<integer> = [me];
+  for o in fields[me]!.other_indexes {
+    if o != el::NO_TYPE && !nrs.contains(o) {
+      nrs += [o];
+    }
+  }
+  out: vector<GroupMember> = [];
+  for f in fields {
+    if nrs.contains(f#index) {
+      out += [GroupMember { off: f.position, content: f.content, view: f.other_indexes[0] == el::NO_TYPE }];
+    }
+  }
+  out
+}
+
+// `Parser::field_at`: the same field read with another byte offset — and, given one, the
+// sibling's own type, as a read of that field names it (`tp`, its view bit dropped).
+pub fn keyed_field_at(coll: ir::Node, off: integer, tp: integer = -1) -> ir::Node {
+  match coll {
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == 1 { ir::NdInt { n: off } } else if a#index == 2 && tp >= 0 { ir::NdInt { n: tp % CLEAR_KEYED_VIEW } } else { a } }] },
+    _ => coll
+  }
+}
+
+// `Parser::holder_type` of an expression of the function being read
+// (`el_walk_places::holder_type`).
+pub fn holder_type(e: el::El, vars: el_vars::Vars, base: ir::Node) -> integer {
+  el_walk_places::holder_type(e, vars.vars, base)
+}
+
+// `Parser::keyed_field_site`: `OpGetField(base, off, …)`, the holder's type through `holder_type`.
+pub fn keyed_field_site(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> FieldSite? {
+  match el_walk_places::through_null_arm(e, coll) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name != "OpGetField" {
+        return null;
+      }
+      off = match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
+      tp = holder_type(e, vars, el_ir::unspan(args[0] ?? ir::NdNull));
+      if off < 0 || tp < 0 { null } else { FieldSite { tp: tp, off: off } }
+    },
+    _ => null
+  }
+}
+
+// The struct or variant whose records have schema type `tp`, -1 for none.
+pub fn record_def(e: el::El, tp: integer) -> integer {
+  for d in e.b.data.definitions {
+    if d.known_type == tp && (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) {
+      return d#index;
+    }
+  }
+  -1
+}

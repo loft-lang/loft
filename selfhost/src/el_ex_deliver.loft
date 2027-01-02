@@ -16,59 +16,22 @@ use el_types;
 use el_schema;
 use el_trace;
 use own;
-use el_ex_return;
-use el_ex_vector;
-use el_expressions;
 use el_ex_copy;
 use el_retpromo;
 use binds;
-use el_ex_literal;
-use el_ex_text_return;
 use el_ex_deliver_exit;
-use el_ex_slot;
 use el_ex_deliver_syntax;
 use el_ex_deliver_arms;
 use el_walk;
 use el_ir_ask;
-
-// A `vector<T>?` local's type.
-pub fn nullable_vector(t: ir::TypeT) -> boolean {
-  match t { TyOptional { inner } => el_types::base(inner) is TyVector, _ => false }
-}
+use el_return_buffer;
+use el_deliver_ask;
 
 // `RetPromotion::Bind`'s tail: a vector local that is no parameter, which keeps its own
 // store and is copied into the buffer at the tail; -1 for any other tail.
 fn bind_local(vars: el_vars::Vars, tail: ir::Node, allow_opt: boolean = false) -> integer {
   match tail {
     NdVar { n } => if !vars.vars[n].argument && el_types::base(el_vars::tp(vars, n)) is TyVector && (allow_opt || !(el_vars::tp(vars, n) is TyOptional)) { n } else { -1 },
-    _ => -1
-  }
-}
-
-// The visible parameter an `"ncr"` (`x!`) vector block borrows (`v!`, `x[0]!`, `s.v!`), or -1.
-pub fn ncr_param_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
-  match el_ir::unspan(n) {
-    NdBlock { block: nb } => {
-      if nb[0].name != "ncr" || len(nb[0].operators) == 0 || !(el_types::base(nb[0].result[0] ?? ir::TyVoid) is TyVector) {
-        return -1;
-      }
-      match el_ir::unspan(nb[0].operators[-1]!) {
-        NdVar { n: nv } => if nv >= 0 && nv < len(vars.vars) && vars.vars[nv]!.argument && !el_ir_ask::hidden_param(e, vars, nv) {
-          return nv;
-        },
-        _ => {}
-      }
-      ds = el_types::deps(nb[0].result[0] ?? ir::TyVoid);
-      if len(ds) == 0 {
-        return -1;
-      }
-      for dv in ds {
-        if dv < 0 || dv >= len(vars.vars) || !vars.vars[dv]!.argument || el_ir_ask::hidden_param(e, vars, dv) {
-          return -1;
-        }
-      }
-      ds[0]!
-    },
     _ => -1
   }
 }
@@ -87,7 +50,7 @@ fn ncr_user_call(e: el::El, n: ir::Node) -> boolean {
 
 // The local an `"ncr"` (`lv!`, `lx[0]!`) vector block borrows when it wraps no buffer-filling call, or -1.
 fn ncr_local_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
-  if ncr_user_call(e, n) || ncr_param_root(e, vars, n) >= 0 {
+  if ncr_user_call(e, n) || el_deliver_ask::ncr_param_root(e, vars, n) >= 0 {
     return -1;
   }
   match el_ir::unspan(n) {
@@ -148,7 +111,7 @@ fn built_apart(tail: ir::Node) -> boolean {
 // tail is no such branch.
 fn renamed_branch_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
   d = e.context;
-  vb = el_ex_return::vector_buffer(e, vars);
+  vb = el_return_buffer::vector_buffer(e, vars);
   rbl = match code { NdBlock { block } => block[0], _ => return null };
   rtail = if len(rbl.operators) > 0 { el_ir::unspan(rbl.operators[-1]) } else { ir::NdNull };
   rmwrap: ir::Block? = null;
@@ -161,7 +124,7 @@ fn renamed_branch_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
     },
     _ => {}
   }
-  rrec = element_content(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  rrec = el_deliver_ask::element_content(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
   ropt = result is TyOptional;
   // (A literal arm that answers the buffer was copied into it already: delivered again, it would
   // be cleared and appended to itself.)
@@ -190,7 +153,7 @@ fn renamed_branch_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
     }
     rdeliv = el_ex_deliver_arms::deliver_arms(e, vars, rtail, vb, rrec);
     if el_ex_copy::returns_in([rdeliv]) > 0 {
-      rdeliv = mid_deliver(e, vars, rdeliv, vb, rrec);
+      rdeliv = el_ex_deliver_arms::mid_deliver(e, vars, rdeliv, vb, rrec);
       if rb >= 0 {
         rdeliv = el_ex_base::rename_var(rdeliv, rb, vb);
       }
@@ -267,7 +230,7 @@ pub fn deliver_apart(e: el::El, vars: el_vars::Vars, bl_in: ir::Block, rb: integ
   }
   elem = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
   consumed: vector<integer> = [];
-  bl.operators[-1] = el_ex_deliver_arms::vector_arms_into(e, vars, bl.operators[-1]!, rb, el_ex_vector::append_row(e, elem), consumed);
+  bl.operators[-1] = el_ex_deliver_arms::vector_arms_into(e, vars, bl.operators[-1]!, rb, el_ex_base::append_row(e, elem), consumed);
   ret = el::def(e, e.context).returned[0] ?? result;
   delivered = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [el_types::attr_nr(el::def(e, e.context), "__retbuf")]);
   e.b.data.definitions[e.context].returned = [if ret is TyOptional { ir::TyOptional { inner: delivered } } else { delivered }];
@@ -291,7 +254,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       last = bl.operators[-1] ?? ir::NdNull;
       if match el_ir::unspan(last) { NdCall { args: la } => match el_ir::unspan(la[-1] ?? ir::NdNull) { NdVar { n: lv } => lv == buf, _ => false }, _ => false } {
         ret = if result is TyOptional { el::def(e, e.context).returned[0] ?? result } else { el_types::base(result) };
-        bl.operators[-1] = el_ir::respan(last, el_ex_return::buffer_chain(e, el_ir::unspan(last), buf, ret));
+        bl.operators[-1] = el_ir::respan(last, el_return_buffer::buffer_chain(e, el_ir::unspan(last), buf, ret));
         return ir::NdBlock { block: [bl] };
       }
     },
@@ -351,7 +314,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // (Not for a dense vector: `unread_call_chain` — except an `"ncr"` discharge of a
         // `vector<T>?` callee whose buffer was owed on pass 1, `mk_opt(k)!`.)
         chained = ncr_late_call == null && lcd > d && result is TyVector && !own::returns_borrowed_view(el::def(e, lcd)) && !el_ir::reads_var(tail, rb);
-        if lrw >= 0 && (lcd >= d || ncr_late_call != null) && !chained && len(el::def(e, d).returned) > 0 && len(el_types::deps(el::def(e, d).returned[0]!)) == 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) && !el_walk::native_here(e, lcd) && !el_ex_text_return::forwards_foreign_store(e, lcd, 0) && temp_subject_call(e, vars, ncr_late_call ?? tail) < 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == 0 {
+        if lrw >= 0 && (lcd >= d || ncr_late_call != null) && !chained && len(el::def(e, d).returned) > 0 && len(el_types::deps(el::def(e, d).returned[0]!)) == 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_return_buffer::buffer_bound(e) && !el_walk::native_here(e, lcd) && !el_ex_copy::forwards_foreign_store(e, lcd, 0) && temp_subject_call(e, vars, ncr_late_call ?? tail) < 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == 0 {
           rename_onto(e, vars, rb, lrw);
           late_tail = ncr_late_call == null;
         }
@@ -360,7 +323,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       // `vector_return` makes onto a tail local there waits for this pass.)
       NdVar { n: ltv } => {
         ltd = defining_call_def(bl.operators, ltv);
-        if ltd >= d && !vars.vars[ltv].argument && !starts_with(el_vars::label(vars, ltv), "_") && el_vars::tp(vars, ltv) is TyVector && len(el::def(e, d).returned) > 0 && len(el_types::deps(el::def(e, d).returned[0]!)) == 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) && call_buffer_of(e, vars, bl.operators, ltv) >= 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == 0 {
+        if ltd >= d && !vars.vars[ltv].argument && !starts_with(el_vars::label(vars, ltv), "_") && el_vars::tp(vars, ltv) is TyVector && len(el::def(e, d).returned) > 0 && len(el_types::deps(el::def(e, d).returned[0]!)) == 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_return_buffer::buffer_bound(e) && call_buffer_of(e, vars, bl.operators, ltv) >= 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == 0 {
           rename_onto(e, vars, rb, ltv);
         }
       },
@@ -372,7 +335,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     // where the numbers agree.
     moved = renumbered_tail_ref(e, vars, tail);
     if moved >= 0 {
-      held_buf = el_ex_return::vector_buffer(e, vars);
+      held_buf = el_return_buffer::vector_buffer(e, vars);
       el_vars::unregister_work_ref(vars, moved);
       vars.moved_tail_buffer = held_buf;
       tail = el_ex_base::rename_var(tail, moved, held_buf);
@@ -382,11 +345,11 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     // A trailing `return w` of a `vector<T>?` parameter copies it into the buffer as an earlier one
     // does, an absent one staying absent, and the result borrows the buffer alone (`@FR-F-Ret`).
     if result is TyOptional && match tail { NdReturn { inner: wri } => match el_ir::unspan(wri) { NdVar { n: wrv } => el_ex_base::nullable_vector_param(e, vars, wrv), _ => false }, _ => false } {
-      wb = el_ex_return::vector_buffer(e, vars);
+      wb = el_return_buffer::vector_buffer(e, vars);
       wa = if wb >= 0 { el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, wb)) } else { -1 };
-      wrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: wre } => wre, _ => ir::TyVoid });
+      wrow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner: wre } => wre, _ => ir::TyVoid });
       if wa >= 0 && wrow >= 0 {
-        bl.operators[-1] = mid_deliver(e, vars, bl.operators[-1]!, wb, wrow);
+        bl.operators[-1] = el_ex_deliver_arms::mid_deliver(e, vars, bl.operators[-1]!, wb, wrow);
         tail = el_ir::unspan(bl.operators[-1]!);
         code = ir::NdBlock { block: [bl] };
         wret = el::def(e, d).returned[0] ?? result;
@@ -400,7 +363,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     tail_buf = match tail { NdVar { n } => if el_ir_ask::hidden_param(e, vars, n) { n } else { -1 }, _ => -1 };
     // (A `τ?` body whose every early exit is `return null` — or a parameter-projection view exit,
     // `return v[i];` — delivers nothing through them.)
-    null_exits = result is TyOptional && len(bl.operators) > 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == el_ex_copy::null_returns_in(e, bl.operators[0..len(bl.operators) - 1]) + el_ex_deliver_exit::param_proj_returns_in(e, vars, bl.operators[0..len(bl.operators) - 1]);
+    null_exits = result is TyOptional && len(bl.operators) > 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == el_ex_copy::null_returns_in(e, bl.operators[0..len(bl.operators) - 1]) + el_deliver_ask::param_proj_returns_in(e, vars, bl.operators[0..len(bl.operators) - 1]);
     // (A `τ?` body ending in `null` promotes nothing: an early exit answering a fresh literal or
     // a vector local of its own returns it as it stands, in its own store; a parameter's was
     // copied into the buffer at its `return`.)
@@ -434,11 +397,11 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // or a local, is copied in as well.)
         if el_ex_copy::buffer_returns(nmids, rb) > 0 {
           nps = el_ex_copy::returned_params(e, vars, nmids, rb);
-          nrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+          nrow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
           if nrow >= 0 {
             for op in bl.operators {
               if op#index < len(bl.operators) - 1 {
-                bl.operators[op#index] = mid_deliver(e, vars, op, rb, nrow);
+                bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, rb, nrow);
               }
             }
           }
@@ -456,17 +419,17 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     }
     tcall_e = el_ir::unspan(el_ex_base::defining_call_node(tail) ?? tail);
     early_rcall = match tcall_e { NdCall { args: eca } => match el_ir::unspan(eca[-1] ?? ir::NdNull) { NdVar { n: ecv } => if vars.vars[ecv].argument && el_ir_ask::hidden_param(e, vars, ecv) { ecv } else { -1 }, _ => -1 }, _ => -1 };
-    early_lcall = match tcall_e { NdCall { def_nr: elcd, args: elca } => if elcd >= 0 && !el_walk::native_here(e, elcd) && !el_ex_text_return::forwards_foreign_store(e, elcd, 0) && len(elca) > 0 { match el_ir::unspan(elca[-1]!) { NdVar { n: elcv } => if starts_with(el_vars::label(vars, elcv), "__ref_") && !vars.vars[elcv].argument && elcv != rb { elcv } else { -1 }, _ => -1 } } else { -1 }, _ => -1 };
-    early_lcall_vb = if early_lcall >= 0 { if el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 { rb } else { evb = el_ex_return::vector_buffer(e, vars); if evb >= 0 && evb < len(vars.vars) && vars.vars[evb].argument && el_ir_ask::hidden_param(e, vars, evb) && !(result is TyOptional) && el_ir::reads_var(el_ex_deliver_exit::peel_tail_blocks(tail), evb) && early_lcall != evb { evb } else { -1 } } } else { -1 };
+    early_lcall = match tcall_e { NdCall { def_nr: elcd, args: elca } => if elcd >= 0 && !el_walk::native_here(e, elcd) && !el_ex_copy::forwards_foreign_store(e, elcd, 0) && len(elca) > 0 { match el_ir::unspan(elca[-1]!) { NdVar { n: elcv } => if starts_with(el_vars::label(vars, elcv), "__ref_") && !vars.vars[elcv].argument && elcv != rb { elcv } else { -1 }, _ => -1 } } else { -1 }, _ => -1 };
+    early_lcall_vb = if early_lcall >= 0 { if el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 { rb } else { evb = el_return_buffer::vector_buffer(e, vars); if evb >= 0 && evb < len(vars.vars) && vars.vars[evb].argument && el_ir_ask::hidden_param(e, vars, evb) && !(result is TyOptional) && el_ir::reads_var(el_ir_ask::peel_tail_blocks(tail), evb) && early_lcall != evb { evb } else { -1 } } } else { -1 };
     if len(bl.operators) > 0 && !null_exits && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) > 0 {
-      row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+      row = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
       // A `vector<T>?` body whose last `return` filled the buffer itself: every earlier exit
       // delivers into it as well, and the body has nothing left to deliver.
-      last_buf = el_ex_return::vector_buffer(e, vars);
+      last_buf = el_return_buffer::vector_buffer(e, vars);
       if result is TyOptional && row >= 0 && last_buf >= 0 && return_delivered(tail, last_buf) {
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, last_buf, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, last_buf, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], last_buf) > el_ex_copy::null_returns_in(e, bl.operators[0..len(bl.operators) - 1]) {
@@ -476,7 +439,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       }
       if tail_buf >= 0 && row >= 0 {
         for op in bl.operators {
-          bl.operators[op#index] = mid_deliver(e, vars, op, tail_buf, row);
+          bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, tail_buf, row);
         }
         code = ir::NdBlock { block: [bl] };
       }
@@ -496,7 +459,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           if op#index < len(bl.operators) - 1 {
             // (Renamed first: an exit that filled the buffer already then answers it, and is not
             // appended to itself, `@FR-F-Ret`.)
-            bl.operators[op#index] = mid_deliver(e, vars, el_ex_base::rename_var(op, rb, tail_store), tail_store, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, el_ex_base::rename_var(op, rb, tail_store), tail_store, row);
           }
         }
         // (The leading clear is the dense result's: a `vector<T>?` exit clears on its own path.)
@@ -520,7 +483,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           el_trace::retpromo(e, vars, tail_store, "Bind");
         }
         for op in bl.operators {
-          bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+          bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, rb, row);
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > allowed_nulls {
           el::refuse(e, "a vector `return` before the body's end");
@@ -555,7 +518,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       if into_taken {
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, rb, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > allowed_nulls {
@@ -570,7 +533,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       if tail_buf < 0 && bk >= 0 && row >= 0 && cview_exits == 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::forward_returns_in(e, vars, mids) + el_ex_copy::nullable_param_returns(e, vars, mids) && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 {
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, bk, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, bk, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], bk) > 0 {
@@ -585,7 +548,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         mb_rv = if !el_retpromo::syn_call_set_nested(e, vars.body, el_vars::name_of(vars, rv), false) && len(rvdeps_e) == 1 && rvdeps_e[0] != rv && rvdeps_e[0] >= 0 && rvdeps_e[0] < len(vars.vars) && starts_with(el_vars::label(vars, rvdeps_e[0]), "__ref_") && !vars.vars[rvdeps_e[0]].argument { rvdeps_e[0] } else { rb };
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, mb_rv, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, mb_rv, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], mb_rv) > allowed_nulls {
@@ -601,7 +564,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // literal appended in and its store freed) and answers it.
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, rb, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > allowed_nulls {
@@ -615,7 +578,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // `copy_borrow_tail_into_retbuf` below (`borrow_tail_copy_104`).
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, rb, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > 0 {
@@ -623,13 +586,13 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           return code;
         }
         code = ir::NdBlock { block: [bl] };
-      } else if tail_buf < 0 && el_ex_return::vector_buffer(e, vars) >= 0 && row >= 0 && (((match tail { NdBlock { block: mtb0 } => if (mtb0[0].name == "scalar_match" || mtb0[0].name == "match" || mtb0[0].name == "tuple_match" || (mtb0[0].name == "vector_match" && !el_types::deps(mtb0[0].result[0] ?? ir::TyVoid).contains(rb))) && len(mtb0[0].operators) > 0 { el_ir::unspan(mtb0[0].operators[-1]!) } else { tail }, _ => tail }) is NdIf && el_ex_deliver_arms::deliverable_arms(e, vars, match tail { NdBlock { block: mtb1 } => if (mtb1[0].name == "scalar_match" || mtb1[0].name == "match" || mtb1[0].name == "tuple_match" || (mtb1[0].name == "vector_match" && !el_types::deps(mtb1[0].result[0] ?? ir::TyVoid).contains(rb))) && len(mtb1[0].operators) > 0 { el_ir::unspan(mtb1[0].operators[-1]!) } else { tail }, _ => tail })) || (el_ir_ask::calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && vars.vars[place_root(e, tail)]!.argument && !el_ir_ask::hidden_param(e, vars, place_root(e, tail))) || (!(result is TyOptional) && (ncr_param_root(e, vars, el_ex_deliver_exit::peel_tail_blocks(tail)) >= 0 || ncr_local_root(e, vars, el_ex_deliver_exit::peel_tail_blocks(tail)) >= 0)) || (match tail { NdReturn { inner: rtri } => all_arms_var(rtri, rb) || el_ex_copy::delivered_into(rtri, rb), NdInsert { items: rti_e } => len(rti_e) > 0 && match el_ir::unspan(rti_e[-1]!) { NdReturn { inner: rtri2 } => all_arms_var(rtri2, rb) || el_ex_copy::delivered_into(rtri2, rb), _ => false }, _ => false }) || call_field_tail(e, tail) || el_ex_base::held_part_root(e, el_ex_deliver_exit::peel_tail_blocks(tail)) >= 0) {
+      } else if tail_buf < 0 && el_return_buffer::vector_buffer(e, vars) >= 0 && row >= 0 && (((match tail { NdBlock { block: mtb0 } => if (mtb0[0].name == "scalar_match" || mtb0[0].name == "match" || mtb0[0].name == "tuple_match" || (mtb0[0].name == "vector_match" && !el_types::deps(mtb0[0].result[0] ?? ir::TyVoid).contains(rb))) && len(mtb0[0].operators) > 0 { el_ir::unspan(mtb0[0].operators[-1]!) } else { tail }, _ => tail }) is NdIf && el_ex_deliver_arms::deliverable_arms(e, vars, match tail { NdBlock { block: mtb1 } => if (mtb1[0].name == "scalar_match" || mtb1[0].name == "match" || mtb1[0].name == "tuple_match" || (mtb1[0].name == "vector_match" && !el_types::deps(mtb1[0].result[0] ?? ir::TyVoid).contains(rb))) && len(mtb1[0].operators) > 0 { el_ir::unspan(mtb1[0].operators[-1]!) } else { tail }, _ => tail })) || (el_ir_ask::calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && vars.vars[place_root(e, tail)]!.argument && !el_ir_ask::hidden_param(e, vars, place_root(e, tail))) || (!(result is TyOptional) && (el_deliver_ask::ncr_param_root(e, vars, el_ir_ask::peel_tail_blocks(tail)) >= 0 || ncr_local_root(e, vars, el_ir_ask::peel_tail_blocks(tail)) >= 0)) || (match tail { NdReturn { inner: rtri } => el_deliver_ask::all_arms_var(rtri, rb) || el_ex_copy::delivered_into(rtri, rb), NdInsert { items: rti_e } => len(rti_e) > 0 && match el_ir::unspan(rti_e[-1]!) { NdReturn { inner: rtri2 } => el_deliver_ask::all_arms_var(rtri2, rb) || el_ex_copy::delivered_into(rtri2, rb), _ => false }, _ => false }) || call_field_tail(e, tail) || el_ex_base::held_part_root(e, el_ir_ask::peel_tail_blocks(tail)) >= 0) {
         // (A tail delivered into the buffer — its arms, or a parameter's field copied in — makes
         // every early exit deliver into it too, loft#2443.)
-        mvb = el_ex_return::vector_buffer(e, vars);
+        mvb = el_return_buffer::vector_buffer(e, vars);
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, mvb, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, mvb, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], mvb) > allowed_nulls {
@@ -642,7 +605,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // delivers into that buffer (`deliver_mid_vector_returns`) and answers it.
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, early_rcall, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, early_rcall, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], early_rcall) > allowed_nulls {
@@ -653,7 +616,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       } else if opt_ptail && row >= 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 {
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, rb, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > allowed_nulls {
@@ -664,7 +627,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       } else if tail_buf < 0 && early_lcall_vb >= 0 && row >= 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::forward_returns_in(e, vars, mids) + el_ex_copy::nullable_param_returns(e, vars, mids) + el_ex_copy::const_view_returns(e, mids) + el_ex_copy::buffer_returns(mids, early_lcall_vb) + allowed_nulls {
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, early_lcall_vb, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, early_lcall_vb, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], early_lcall_vb) > allowed_nulls {
@@ -677,7 +640,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // below, where it is present; every earlier exit is delivered here, `@FR-F-Ret`.)
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, rb, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > allowed_nulls {
@@ -691,7 +654,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         apart = apart_buffer(e, vars, tail, rb);
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = mid_deliver(e, vars, op, apart, row);
+            bl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, apart, row);
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], apart) > allowed_nulls {
@@ -728,7 +691,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     // The buffer renamed onto the tail local on the first pass: the body answers the vector the
     // caller handed in, and opens by clearing it.  A local bound from a call (which Rust hands
     // the buffer itself) is refused by name.
-    ptail2 = el_ex_deliver_exit::peel_tail_blocks(tail);
+    ptail2 = el_ir_ask::peel_tail_blocks(tail);
     renamed = match ptail2 { NdVar { n } => if vars.vars[n].argument && el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, n)) >= 0 && el::def(e, d).attributes[el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, n))].hidden { n } else { -1 }, _ => -1 };
     if renamed >= 0 {
       // `nrvo_collapse_defining_call`: the local's one defining call, a statement of the body,
@@ -762,7 +725,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       }
       if ren_vdb >= 0 {
         ren_elm = match el_types::base(result) { TyVector { inner: rei } => rei, _ => ir::TyVoid };
-        ren_rec = element_content(e, ren_elm);
+        ren_rec = el_deliver_ask::element_content(e, ren_elm);
         if ren_rec >= 0 {
           ren_orig = el_vars::add_variable(vars, "__retbuf_orig", ir::TyVector { inner: ren_elm, dep: [] }, el_vars::Made);
           el_vars::set_defined(vars, ren_orig);
@@ -813,7 +776,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     }
     // `@FR-O-Buffer`, loft#2690: a tail call filling `frw` (`__ref_N`) that also reads the
     // renamed hidden buffer `vb0` runs before the copy's clear into `vb0`.
-    vb0 = el_ex_return::vector_buffer(e, vars);
+    vb0 = el_return_buffer::vector_buffer(e, vars);
     frw0 = if vb0 >= 0 && vb0 < len(vars.vars) && vars.vars[vb0].argument && el_ir_ask::hidden_param(e, vars, vb0) && !(result is TyOptional) {
       match ptail2 {
         NdCall { args: fca0 } => if len(fca0) > 0 && el_ir::reads_var(ptail2, vb0) {
@@ -827,7 +790,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     } else { -1 };
     if frw0 >= 0 {
       felem0 = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
-      frec0 = element_content(e, felem0);
+      frec0 = el_deliver_ask::element_content(e, felem0);
       if frec0 < 0 {
         el::refuse(e, "a function returning a vector of this element type: {el_types::type_kind(felem0)}");
         return code;
@@ -855,10 +818,10 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     al = el_ex_deliver_arms::tail_arm_local(e, vars, el_ex_deliver_syntax::tail_syntax(e, vars.body));
     abl = match code { NdBlock { block } => block[0], _ => return code };
     atail = if len(abl.operators) > 0 { el_ir::unspan(abl.operators[-1]) } else { ir::NdNull };
-    arec = element_content(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+    arec = el_deliver_ask::element_content(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
     afresh = al >= 0 && (el_retpromo::rebound_by_a_call(e, vars, code, al));
     if al >= 0 && vars.vars[al]!.argument && el_ir_ask::hidden_param(e, vars, al) && atail is NdIf && arec >= 0 && !afresh {
-      all_self = all_arms_var(atail, al);
+      all_self = el_deliver_ask::all_arms_var(atail, al);
       if bound_from_call(code, al) {
         acoll = el_ex_deliver_exit::fill_from_calls(e, vars, abl, al);
         if acoll == null && !el_ex_deliver_arms::views_as_written() {
@@ -869,7 +832,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       }
       adeliv = el_ex_deliver_arms::deliver_arms(e, vars, atail, al, arec);
       if el_ex_copy::returns_in([adeliv]) > 0 {
-        adeliv = el_ex_base::rename_var(mid_deliver(e, vars, adeliv, al, arec), rb, al);
+        adeliv = el_ex_base::rename_var(el_ex_deliver_arms::mid_deliver(e, vars, adeliv, al, arec), rb, al);
       }
       abl.operators[-1] = adeliv;
       if all_self && len(abl.operators) > 0 {
@@ -963,7 +926,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     // `return` of that call is.
     handed = if rb >= 0 && ba >= 0 { call_tail_handed(e, vars, ctail, rb, ba) } else { null };
     // (The first pass renamed the buffer onto that call's own: the call answers it.)
-    if !e.first_pass && handed == null && el_ir_ask::buffered_loft_call(e, ctail) && match ctail { NdCall { args: cta } => match el_ir::unspan(cta[-1] ?? ir::NdNull) { NdVar { n: ctv } => ctv >= 0 && ctv == el_ex_return::vector_buffer(e, vars) && el_ir_ask::hidden_param(e, vars, ctv), _ => false }, _ => false } {
+    if !e.first_pass && handed == null && el_ir_ask::buffered_loft_call(e, ctail) && match ctail { NdCall { args: cta } => match el_ir::unspan(cta[-1] ?? ir::NdNull) { NdVar { n: ctv } => ctv >= 0 && ctv == el_return_buffer::vector_buffer(e, vars) && el_ir_ask::hidden_param(e, vars, ctv), _ => false }, _ => false } {
       cbl.result = [el::def(e, d).returned[0] ?? result];
       return ir::NdBlock { block: [cbl] };
     }
@@ -978,10 +941,10 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     }
     // (So has one whose last `return` copied a parameter's vector in, or chose between arms each
     // of which filled the buffer; the first pass leaves such a `return` to the second.)
-    if e.first_pass && match ctail { NdReturn { inner: cvi } => el_ex_base::views_a_parameter(e, vars, cvi) || (el_ex_return::branch_value(el_ir::unspan(cvi)) && len(el_ex_deliver_arms::arm_call_refs(e, vars, cvi)) > 0), _ => false } {
+    if e.first_pass && match ctail { NdReturn { inner: cvi } => el_ex_base::views_a_parameter(e, vars, cvi) || (el_deliver_ask::branch_value(el_ir::unspan(cvi)) && len(el_ex_deliver_arms::arm_call_refs(e, vars, cvi)) > 0), _ => false } {
       return code;
     }
-    if match ctail { NdReturn { inner: cri } => chain_answers(el_ir::unspan(cri), rb), _ => false } || (!e.first_pass && return_delivered(ctail, el_ex_return::vector_buffer(e, vars))) {
+    if match ctail { NdReturn { inner: cri } => el_deliver_ask::chain_answers(el_ir::unspan(cri), rb), _ => false } || (!e.first_pass && return_delivered(ctail, el_return_buffer::vector_buffer(e, vars))) {
       if !e.first_pass {
         cbl.result = [el::def(e, d).returned[0] ?? result];
         return ir::NdBlock { block: [cbl] };
@@ -1029,13 +992,13 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         NdReturn { inner: ori } => if env_variable("LOFT_NO_BLOCK_TAIL_DELIVERY") == null && (el_ir::unspan(ori) is NdBlock) { el_ir::unspan(ori) } else { otail },
         _ => otail
       };
-      potail = if env_variable("LOFT_NO_BLOCK_TAIL_DELIVERY") == null { el_ex_deliver_exit::peel_tail_blocks(otail_blk) } else { otail };
+      potail = if env_variable("LOFT_NO_BLOCK_TAIL_DELIVERY") == null { el_ir_ask::peel_tail_blocks(otail_blk) } else { otail };
       chosen = el_ex_base::leaning_choice_root(vars, potail);
       match potail {
         // A NULLABLE vector local keeps its store (`Bind`): copied into the buffer where present.
         // (So does a dense local that views another local, `e = vv[0]; e`.)
         // (And one this pass bound to a value it could not lower, `@FR-O-Borrow-Final`.)
-        NdVar { n: nn } => if !vars.vars[nn].argument && (nullable_vector(el_vars::tp(vars, nn)) || el::unresolved_bind(e, nn) || (el_vars::tp(vars, nn) is TyVector && el_ex_copy::views_a_local(vars, nn))) {
+        NdVar { n: nn } => if !vars.vars[nn].argument && (el_deliver_ask::nullable_vector(el_vars::tp(vars, nn)) || el::unresolved_bind(e, nn) || (el_vars::tp(vars, nn) is TyVector && el_ex_copy::views_a_local(vars, nn))) {
           el_trace::retpromo(e, vars, nn, "Bind");
           if !el_types::deps(oret).contains(ba) {
             e.b.data.definitions[d].returned = [el_types::with_deps(oret, el_types::deps(oret) + [ba])];
@@ -1045,7 +1008,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         NdBlock { block: _ } if el_ex_base::checked_list_element(potail) => { el_ex_base::name_buffer_ahead(e); },
         NdBlock { block: vmb1 } => if vmb1[0].name == "vector_match" {
           for vmd1 in el_types::deps(vmb1[0].result[0] ?? ir::TyVoid) {
-            if vmd1 >= 0 && vmd1 < len(vars.vars) && !vars.vars[vmd1].argument && (nullable_vector(el_vars::tp(vars, vmd1)) || el_ex_copy::views_an_argument(vars, vmd1)) {
+            if vmd1 >= 0 && vmd1 < len(vars.vars) && !vars.vars[vmd1].argument && (el_deliver_ask::nullable_vector(el_vars::tp(vars, vmd1)) || el_ex_copy::views_an_argument(vars, vmd1)) {
               el_trace::retpromo(e, vars, vmd1, "Bind");
               if !el_types::deps(oret).contains(ba) {
                 e.b.data.definitions[d].returned = [el_types::with_deps(oret, el_types::deps(oret) + [ba])];
@@ -1103,7 +1066,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         NdVar { n: on } => {
           onm = el_vars::name_of(vars, on);
           fresh_ocall = el_retpromo::syn_bound_from_fresh_call(e, vars.body, onm) || el_retpromo::bound_from_fresh_call(e, vars, code, on) || el_retpromo::syn_rebound_reading_itself(e, vars.body, onm) || el_retpromo::rebound_reading_itself(e, code, on);
-          on_views_arg = el_ex_copy::views_an_argument(vars, on) && !el_ex_deliver_arms::marked_vector_borrow(vars, on);
+          on_views_arg = el_ex_copy::views_an_argument(vars, on) && !el_ir_ask::marked_vector_borrow(vars, on);
           if !vars.vars[on].argument && !starts_with(el_vars::label(vars, on), "_") && el_vars::tp(vars, on) is TyVector && !el_ex_deliver_arms::bound_to_branch(code, on) && !vars.sunk_vectors.contains(on) && !el_ex_deliver_syntax::branch_bound_syntax(e, vars.body, onm) && !el_ex_copy::views_a_local(vars, on) && !on_views_arg && !fresh_ocall && !el_ex_copy::appends_call_in_loop(e, vars.body, onm, false) && el_ex_copy::child_allocs(e, vars, code, on) < 2 {
             rename_onto(e, vars, rb, on);
           } else if !vars.vars[on].argument && el_vars::tp(vars, on) is TyVector && !el_ex_copy::views_a_local(vars, on) {
@@ -1209,7 +1172,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), mps2) }];
           return ir::NdBlock { block: [ob] };
         }
-        if lit_syntax && ostore >= 0 && starts_with(el_vars::label(vars, ostore), "__vdb_") && el_ex_copy::returns_in(mids) == el_ex_copy::null_returns_in(e, mids) + el_ex_deliver_exit::param_proj_returns_in(e, vars, mids) {
+        if lit_syntax && ostore >= 0 && starts_with(el_vars::label(vars, ostore), "__vdb_") && el_ex_copy::returns_in(mids) == el_ex_copy::null_returns_in(e, mids) + el_deliver_ask::param_proj_returns_in(e, vars, mids) {
           rename_onto(e, vars, rb, ostore);
           mps3: vector<integer> = [];
           for mra3 in el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid) {
@@ -1227,8 +1190,8 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // `split_nullable_vector_tail` (`@FR-N-Shape`): a NULLABLE vector local at the tail keeps
         // its store; where it is null the body answers the sentinel, where present it is copied
         // into the buffer and the store it was built in freed.
-        ntl = if len(ob.operators) > 0 { match el_ir::unspan(ob.operators[-1]) { NdVar { n: ntv } => if !vars.vars[ntv].argument && (nullable_vector(el_vars::tp(vars, ntv)) || el_vars::tp(vars, ntv) is TyVector) { ntv } else { -1 }, _ => -1 } } else { -1 };
-        nrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+        ntl = if len(ob.operators) > 0 { match el_ir::unspan(ob.operators[-1]) { NdVar { n: ntv } => if !vars.vars[ntv].argument && (el_deliver_ask::nullable_vector(el_vars::tp(vars, ntv)) || el_vars::tp(vars, ntv) is TyVector) { ntv } else { -1 }, _ => -1 } } else { -1 };
+        nrow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
         nbk = if ntl >= 0 { el_ex_copy::literal_backing(vars, ntl) } else { -1 };
         if nbk < 0 && ntl >= 0 {
           for nfd in el_types::deps(el_vars::tp(vars, ntl)) {
@@ -1297,12 +1260,12 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // bound to `__vtail` below.)
         psub = match pwl { NdCall { args: pargs } => if len(pargs) > 0 { el_ex_base::coalesce_subject(pargs[0]!) } else { -1 }, _ => -1 };
         pleans = psub >= 0 && len(el_types::deps(el_vars::tp(vars, psub))) > 0;
-        if !was_return && !pleans && ptd >= 0 && el::def(e, ptd).name == "OpGetField" && place_root(e, pwl) < 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_base::tail_answers_own_store(e, ptd) && len(el_types::deps(ob.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, ptl)) == 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+        if !was_return && !pleans && ptd >= 0 && el::def(e, ptd).name == "OpGetField" && place_root(e, pwl) < 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_base::tail_answers_own_store(e, ptd) && len(el_types::deps(ob.result[0] ?? ir::TyVoid)) == 0 && len(el_deliver_ask::hidden_ref_args(e, vars, ptl)) == 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           return el_ex_deliver_exit::forward_copy_tail(e, vars, ob, pwl, rb, ba, result);
         }
         // (The member of a call's answer, `mk(k).ys`: copied before this frame frees the record, an
         // absent one as absent, as `return mk(k).ys;` is.)
-        if nrow >= 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_slot::slot_call_def(e, ptl) >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+        if nrow >= 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ir_ask::slot_call_def(e, ptl) >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           // (The answer is the caller's buffer, which the caller releases: the result says so.)
           mbret = el::def(e, d).returned[0];
           if ba >= 0 && !el_types::deps(mbret).contains(ba) {
@@ -1376,7 +1339,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       nbuf = apart_buffer(e, vars, nbl.operators[-1]!, rb);
       for op in nbl.operators {
         if op#index < len(nbl.operators) - 1 {
-          nbl.operators[op#index] = mid_deliver(e, vars, op, nbuf, el_ex_vector::append_row(e, ntp));
+          nbl.operators[op#index] = el_ex_deliver_arms::mid_deliver(e, vars, op, nbuf, el_ex_base::append_row(e, ntp));
         }
       }
       return deliver_apart(e, vars, nbl, rb, result);
@@ -1409,7 +1372,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // An untyped `[]` at the tail of a vector-returning body is that vector's empty literal, built
   // in a store of its own as a literal with items is (`convert` of the tail to the result).
   if lit >= 0 && match e.p.nodes[lit] { SVecLit { items: lvi } => len(lvi) == 0, _ => false } && len(bl.operators) > 0 && !(tail is NdBlock) {
-    et = el_ex_literal::empty_literal_to(e, vars, el_types::without_deps(el_types::base(result)), lit: lit);
+    et = el_ex_base::empty_literal_to(e, vars, el_types::without_deps(el_types::base(result)), lit: lit);
     bl.operators[-1] = el_ir::respan(bl.operators[-1], et);
     tail = et;
     code = ir::NdBlock { block: [bl] };
@@ -1417,7 +1380,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // A local built in two or more steps, counted on the first pass (`child_allocs` reads that
   // pass's code); the second acts on the borrow the first declared.  (There one of a plain block,
   // `{ { v = [k]; v += [3]; v } }`, is copied as that block's answer, `blk_val_v`.)
-  ptail_blk = el_ex_deliver_exit::peel_tail_blocks(tail);
+  ptail_blk = el_ir_ask::peel_tail_blocks(tail);
   local = match (if e.first_pass { ptail_blk } else { tail }) { NdVar { n } => if !vars.vars[n].argument && el_vars::tp(vars, n) is TyVector && (!e.first_pass || el_ex_copy::child_allocs(e, vars, code, n) >= 2) { n } else { -1 }, _ => -1 };
   // A vector field of a local record is copied into the buffer at the tail, as such a local is.
   field_tail = el_ir_ask::calls(e, ptail_blk, "OpGetField") && place_root(e, ptail_blk) >= 0 && !vars.vars[place_root(e, ptail_blk)]!.argument;
@@ -1458,7 +1421,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // (`AsIs` over a user function forwarding a foreign store: the call's own buffer is a vector
   // of the result's element, its type made where the body ends — at its `}` — on the first pass.)
   ftd = match tail { NdCall { def_nr: ftn } => ftn, _ => -1 };
-  if e.first_pass && ftd >= 0 && !el_walk::native_here(e, ftd) && el_ex_text_return::forwards_foreign_store(e, ftd, 0) {
+  if e.first_pass && ftd >= 0 && !el_walk::native_here(e, ftd) && el_ex_copy::forwards_foreign_store(e, ftd, 0) {
     fel = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
     fnm = el_types::elem_name(e, fel);
     fbe = match e.p.nodes[vars.body] { SBlock { end } => end, _ => -1 };
@@ -1487,7 +1450,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     // there, as Rust's exit delivering into it does.  Read off the syntax: the first pass's `if`
     // is a placeholder, and a `return` of a literal or a local names nothing.)
     lexit = literal && el_ex_deliver_syntax::value_return_syntax(e, vars, vars.body);
-    if (literal && !lexit) || (tsubj < 0 && temp_subject_any(e, vars, tail) >= 0) {
+    if (literal && !lexit) || (tsubj < 0 && el_deliver_ask::temp_subject_any(e, vars, tail) >= 0) {
       if !e.owed_buffer.contains(d) { e.owed_buffer += [d]; }
     }
     if tsubj >= 0 {
@@ -1509,7 +1472,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       // (`match v { [_, ..rest] => rest, _ => [] }`): `ls` is that capture, the buffer renamed
       // onto it (the hidden parameter takes its name, `rest#1`).
       mcap = el_ex_copy::match_tail_capture(vars, tail);
-      if mcap >= 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
+      if mcap >= 0 && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_return_buffer::buffer_bound(e) {
         rename_onto(e, vars, rb, mcap);
         mdeps: vector<integer> = el_types::deps(bl.result[0] ?? ir::TyVoid);
         match tail {
@@ -1535,7 +1498,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       // `classify_vector_delivery`'s `Rename`: a tail call of a function that builds into the
       // buffer it is handed (a body, no foreign store forwarded) takes the caller's — the
       // buffer renamed onto the call's own `__ref_N`.
-      dptail = el_ex_deliver_exit::peel_tail_blocks(tail);
+      dptail = el_ir_ask::peel_tail_blocks(tail);
       match el_ir::unspan(el_ex_base::defining_call_node(dptail) ?? dptail) {
         NdCall { def_nr: rcd, args: rca } => {
           rw = match el_ir::unspan(rca[-1] ?? ir::NdNull) { NdVar { n: rwn } => if starts_with(el_vars::label(vars, rwn), "__ref_") && !vars.vars[rwn].argument { rwn } else { -1 }, _ => -1 };
@@ -1548,16 +1511,16 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           // (…and a first-pass struct temporary — a literal at a record parameter, which Rust's
           // first pass decides nothing for, `gb(Box { items: v })` — declines the rename too.)
           rcdef = el::def(e, rcd);
-          rheap = len([for rdp in el_types::deps(el_types::base(rcdef.returned[0] ?? ir::TyVoid)) if rdp >= 0 && rdp < len(rcdef.attributes) && !rcdef.attributes[rdp]!.hidden { 1 }]) > 0 || len([for rta in rca if rta#index < len(el::def(e, rcd).attributes) && !el::def(e, rcd).attributes[rta#index]!.hidden && may_be_viewed(el_types::base(el::def(e, rcd).attributes[rta#index]!.typedef[0] ?? ir::TyVoid)) && !(el_ir::unspan(rta) is NdVar) { 1 }]) > 0;
-          if rw >= 0 && !rheap && !el_walk::native_here(e, rcd) && !el_ex_text_return::forwards_foreign_store(e, rcd, 0) && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
+          rheap = len([for rdp in el_types::deps(el_types::base(rcdef.returned[0] ?? ir::TyVoid)) if rdp >= 0 && rdp < len(rcdef.attributes) && !rcdef.attributes[rdp]!.hidden { 1 }]) > 0 || len([for rta in rca if rta#index < len(el::def(e, rcd).attributes) && !el::def(e, rcd).attributes[rta#index]!.hidden && el_deliver_ask::may_be_viewed(el_types::base(el::def(e, rcd).attributes[rta#index]!.typedef[0] ?? ir::TyVoid)) && !(el_ir::unspan(rta) is NdVar) { 1 }]) > 0;
+          if rw >= 0 && !rheap && !el_walk::native_here(e, rcd) && !el_ex_copy::forwards_foreign_store(e, rcd, 0) && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_return_buffer::buffer_bound(e) {
             rename_onto(e, vars, rb, rw);
-          } else if rw >= 0 && rheap && !el_walk::native_here(e, rcd) && !el_ex_text_return::forwards_foreign_store(e, rcd, 0) && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
+          } else if rw >= 0 && rheap && !el_walk::native_here(e, rcd) && !el_ex_copy::forwards_foreign_store(e, rcd, 0) && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_return_buffer::buffer_bound(e) {
             for rdp2 in el_types::deps(el_types::base(rcdef.returned[0] ?? ir::TyVoid)) {
               if rdp2 >= 0 && rdp2 < len(rcdef.attributes) && !rcdef.attributes[rdp2]!.hidden && rdp2 < len(rca) {
                 rx = match el_ir::unspan(rca[rdp2]!) { NdVar { n: rxn } => rxn, _ => -1 };
                 rx_fresh = rx >= 0 && (el_vars::tp(vars, rx) is TyVector) && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, rx)) || el_retpromo::bound_from_fresh_call(e, vars, code, rx) || el_retpromo::syn_rebound_reading_itself(e, vars.body, el_vars::name_of(vars, rx)) || el_retpromo::rebound_reading_itself(e, code, rx));
-                rx_varg = rx >= 0 && el_ex_copy::views_an_argument(vars, rx) && !el_ex_deliver_arms::marked_vector_borrow(vars, rx);
-                if rx >= 0 && !vars.vars[rx].argument && !starts_with(el_vars::label(vars, rx), "_") && (el_vars::tp(vars, rx) is TyVector) && !(el_ex_deliver_arms::bound_to_branch(code, rx) || vars.sunk_vectors.contains(rx) || el_ex_deliver_syntax::branch_bound_syntax(e, vars.body, el_vars::name_of(vars, rx)) || el_ex_copy::views_a_local(vars, rx) || rx_varg || rx_fresh || el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, rx), false)) && !el_expressions::buffer_bound(e) {
+                rx_varg = rx >= 0 && el_ex_copy::views_an_argument(vars, rx) && !el_ir_ask::marked_vector_borrow(vars, rx);
+                if rx >= 0 && !vars.vars[rx].argument && !starts_with(el_vars::label(vars, rx), "_") && (el_vars::tp(vars, rx) is TyVector) && !(el_ex_deliver_arms::bound_to_branch(code, rx) || vars.sunk_vectors.contains(rx) || el_ex_deliver_syntax::branch_bound_syntax(e, vars.body, el_vars::name_of(vars, rx)) || el_ex_copy::views_a_local(vars, rx) || rx_varg || rx_fresh || el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, rx), false)) && !el_return_buffer::buffer_bound(e) {
                   rename_onto(e, vars, rb, rx);
                   el_trace::retpromo(e, vars, rw, "Bind");
                 }
@@ -1578,12 +1541,12 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           // (…and one bound from a call answering a fresh vector with no buffer to take — a
           // native `arguments()`, `j.keys()` — `var_bound_from_fresh_call`.)
           fresh_call = el_vars::tp(vars, n) is TyVector && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, n)) || el_retpromo::bound_from_fresh_call(e, vars, code, n) || el_retpromo::syn_rebound_reading_itself(e, vars.body, el_vars::name_of(vars, n)) || el_retpromo::rebound_reading_itself(e, code, n));
-          views_arg = el_ex_copy::views_an_argument(vars, n) && !el_ex_deliver_arms::marked_vector_borrow(vars, n);
+          views_arg = el_ex_copy::views_an_argument(vars, n) && !el_ir_ask::marked_vector_borrow(vars, n);
           proj_bind = el_ex_deliver_syntax::syn_bound_from_projection(e, vars.body, el_vars::name_of(vars, n));
           // (…and one after an exit that answered in the unrenamed buffer, `bound_already` — on the
           // first pass that exit only owes it: a tail self-call among them stays the jump
           // `@FR-R-TailSelf` promises.)
-          if !vars.vars[n].argument && (el_expressions::buffer_bound(e) || (e.first_pass && e.owed_buffer.contains(d)) || el_ex_deliver_arms::bound_to_branch(code, n) || vars.sunk_vectors.contains(n) || el_ex_deliver_syntax::branch_bound_syntax(e, vars.body, el_vars::name_of(vars, n)) || el_ex_copy::views_a_local(vars, n) || proj_bind || views_arg || fresh_call || (el_vars::tp(vars, n) is TyVector && el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, n), false))) {
+          if !vars.vars[n].argument && (el_return_buffer::buffer_bound(e) || (e.first_pass && e.owed_buffer.contains(d)) || el_ex_deliver_arms::bound_to_branch(code, n) || vars.sunk_vectors.contains(n) || el_ex_deliver_syntax::branch_bound_syntax(e, vars.body, el_vars::name_of(vars, n)) || el_ex_copy::views_a_local(vars, n) || proj_bind || views_arg || fresh_call || (el_vars::tp(vars, n) is TyVector && el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, n), false))) {
             // `Bind`: the local is copied into the buffer at the tail, which the result borrows.
             el_trace::retpromo(e, vars, n, "Bind");
             copied_in_row(e, result);
@@ -1612,22 +1575,22 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb])];
     return ir::NdBlock { block: [bl] };
   }
-  if el_types::deps(ret).contains(ba) && match tail { NdInsert { items: ti } => len(ti) > 0 && el_ir::unspan(ti[-1]!) == ir::NdReturn { inner: ir::NdVar { n: rb } }, NdReturn { inner: tri } => chain_answers(el_ir::unspan(tri), rb) || (el_ir::unspan(tri) == ir::NdVar { n: rb } && len(bl.operators) > 1 && el_ir_ask::calls(e, el_ir::unspan(bl.operators[-2]!), "OpAppendVector")), _ => false } {
+  if el_types::deps(ret).contains(ba) && match tail { NdInsert { items: ti } => len(ti) > 0 && el_ir::unspan(ti[-1]!) == ir::NdReturn { inner: ir::NdVar { n: rb } }, NdReturn { inner: tri } => el_deliver_ask::chain_answers(el_ir::unspan(tri), rb) || (el_ir::unspan(tri) == ir::NdVar { n: rb } && len(bl.operators) > 1 && el_ir_ask::calls(e, el_ir::unspan(bl.operators[-2]!), "OpAppendVector")), _ => false } {
     ps_tail = el_ex_copy::returned_params(e, vars, bl.operators, rb);
     if len(ps_tail) > 0 {
       pown = el_types::with_deps(el_types::without_deps(el_types::base(result)), ps_tail);
       bl.result = [if result is TyOptional { ir::TyOptional { inner: pown } } else { pown }];
       return ir::NdBlock { block: [bl] };
     }
-    if match tail { NdReturn { inner: tri_c } => chain_answers(el_ir::unspan(tri_c), rb), _ => false } {
+    if match tail { NdReturn { inner: tri_c } => el_deliver_ask::chain_answers(el_ir::unspan(tri_c), rb), _ => false } {
       bl.result = [if vars.start_ret_deps.contains(ba) { el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) } else { el_types::without_deps(el_types::base(result)) }];
       return ir::NdBlock { block: [bl] };
     }
     return code;
   }
   if el_types::deps(ret).contains(ba) && match tail {
-    NdInsert { items: ti2 } => len(ti2) > 0 && match el_ir::unspan(ti2[-1]!) { NdReturn { inner: tri2 } => (el_ir::unspan(tri2) is NdIf && all_arms_var(tri2, rb)) || el_ex_copy::delivered_into(tri2, rb), _ => false },
-    NdReturn { inner: tri3 } => all_arms_var(tri3, rb) || el_ex_copy::delivered_into(tri3, rb) || (el_ir_ask::calls(e, el_ir::unspan(tri3), "OpGetField") && el_ir::reads_var(tri3, rb)),
+    NdInsert { items: ti2 } => len(ti2) > 0 && match el_ir::unspan(ti2[-1]!) { NdReturn { inner: tri2 } => (el_ir::unspan(tri2) is NdIf && el_deliver_ask::all_arms_var(tri2, rb)) || el_ex_copy::delivered_into(tri2, rb), _ => false },
+    NdReturn { inner: tri3 } => el_deliver_ask::all_arms_var(tri3, rb) || el_ex_copy::delivered_into(tri3, rb) || (el_ir_ask::calls(e, el_ir::unspan(tri3), "OpGetField") && el_ir::reads_var(tri3, rb)),
     _ => false
   } {
     bl.result = [el_types::without_deps(el_types::base(result))];
@@ -1637,13 +1600,13 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // own — a native's, or a function's that forwards one (`callee_forwards_foreign_store`) — is
   // returned as it stands; the buffer goes unused (loft#3360).
   tcd = match tail { NdCall { def_nr: tdn } => tdn, _ => -1 };
-  if tcd >= 0 && el_ex_text_return::forwards_foreign_store(e, tcd, 0) {
+  if tcd >= 0 && el_ex_copy::forwards_foreign_store(e, tcd, 0) {
     return code;
   }
   // (…and so is such a call behind its null test, `read_bytes(p)!` or `read_bytes(p) ?? return []`:
   // the `ncr` block borrows nothing and answers the temp that holds the call's own store.)
   ncr_call = match tail { NdBlock { block: nct } => if nct[0].name == "ncr" && len(el_types::deps(nct[0].result[0] ?? ir::TyVoid)) == 0 { el_ex_base::defining_call_node(tail) } else { null }, _ => null };
-  if ncr_call != null && match el_ir::unspan(ncr_call!) { NdCall { def_nr: ncd } => el_ex_text_return::forwards_foreign_store(e, ncd, 0) || el_ex_base::tail_answers_own_store(e, ncd), _ => false } {
+  if ncr_call != null && match el_ir::unspan(ncr_call!) { NdCall { def_nr: ncd } => el_ex_copy::forwards_foreign_store(e, ncd, 0) || el_ex_base::tail_answers_own_store(e, ncd), _ => false } {
     return code;
   }
   // (…and so is a call of the closure a call answers, `made(3)()` — the `fn_call_tmp` block that
@@ -1656,7 +1619,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // instance answering a fresh store, `xs.reduce([], f)`: `ls` and `extra` both empty  A bodiless callee's
   // answer is not one: the forward copy below takes it, `tail_answers_own_store`.)
   tc_args = match tail { NdCall { args: tca } => tca, _ => [] };
-  if tcd >= 0 && !el_ex_base::tail_answers_own_store(e, tcd) && len(hidden_ref_args(e, vars, tail)) == 0 && (binds::hidden_return_buffer_attr(el::def(e, tcd)) ?? -1) < 0 && len([for ta in tc_args if el_ir::reads_var(ta, rb) { 1 }]) == 0 && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 {
+  if tcd >= 0 && !el_ex_base::tail_answers_own_store(e, tcd) && len(el_deliver_ask::hidden_ref_args(e, vars, tail)) == 0 && (binds::hidden_return_buffer_attr(el::def(e, tcd)) ?? -1) < 0 && len([for ta in tc_args if el_ir::reads_var(ta, rb) { 1 }]) == 0 && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 {
     return code;
   }
   // `classify_vector_delivery`'s `ForwardCopy` for a tail calling through a function value for
@@ -1668,7 +1631,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // fresh call, `s2_mk(0).bounds`, is copied in, never handed back as it stands.
   // (…and so is one a written block answers, `{ mk().xs }`, copied inside the block.)
   wtail = el_ex_base::written_tail(tail);
-  if tail is NdBlock && rb >= 0 && ba >= 0 && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, tail)) == 0 && match wtail { NdCall { def_nr: wtd } => el_ex_base::tail_answers_own_store(e, wtd), _ => false } {
+  if tail is NdBlock && rb >= 0 && ba >= 0 && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && len(el_deliver_ask::hidden_ref_args(e, vars, tail)) == 0 && match wtail { NdCall { def_nr: wtd } => el_ex_base::tail_answers_own_store(e, wtd), _ => false } {
     return el_ex_deliver_exit::forward_copy_tail(e, vars, bl, wtail, rb, ba, result);
   }
   if rb >= 0 && ba >= 0 && (el_ex_base::calls_through_a_value(vars, tail) || (len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && el_ex_base::arms_answer_own_lists(e, tail)) || (tcd >= 0 && el_ex_base::tail_answers_own_store(e, tcd) && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0)) {
@@ -1688,7 +1651,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   had_ba = el_types::deps(ret).contains(ba);
   // (An early `return t.kids` has published the buffer before the tail call is met: `had_ba`.)
   // (Never a call handed a temporary: its answer may view that temporary, and is copied below.)
-  late_call_rw = if tsubj < 0 && (!had_ba || !el_ir::reads_var(tail, rb)) && ba >= 0 && rb >= 0 && tcd >= 0 && !el_walk::native_here(e, tcd) && !el_ex_text_return::forwards_foreign_store(e, tcd, 0) && len(tc_args) > 0 {
+  late_call_rw = if tsubj < 0 && (!had_ba || !el_ir::reads_var(tail, rb)) && ba >= 0 && rb >= 0 && tcd >= 0 && !el_walk::native_here(e, tcd) && !el_ex_copy::forwards_foreign_store(e, tcd, 0) && len(tc_args) > 0 {
     match el_ir::unspan(tc_args[-1]!) { NdVar { n: lrwn } => if starts_with(el_vars::label(vars, lrwn), "__ref_") && !vars.vars[lrwn].argument && lrwn != rb { lrwn } else { -1 }, _ => -1 }
   } else { -1 };
   if (literal || el_ex_copy::returned_local(vars, tail) >= 0 || (local >= 0 && el_ex_copy::views_an_argument(vars, local)) || tsubj >= 0 || renamed_too_late || blk_val_v >= 0 || call_field || held_root >= 0 || reduce_tail || ncr_loc >= 0 || late_call_rw >= 0) && ba >= 0 && !had_ba {
@@ -1718,7 +1681,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     // copying `v` into it (`OpReplaceVector`, a no-op where the two are one vector), answering
     // the buffer.
     bk = el_ex_copy::literal_backing(vars, rv);
-    row = el_ex_vector::append_row(e, elem);
+    row = el_ex_base::append_row(e, elem);
     rvdeps = el_types::deps(el_vars::tp(vars, rv));
     // (A local bound from a call, `x = later(p); return x;`, lives in the call's own buffer
     // `__ref_N`: the return buffer is renamed onto it as onto a literal's, so the callee fills
@@ -1777,7 +1740,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       bl.result = [el_types::without_deps(el_types::base(result))];
     }
   } else if literal {
-    db = match el_ex_deliver_exit::peel_tail_blocks(tail) {
+    db = match el_ir_ask::peel_tail_blocks(tail) {
       NdBlock { block: tb } => if tb[0].name == "Vector" || tb[0].name == "Vector comprehension" || tb[0].name == "Const fill comprehension" || tb[0].name == "Append Vector" { el_types::deps(tb[0].result[0] ?? ir::TyVoid) } else { [] },
       _ => []
     };
@@ -1791,7 +1754,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   } else if match tail { NdCall { def_nr: _, args: fca } => len(fca) > 0 && (el_ir::reads_var(tail, rb) || late_call_rw >= 0) && match el_ir::unspan(fca[-1]!) { NdVar { n: frn } => starts_with(el_vars::label(vars, frn), "__ref_") && !vars.vars[frn].argument && frn != rb, _ => false }, _ => false } {
     // `@FR-O-Buffer`, loft#2690: a tail call filling `frw` that also reads `rb` runs before the copy's clear.
     frw = match tail { NdCall { args: fca2 } => match el_ir::unspan(fca2[-1]!) { NdVar { n: frn2 } => frn2, _ => -1 }, _ => -1 };
-    frec = element_content(e, elem);
+    frec = el_deliver_ask::element_content(e, elem);
     if frec < 0 {
       el::refuse(e, "a function returning a vector of this element type: {el_types::type_kind(elem)}");
       return code;
@@ -1809,7 +1772,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     bl.operators[-1] = el_ir::v_block([ir::NdDrop { inner: tail }, el_ir::v_if(el::cl(e, "OpDistinctStore", [fv, fb]), ir::NdInsert { items: [el::cl(e, "OpClearVector", [fb]), el::cl(e, "OpAppendVector", [fb, fv, ir::NdInt { n: frec }])] }, ir::NdNull), fb], fown, "one_buffer_vec_copy");
     bl.result = [el_types::without_deps(el_types::base(result))];
   } else if local >= 0 || field_tail || blk_val_v >= 0 || tuple_tail >= 0 || cview || tsubj >= 0 || reduce_tail || ncr_loc >= 0 {
-    rec = element_content(e, elem);
+    rec = el_deliver_ask::element_content(e, elem);
     if rec < 0 {
       el::refuse(e, "a function returning a vector of this element type: {el_types::type_kind(elem)}");
       return code;
@@ -1860,8 +1823,8 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       e.b.data.definitions[d].returned = [el_types::with_deps(ret, [ba])];
     }
   } else if match el_ir::unspan(bl.operators[-1]!) {
-    NdReturn { inner: rtri_t } => all_arms_var(rtri_t, rb) || el_ex_copy::delivered_into(rtri_t, rb),
-    NdInsert { items: rti_t } => len(rti_t) > 0 && match el_ir::unspan(rti_t[-1]!) { NdReturn { inner: rtri_t2 } => all_arms_var(rtri_t2, rb) || el_ex_copy::delivered_into(rtri_t2, rb), _ => false },
+    NdReturn { inner: rtri_t } => el_deliver_ask::all_arms_var(rtri_t, rb) || el_ex_copy::delivered_into(rtri_t, rb),
+    NdInsert { items: rti_t } => len(rti_t) > 0 && match el_ir::unspan(rti_t[-1]!) { NdReturn { inner: rtri_t2 } => el_deliver_ask::all_arms_var(rtri_t2, rb) || el_ex_copy::delivered_into(rtri_t2, rb), _ => false },
     _ => false
   } {
     return ir::NdBlock { block: [bl] };
@@ -1889,34 +1852,6 @@ fn copied_in_row(e: el::El, result: ir::TypeT) {
     },
     _ => {}
   }
-}
-
-pub fn all_arms_var(n: ir::Node, v: integer) -> boolean {
-  work = [n];
-  wi = 0;
-  saw_var = false;
-  #ends "each round pushes only children of the IR node it reads: the IR is a finite tree, so wi catches up with len(work)"
-  while wi < len(work) {
-    match el_ir::unspan(work[wi]!) {
-      NdIf { t, f } => { work += [t, f]; },
-      NdBlock { block } => {
-        if len(block[0].operators) == 0 { return false; }
-        work += [block[0].operators[-1]!];
-      },
-      NdInsert { items } => {
-        if len(items) == 0 { return false; }
-        work += [items[-1]!];
-      },
-      NdVar { n: vn } => {
-        if vn != v { return false; }
-        saw_var = true;
-      },
-      NdCall { args } => if len(args) != 0 { return false; },
-      _ => return false
-    }
-    wi += 1;
-  }
-  saw_var
 }
 
 fn defined_by_projection_or_call(e: el::El, ops: vector<ir::Node>, v: integer) -> boolean {
@@ -1953,7 +1888,7 @@ fn unread_call_chain(e: el::El, vars: el_vars::Vars, body: ir::Block, w: integer
   bl.operators = [for rop in bl.operators { rename_var(rop, w, rb) }];
   el_vars::unregister_work_ref(vars, w);
   last = bl.operators[-1]!;
-  bl.operators[-1] = el_ir::respan(last, el_ex_return::buffer_chain(e, el_ir::unspan(last), rb, el_types::base(result)));
+  bl.operators[-1] = el_ir::respan(last, el_return_buffer::buffer_chain(e, el_ir::unspan(last), rb, el_types::base(result)));
   bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
   held = el_ex_copy::returned_params(e, vars, bl.operators, rb);
   bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb] + held)];
@@ -1975,8 +1910,8 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
     return ir::NdBlock { block: [bl] };
   }
   // (So is a branch whose every arm is a step or `null`.)
-  if tail is NdIf && el_expressions::any_step(e, tail) {
-    arms = el_expressions::step_arms(e, tail);
+  if tail is NdIf && el_deliver_ask::any_step(e, tail) {
+    arms = el_deliver_ask::step_arms(e, tail);
     if arms == null {
       return null;
     }
@@ -1984,7 +1919,7 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
     bl.result = [ir::TyOptional { inner: bare }];
     return ir::NdBlock { block: [bl] };
   }
-  row = element_content(e, match bare { TyVector { inner } => inner, _ => ir::TyVoid });
+  row = el_deliver_ask::element_content(e, match bare { TyVector { inner } => inner, _ => ir::TyVoid });
   ba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if !el_ir_ask::calls(e, tail, "OpCursorPeek") || row < 0 || rb < 0 || ba < 0 {
     return null;
@@ -2030,7 +1965,7 @@ fn held_exit(vars: el_vars::Vars, ops: vector<ir::Node>) -> boolean {
 // appended, the buffer answered, as one block; the result names the buffer.  Null without one.
 // port: fn materialize_vector_return_into
 pub fn whole_copy_into(e: el::El, value: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
-  cw_row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  cw_row = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
   cw_ba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if rb < 0 || cw_row < 0 || cw_ba < 0 {
     return null;
@@ -2040,24 +1975,6 @@ pub fn whole_copy_into(e: el::El, value: ir::Node, rb: integer, result: ir::Type
   cw_b = ir::NdVar { n: rb };
   cw_own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
   el_ir::v_block([el::cl(e, "OpClearVector", [cw_b]), el::cl(e, "OpAppendVector", [cw_b, value, ir::NdInt { n: cw_row }]), cw_b], cw_own, "one_buffer_vec_copy")
-}
-
-// `collect_hidden_ref_args`: the call's arguments that are a buffer of its own (`__ref_N`, a work
-// ref of this body).
-pub fn hidden_ref_args(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
-  r: vector<integer> = [];
-  match el_ir::unspan(n) {
-    NdCall { def_nr, args } => {
-      for a in args {
-        match el_ir::unspan(a) {
-          NdVar { n: av } => { if starts_with(el_vars::label(vars, av), "__ref_") && !vars.vars[av].argument { r += [av]; } },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  r
 }
 
 // The definition the call binding local `v` names (`v = f(…)`, `defining_call_node`), or -1.
@@ -2074,54 +1991,6 @@ fn defining_call_def(ops: vector<ir::Node>, v: integer) -> integer {
     }
   }
   -1
-}
-
-pub fn rewrite_defining_call_buf(n: ir::Node, buf_v: integer) -> ir::Node? {
-  match n {
-    NdSpan { pos, inner } => {
-      r = rewrite_defining_call_buf(inner, buf_v);
-      if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } }
-    },
-    NdCall { def_nr, args } => {
-      if len(args) == 0 {
-        return null;
-      }
-      a2 = [for a in args { a }];
-      a2[len(a2) - 1] = ir::NdVar { n: buf_v };
-      ir::NdCall { def_nr: def_nr, args: a2 }
-    },
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name != "ncr" || len(bl.operators) == 0 {
-        return null;
-      }
-      tv = match el_ir::unspan(bl.operators[-1]!) { NdVar { n: tn } => tn, _ => -1 };
-      if tv < 0 {
-        return null;
-      }
-      ops = [for o in bl.operators { o }];
-      done = false;
-      for o in ops {
-        if !done {
-          match el_ir::unspan(o) {
-            NdSet { var: sv, inner: sr } => if sv == tv && (el_ir::unspan(sr) is NdCall) {
-              rc = rewrite_defining_call_buf(sr, buf_v);
-              if rc != null {
-                ops[o#index] = el_ir::respan(o, ir::NdSet { var: sv, inner: rc! });
-                done = true;
-              }
-            },
-            _ => {}
-          }
-        }
-      }
-      if !done {
-        return null;
-      }
-      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
-    },
-    _ => null
-  }
 }
 
 // A vector field read off a user call's answer (`def(e, h).bounds`): `return_projects_into_local`'s
@@ -2152,61 +2021,18 @@ fn call_buffer_of(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, v: inte
   -1
 }
 
-// Peel spans, blocks, inserts and returns to the tail expression.
-fn peel_tail_call(n0: ir::Node) -> ir::Node {
-  match n0 {
-    NdSpan { inner } => peel_tail_call(inner),
-    NdBlock { block } => if len(block[0].operators) == 0 { ir::NdNull } else { peel_tail_call(block[0].operators[-1]!) },
-    NdInsert { items } => if len(items) == 0 { ir::NdNull } else { peel_tail_call(items[-1]!) },
-    NdReturn { inner } => peel_tail_call(inner),
-    _ => n0
-  }
-}
-
-// Is `t`, a parameter's type, one a vector answer may be a view into: a record, a vector or a
-// struct enum?  (`tail_call_borrows_temp_subject`; a keyed collection, a tuple and a function
-// handed to the call leave its buffer free to be the caller's.)
-fn may_be_viewed(t: ir::TypeT) -> boolean {
-  match t { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false }
-}
-
-// The hidden buffer of a tail call (through blocks and returns) answering a dense vector, one of
-// whose visible record, vector or struct-enum arguments is no plain variable; else -1.
-pub fn temp_subject_any(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
-  hr = hidden_ref_args(e, vars, peel_tail_call(n));
-  if len(hr) == 0 {
-    return -1;
-  }
-  match peel_tail_call(n) {
-    NdCall { def_nr, args } => {
-      cd = el::def(e, def_nr);
-      if !((cd.returned[0] ?? ir::TyVoid) is TyVector) {
-        return -1;
-      }
-      for a in args {
-        at = cd.attributes[a#index];
-        if at != null && !at!.hidden && may_be_viewed(at!.typedef[0] ?? ir::TyVoid) && !(el_ir::unspan(a) is NdVar) {
-          return hr[0]!;
-        }
-      }
-      -1
-    },
-    _ => -1
-  }
-}
-
 // The work ref tail call `n` fills where the return buffer took the name of another `__ref_N` on
 // the first pass, or -1.  Not where the call reads that buffer already (its answer is copied in,
 // loft#2690), or may answer a view of a temporary.
 fn renumbered_tail_ref(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
-  buf = el_ex_return::vector_buffer(e, vars);
+  buf = el_return_buffer::vector_buffer(e, vars);
   if buf < 0 || el_types::attr_nr(el::def(e, e.context), "__retbuf") >= 0 || !vars.vars[buf]!.argument || !starts_with(el_vars::label(vars, buf), "__ref_") {
     return -1;
   }
   match el_ir::unspan(el_ex_base::defining_call_node(n) ?? n) {
     NdCall { def_nr, args } => {
       w = el_ex_base::hidden_ref_arg(vars, args);
-      bodied = def_nr >= 0 && !((el::body(e, def_nr).code[0] ?? ir::NdNull) is NdNull) && !el_ex_text_return::forwards_foreign_store(e, def_nr, 0);
+      bodied = def_nr >= 0 && !((el::body(e, def_nr).code[0] ?? ir::NdNull) is NdNull) && !el_ex_copy::forwards_foreign_store(e, def_nr, 0);
       same = w >= 0 && !vars.vars[w]!.argument && el_types::without_deps(el_vars::tp(vars, w)) == el_types::without_deps(el_vars::tp(vars, buf));
       if bodied && same && !el_ir::reads_var(n, buf) && temp_subject_call(e, vars, n) < 0 { w } else { -1 }
     },
@@ -2218,11 +2044,11 @@ fn renumbered_tail_ref(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
 // is, when the callee's first-pass return already names the hidden buffer attribute at `w`'s
 // slot (`t_4File_lines`, `g(Filled { … })`; not `gb(Box { … })` whose pass-1 return names `b`).
 fn temp_subject_call(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
-  w = temp_subject_any(e, vars, n);
+  w = el_deliver_ask::temp_subject_any(e, vars, n);
   if w < 0 || !e.first_pass {
     return w;
   }
-  match peel_tail_call(n) {
+  match el_deliver_ask::peel_tail_call(n) {
     NdCall { def_nr, args } => {
       rdeps = el_types::deps(el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid));
       for a in args {
@@ -2247,12 +2073,12 @@ fn call_tail_handed(e: el::El, vars: el_vars::Vars, tail: ir::Node, rb: integer,
   views = match tail { NdCall { def_nr } => own::returns_borrowed_view(el::def(e, def_nr)), _ => true };
   // (Handed a temporary it may answer a view of, the call keeps its buffer: the result names `rb`
   // from the first pass on, and the answer is copied in.)
-  if e.first_pass && temp_subject_any(e, vars, tail) >= 0 {
+  if e.first_pass && el_deliver_ask::temp_subject_any(e, vars, tail) >= 0 {
     el_ex_base::name_buffer_ahead(e);
     return tail;
   }
   if e.first_pass {
-    if own_ref >= 0 && !views && !vars.vars[own_ref]!.argument && !el_expressions::buffer_bound(e) {
+    if own_ref >= 0 && !views && !vars.vars[own_ref]!.argument && !el_return_buffer::buffer_bound(e) {
       // (`rename_onto` takes `Bind` where the callee's body is unread: the result names the buffer.)
       rename_onto(e, vars, rb, own_ref);
     } else if !e.owed_buffer.contains(e.context) {
@@ -2273,7 +2099,7 @@ fn call_tail_handed(e: el::El, vars: el_vars::Vars, tail: ir::Node, rb: integer,
     e.b.data.definitions[e.context].returned = [ret];
   }
   el_vars::unregister_work_ref(vars, own_ref);
-  el_ex_return::buffer_chain(e, el_ex_base::rename_var(tail, own_ref, rb), rb, ret)
+  el_return_buffer::buffer_chain(e, el_ex_base::rename_var(tail, own_ref, rb), rb, ret)
 }
 
 // Is the statement `n` a `return` that filled the buffer `buf` itself: `replace(buf, …); return
@@ -2284,15 +2110,7 @@ fn return_delivered(n: ir::Node, buf: integer) -> boolean {
   }
   match n {
     NdInsert { items } => len(items) > 1 && el_ir::unspan(items[-1]!) == ir::NdReturn { inner: ir::NdVar { n: buf } },
-    NdReturn { inner } => el_ex_return::branch_value(el_ir::unspan(inner)) && el_ex_copy::delivered_into(inner, buf, arm: true),
-    _ => false
-  }
-}
-
-// A `one_buffer_chain` block answering buffer `w`.
-pub fn chain_answers(n: ir::Node, w: integer) -> boolean {
-  match n {
-    NdBlock { block } => block[0].name == "one_buffer_chain" && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) == ir::NdVar { n: w },
+    NdReturn { inner } => el_deliver_ask::branch_value(el_ir::unspan(inner)) && el_ex_copy::delivered_into(inner, buf, arm: true),
     _ => false
   }
 }
@@ -2301,21 +2119,11 @@ pub fn chain_answers(n: ir::Node, w: integer) -> boolean {
 fn answers_through_chain(ops: vector<ir::Node>, w: integer) -> boolean {
   for op in ops {
     u = el_ir::unspan(op);
-    if match u { NdReturn { inner } => chain_answers(el_ir::unspan(inner), w), _ => false } || answers_through_chain(el_ir::children(u), w) {
+    if match u { NdReturn { inner } => el_deliver_ask::chain_answers(el_ir::unspan(inner), w), _ => false } || answers_through_chain(el_ir::children(u), w) {
       return true;
     }
   }
   false
-}
-
-// The content type an element is appended as (`append_elem_tp`): a record's own row, any other
-// element's content type; -1 where it has none.
-pub fn element_content(e: el::El, elem: ir::TypeT) -> integer {
-  nm = el_types::elem_name(e, elem);
-  match el_types::base(elem) {
-    TyReference { n } => el::def(e, n).known_type,
-    _ => if el_ex_base::has_nullable_vec_elem(elem) { el_schema::content_type(e, el_types::base(elem)) } else if nm == "" { -1 } else { el_schema::content_type(e, elem) }
-  }
 }
 
 // The second pass of a lambda that grew its buffer (`lambda_grow`): its tail call is handed the
@@ -2354,7 +2162,7 @@ pub fn grown_tail(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
 // buffer was renamed onto?  (At least one of the latter.)
 fn renamed_or_null_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   renamed = 0;
-  for arm in el_ex_deliver_arms::branch_arms(n, []) {
+  for arm in el_deliver_ask::branch_arms(n, []) {
     leaf = el_ex_deliver_arms::last_value(arm);
     match el_ir::unspan(leaf) {
       NdVar { n: lv } => {
@@ -2374,97 +2182,6 @@ fn renamed_or_null_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean 
   renamed > 0
 }
 
-pub fn deliver_opt_vector_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, nrow: integer) -> ir::Node? {
-  match n {
-    NdSpan { pos, inner } => {
-      r = deliver_opt_vector_arm(e, vars, inner, rb, nrow);
-      if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } }
-    },
-    NdIf { cond, t, f } => {
-      a = deliver_opt_vector_arm(e, vars, t, rb, nrow);
-      b = deliver_opt_vector_arm(e, vars, f, rb, nrow);
-      if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } }
-    },
-    NdNull => el::cl(e, "OpNullRefSentinel", []),
-    NdVar { n: av } => if av >= 0 && av < len(vars.vars) && !vars.vars[av].argument && el_types::base(el_vars::tp(vars, av)) is TyVector {
-      av_bk = -1;
-      for avd in el_types::deps(el_vars::tp(vars, av)) {
-        if av_bk < 0 && avd >= 0 && avd < len(vars.vars) && !vars.vars[avd].argument && starts_with(el_vars::label(vars, avd), "__ref_") {
-          av_bk = avd;
-        }
-      }
-      vb = ir::NdVar { n: rb };
-      vitems: vector<ir::Node> = [el::cl(e, "OpClearVector", [vb]), el::cl(e, "OpAppendVector", [vb, ir::NdVar { n: av }, ir::NdInt { n: nrow }])];
-      if av_bk >= 0 {
-        vitems += [el::cl(e, "OpFreeRef", [ir::NdVar { n: av_bk }])];
-      }
-      vitems += [vb];
-      ir::NdInsert { items: vitems }
-    } else {
-      null
-    },
-    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpNullRefSentinel" {
-      n
-    } else if len(args) > 0 && len(el::def(e, def_nr).attributes) == len(args) && el::def(e, def_nr).attributes[-1]!.hidden && el::def(e, def_nr).attributes[-1]!.name != "" {
-      cw = match el_ir::unspan(args[-1]!) { NdVar { n: cwn } => if cwn >= 0 && cwn < len(vars.vars) && !vars.vars[cwn].argument && starts_with(el_vars::label(vars, cwn), "__ref_") { cwn } else { -1 }, _ => -1 };
-      if cw >= 0 {
-        na = [for ca in args { ca }];
-        na[len(na) - 1] = ir::NdVar { n: rb };
-        ir::NdCall { def_nr: def_nr, args: na }
-      } else {
-        null
-      }
-    } else {
-      null
-    },
-    NdBlock { block } => {
-      ab = block[0];
-      if ab.name == "ncc" && len(ab.operators) > 0 {
-        narm = deliver_opt_vector_arm(e, vars, ab.operators[-1]!, rb, nrow);
-        if narm == null {
-          return null;
-        }
-        ab.operators[-1] = narm!;
-        return ir::NdBlock { block: [ab] };
-      }
-      if ab.name != "slice_binding" || len(ab.operators) == 0 {
-        return null;
-      }
-      av = match el_ir::unspan(ab.operators[-1]!) { NdVar { n: vn } => vn, _ => -1 };
-      if av < 0 || !nullable_vector(el_vars::tp(vars, av)) {
-        return null;
-      }
-      b = ir::NdVar { n: rb };
-      cp = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, ir::NdVar { n: av }, ir::NdInt { n: nrow }]), b] };
-      ab.operators[-1] = el_ir::respan(ab.operators[-1]!, el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: av }]), el::cl(e, "OpNullRefSentinel", []), cp));
-      ir::NdBlock { block: [ab] }
-    },
-    _ => null
-  }
-}
-
-pub fn sets_not_null(n: ir::Node, w: integer) -> boolean {
-  match n {
-    NdSet { var, inner } => (var == w && !(el_ir::unspan(inner) is NdNull)) || sets_not_null(inner, w),
-    NdSpan { pos: _, inner } => sets_not_null(inner, w),
-    NdReturn { inner } => sets_not_null(inner, w),
-    NdIf { cond, t, f } => sets_not_null(cond, w) || sets_not_null(t, w) || sets_not_null(f, w),
-    NdBlock { block } => { for o in block[0].operators { if sets_not_null(o, w) { return true; } } false },
-    NdLoop { block } => { for o in block[0].operators { if sets_not_null(o, w) { return true; } } false },
-    NdInsert { items } => { for o in items { if sets_not_null(o, w) { return true; } } false },
-    NdCall { def_nr: _, args } => { for o in args { if sets_not_null(o, w) { return true; } } false },
-    _ => false
-  }
-}
-
-// `n` with its innermost node replaced by `inner`, its position spans kept.
-pub fn respan(n: ir::Node, inner: ir::Node) -> ir::Node {
-  match n {
-    NdSpan { pos, inner: i } => ir::NdSpan { pos: pos, inner: respan(i, inner) },
-    _ => inner
-  }
-}
-
 // Is `n` a part of a part of a call's answer, `dense(i).d.v`?
 fn part_of_a_calls_part(e: el::El, n: ir::Node) -> boolean {
   match n {
@@ -2473,7 +2190,7 @@ fn part_of_a_calls_part(e: el::El, n: ir::Node) -> boolean {
         return false;
       }
       held = args[0]!;
-      el_ir_ask::calls(e, el_ir::unspan(held), "OpGetField") && el_ex_return::arm_projects_call(e, held)
+      el_ir_ask::calls(e, el_ir::unspan(held), "OpGetField") && el_ir_ask::arm_projects_call(e, held)
     },
     _ => false
   }

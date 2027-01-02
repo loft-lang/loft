@@ -7,6 +7,10 @@ use ir;
 use el;
 use el_types;
 
+// The ending of the slot that holds a captured link itself, beside the record its list lies in: which of
+// the record's lists it names is not known.
+pub const LINK_SLOT = "#link";
+
 // `Parser::field_position`: a field's byte offset in its struct's store type — `u16::MAX`
 // while the struct has no type yet (the first pass).
 pub fn field_position(e: el::El, d: integer, name: text) -> integer {

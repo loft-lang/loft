@@ -16,7 +16,6 @@ use el_convert;
 use own;
 use el_group;
 use el_group_several;
-use el_ex_deliver;
 use el_ex_bind;
 use el_ex_link;
 use el_place_node;
@@ -25,25 +24,8 @@ use el_ex_place_type;
 use el_expr::*;
 use el_field_places;
 use el_ir_ask;
-
-// `@FR-G-Mono`, `@FR-L-Null-Tag` — `v[i] = x` over a template's `vector<T?>`: `x` is stored as the
-// `T?` it is, at the row of the element's holder, and each instance says how the slot holds it
-// (`el_ex_instance_rewrite::nullable_element_write`).  Null for any other place.
-pub fn template_element_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex? {
-  slot = match place {
-    NdBlock { block } => if block[0].name == "tvelemread" && len(block[0].operators) == 1 { el_ir::unspan(block[0].operators[0]!) } else { return null },
-    _ => return null
-  };
-  tv = el_types::type_var(e, el_types::base(pt));
-  if tv < 0 {
-    return null;
-  }
-  v = stored(e, vars, x, el_types::without_deps(pt));
-  if v == null {
-    return null;
-  }
-  ex(el::cl(e, "OpCopyRecord", [v!, slot, ir::NdInt { n: el::def(e, el_types::element_holder(e, tv)).known_type }]), ir::TyVoid)
-}
+use el_deliver_ask;
+use el_link_records;
 
 pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
   place = el_ir::unspan(raw_place);
@@ -87,14 +69,14 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
     if gw != null {
       asrc = staged_place_source(e, vars, place, x.code, rd, kt);
       adst = el_displaced_closures::release_displaced_closures(e, vars, raw_place, place, pt);
-      aat = if (adst is NdSpan) { adst } else { el_ex_deliver::respan(raw_place, adst) };
+      aat = if (adst is NdSpan) { adst } else { el_deliver_ask::respan(raw_place, adst) };
       return ex(el_group::wrap_elem_group_write(place, x.code, gw!, el::cl(e, "OpCopyRecord", [asrc, aat, ir::NdInt { n: kt + bit }])), ir::TyVoid);
     }
   }
   src_code = if e.first_pass { x.code } else { staged_place_source(e, vars, place, x.code, rd, kt) };
   dst_place = if e.first_pass { place } else { el_displaced_closures::release_displaced_closures(e, vars, raw_place, place, pt) };
   // (The place keeps its own line: where the record is built in it, its writes stand on other lines.)
-  at_place = if e.first_pass || (dst_place is NdSpan) { dst_place } else { el_ex_deliver::respan(raw_place, dst_place) };
+  at_place = if e.first_pass || (dst_place is NdSpan) { dst_place } else { el_deliver_ask::respan(raw_place, dst_place) };
   ex(el::cl(e, "OpCopyRecord", [src_code, at_place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
 }
 
@@ -166,7 +148,7 @@ pub fn group_elem_begin(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir:
   el_vars::mark_inline(vars, found, "group_elem_write");
   el_vars::set_skip_free(vars, found, "group_elem_write");
   ops += [el_ir::v_set(found, to)];
-  if el_group_several::link_of(e, vars, coll) is NdNull {
+  if el_link_records::link_of(e, vars, coll) is NdNull {
     ops += el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
   }
   GroupWrite { ops: ops, found: found, coll: coll, index: match to { NdCall { args: ta } => ta[-1]!, _ => idx } }

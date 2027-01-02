@@ -18,8 +18,6 @@ use el_ex_object;
 use el_ex_generic;
 use el_ex_store;
 use el_ex_literal;
-use el_ex_vector;
-use el_ex_name;
 use binds;
 use el_ex_append;
 use el_ex_text_return;
@@ -29,6 +27,8 @@ use el_ex_slot;
 use el_expr::*;
 use el_ir_ask;
 use el_tret;
+use el_field_read;
+use el_ex_handed;
 
 // `Parser::mark_copies_fresh`: every record copy in `n` flagged as writing a fresh destination
 // (`COPY_FRESH_DEST`): the slot the construction just minted has no previous value to release.
@@ -112,7 +112,7 @@ pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, s
       row = el_schema::content_type(e, el_types::without_deps(b));
       ops: vector<ir::Node> = [];
       source = value;
-      if !(el_ir::unspan(value) is NdVar) && !el_ex_name::repeatable_place(e, el_ir::unspan(value)) {
+      if !(el_ir::unspan(value) is NdVar) && !el_field_read::repeatable_place(e, el_ir::unspan(value)) {
         nw = el_vars::work_ref(vars, b);
         if !(el_ir::unspan(value) is NdCall && el_ir_ask::gives_away_its_store(e, value)) {
           el_vars::set_skip_free(vars, nw, "maybe_absent_source");
@@ -716,7 +716,7 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
     ai = a#index;
     // (A keyed parameter beside a view of this frame's own store: the return is owned, so every
     // leaf is.)
-    if !a.hidden && ai < len(vars.vars) && vars.vars[ai].argument && (el_types::base(el_vars::tp(vars, ai)) is TyVector || (views && el_types::keyed_kind(el_types::base(el_vars::tp(vars, ai))))) && yields_var(bl.operators, ai) {
+    if !a.hidden && ai < len(vars.vars) && vars.vars[ai].argument && (el_types::base(el_vars::tp(vars, ai)) is TyVector || (views && el_types::keyed_kind(el_types::base(el_vars::tp(vars, ai))))) && el_ex_handed::yields_var(bl.operators, ai) {
       yielded += [ai];
     }
   }
@@ -755,7 +755,7 @@ pub fn fill_return_copy(e: el::El, vars: el_vars::Vars, body: ir::Block, owned: 
   filled = if el_types::base(owned) is TyVector { el_types::base(owned) } else { owned };
   copy = el_vars::create_unique(vars, "__ret_copy", filled);
   el_vars::set_defined(vars, copy);
-  rec = match el_types::base(owned) { TyVector { inner } => el_ex_vector::append_row(e, inner), _ => -1 };
+  rec = match el_types::base(owned) { TyVector { inner } => el_ex_base::append_row(e, inner), _ => -1 };
   ops: vector<ir::Node> = [for o0 in bl.operators { o0 }];
   for p in yielded {
     ops = copy_pass(e, vars, ops, p, yielded, copy, rec, false, owned);
@@ -775,7 +775,7 @@ pub fn fill_return_copy(e: el::El, vars: el_vars::Vars, body: ir::Block, owned: 
 fn locals_returned_from_another_store(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> vector<integer> {
   out: vector<integer> = [];
   for y in 0..len(vars.vars) {
-    if !vars.vars[y].argument && el_types::base(el_vars::tp(vars, y)) is TyVector && yields_var(ops, y) {
+    if !vars.vars[y].argument && el_types::base(el_vars::tp(vars, y)) is TyVector && el_ex_handed::yields_var(ops, y) {
       stores: vector<integer> = [];
       for o in ops {
         bound_stores(e, o, y, stores);
@@ -960,29 +960,6 @@ fn copy_pass(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, x: integer, 
   out
 }
 
-// `yields_var`: is `x` answered at a tail position of `ops` (a `return x`, or `x` last)?
-pub fn yields_var(ops: vector<ir::Node>, x: integer) -> boolean {
-  for o in ops {
-    if yields_leaf(o, x, o#index == len(ops) - 1) {
-      return true;
-    }
-  }
-  false
-}
-
-fn yields_leaf(n: ir::Node, x: integer, tail: boolean) -> boolean {
-  match el_ir::unspan(n) {
-    NdReturn { inner } => yields_leaf(inner, x, true),
-    NdVar { n: y } => tail && y == x,
-    NdIf { cond, t, f } => yields_leaf(cond, x, false) || yields_leaf(t, x, tail) || yields_leaf(f, x, tail),
-    NdBlock { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
-    NdLoop { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
-    NdInsert { items } => { for o in items { if yields_leaf(o, x, tail && o#index == len(items) - 1) { return true; } } false },
-    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
-    _ => { for c in el_ir::children(n) { if yields_leaf(c, x, false) { return true; } } false }
-  }
-}
-
 // `copy_returned_var_into` (`other` false: the parameter `x`) and `copy_other_returned_locals`
 // (`other` true: any collection local but the copy, the yielded parameters and the arguments).
 fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, params: vector<integer>, copy: integer, rec: integer, tail: boolean, other: boolean, owned: ir::TypeT) -> ir::Node {
@@ -991,14 +968,14 @@ fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, p
     NdReturn { inner } => {
       y = match el_ir::unspan(inner) { NdVar { n: yv } => yv, _ => -1 };
       if y >= 0 && returned_hit(vars, y, x, params, copy, other) {
-        whole = el_ex_generic::replace_view_leaf_op(e, ir::NdVar { n: y }, copy, owned, rec);
+        whole = el_ex_handed::replace_view_leaf_op(e, ir::NdVar { n: y }, copy, owned, rec);
         return if whole == null { n } else { ir::NdInsert { items: [whole!, ir::NdReturn { inner: ir::NdVar { n: copy } }] } };
       }
       ir::NdReturn { inner: copy_returned_into(e, vars, inner, x, params, copy, rec, true, other, owned) }
     },
     NdVar { n: y } => {
       if tail && returned_hit(vars, y, x, params, copy, other) {
-        whole = el_ex_generic::replace_view_leaf_op(e, ir::NdVar { n: y }, copy, owned, rec);
+        whole = el_ex_handed::replace_view_leaf_op(e, ir::NdVar { n: y }, copy, owned, rec);
         return if whole == null { n } else { ir::NdInsert { items: [whole!, ir::NdVar { n: copy }] } };
       }
       n

@@ -11,10 +11,8 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_schema;
-use el_convert;
 use el_length;
 use el_ex_assign;
-use el_ex_object;
 use el_ex_null;
 use el_ex_if;
 use el_ex_vector;
@@ -26,6 +24,9 @@ use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_overloads;
+use el_field_read;
+use el_ir_ask;
+use el_field_write;
 
 // `Parser::literal_walk` (`@FR-R-LiteralWalk`): a `for` over a literal of 1 to 16 scalar items
 // walks them without the vector — each item into its own `_lit_N` before the loop, the index
@@ -268,9 +269,9 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   };
   // `@FR-Op-EnumNum` (`Parser::parse_range`): a number range that ends at a plain enum asks for
   // its variant number without an `as` — refused at the range, naming the cure.
-  if !open && el_types::base(l.tp) is TyInteger && !(h.tp is TyOptional) && el_convert::plain_enum(el_types::base(h.tp)) {
+  if !open && el_types::base(l.tp) is TyInteger && !(h.tp is TyOptional) && el_types::plain_enum(el_types::base(h.tp)) {
     if !e.first_pass {
-      el::diag_error(e, e.p.nodes[source].at, "a range of `{el_type_text::source_type_name(e, el_types::base(l.tp))}` ends at a `{el_type_text::source_type_name(e, el_types::base(h.tp))}`{el_convert::enum_number_cure(e, h.tp, l.tp)}");
+      el::diag_error(e, e.p.nodes[source].at, "a range of `{el_type_text::source_type_name(e, el_types::base(l.tp))}` ends at a `{el_type_text::source_type_name(e, el_types::base(h.tp))}`{el_type_text::enum_number_cure(e, h.tp, l.tp)}");
     }
     return null;
   }
@@ -530,7 +531,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   el_vars::push_loop(vars, lv);
   if !e.first_pass && match e.p.nodes[source] { SRange { hi: rhi0, inclusive: rinc0 } => rhi0 != null && !rinc0, _ => false } {
     lvk = match el_ir::unspan(rw.hi_raw) {
-      NdCall { def_nr: ld_nr, args: largs } => if len(largs) == 1 && el_ex_vector::is_len(el::def(e, ld_nr).name) { el_length::vec_key(e, largs[0]!) } else { "" },
+      NdCall { def_nr: ld_nr, args: largs } => if len(largs) == 1 && el_ir_ask::is_len(el::def(e, ld_nr).name) { el_length::vec_key(e, largs[0]!) } else { "" },
       NdVar { n: lbv } => {
         found_vk = "";
         for ll in vars.len_locals {
@@ -645,7 +646,7 @@ pub fn unroll_fields_blocks(e: el::El, vars: el_vars::Vars, sd: integer, lv: int
     if variant == "" {
       continue;
     }
-    read = field_get(e, sd, at#index, src_node);
+    read = el_field_read::field_get(e, sd, at#index, src_node);
     vd = el::variant_of(e, fv_enum, variant);
     if read == null || vd < 0 {
       el::refuse(e, "a `#fields` walk over a field this port reads no value of");
@@ -771,7 +772,7 @@ pub fn object_ops(e: el::El, vars: el_vars::Vars, d: integer, values: vector<ir:
   w = el_vars::work_ref(vars, el::def(e, d).returned[0] ?? ir::TyUnknown { n: d });
   ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: el::def(e, d).known_type }])];
   for v in values {
-    ops += [el_ex_object::set_field(e, d, v#index, ir::NdVar { n: w }, v)];
+    ops += [el_field_write::set_field(e, d, v#index, ir::NdVar { n: w }, v)];
   }
   ObjectOps { ops: ops, w: w }
 }
@@ -793,7 +794,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   el_vars::push_loop(vars, lv);
   if !e.first_pass && match e.p.nodes[source] { SRange { hi: rhi0, inclusive: rinc0 } => rhi0 != null && !rinc0, _ => false } {
     lvk = match el_ir::unspan(rw.hi_raw) {
-      NdCall { def_nr: ld_nr, args: largs } => if len(largs) == 1 && el_ex_vector::is_len(el::def(e, ld_nr).name) { el_length::vec_key(e, largs[0]!) } else { "" },
+      NdCall { def_nr: ld_nr, args: largs } => if len(largs) == 1 && el_ir_ask::is_len(el::def(e, ld_nr).name) { el_length::vec_key(e, largs[0]!) } else { "" },
       NdVar { n: lbv } => {
         found_vk = "";
         for ll in vars.len_locals {

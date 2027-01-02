@@ -14,13 +14,10 @@ use el_types;
 use binds;
 use ir_pass_tree;
 use scope_displaced_closure;
-use el_ex_generic;
-use el_ex_instance;
-use el_ex_instance_rewrite;
-use el_ex_record_answers;
-use el_ex_tuple;
 use el_expr::*;
 use el_ir_ask;
+use el_tuple_copy;
+use el_schema;
 
 // What one instance's rewrite works with: `backings` are the stores it made, `declared` the names it
 // has met a bind of.
@@ -72,7 +69,7 @@ pub fn own_handed_values(e: el::El, d: integer) {
   // it is.
   if len(el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid)) > 0 {
     match code {
-      NdBlock { block } => { hd.lent_on = [for w in 0..len(vars.vars) if el_ex_instance_rewrite::yields_var(block[0].operators, w) { w }]; },
+      NdBlock { block } => { hd.lent_on = [for w in 0..len(vars.vars) if yields_var(block[0].operators, w) { w }]; },
       _ => {}
     }
   }
@@ -184,7 +181,7 @@ fn own_tuple_tails(e: el::El, vars: el_vars::Vars, n: ir::Node) -> Ex? {
           return null;
         }
         had = el_types::base(el_types::without_deps(block[0].result[0] ?? ir::TyVoid));
-        copied = el_ex_tuple::copy_unboxed_members(e, vars, ex(n, maybe_absent(had)));
+        copied = el_tuple_copy::copy_unboxed_members(e, vars, ex(n, maybe_absent(had)));
         return ex(copied.code, kept_members(had, copied.tp));
       }
       c = own_tuple_tails(e, vars, el_ir::last(ops));
@@ -210,7 +207,7 @@ fn own_held_members(e: el::El, vars: el_vars::Vars, held: integer) -> Ex? {
   items: vector<ir::Node> = [];
   tps: vector<ir::TypeT> = [];
   for t in elems {
-    c = el_ex_tuple::member_owned_copy(e, vars, held, ir::NdTupleGet { var: held, idx: t#index }, maybe_absent(t));
+    c = el_tuple_copy::member_owned_copy(e, vars, held, ir::NdTupleGet { var: held, idx: t#index }, maybe_absent(t));
     if c == null {
       return null;
     }
@@ -430,7 +427,7 @@ fn reads_a_list_place(e: el::El, m: ir::Node, tp: ir::TypeT) -> boolean {
 
 // `part_copy`: the copy of the list `rhs` answers into the store of the name `v`.
 fn part_copy(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::Node) -> ir::Node? {
-  el_ex_generic::collection_copy(e, v, rhs, el_types::base(el_types::without_deps(el_vars::tp(vars, v))))
+  collection_copy(e, v, rhs, el_types::base(el_types::without_deps(el_vars::tp(vars, v))))
 }
 
 // The backing a tuple's member is copied into, where it is a copy; -1 otherwise.
@@ -464,9 +461,9 @@ fn tuples_written(n: ir::Node, out: &vector<Written>) -> boolean {
   }
 }
 
-fn sets_of(code: ir::Node) -> vector<BoundSet> {
-  sets: vector<BoundSet> = [];
-  el_ex_instance::collect_sets(code, sets);
+fn sets_of(code: ir::Node) -> vector<el_ir_ask::BoundSet> {
+  sets: vector<el_ir_ask::BoundSet> = [];
+  el_ir_ask::collect_sets(code, sets);
   sets
 }
 
@@ -600,7 +597,7 @@ pub fn view_lent_arm_owners(e: el::El, vars: el_vars::Vars, n: ir::Node) {
         match el_ir::unspan(block[0].operators[0]!) {
           NdSet { var: w, inner } => {
             if holds_a_list(el_vars::tp(vars, w)) && lends_its_answer(e, inner) {
-              for root in el_ex_record_answers::handed_views(e, inner) {
+              for root in handed_views(e, inner) {
                 el_vars::depend(vars, w, root);
               }
             }
@@ -771,7 +768,7 @@ fn own_bind(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer, rhs: ir::No
       replace = part_copy(e, vars, v, rhs);
       if replace != null {
         view_lent_arm_owners(e, vars, rhs);
-        return el_ex_generic::owning_bind(vars, v, replace!, first);
+        return owning_bind(vars, v, replace!, first);
       }
     }
   }
@@ -780,7 +777,7 @@ fn own_bind(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer, rhs: ir::No
   if hd.rebound.contains(v) && len(el_types::deps(el_vars::tp(vars, v))) == 0 && (el_ir::unspan(rhs) is NdBlock) && reads_a_list_place(e, rhs, el_vars::tp(vars, v)) {
     replace = part_copy(e, vars, v, rhs);
     if replace != null {
-      return el_ex_generic::owning_bind(vars, v, replace!, first);
+      return owning_bind(vars, v, replace!, first);
     }
   }
   if !lends_its_answer(e, rhs) {
@@ -789,7 +786,7 @@ fn own_bind(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer, rhs: ir::No
   if vars.inline_refs.contains(v) {
     // The owner an arm names has no store before the call: what is lent is a view.
     if !hd.lent_on.contains(v) {
-      for root in el_ex_record_answers::handed_views(e, rhs) {
+      for root in handed_views(e, rhs) {
         el_vars::depend(vars, v, root);
       }
     }
@@ -805,7 +802,7 @@ fn own_bind(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer, rhs: ir::No
   if bare {
     replace = part_copy(e, vars, v, rhs);
     if replace != null {
-      return el_ex_generic::owning_bind(vars, v, replace!, first);
+      return owning_bind(vars, v, replace!, first);
     }
   }
   null
@@ -830,4 +827,101 @@ fn own_arm_owner(e: el::El, vars: el_vars::Vars, bl: ir::Block, hd: Handed) -> i
   }
   hd.backings += [held];
   ir::NdBlock { block: [ir_pass_tree::with_operators(bl, [copy!, ir::NdVar { n: held }])] }
+}
+
+// The bind of `v` to a store of its own that `replace` fills; its `first` one declares it.  (A list
+// declared so is bare: a `τ?` local starts without the store `replace` writes into.)
+pub fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolean) -> ir::Node {
+  for dp in el_types::deps(el_vars::tp(vars, v)) {
+    el_vars::make_independent(vars, v, dp);
+  }
+  if first && el_types::base(el_vars::tp(vars, v)) is TyVector {
+    el_vars::set_type(vars, v, el_types::base(el_vars::tp(vars, v)));
+  }
+  if first { ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), replace] } } else { replace }
+}
+
+// The copy of the collection `leaf`, of type `src`, into the local `v`; null where `src` is none.
+pub fn collection_copy(e: el::El, v: integer, leaf: ir::Node, src: ir::TypeT) -> ir::Node? {
+  rec = match src { TyVector { inner: elm } => el_ex_base::append_row(e, elm), _ => -1 };
+  if src is TyVector || el_types::keyed_kind(src) { replace_view_leaf_op(e, leaf, v, src, rec) } else { null }
+}
+
+pub fn replace_view_leaf_op(e: el::El, leaf: ir::Node, copy: integer, owned: ir::TypeT, rec_tp: integer) -> ir::Node? {
+  if el_types::base(owned) is TyVector {
+    if rec_tp < 0 {
+      return null;
+    }
+    return el::cl(e, "OpReplaceVector", [ir::NdVar { n: copy }, leaf, ir::NdInt { n: rec_tp }]);
+  }
+  kt = el_schema::keyed_type(e, el_types::without_deps(owned));
+  if kt < 0 || kt == el::NO_TYPE {
+    return null;
+  }
+  el::cl(e, "OpReplaceKeyed", [leaf, ir::NdVar { n: copy }, ir::NdInt { n: kt }])
+}
+
+// The variables an argument's value lies in: a place's root, through a link to it, and what a
+// block or a branch written in the argument hands over.
+pub fn argument_roots(e: el::El, arg: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(arg) {
+    NdVar { n } => { out += [n]; },
+    NdIf { t, f } => {
+      argument_roots(e, t, out);
+      argument_roots(e, f, out);
+    },
+    NdBlock { block } => if block[0].name != "tvfield" && len(block[0].operators) > 0 {
+      argument_roots(e, el_ir::last(block[0].operators), out);
+    },
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpCreateStack" && len(args) > 0 {
+      argument_roots(e, args[0]!, out);
+    } else {
+      pr = binds::projection_container_var(e.b, el_ir::unspan(arg)) ?? -1;
+      if pr >= 0 {
+        out += [pr];
+      }
+    },
+    _ => {}
+  }
+}
+
+// The variables whose stores the call `n` hands back a view of: the roots of the arguments its
+// callee's return names (`look(t)`, where `look` answers a member of its parameter).
+pub fn handed_views(e: el::El, n: ir::Node) -> vector<integer> {
+  roots: vector<integer> = [];
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if binds::loft_defined(e.b, def_nr) {
+      def = el::def(e, def_nr);
+      for dp in el_types::deps(def.returned[0] ?? ir::TyVoid) {
+        if dp >= 0 && dp < len(def.attributes) && dp < len(args) && !def.attributes[dp]!.hidden {
+          argument_roots(e, args[dp]!, roots);
+        }
+      }
+    },
+    _ => {}
+  }
+  roots
+}
+
+pub fn yields_leaf(n: ir::Node, x: integer, tail: boolean) -> boolean {
+  match el_ir::unspan(n) {
+    NdReturn { inner } => yields_leaf(inner, x, true),
+    NdVar { n: y } => tail && y == x,
+    NdIf { cond, t, f } => yields_leaf(cond, x, false) || yields_leaf(t, x, tail) || yields_leaf(f, x, tail),
+    NdBlock { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
+    NdLoop { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
+    NdInsert { items } => { for o in items { if yields_leaf(o, x, tail && o#index == len(items) - 1) { return true; } } false },
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => { for c in el_ir::children(n) { if yields_leaf(c, x, false) { return true; } } false }
+  }
+}
+
+// `yields_var`: is `x` answered at a tail position of `ops` (a `return x`, or `x` last)?
+pub fn yields_var(ops: vector<ir::Node>, x: integer) -> boolean {
+  for o in ops {
+    if yields_leaf(o, x, o#index == len(ops) - 1) {
+      return true;
+    }
+  }
+  false
 }
