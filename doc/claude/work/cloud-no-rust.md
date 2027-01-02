@@ -12,8 +12,7 @@ relative to the folder it runs in.
 **Owed by the cut, in one line of your next offer:** the copies in the C of `cgen` and `lil_middle` before and after, as `SCOPE_CUT.md`
 promises, and the instructions of both where you can count them.
 
-**First, seven programs that only loft in loft gets wrong** (the corpus jobs of pull request #3792: 164918022382, 164918022431,
-164918022446, 164918022454).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
+**First, seven programs that only loft in loft gets wrong** (red in the four corpus jobs of pull request #3792).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
 - `B-Copy/3706-a-copy-is-told-from-its-place-wherever-the-test-stands`: refused, interpreted and compiled.
 - `O-Opaque/3716-a-function-that-answers-its-linked-parameter-answers-a-value-of-its-own`: four stores left.
 - `O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner`, the test on a circle of calls: six stores left, and compiled
