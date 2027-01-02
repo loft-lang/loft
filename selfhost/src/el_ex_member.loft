@@ -3487,7 +3487,7 @@ pub fn elem_stride(e: el::El, t: ir::TypeT) -> integer {
     TyCharacter => scalar_stored_size(e, t),
     TySingle => scalar_stored_size(e, t),
     TyText { dep: _ } => scalar_stored_size(e, t),
-    // (A function's number, whatever it captures: a list holds plain ones, @C116.)
+    // (A function's number, whatever it captures: a list holds plain ones, @C116; loft#3737.)
     TyFunction { args: _ } => 4,
     TyEnum { n: en, is_ref } => {
       k = el::def(e, en).known_type;
