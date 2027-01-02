@@ -17,7 +17,7 @@ use ir;
 use scope_fn;
 use ir_pass_tree;
 use scope_held_answer;
-use scope_capture_builds;
+use scope_capture_life;
 
 const BUILD: text = "fn_ref_with_closure";
 
@@ -86,7 +86,7 @@ pub fn names_param(f: ir::Function, x: integer, p: integer) -> boolean {
 pub fn own_slot(b: ir::Bundle, f: ir::Function, record: integer, p: integer) -> integer {
   rec = match scope_fn::base(tp(f, record)) { TyReference { n } => n, _ => -1 };
   field = "{scope_fn::written_name(f, p)}__own";
-  if rec < 0 || scope_capture_builds::attr(b, rec, field) < 0 {
+  if rec < 0 || scope_capture_life::attr(b, rec, field) < 0 {
     return -1;
   }
   t = b.types[b.data.definitions[rec]!.known_type];
@@ -122,17 +122,17 @@ struct Left { named: vector<integer>, itself: boolean }
 // Where the closures built over one parameter take it.
 pub struct Exits {
   // The records built in an exit: they own it from the build on.
-  built: vector<integer>,
-  named: vector<Named>,
+  pub built: vector<integer>,
+  pub named: vector<Named>,
   // An exit leaves with the parameter, or with what a call it is handed to answers.
-  itself: boolean,
+  pub itself: boolean,
   // Each local given a value, once per bind.
-  binds: vector<integer>,
+  pub binds: vector<integer>,
   // Locals read as a value other than as what an exit answers.
-  read: vector<integer>,
+  pub read: vector<integer>,
   // The closures over the parameter an exit names: at most one leaves there.
-  in_exit: integer,
-  left: vector<Left>,
+  pub in_exit: integer,
+  pub left: vector<Left>,
   pub ok: boolean
 }
 

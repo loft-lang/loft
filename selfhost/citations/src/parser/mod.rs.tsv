@@ -111,3 +111,5 @@ registered	@C127	The port keeps the ranges a statement's comprehensions may leav
 registered	@FR-Cap-Read	The port walks the syntax of a sandboxed function when it is judged, and keeps no list of its open reads.	selfhost/src/sandbox.loft
 registered	@FR-L-Upgrade-Routine	The port asks the program's calls and values when the routine is judged, and keeps no list of its writes.	selfhost/src/sandbox.loft
 port	selfhost/src/el_rebind.loft
+port	selfhost/src/scope_capture_leave.loft
+port	selfhost/src/scope_capture_life.loft

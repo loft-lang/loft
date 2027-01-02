@@ -82,25 +82,25 @@ struct Compared { home: text, records: vector<integer> }
 // type has a drop hook (-1: not asked), the functions asked about, and the twins made.
 pub struct Known {
   // `scope_call_writes`' memo, filled by the first question.
-  cw_done: vector<boolean>,
-  cw_mask: vector<integer>,
-  variants: vector<integer>,
-  read_key: vector<integer>,
-  read_ans: vector<boolean>,
-  hooks: vector<integer>,
-  hooks_known: boolean,
+  pub cw_done: vector<boolean>,
+  pub cw_mask: vector<integer>,
+  pub variants: vector<integer>,
+  pub read_key: vector<integer>,
+  pub read_ans: vector<boolean>,
+  pub hooks: vector<integer>,
+  pub hooks_known: boolean,
   // The records identity is asked of, `ANY_RECORD` where an operand has no name, by the home of the
   // function that asks (`binds::home_of`).
-  compared: vector<Compared>,
-  told: scope_told_copies::Told,
-  lends: vector<Lends>,
+  pub compared: vector<Compared>,
+  pub told: scope_told_copies::Told,
+  pub lends: vector<Lends>,
   // The record of a link, and what each function called can answer links to.
-  link_types: scope_lent_parts::Links,
-  parts: vector<Lends>,
+  pub link_types: scope_lent_parts::Links,
+  pub parts: vector<Lends>,
   // The bodies made: of which function, whether it answers links, and its number.
-  twin_of: vector<integer>,
-  twin_links: vector<boolean>,
-  twin: vector<integer>
+  pub twin_of: vector<integer>,
+  pub twin_links: vector<boolean>,
+  pub twin: vector<integer>
 }
 
 pub fn nothing_known(b: ir::Bundle) -> Known {

@@ -16,8 +16,8 @@ use binds;
 use ir;
 use own;
 use scope_fn;
-use scope_args;
 use ir_pass_tree;
+use scope_ask;
 
 struct Ids {
   free_ref: integer,
@@ -663,7 +663,7 @@ fn answers_walk(b: ir::Bundle, n: ir::Node, arg: integer, buf: integer, st: Answ
       }
     },
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       for x in args {
         if !(match scope_fn::unspan(x) { NdVar { n: y } => y == buf, _ => false }) {
           continue;

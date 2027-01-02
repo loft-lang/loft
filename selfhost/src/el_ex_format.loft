@@ -749,6 +749,27 @@ pub fn un_ref(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   x
 }
 
+// The value of a generic's hole as it is shown at its instance.  `@FR-G-Sat-Print` — a scalar has one
+// rendering, so a program that writes `{7:j}` is refused; the author of a generic does not know the type,
+// and their `:j` writes what the value is inside a list: a text and a character with their quotes.
+pub fn scalar_as_data(e: el::El, vars: el_vars::Vars, radix: integer, value: ir::Node, bound: ir::TypeT) -> Ex {
+  if radix >= 0 {
+    return ex(value, bound);
+  }
+  match el_types::base(bound) {
+    TyText { dep: _ } => ex(text_fn_call(e, vars, el::def_nr(e, "n___text_as_json"), [value]), ir::TyText { dep: [] }),
+    TyCharacter => ex(text_fn_call(e, vars, el::def_nr(e, "n___character_as_json"), [value]), ir::TyText { dep: [] }),
+    _ => ex(value, bound)
+  }
+}
+
+// The radix `scalar_as_data`'s value is written with: a scalar's data form is its plain one.
+pub fn data_radix(radix: integer, bound: ir::TypeT) -> integer {
+  bare = el_types::base(bound);
+  plain = (bare is TyInteger) || (bare is TyFloat) || (bare is TySingle) || (bare is TyBoolean) || (bare is TyCharacter) || (bare is TyText);
+  if radix < 0 && plain { 10 } else { radix }
+}
+
 // `Parser::append_data` with the default output state: the format op a value of this type
 // renders through.  An untyped value (a callee the first pass has not met) renders nothing.
 pub fn check_concrete_format_spec(e: el::El, at: integer, bound: ir::TypeT, pf: Fmt) {
@@ -770,7 +791,7 @@ pub fn check_concrete_format_spec(e: el::El, at: integer, bound: ir::TypeT, pf: 
       if pf.radix != 1 {
         el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
       }
-    } else if bb is TyReference || bb is TyVector || bb is TyEnum || bb is TySorted || bb is TyIndex || bb is TyHash || bb is TyRadix || bb is TyTrie {
+    } else if bb is TyReference || bb is TyTuple || bb is TyVector || bb is TyEnum || bb is TySorted || bb is TyIndex || bb is TyHash || bb is TyRadix || bb is TyTrie {
       if pf.radix != -1 {
         el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
       }

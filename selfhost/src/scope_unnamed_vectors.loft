@@ -20,21 +20,12 @@ use binds;
 use own;
 use ir_pass_tree;
 use scope_fn;
-use scope_scan;
-use scope_drops;
 use scope_backings;
 use scope_arm_binds;
 use scope_loop_names;
-use scope_inline_returns;
 use scope_read_holder;
-
-// The operators that answer a place inside their first argument.
-const PROJECTIONS = ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef", "OpWalkVec"];
-
-// `projection_ops`: does operator `name` answer a place inside its first argument?
-pub fn answers_a_place(name: text) -> boolean {
-  len([for p in PROJECTIONS if p == name { p }]) > 0
-}
+use scope_state;
+use scope_staying_closures;
 
 struct Namer {
   cascades: vector<integer>,
@@ -50,7 +41,7 @@ const UNOWNED = 65535;
 
 // Name every droppable vector `code` reads straight out of a call.  `LOFT_NO_UNNAMED_VECTOR=1`
 // leaves them out.
-pub fn name_read_answers(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn name_read_answers(b: ir::Bundle, ops: scope_state::Ops, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_UNNAMED_VECTOR") != null {
     return code;
   }
@@ -179,7 +170,7 @@ fn read_here(nm: &Namer, b: ir::Bundle, f: ir::Function, n: ir::Node) -> ir::Nod
             deps += [buffer];
           }
         }
-        f.variables[var].type_def = [scope_inline_returns::with_deps(scope_fn::tp(f, var), deps)];
+        f.variables[var].type_def = [scope_state::with_deps(scope_fn::tp(f, var), deps)];
         return ir::NdInsert { items: bound };
       }
       if scope_fn::unspan(inner) is NdTuple {
@@ -331,7 +322,7 @@ fn holder_views(nm: Namer, f: ir::Function, h: integer, before: integer) {
   if len(nm.minted) == before || !heap || len(scope_fn::deps(f, h)) > 0 {
     return;
   }
-  f.variables[h].type_def = [scope_inline_returns::with_deps(t, nm.minted[before..])];
+  f.variables[h].type_def = [scope_state::with_deps(t, nm.minted[before..])];
 }
 
 fn name_arg(nm: &Namer, b: ir::Bundle, f: ir::Function, given: ir::Node, inside: boolean) -> ir::Node {
@@ -353,7 +344,7 @@ fn name_arg(nm: &Namer, b: ir::Bundle, f: ir::Function, given: ir::Node, inside:
   reads_on = match scope_fn::unspan(arg) {
     NdCall { def_nr } => {
       name = ir_pass_tree::def_name(b, def_nr);
-      name == "OpGetText" || binds::loft_defined(b, def_nr) || answers_a_place(name)
+      name == "OpGetText" || binds::loft_defined(b, def_nr) || scope_staying_closures::answers_a_place(name)
     },
     NdCallRef => true,
     NdIf => true,
@@ -432,7 +423,7 @@ fn answer_type(nm: Namer, b: ir::Bundle, f: ir::Function, value: ir::Node) -> ir
   if !droppable_vector(nm, b, t) {
     return null;
   }
-  scope_inline_returns::with_deps(scope_fn::base(t), buffers)
+  scope_state::with_deps(scope_fn::base(t), buffers)
 }
 
 // The buffers `value` is delivered through; false where some path answers anything else.
@@ -536,7 +527,7 @@ fn views_now_name(f: ir::Function, h: integer, v: integer) {
   for x in 0..scope_fn::count(f) {
     deps = scope_fn::deps(f, x);
     if x != v && x != h && scope_fn::has(deps, h) {
-      f.variables[x].type_def = [scope_inline_returns::with_deps(scope_fn::tp(f, x), [for d in deps { if d == h { v } else { d } }])];
+      f.variables[x].type_def = [scope_state::with_deps(scope_fn::tp(f, x), [for d in deps { if d == h { v } else { d } }])];
     }
   }
 }

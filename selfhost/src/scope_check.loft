@@ -21,10 +21,8 @@ use scope_returned_build;
 use scope_fn;
 use scope_copy_events;
 use ir_pass_tree;
-use scope_scan;
 use scope_scan_set;
 use scope_phase;
-use scope_args;
 use scope_wrapper;
 use scope_join_rewrite;
 use scope_own_tail;
@@ -79,7 +77,6 @@ use scope_const_fn;
 use scope_exit_record;
 use scope_handles;
 use scope_called_closures;
-use scope_capture_builds;
 use scope_rebound_captures;
 use scope_leaving_exit;
 use scope_record_presence;
@@ -104,6 +101,9 @@ use scope_held_places;
 use store_records;
 use call_groups;
 use frame;
+use scope_state;
+use scope_capture_life;
+use scope_by_value;
 
 // Every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
@@ -117,7 +117,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   refused: vector<text> = [];
   all_reasons = (env_variable("LOFT_SCOPE_ALL_REASONS") ?? "0") != "0";
   b.scoped = true;
-  ops = scope_scan::ops_of(b);
+  ops = scope_state::ops_of(b);
   iops = scope::ops_of(b);
   empty_iv = scope::intervals(ir::NdNull, b.data.bodies[0]!.variables, iops);
   free = scope_pure::effect_free(b);
@@ -133,7 +133,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   scope_variants::fill_value_bodies(b, from);
   // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
   scope_answer_copies::copy_before_releases(b, from);
-  scope_variants::rewrite_program(b, from);
+  scope_by_value::rewrite_program(b, from);
   // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
   scope_tuple_binds::bind_members(b, from);
   // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block,
@@ -364,10 +364,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
         if len(confined) > 0 {
           cmap: vector<integer> = [];
           for c in confined {
-            scope_scan::put(cmap, c.vdb, c.block);
+            scope_state::put(cmap, c.vdb, c.block);
             dl = scope_fn::deps(ph.function, c.local);
             if len(dl) == 1 && dl[0] == c.vdb {
-              scope_scan::put(cmap, c.local, c.block);
+              scope_state::put(cmap, c.local, c.block);
             }
           }
           ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, cmap, late, sunk, installed, standing);
@@ -438,6 +438,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       code = pr.code;
       // `@FR-R-ExitVector` (after `place_result`), then its record clause.
+      d_body = &b.data.bodies[d_nr]!;
       code = scope_exit_vector::rewrite(b, d, d_body, code, ph.function);
       code = scope_exit_record::rewrite(b, d, d_body, code, ph.function);
       // `@FR-R-ForwardResult` — a returned local bound from a call is built in the return buffer.
@@ -559,7 +560,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // (`mark_borrowed_captures`): the attributes marked borrowed, the cascades' walks over them and
   // the displaced-record releases stripped.  A body whose strip reads a record type a refused
   // frame builds is refused.
-  mb = scope_capture_adoption::mark_borrowed_captures(b, ops, settled);
+  mb = scope_phase::mark_borrowed_captures(b, ops, settled);
   for i in mb.refuse {
     d = b.data.definitions[i]!;
     if i >= from {
@@ -730,7 +731,7 @@ fn lay_out_closure_frames(b: ir::Bundle, from: integer, settled: vector<boolean>
     if !(settled[d_nr] ?? false) || len(d.code) == 0 {
       continue;
     }
-    records: vector<integer> = [for x in d.variables.variables if scope_capture_builds::is_record_local(d.variables, x#index) { x#index }];
+    records: vector<integer> = [for x in d.variables.variables if scope_capture_life::is_record_local(d.variables, x#index) { x#index }];
     if len(records) > 0 && record_shares_a_live_slot(d.variables, scope::intervals(scope::zero_var_size(d.code[0]!), d.variables, scope::ops_of(b)), records) {
       relayout_host_result(b, d_nr, ivs_out);
     }

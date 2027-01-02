@@ -33,6 +33,17 @@ pub fn is_null(n: ir::Node) -> boolean {
   }
 }
 
+// What a constant holds whose value is refused where it is declared: no value, and the use adds no error
+// of its own (loft#3345).
+pub fn refused_value() -> ir::Node { v_block([ir::NdNull], ir::TyVoid, "refused_constant") }
+
+pub fn is_refused_value(n: ir::Node) -> boolean {
+  match n {
+    NdBlock { block } => block[0].name == "refused_constant",
+    _ => false
+  }
+}
+
 pub fn is_line(n: ir::Node) -> boolean {
   match n {
     NdLine { n: _ } => true,

@@ -13,12 +13,10 @@ use ir;
 use own;
 use binds;
 use held;
-use scope_backings;
 use scope_fn;
-use scope_scan;
-use scope_capture_builds;
-use scope_variants;
-use scope_displaced_closure;
+use scope_ask;
+use scope_state;
+use ir_pass_tree;
 
 // `u16::MAX`: no witness.
 const MAX = 65535;
@@ -44,31 +42,6 @@ pub fn reopt(opt: boolean, t: ir::TypeT) -> ir::TypeT {
     return t;
   }
   scope_fn::optional(t)
-}
-
-// The type with its dep list replaced (shallow; through
-// `Optional`, `RefVar` and each `Tuple` element).
-pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
-  if t is TyOptional {
-    w = with_deps(scope_fn::peeled(t), deps);
-    return scope_fn::optional(w);
-  }
-  d: vector<integer> = [for x in deps { x }];
-  match t {
-    TyText => ir::TyText { dep: d },
-    TyReference { n } => ir::TyReference { n: n, dep: d },
-    TyEnum { n, is_ref } => ir::TyEnum { n: n, is_ref: is_ref, dep: d },
-    TyIndex { n, keys } => ir::TyIndex { n: n, keys: keys, dep: d },
-    TyRadix { n, names } => ir::TyRadix { n: n, names: names, dep: d },
-    TyTrie { n, key } => ir::TyTrie { n: n, key: key, dep: d },
-    TyHash { n, names } => ir::TyHash { n: n, names: names, dep: d },
-    TySorted { n, keys } => ir::TySorted { n: n, keys: keys, dep: d },
-    TyVector { inner } => ir::TyVector { inner: inner, dep: d },
-    TyFunction { args, result, consts } => ir::TyFunction { args: args, result: result, dep: d, consts: consts },
-    TyRefVar { inner } => ir::TyRefVar { inner: with_deps(inner, deps) },
-    TyTuple { elems } => ir::TyTuple { elems: [for e in elems { with_deps(e, deps) }] },
-    _ => t
-  }
 }
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
@@ -111,9 +84,9 @@ fn join_base(o: own::Own) -> integer {
 
 // Refuse where a callee's body is read and this pass refused that callee: the image holds its
 // parser body, Rust reads the settled one.
-fn guard_body(s: scope_scan::Scopes, d: integer) {
+fn guard_body(s: scope_state::Scopes, d: integer) {
   if scope_fn::has(s.stale_defs, d) {
-    scope_scan::refuse(s, "use_analysis::return_ownership: a callee laid out earlier was refused (its summary reads its settled body)");
+    scope_state::refuse(s, "use_analysis::return_ownership: a callee laid out earlier was refused (its summary reads its settled body)");
   }
 }
 
@@ -380,7 +353,7 @@ fn monomorph_direct_call_return_targets(d: ir::Definition, d_body: ir::Body, nul
 // returns no borrowed view and is itself proven fresh, chained through instances to
 // `DELEGATION_DEPTH`.  A target returning a borrow of a parameter is fresh here too, because the
 // instance copies what it is handed (loft#1820).
-fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Definition, d_body: ir::Body, depth: integer) -> boolean {
+fn delegated_return_is_fresh_at(s: scope_state::Scopes, b: ir::Bundle, d: ir::Definition, d_body: ir::Body, depth: integer) -> boolean {
   null_ref = s.ops.null_ref_sentinel;
   targets = monomorph_direct_call_return_targets(d, d_body, null_ref);
   if targets == null {
@@ -417,14 +390,14 @@ fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Def
 // The target must pass both reads: the deps proxy, and the body-shaped proof, which refuses a
 // capture read through the hidden `__closure` the proxy reads as no borrow (loft#1114,
 // `formal/closures.md` D-clo-9).
-fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, d: ir::Definition, d_body: ir::Body) -> boolean {
+fn monomorph_fnref_return_is_fresh(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node, d: ir::Definition, d_body: ir::Body) -> boolean {
   null_ref = s.ops.null_ref_sentinel;
   slots = monomorph_fnref_return_slots(d, d_body, null_ref);
   if slots == null {
     return false;
   }
   args = match scope_fn::unspan(val) { NdCall { args } => args, _ => return false };
-  defs = scope_scan::defs(s, b);
+  defs = scope_state::defs(s, b);
   for slot in slots! {
     if slot >= len(args) {
       return false;
@@ -435,7 +408,7 @@ fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir
       // An unresolved target (a fn-typed parameter, a slot two lambdas share, a function written
       // in the call) answers what every function made a value answers (`@FR-O-Opaque`): a store
       // its caller owns — unless the slot's type is a place return (`-> &T`).
-      if !scope_variants::value_call_answers_owned(scope_fn::tp(d_body.variables, slot)) {
+      if !value_call_answers_owned(scope_fn::tp(d_body.variables, slot)) {
         return false;
       }
       continue;
@@ -454,12 +427,12 @@ fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir
 // ── the fn-ref call ──
 
 // Can what this fn-ref call returns be one of the closure's captures (loft#1485)?
-pub fn callref_capture_blocks(s: scope_scan::Scopes, b: ir::Bundle, call: ir::Node) -> boolean {
+pub fn callref_capture_blocks(s: scope_state::Scopes, b: ir::Bundle, call: ir::Node) -> boolean {
   v = match scope_fn::unspan(call) { NdCallRef { var } => var, _ => return false };
   if !binds::callref_captures(b, s.d_nr, scope_fn::unspan(call)) {
     return false;
   }
-  callee = own::fnref_target(scope_scan::defs(s, b), v);
+  callee = own::fnref_target(scope_state::defs(s, b), v);
   if callee == null || callee! == own::UMAX {
     return true;
   }
@@ -477,7 +450,7 @@ pub fn callref_capture_blocks(s: scope_scan::Scopes, b: ir::Bundle, call: ir::No
   if len(own::capture_return_offsets(b, callee!, s.own_ops)) == 0 {
     return true;
   }
-  !is_named_join(scope_scan::ownership(s, b, call))
+  !is_named_join(scope_state::ownership(s, b, call))
 }
 
 // The dep list a lifted collection join return carries: it names the caller variable the return may
@@ -496,15 +469,15 @@ fn lift_deps(base_witness: integer) -> vector<integer> {
 // loft#1248), since the deps proxy (`@FR-O-Proxy`) is right about one arm only; a collection
 // `Join` is decided by store identity against its base (loft#1257), and a collection result is
 // owned as a record is (loft#1177).
-pub fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function, outer_call: integer) -> ir::TypeT? {
+pub fn callref_owned_return(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function, outer_call: integer) -> ir::TypeT? {
   v_nr = match scope_fn::unspan(val) { NdCallRef { var } => var, _ => return null };
   // `@FR-L-CapOwn` — a function value answers a closure of its own, which is the caller's.
-  if scope_displaced_closure::answers_own_closure(b, val, f) {
+  if answers_own_closure(b, val, f) {
     answer = match scope_fn::base(scope_fn::tp(f, v_nr)) { TyFunction { result } => result, _ => return null };
     s.pending_join_witness = MAX;
-    return reopt(answer is TyOptional, with_deps(scope_fn::peeled(answer), []));
+    return reopt(answer is TyOptional, scope_state::with_deps(scope_fn::peeled(answer), []));
   }
-  defs = scope_scan::defs(s, b);
+  defs = scope_state::defs(s, b);
   target = own::fnref_target(defs, v_nr);
   if target == null || target! == own::UMAX {
     // loft#1659 — an unresolved target: nothing static says whose store its result is
@@ -530,14 +503,14 @@ pub fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
           s.pending_extra_witnesses += [x];
         }
       }
-      return reopt(opt, with_deps(returned, wit!));
+      return reopt(opt, scope_state::with_deps(returned, wit!));
     }
     return match returned {
       TyReference { n } => reopt(opt, ir::TyReference { n: n, dep: [] }),
       TyEnum { n, is_ref } => if is_ref { reopt(opt, ir::TyEnum { n: n, is_ref: true, dep: [] }) } else { null },
       // (`@FR-O-Opaque`'s vector exception: every function made a value answers a vector in the
       // buffer the call hands it, so the lift owns it as the bound `r = f(v)` does.)
-      TyVector { inner: _ } => if own::vector_value_body_off() { null } else { reopt(opt, with_deps(returned, [])) },
+      TyVector { inner: _ } => if own::vector_value_body_off() { null } else { reopt(opt, scope_state::with_deps(returned, [])) },
       _ => null
     };
   }
@@ -555,7 +528,7 @@ pub fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   if !scope_fn::is_dbref(returned) {
     return null;
   }
-  o = scope_scan::ownership(s, b, val);
+  o = scope_state::ownership(s, b, val);
   join_lifts = record_return && is_named_join(o) && outer_call >= 0;
   blocks = callref_capture_blocks(s, b, val);
   collection_join = !record_return && is_named_join(o);
@@ -568,7 +541,7 @@ pub fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   }
   base_witness = MAX;
   if !record_return {
-    o2 = scope_scan::ownership(s, b, val);
+    o2 = scope_state::ownership(s, b, val);
     if is_named_join(o2) {
       if env_set("LOFT_NO_LIFT_JOIN_WITNESS") {
         return null;
@@ -596,15 +569,15 @@ pub fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
 
 // A `Join` whose borrow arm the @P290 bracket can
 // name, so the bind after a lift is the run-time guard rather than a static bet.
-fn join_is_witnessed(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node) -> boolean {
-  !env_set("LOFT_NO_JOIN_OWN") && is_named_join(scope_scan::ownership(s, b, val))
+fn join_is_witnessed(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node) -> boolean {
+  !env_set("LOFT_NO_JOIN_OWN") && is_named_join(scope_state::ownership(s, b, val))
 }
 
 // An `ncc` block that carries a dep is lifted
 // where its subject is a loft call whose borrow arrives through it (loft#1118): a returned value,
 // fresh to the caller (`@FR-F-Ret`).  An owned subject with a default that is a place of this frame
 // is a view (`@FR-B-View`) the consumer shares (`@FR-F-ParamHeap`), and declines.
-fn ncc_join_is_witnessed(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node) -> boolean {
+fn ncc_join_is_witnessed(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node) -> boolean {
   if env_set("LOFT_NO_JOIN_OWN") {
     return false;
   }
@@ -634,7 +607,7 @@ fn ncc_join_is_witnessed(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node) ->
     NdCallRef => true,
     _ => false
   };
-  borrow_through_subject = is_join(scope_scan::ownership(s, b, rhs));
+  borrow_through_subject = is_join(scope_state::ownership(s, b, rhs));
   subject_is_user_call && borrow_through_subject && join_is_witnessed(s, b, val)
 }
 
@@ -763,11 +736,11 @@ fn may_answer_an_argument(b: ir::Bundle, arm: ir::Node) -> boolean {
 
 // `may_answer_an_argument` of a call through a function value: its function is known here, or its
 // type says which arguments the answer can share.
-fn value_arm_may_answer_an_argument(s: scope_scan::Scopes, b: ir::Bundle, arm: ir::Node) -> boolean {
+fn value_arm_may_answer_an_argument(s: scope_state::Scopes, b: ir::Bundle, arm: ir::Node) -> boolean {
   if !(scope_fn::unspan(arm) is NdCallRef) || env_set("LOFT_NO_NCC_ARGUMENT_ARM") {
     return false;
   }
-  defs = scope_scan::defs(s, b);
+  defs = scope_state::defs(s, b);
   known = binds::callee_of(b, defs, arm);
   if known != null {
     return own::returns_borrowed_view(b.data.definitions[known!]!);
@@ -780,7 +753,7 @@ fn value_arm_may_answer_an_argument(s: scope_scan::Scopes, b: ir::Bundle, arm: i
 }
 
 // Does an arm of this `ncc` block answer through `value_arm_may_answer_an_argument`?
-fn ncc_value_arm_shares(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> boolean {
+fn ncc_value_arm_shares(s: scope_state::Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> boolean {
   arms: vector<ir::Node> = [];
   subj: vector<boolean> = [];
   if !ncc_flat_arms(ops, arms, subj) {
@@ -807,11 +780,11 @@ pub fn ncc_arms_are_all_owned(b: ir::Bundle, ops: vector<ir::Node>) -> boolean {
 }
 
 // `Own::Owned` by the oracle, and no tuple member.
-fn arm_owned(s: scope_scan::Scopes, b: ir::Bundle, v: ir::Node) -> boolean {
+fn arm_owned(s: scope_state::Scopes, b: ir::Bundle, v: ir::Node) -> boolean {
   if scope_fn::unspan(v) is NdTupleGet {
     return false;
   }
-  scope_scan::ownership(s, b, v) is Owned
+  scope_state::ownership(s, b, v) is Owned
 }
 
 fn add_base(bases: vector<integer>, v: integer) {
@@ -823,14 +796,14 @@ fn add_base(bases: vector<integer>, v: integer) {
 // An arm whose value is built in a buffer of the frame (`{ c = w[i]; c }`, the copy a view leaves its
 // block in) answers that buffer's store, which frees itself (loft#3208).  Says whether the arm
 // answers nothing else.
-fn add_self_freed(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir::Function, bases: vector<integer>) -> boolean {
+fn add_self_freed(s: scope_state::Scopes, b: ir::Bundle, a: ir::Node, f: ir::Function, bases: vector<integer>) -> boolean {
   buffers: vector<integer> = [];
-  scope_capture_builds::adopted_work_refs(b, a, f, s.ops.database, buffers);
+  scope_ask::adopted_work_refs(b, a, f, s.ops.database, buffers);
   buffers = [for w in buffers if !scope_fn::is_skip_free(f, w) { w }];
   for w in buffers {
     add_base(bases, w);
   }
-  scope_capture_builds::answers_only(b, a, buffers)
+  scope_ask::answers_only(b, a, buffers)
 }
 
 // The one variable whose store a borrowed arm of this `ncc` block answers, where every other
@@ -838,7 +811,7 @@ fn add_self_freed(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir::Func
 // may be: a borrowed default and each further one (loft#2648), a projection subject's root
 // (loft#2649), and a default the parser gave its own buffer or a record literal's buffer, which
 // frees itself (loft#2650, loft#2736).
-fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> vector<integer>? {
+fn ncc_local_arm_bases(s: scope_state::Scopes, b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> vector<integer>? {
   arms: vector<ir::Node> = [];
   subj: vector<boolean> = [];
   if !ncc_flat_arms(ops, arms, subj) {
@@ -867,7 +840,7 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
       }
       // A keyed answer of an unresolved value call (`f(b) ?? []`, `f` a parameter) is minted or
       // an argument's: its arguments are its bases.
-      wit = binds::value_call_witnesses(b, s.d_nr, scope_scan::defs(s, b), a);
+      wit = binds::value_call_witnesses(b, s.d_nr, scope_state::defs(s, b), a);
       if wit != null {
         for w in wit! {
           add_base(bases, w);
@@ -908,7 +881,7 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
     }
     // A default that may answer its argument's store: each argument is a base.
     if may_answer_an_argument(b, a) || value_arm_may_answer_an_argument(s, b, a) {
-      pra = binds::protectable_ref_args(b, s.d_nr, scope_scan::defs(s, b), a);
+      pra = binds::protectable_ref_args(b, s.d_nr, scope_state::defs(s, b), a);
       if !pra.covers_all {
         return null;
       }
@@ -1125,7 +1098,7 @@ fn arm_holders(b: ir::Bundle, n: ir::Node, jt: integer, f: ir::Function, out: ve
         match a {
           NdVar { n: h } => if h != jt { out += [h]; },
           _ => {
-            w = scope_backings::delivered_work_ref(b, a, f);
+            w = scope_ask::delivered_work_ref(b, a, f);
             if w >= 0 { out += [w]; }
           }
         }
@@ -1214,7 +1187,7 @@ pub fn answers_a_place(b: ir::Bundle, f: ir::Function, value: ir::Node) -> boole
 
 // The lifted temp's type, null for `None`.
 #long "inherited"
-pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
+pub fn inline_struct_return(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
   // `@FR-B-RefType-Return` — a place-returning call yields a DbRef into a caller store, never a
   // temporary to lift and free.
   place_ret = answers_a_place(b, f, val);
@@ -1226,7 +1199,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   // over as a record is.
   given = held::step_hands_over(b, f, val);
   if given != null && !env_set("LOFT_NO_ADVANCE_LIFT") {
-    return reopt(given! is TyOptional, with_deps(scope_fn::peeled(given!), []));
+    return reopt(given! is TyOptional, scope_state::with_deps(scope_fn::peeled(given!), []));
   }
   // loft#721 — a closure call is lifted only when its target is known and returns no borrowed view.
   cr = callref_owned_return(s, b, val, f, outer_call);
@@ -1319,7 +1292,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   // A `!` discharge of a loft call's record answer (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`).
   if bname == "ncr" && is_record_type(bpeel) && len(scope_fn::depend(bpeel)) == 0 && len(bops) > 0 && !env_set("LOFT_NO_NCR_LIFT") {
     if discharges_a_view(b, bname, bops) {
-      return reopt(bopt, with_deps(bpeel, []));
+      return reopt(bopt, scope_state::with_deps(bpeel, []));
     }
   }
   // `@FR-H-Free` — a discharge of a KEYED answer of a call through a function value: whose store it
@@ -1353,7 +1326,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       for x in bases![1..] {
         s.pending_extra_witnesses += [x];
       }
-      return with_deps(bres, bases!);
+      return scope_state::with_deps(bres, bases!);
     }
   }
   fn_nr = match u { NdCall { def_nr } => def_nr, _ => -1 };
@@ -1392,7 +1365,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     if binds::hidden_return_buffer_attr(def) != null || monomorph_return_is_fresh(def, def_body, s.ops.null_ref_sentinel, fn_nr) || delegated_return_is_fresh_at(s, b, def, def_body, 0) {
       lift_owned_return = true;
     } else if !opt && own::heap_def_nr(returned) != null {
-      scope_scan::oracle_guard(s, val);
+      scope_state::oracle_guard(s, val);
       lift_owned_return = is_join(own::return_ownership_of(b, s.own_ops, fn_nr));
     }
   }
@@ -1400,7 +1373,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   // (The return buffer is asked by POSITION, `hidden_return_buffer_attr`: a buffer renamed onto
   // a local, `RetPromotion::Rename`, is still the callee's buffer, `@FR-O-Oracle`.)
   if lift_owned_return && has_body {
-    o = scope_scan::ownership(s, b, val);
+    o = scope_state::ownership(s, b, val);
     lift_by_oracle = match o {
       Owned => true,
       Unknown => true,
@@ -1408,7 +1381,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       _ => false
     };
     if own::heap_def_nr(returned) != null && (!own::returns_borrowed_view(def) || binds::hidden_return_buffer_attr(def) != null || monomorph_returns_a_borrow || lift_by_oracle) {
-      return reopt(opt, with_deps(returned, []));
+      return reopt(opt, scope_state::with_deps(returned, []));
     }
     match returned {
       TyFunction { args, result, consts } => {
@@ -1437,7 +1410,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   }
   // An owned vector or keyed collection returned by value.
   if binds::loft_defined(b, fn_nr) && scope_fn::is_dbref(returned) && !is_record_type(returned) && len(scope_fn::depend(returned)) == 0 {
-    return reopt(opt, with_deps(returned, []));
+    return reopt(opt, scope_state::with_deps(returned, []));
   }
   // loft#490 — a native constructor: a struct-enum or a vector minted fresh.
   if !has_body && len(scope_fn::depend(returned)) == 0 {
@@ -1472,4 +1445,116 @@ fn discharges_a_view(b: ir::Bundle, name: text, ops: vector<ir::Node>) -> boolea
     },
     _ => false
   }
+}
+
+// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `t` answer a
+// store its caller owns, whichever function the value holds?  A record or a vector answer of a
+// non-place, non-keyed function type does: every function made a value answers one
+// (`fill_value_bodies`: its copy body, or its own body where no exit borrows).  Off with
+// `LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH=1`, or with the value bodies it rests on.
+pub fn value_call_answers_owned(t: ir::TypeT) -> boolean {
+  if !(scope_fn::base(t) is TyFunction) {
+    return false;
+  }
+  fr = match scope_fn::base(t) { TyFunction { result } => result, _ => ir::TyVoid };
+  fc = match scope_fn::base(t) { TyFunction { consts } => consts, _ => 0 };
+  if (fc / 4294967296) % 2 == 1 || env_variable("LOFT_NO_VALUE_BODY") != null || env_variable("LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH") != null {
+    return false;
+  }
+  answer = match fr { TyOptional { inner } => inner, _ => fr };
+  !scope_fn::is_keyed(answer) && own::answers_a_store(scope_fn::base(answer))
+}
+
+// `@FR-L-CapOwn` — is `call` a call of a function that answers a function value, handed no argument
+// that can carry one but at a parameter it owns (a moved variant's)?  Then the closure it answers, if
+// any, is the caller's: it was made in the callee or below, or handed over to it, and no other name
+// for it outlives the call.
+// A call through a function value answers no closure the value was handed or holds: such a function
+// is refused as a value (`el_given_answers`).
+pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(call) {
+    NdCallRef { var } => !scope_fn::given_answer_refusal_off() && var >= 0 && var < scope_fn::count(f) && answers_a_function(scope_fn::tp(f, var)),
+    NdCall { def_nr, args } => {
+      d = b.data.definitions[def_nr]!;
+      if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
+        return false;
+      }
+      for a in args {
+        if !scope_ask::takes_closure(b, def_nr, a#index) && value_may_carry(b, a, f) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// Is `t` a function type whose answer is a function value?
+pub fn answers_a_function(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) { TyFunction { result } => scope_fn::base(result) is TyFunction, _ => false }
+}
+
+// Can `n` hold a function value somewhere inside it?  Read from its type, and from the variables
+// and calls it reads.  A lambda written in place is a fn-ref whose closure record is a variable, and a
+// call through a fn-ref names that fn-ref the same way; both carry one.
+pub fn value_may_carry(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
+  here = match n {
+    NdVar { n: x } => x < scope_fn::count(f) && may_carry(b, scope_fn::tp(f, x), []),
+    NdCall { def_nr } => may_carry(b, b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid, []),
+    NdFnRef { var } => var != scope_fn::NONE,
+    NdCallRef { var } => var < scope_fn::count(f) && match scope_fn::base(scope_fn::tp(f, var)) { TyFunction { result } => may_carry(b, result, []), _ => true },
+    _ => false
+  };
+  if here {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if value_may_carry(b, c, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// Can a value of type `t` hold a function value?  Scalars and text cannot; a record, an enum or a
+// collection can where a member's type can.  A type this does not know answers yes.
+pub fn may_carry(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean {
+  match scope_fn::base(t) {
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    TyInteger => false,
+    TyBoolean => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyText => false,
+    TyKeys => false,
+    TyVector { inner } => may_carry(b, inner, seen),
+    TyReference { n } => members_may(b, n, seen),
+    TyEnum { n } => members_may(b, n, seen),
+    TySorted { n } => members_may(b, n, seen),
+    TyIndex { n } => members_may(b, n, seen),
+    TyRadix { n } => members_may(b, n, seen),
+    TyTrie { n } => members_may(b, n, seen),
+    TyHash { n } => members_may(b, n, seen),
+    _ => true
+  }
+}
+
+fn members_may(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  now = seen + [d];
+  for a in b.data.definitions[d]!.attributes {
+    if may_carry(b, a.typedef[0] ?? ir::TyVoid, now) {
+      return true;
+    }
+  }
+  false
 }

@@ -12,7 +12,6 @@
 
 use ir;
 use scope_fn;
-use scope_args;
 use binds;
 use types;
 use ir_pass_tree;

@@ -17,8 +17,8 @@ use walk_view;
 
 // The file's record, and the variants of each enum read so far.
 pub struct Told {
-  file: integer,
-  variants: vector<integer>
+  pub file: integer,
+  pub variants: vector<integer>
 }
 
 pub fn nothing_told(b: ir::Bundle) -> Told {

@@ -6,8 +6,8 @@
 //! What a function value or a generator writes is no fact of any body, so whatever was handed to
 //! one may change where it runs.  A function runs such code itself by a call through a function
 //! value, a step of a generator or a `par` block; and it does by each function it calls that does,
-//! and by each drop hook that does and that it may run.  A native, and a function whose body and
-//! header are not at hand, may do anything with what they are handed.
+//! and by each drop hook that does and that it may run.  A native of a library, and a function
+//! whose body and header are not at hand, may do anything with what they are handed.
 //!
 //! A function that only keeps a function value or hands it on answers no: the later call that runs
 //! it answers yes.
@@ -61,7 +61,10 @@ impl Unseen {
     /// `d` has no body here and no header that speaks for it.
     pub(crate) fn no_body(&mut self, data: &Data, d: u32) {
         let def = data.def(d);
-        if def.def_type == DefType::Function && !def.name().starts_with("Op") {
+        if def.def_type == DefType::Function
+            && !def.name().starts_with("Op")
+            && !is_quiet_native(data, d)
+        {
             self.yes.insert(d);
         }
     }
@@ -121,6 +124,17 @@ impl Unseen {
             }
         }
     }
+}
+
+/// Is `d` a native of the standard library that runs no function of the program (loft#3790)?  None of them
+/// takes a function value; the `parallel_*` ones take a function by its number.
+/// `LOFT_NO_QUIET_NATIVES=1` finds none.
+fn is_quiet_native(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    def.source == crate::data::STD_SOURCE
+        && data.is_native_callee(d)
+        && !def.name().starts_with("n_parallel_")
+        && !crate::env_once!(std::env::var_os("LOFT_NO_QUIET_NATIVES").is_some())
 }
 
 /// Every drop hook and cascade of the program, with the type it releases.

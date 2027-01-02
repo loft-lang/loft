@@ -17,7 +17,7 @@
 use ir;
 use scope_fn;
 use ir_pass_tree;
-use scope_wrapped_builds;
+use scope_capture_takeover;
 
 // More sets than this in one body leave the local as it is: the reaching sets are one word.
 MOST_SETS = 62;
@@ -33,7 +33,7 @@ struct Jumps { stop: integer, again: integer }
 struct Reach {
   f: integer,
   // The call that hands a record the closure of its first argument, -1 for the calls that make a
-  // closure over an argument (`scope_wrapped_builds::wrapped_params`).
+  // closure over an argument (`scope_value_names::wrapped_params`).
   build: integer,
   sets: vector<text>,
   reads: vector<Read>,
@@ -266,7 +266,7 @@ fn step(b: ir::Bundle, w: Reach, n: ir::Node, at: text, now: integer) -> integer
     },
     NdCall { def_nr } => {
       if w.build < 0 {
-        for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
+        for p in wrapped_params(b, def_nr) {
           if p < len(kids) && names_local(kids[p]!, w.f) {
             read(w, "{at}{p}.", now, true);
           }
@@ -322,5 +322,16 @@ fn step(b: ir::Bundle, w: Reach, n: ir::Node, at: text, now: integer) -> integer
       all
     },
     _ => steps(b, w, kids, at, now)
+  }
+}
+
+// The parameters of `g` that the closure it answers captures.
+pub fn wrapped_params(b: ir::Bundle, g: integer) -> vector<integer> {
+  if g < 0 || g >= len(b.data.definitions) {
+    return [];
+  }
+  match scope_fn::base(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
+    TyFunction => scope_capture_takeover::captured_params(b, g),
+    _ => []
   }
 }
