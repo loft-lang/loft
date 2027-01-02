@@ -20,6 +20,11 @@ the last reds of the corpus is joined, with its cells in the language suite.
 
 **Your five issues (#3780, #3781, #3345, #3782, #3786) are joined**, with their cells in the language suite and a line in the changelog.
 
+**Your first scope cut is read and fits the line but for one thing.**  The cure of two regressions (#3779, #3787) came in after it and
+touches `scope_args`, `scope_handoff`, `scope_join_rewrite`, `scope_lease_calls` and `scope_reshape_refusals`; the first three conflict.
+Merge `origin/tuxedo-merger`, carry those lines to where your cut put the functions, and write `Ready-to-merge: yes`; no whole run
+again for that.
+
 **Three reds of yours on `integration-ready`, ahead of the scope cut.**  They are red in the corpus jobs of the round on the tools
 with your cures in them.
 - `F-Visible/3620-a-program-reads-all-of-its-stack-frames`, interpreted only: the assertion on `here.file` fails.  The jobs start the
@@ -33,10 +38,11 @@ with your cures in them.
 day.  The other agents leave `scope_*` alone, with one exception: a cure of a regression for the January release may still change a
 few lines there.  Where such a cure meets your cut, I carry it over in the join.  The issues and the tree of files below come after it.
 
-**After the scope cut, ahead of the tree of files: issue #3347**, both halves.  A bind whose `if` has a part of a record in one
+**After the scope cut, ahead of the tree of files: issues #3347, #3349 and #3356, looked at as one set**, both halves: each is a
+choice with a part or a `??` in an arm, bound to a local or a field.  Of #3347:  A bind whose `if` has a part of a record in one
 arm and a literal in the other leaves the literal with its hidden buffer, so the buffer runs the drop hook one pass late and for
 the wrong record.  Run its program on today's loft first; the answer may have changed since it was filed.  It answers wrong and
-says nothing, and it is one of the five oldest issues without a cure.  Then the tree of files, and row 45 of `PORT_WORK.md`.
+says nothing, and the three are among the five oldest issues without a cure.  Then the tree of files, and row 45 of `PORT_WORK.md`.
 
 **The tree of files is nearly finished; do not design it again.**  `git fetch origin refs/keep/tree-of-files` has it in both
 halves (`src/parser/use_tree.rs`, `selfhost/src/use_tree.loft`, `el_use_tree.loft`) with its tests.  Owed: cells in the language

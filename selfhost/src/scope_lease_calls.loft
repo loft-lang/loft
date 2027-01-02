@@ -13,6 +13,7 @@ use binds;
 use scope_fn;
 use scope_scan_set;
 use scope_handoff;
+use scope_join_rewrite;
 use opt_lease;
 use ir_pass_tree;
 use scope_state;
@@ -278,6 +279,9 @@ fn leaves(b: ir::Bundle, f: ir::Function, create_stack: integer, src: ir::Node) 
   for l in raw {
     root = scope_scan_set::projection_root_var(b, l);
     if root < 0 {
+      root = child_record_root(b, l, false);
+    }
+    if root < 0 {
       root = opt_lease::lent_root(b, f, l);
     }
     if root >= 0 {
@@ -298,6 +302,21 @@ fn leaves(b: ir::Bundle, f: ir::Function, create_stack: integer, src: ir::Node) 
     }
   }
   out
+}
+
+// The variable a record of its own is reached from, -1 for none (`child_record_root`): a field that holds
+// the number of its record (`o.left` of a recursive type, a `T?` slot a `reference<T>` may name) is a
+// member of `o` as an inline one is, and is released with it.
+fn child_record_root(b: ir::Bundle, n: ir::Node, through_child: boolean) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => if through_child { v } else { -1 },
+    NdCall { def_nr, args } => if len(args) > 0 && own::is_projection_op(b, def_nr) && scope_join_rewrite::child_write_moves() {
+      child_record_root(b, args[0]!, through_child || b.data.definitions[def_nr]!.name == "OpRefFromChildRec")
+    } else {
+      -1
+    },
+    _ => -1
+  }
 }
 
 // Is `n` a member of a value nothing names yet (`box(1).rs`, `Box { … }.rs`)?  Its statement releases that value, members
@@ -836,17 +855,20 @@ fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
   };
   match node {
     NdCall { def_nr: d, args } => {
-      if d == cx.copy_d && len(args) >= 3 && copied_record_releases(b, args[2]!) && !member_of_whole_tuple(cx, args[0]!) {
-        dv = ir_pass_tree::var_of(args[1]!);
+      at = scope_join_rewrite::copied_source_at(b, d, args);
+      if at >= 0 && copied_record_releases(b, args[2]!) && !member_of_whole_tuple(cx, args[at]!) {
+        dv = ir_pass_tree::var_of(args[1 - at]!);
         is_snapshot = dv != null && scope_fn::fn_label(cx.fr.f, dv!).starts_with("__disp_");
         if !is_snapshot {
           from_vars: vector<integer> = [];
-          copy_source_roots(b, args[0]!, cx.fr.f, from_vars);
+          copy_source_roots(b, args[at]!, cx.fr.f, from_vars);
           pl = if cx.placement == PL_READ_THROUGH || dv != null { cx.placement } else { PL_STRUCTURE };
           rec_d = copied_record_def(b, args[2]!);
-          fresh_src = !(scope_fn::is_var(args[0]!));
-          lease = written_verdict(b, cx.fr, args[0]!, pl);
-          emit_site(b, cx, node, args[1]!, rec_d, from_vars, fresh_src, lease);
+          fresh_src = !(scope_fn::is_var(args[at]!));
+          lease = written_verdict(b, cx.fr, args[at]!, pl);
+          // The record stands in the destination, or is the one of its own that the field names.
+          stands = if at == 0 { args[1]! } else { scope_fn::op(b, "OpRefFromChildRec", [args[0]!]) };
+          emit_site(b, cx, node, stands, rec_d, from_vars, fresh_src, lease);
         }
       } else if d == cx.op_append && len(args) >= 2 && !member_of_whole_tuple(cx, args[1]!) {
         dv = ir_pass_tree::var_of(args[0]!);

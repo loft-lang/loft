@@ -8321,6 +8321,15 @@ impl Census<'_> {
         }
     }
 
+    /// The place the record a copy wrote stands at: `dest`, or the record of its own that the field
+    /// `dest` names (`OpSetChildRec`).
+    fn copied_place(&self, op: u32, dest: &Value) -> Value {
+        if op == self.copy_d {
+            return dest.clone();
+        }
+        Value::Call(self.data.def_nr("OpRefFromChildRec"), vec![dest.clone()])
+    }
+
     /// The type of the elements that `OpAppendVector(dst, …, tp)` adds: of the variable `dst`, or
     /// where `dst` is a place of a variable, of the type the op names.
     fn append_element(&self, dst: &Value, tp: Option<&Value>) -> Option<Type> {
@@ -8461,12 +8470,12 @@ impl Census<'_> {
                     Some(Value::Block(b)) if b.name == "inline ref copy"));
         match node {
             Value::Call(d, args)
-                if *d == self.copy_d
-                    && args.len() >= 3
-                    && copied_record_releases(self.data, &args[2])
-                    && !self.member_of_whole_tuple(&args[0]) =>
+                if let Some([source, dest, tp_arg]) =
+                    crate::scopes::record_copy(*d, args, self.data)
+                    && copied_record_releases(self.data, tp_arg)
+                    && !self.member_of_whole_tuple(source) =>
             {
-                let (kind, into) = match args[1].unspan() {
+                let (kind, into) = match dest.unspan() {
                     Value::Var(v) => {
                         let name = self.func.name(*v);
                         let label = self.func.label(*v);
@@ -8490,15 +8499,15 @@ impl Census<'_> {
                             .map_or_else(|| "-".to_string(), |r| self.func.name(r).to_string()),
                     ),
                 };
-                let frees = matches!(args[2].unspan(), Value::Int(tp) if tp & 0x8000 != 0);
-                let tp = copied_record_name(self.data, &args[2]);
+                let frees = matches!(tp_arg.unspan(), Value::Int(tp) if tp & 0x8000 != 0);
+                let tp = copied_record_name(self.data, tp_arg);
                 let mut from = Vec::new();
-                copy_source_roots(&args[0], self.data, self.func, &mut from);
+                copy_source_roots(source, self.data, self.func, &mut from);
                 // Only a value copied straight into a variable leaves with the block or function it
                 // leaves; a copy into a place of a structure being built is a copy into that
                 // structure.
                 let placement = if self.placement == Placement::ReadThrough
-                    || matches!(args[1].unspan(), Value::Var(_))
+                    || matches!(dest.unspan(), Value::Var(_))
                 {
                     self.placement
                 } else {
@@ -8507,13 +8516,14 @@ impl Census<'_> {
                 let (lease, liveness) = if kind == "snapshot" {
                     (None, "-".to_string())
                 } else {
-                    self.pending_site = copied_record_def(self.data, &args[2])
-                        .map(|d| (node.clone(), args[1].clone(), d));
-                    self.pending_fresh = !matches!(args[0].unspan(), Value::Var(_));
-                    self.note_destination(&args[1]);
+                    let copy_op = *d;
+                    self.pending_site = copied_record_def(self.data, tp_arg)
+                        .map(|d| (node.clone(), self.copied_place(copy_op, dest), d));
+                    self.pending_fresh = !matches!(source.unspan(), Value::Var(_));
+                    self.note_destination(dest);
                     (
-                        Some(self.frame.written_verdict(&args[0], placement)),
-                        lease_column(self.func, self.frame.liveness_verdict(node, &args[0])),
+                        Some(self.frame.written_verdict(source, placement)),
+                        lease_column(self.func, self.frame.liveness_verdict(node, source)),
                     )
                 };
                 self.emit(kind, &tp, &from, &into, (lease.as_ref(), &liveness), frees);
@@ -10967,12 +10977,14 @@ impl DoubleMove<'_> {
                 }
                 st.remove(v);
             }
-            Value::Call(d, args) if *d == self.copy_d && args.len() >= 3 => {
+            Value::Call(d, args)
+                if let Some(copy) = crate::scopes::record_copy(*d, args, self.data) =>
+            {
                 for a in args {
                     self.scan(a, st);
                 }
-                self.projection_event(args);
-                self.record(args, st);
+                self.projection_event(copy);
+                self.record(copy, st);
             }
             // Everything else — a `Block`/`Insert` statement sequence, an ordinary call, an
             // operand — runs straight through, so its children share the caller's set and
@@ -11002,18 +11014,18 @@ impl DoubleMove<'_> {
     /// root's record, member and all, so its pending copies are reported.  The ordinary rebind is
     /// not that snapshot here: measured with a trace, this pass sees a rebuild as `Set(root, …)`,
     /// which the `Set` arm decides.
-    fn projection_event(&mut self, args: &[Value]) {
+    fn projection_event(&mut self, [source, dest, _]: [&Value; 3]) {
         if self.proj.is_empty() {
             return;
         }
-        if let (Value::Var(src), Value::Var(dst)) = (args[0].unspan(), args[1].unspan())
+        if let (Value::Var(src), Value::Var(dst)) = (source.unspan(), dest.unspan())
             && (*dst as usize) < self.func.count() as usize
             && self.func.label(*dst).starts_with("__disp_")
         {
             self.report_projection(*src);
             return;
         }
-        if let Some(root) = place_root(&args[1], self.data) {
+        if let Some(root) = place_root(dest, self.data) {
             self.proj.remove(&root);
         }
     }
@@ -11127,7 +11139,7 @@ impl DoubleMove<'_> {
 
     /// Record one `OpCopyRecord` that hands its source's ownership away, and report the
     /// SECOND such hand-off of the same variable.
-    fn record(&mut self, args: &[Value], st: &mut Handoffs) {
+    fn record(&mut self, [source, dest, tp]: [&Value; 3], st: &mut Handoffs) {
         // A MEMBER of a container the frame still holds, copied into
         // another container: the source container keeps owning that member and its cascade
         // releases it, while the destination releases its copy, so the FIRST copy is already the
@@ -11137,20 +11149,20 @@ impl DoubleMove<'_> {
         // it.  A capture's member is the closure's, so it is not this frame's to report.  Only a
         // copy that carries a release counts — a container that owns a droppable somewhere
         // takes its plain members through the same copy.
-        let whole_parameter = match args[0].unspan() {
+        let whole_parameter = match source.unspan() {
             Value::Var(p) if self.is_caller_owned(*p) => Some(*p),
             _ => None,
         };
-        if let Some(root) = projection_root(&args[0], self.data)
+        if let Some(root) = projection_root(source, self.data)
             .map(|r| self.viewed_tuple_parameter(r))
             .or(whole_parameter)
-            && (crate::scopes::copy_hands_off(&args[1], self.func, self.data)
-                || crate::scopes::appends_to_element(&args[1], self.func, self.data))
+            && (crate::scopes::copy_hands_off(dest, self.func, self.data)
+                || crate::scopes::appends_to_element(dest, self.func, self.data))
             && (root as usize) < self.func.count() as usize
             && !self.func.is_captured(root)
             && !self.func.label(root).starts_with('_')
             && !self.func.written_name(root).contains('#')
-            && copied_record_releases(self.data, &args[2])
+            && copied_record_releases(self.data, tp)
             && self.member_released_elsewhere(root, 0)
         {
             if let Some(at) = self.cur {
@@ -11163,7 +11175,7 @@ impl DoubleMove<'_> {
         // stop dropping, and this asks the same question of the same node.
         // A whole-value copy into a compiler buffer (a materialised branch arm, a return
         // buffer) moves the drop the way `t = s` does — the same arm the collector reads.
-        if let (Value::Var(src), Value::Var(dst)) = (args[0].unspan(), args[1].unspan())
+        if let (Value::Var(src), Value::Var(dst)) = (source.unspan(), dest.unspan())
             && self.func.label(*dst).starts_with("__ref")
             && crate::scopes::copy_moves_drop_from(self.func, self.data, *dst, *src, true)
                 == Some(*src)
@@ -11171,14 +11183,14 @@ impl DoubleMove<'_> {
             self.record_source(*src, st);
             return;
         }
-        let moved = matches!(args[2].unspan(), Value::Int(tp) if tp & 0x8000 != 0);
+        let moved = matches!(tp.unspan(), Value::Int(tp) if tp & 0x8000 != 0);
         if !moved
-            && !crate::scopes::copy_hands_off(&args[1], self.func, self.data)
-            && !crate::scopes::appends_to_element(&args[1], self.func, self.data)
+            && !crate::scopes::copy_hands_off(dest, self.func, self.data)
+            && !crate::scopes::appends_to_element(dest, self.func, self.data)
         {
             return;
         }
-        let Some(src) = crate::scopes::drop_bearing_source(&args[0], self.func) else {
+        let Some(src) = crate::scopes::drop_bearing_source(source, self.func) else {
             return;
         };
         self.record_source(src, st);

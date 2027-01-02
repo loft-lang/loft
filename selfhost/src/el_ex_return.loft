@@ -2661,7 +2661,8 @@ pub fn tag_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, slot: ir::TypeT, 
     NdSpan { pos: _, inner } => {
       return tag_leaves(e, vars, inner, slot, pt);
     },
-    NdBlock { block } => {
+    // (A literal built as the slot's record is a leaf: it is read whole, `plain_literal`.)
+    NdBlock { block } => if block[0].name != "NullableSome" {
       bl = block[0];
       if len(bl.operators) == 0 {
         return null;

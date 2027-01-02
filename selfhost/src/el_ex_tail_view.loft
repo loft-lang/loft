@@ -243,7 +243,7 @@ pub fn bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::Typ
 // work ref; a read off a local that OWNS its record (no borrow at all) does not.
 // `Parser::var_is_mint`: a compiler local that owns its store — its self-dep (a work ref's) is
 // the ownership marker, not a view.
-fn var_is_mint(vars: el_vars::Vars, d: integer) -> boolean {
+pub fn var_is_mint(vars: el_vars::Vars, d: integer) -> boolean {
   el_vars::is_compiler_generated(vars, d) && owns_store(vars, d)
 }
 

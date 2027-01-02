@@ -41,6 +41,7 @@ use scope_view_places;
 use binds;
 use scope_capture_keep;
 use scope_held_places;
+use scope_join_rewrite;
 
 // One program shape the compiler refuses, ready to
 // be reported: the analysis runs over the image, the diagnostics collector on the parser's side.
@@ -1022,7 +1023,11 @@ fn view_refusals(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, line:
     drops = owns_droppable_cx(b, cx, vt);
     copy_event = d.cause == scope_view_walk::WRITTEN || d.cause == scope_view_walk::WRITTEN_THROUGH;
     held_for_a_group = scope_fn::fn_label(f, view).starts_with("_called_");
-    if (!amp && !drops) || (amp && copy_event) || held_for_a_group {
+    // The value a write into a `T?` slot holds aside is read by the arm that stores it, and the null is
+    // written by the other arm: no path writes the null and then reads the value.  Whether the value may
+    // be copied at all is the lease check's question (`@FR-H-Copy-Refuse`).
+    stash = d.cause == scope_view_walk::RELEASED && scope_join_rewrite::child_write_moves() && scope_fn::fn_label(f, view).starts_with("__ref_");
+    if (!amp && !drops) || (amp && copy_event) || held_for_a_group || stash {
       continue;
     }
     container = scope_fn::shown_name(f, d.container);

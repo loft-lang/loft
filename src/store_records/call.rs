@@ -1128,6 +1128,19 @@ impl Run<'_> {
         Self::slot_names_at(st, w, Some(off))
     }
 
+    /// Where the operands of a record copy stand, as `(source, destination)`.  `OpSetChildRec` writes
+    /// its source as a record of its own behind the field that names it, in the store of the field's
+    /// record (`handoff::record_copy`): the lease moves as it does with `OpCopyRecord`.
+    fn copied_operands(&self, d: u32, args: &[Value]) -> Option<(usize, usize)> {
+        if d == self.ops.copy_record {
+            Some((0, 1))
+        } else if d == self.ops.set_child_rec && args.len() == 3 {
+            Some((1, 0))
+        } else {
+            None
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one branch per op family the records give a meaning to"
@@ -1191,8 +1204,8 @@ impl Run<'_> {
             }
             self.hand_offs_emptied(&cleared, &mut st);
         }
-        if d == ops.copy_record
-            && let Some(src) = args.first()
+        if let Some((from_at, to_at)) = self.copied_operands(d, args)
+            && let Some(src) = args.get(from_at)
         {
             // A record copy moves the source's lease to the copy: the displacement before a
             // rebind (`OpCopyRecord(x, __disp_N)`, `x` re-minted after it) and a tuple member's
@@ -1214,7 +1227,7 @@ impl Run<'_> {
             // code-generator copy already took, carried on (a displacement of that copy's
             // source still names it).
             let carried = from.iter().find_map(|k| st.lease_copied.get(k).copied());
-            if let Some(dst) = Self::first_var(args, 1) {
+            if let Some(dst) = Self::first_var(args, to_at) {
                 for k in Self::stores_of(&Self::pts(&st, dst)) {
                     st.dropped.remove(&k);
                     st.dropped_must.remove(&k);
@@ -1972,9 +1985,9 @@ impl Run<'_> {
         // no `OpCopy` takes `w`'s lease beside it, and a hook run on `w` after is the second drop
         // of one value (`@FR-H-Lease`, the copy a read through a member of a call result once
         // made).  Read once the arguments ran: a `!`-unwrapped call binds `w` inside the source.
-        if d == ops.copy_record
-            && let Some(src) = args.first()
-            && let Some(dst) = args.get(1).and_then(Value::base_var)
+        if let Some((from_at, to_at)) = self.copied_operands(d, args)
+            && let Some(src) = args.get(from_at)
+            && let Some(dst) = args.get(to_at).and_then(Value::base_var)
             && let Some(w) = self.member_copy_source(src)
             && self.copy_shares_a_lease(dst)
         {
@@ -2017,18 +2030,18 @@ impl Run<'_> {
         // A copy's source computed by its argument (a literal built in a work reference and
         // copied into a field, `OpCopyRecord({ …; __ref_p2_3 }, o.inner.h)`) names its store
         // only once evaluated: its lease moves to the copy as a variable's does (`call`).
-        if d == ops.copy_record
+        if let Some((from_at, to_at)) = self.copied_operands(d, args)
             && args
-                .first()
+                .get(from_at)
                 .is_some_and(|a| matches!(a.unspan(), Value::Block(_) | Value::Insert(_)))
-            && let Some(v) = vals.first()
+            && let Some(v) = vals.get(from_at)
         {
             for k in Self::stores_of(&v.pts) {
                 s.dropped.insert(k);
             }
             if let (Some(built), Some(host)) = (
-                args.first().and_then(Self::tail_var),
-                self.holder_root(args.get(1)),
+                args.get(from_at).and_then(Self::tail_var),
+                self.holder_root(args.get(to_at)),
             ) {
                 self.placed_in.entry(host).or_default().insert(built);
             }
@@ -2037,13 +2050,13 @@ impl Run<'_> {
         // answer is copied into its element, and the buffer it came in is freed bare).  A read of
         // a place is no answer: its host still releases what it reads.
         // `LOFT_RECORDS_NO_COPIED_ANSWER_LEASE=1` leaves the lease with the buffer.
-        if d == ops.copy_record
-            && args.first().is_some_and(|a| match a.unspan() {
+        if let Some((from_at, _)) = self.copied_operands(d, args)
+            && args.get(from_at).is_some_and(|a| match a.unspan() {
                 Value::Call(f, _) => !self.data.def(*f).is_operator(),
                 Value::CallRef(..) => true,
                 _ => false,
             })
-            && let Some(answer) = vals.first()
+            && let Some(answer) = vals.get(from_at)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPIED_ANSWER_LEASE").is_some())
         {
             for k in Self::stores_of(&answer.pts) {

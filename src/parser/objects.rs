@@ -10523,7 +10523,11 @@ impl Parser {
             list.push(v_set(c, claim));
             payload_ref = Value::Var(c);
         }
+        // The literal around this one may be read a second time with its hint declined; the local here is
+        // the place the payload stands in, not a hint, so the body is written into it either way.
+        let declined = std::mem::replace(&mut self.inplace_hint_declined, false);
         self.parse_object(struct_d, &mut payload_ref);
+        self.inplace_hint_declined = declined;
         list.push(payload_ref);
         list.push(Value::Var(w));
         *code = v_block(
