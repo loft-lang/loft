@@ -691,6 +691,7 @@ impl Scopes<'_> {
             {
                 out.push(*v);
             }
+            out.extend(super::unnamed_vectors::list_holder(node, function, data));
             node.for_each_child(&mut |child| called(child, function, data, out));
         }
         let mut homed = Vec::new();

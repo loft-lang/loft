@@ -42,6 +42,7 @@ use scope_store_flow;
 use scope_place_turn;
 use scope_link_reaim;
 use loop_shape;
+use scope_read_holder;
 
 // What the scan of function `d_nr` settled for the verdicts read after the pass.
 pub struct FrameFact {
@@ -222,6 +223,8 @@ pub struct Scopes {
   pub pre_lift_tmp: vector<integer>,
   pub ncc_lifts: vector<integer>,
   pub ncc_home: vector<integer>,
+  // The subject temp of the `??` each default's holder belongs to: a hoist takes both (loft#3775).
+  pub ncc_holder_of: vector<integer>,
   // The scopes of the `read` blocks being scanned, innermost last: each is one full
   // expression's (`@FR-H-Drop`'s read clause).
   pub read_blocks: vector<integer>,
@@ -1850,7 +1853,10 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_place
     borrowed: vector<integer> = if is_read && scope_fn::is_plain(result) { [] } else { result_borrow_roots(s, b, ls, scope_fn::is_keyed(scope_fn::base(result)) && env_variable("LOFT_NO_KEYED_ARGUMENT_HOIST") == null) };
     // A `??` temp whose home lies further out (a `read` block's) is carried out whether or not
     // this block's result borrows it.
-    hoisted: vector<integer> = [for v in fresh if scope_fn::has(borrowed, v) || (get(s.ncc_home, v) >= 0 && get(s.ncc_home, v) < scope) { v }];
+    // What the block's own result says it views goes out too: a read through a field of the `??`
+    // (`(f() ?? g()).list[0]!`) names no variable, and the block's end leaves the temp to its reader.
+    answered: vector<integer> = if bl.name == "ncr" && scope_read_holder::reader_keeps_holder() { scope_fn::depend(result) } else { [] };
+    hoisted: vector<integer> = [for v in fresh if scope_fn::has(borrowed, v) || scope_fn::has(answered, v) || of_a_hoisted(s, v, borrowed, answered) || (get(s.ncc_home, v) >= 0 && get(s.ncc_home, v) < scope) { v }];
     for v in hoisted {
       set_scope_of(s, v, outer_scope);
     }
@@ -1923,7 +1929,7 @@ fn home_match_subjects(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function)
     return homed;
   }
   subjects: vector<integer> = [];
-  for op in bl.operators { called_subjects(b, f, op, subjects); }
+  for op in bl.operators { called_subjects(s, b, f, op, subjects); }
   if len(subjects) == 0 {
     return homed;
   }
@@ -1952,9 +1958,15 @@ fn home_match_subjects(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function)
   homed
 }
 
-// The `match` subjects bound from a call in `n`.
-fn called_subjects(b: ir::Bundle, f: ir::Function, n: ir::Node, out: vector<integer>) {
-  match n { NdSpan { inner } => { called_subjects(b, f, inner, out); return; }, _ => {} }
+// Is `v` the holder of a default whose `??` temp the block hands out?
+fn of_a_hoisted(s: Scopes, v: integer, borrowed: vector<integer>, answered: vector<integer>) -> boolean {
+  t = get(s.ncc_holder_of, v);
+  t >= 0 && (scope_fn::has(borrowed, t) || scope_fn::has(answered, t))
+}
+
+// The `match` subjects bound from a call in `n`, and the holders of the lists a subscript reads.
+fn called_subjects(s: Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node, out: vector<integer>) {
+  match n { NdSpan { inner } => { called_subjects(s, b, f, inner, out); return; }, _ => {} }
   match n {
     NdSet { var, inner } => if scope_fn::fn_label(f, var).starts_with("_match_subj") {
       by_call = match scope_fn::unspan(inner) {
@@ -1968,21 +1980,25 @@ fn called_subjects(b: ir::Bundle, f: ir::Function, n: ir::Node, out: vector<inte
     },
     _ => {}
   }
+  holder = scope_read_holder::list_holder(b, s.ops.vec_cascades, f, n);
+  if holder >= 0 {
+    out += [holder];
+  }
   match n {
-    NdCall { args: kids } => for kid in kids { called_subjects(b, f, kid, out); },
-    NdCallRef { args: kids } => for kid in kids { called_subjects(b, f, kid, out); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { called_subjects(b, f, kid, out); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { called_subjects(b, f, kid, out); },
-    NdInsert { items: kids } => for kid in kids { called_subjects(b, f, kid, out); },
-    NdTuple { items: kids } => for kid in kids { called_subjects(b, f, kid, out); },
-    NdParallel { arms: kids } => for kid in kids { called_subjects(b, f, kid, out); },
-    NdSet { inner: sub } => { called_subjects(b, f, sub, out); },
-    NdReturn { inner: sub } => { called_subjects(b, f, sub, out); },
-    NdDrop { inner: sub } => { called_subjects(b, f, sub, out); },
-    NdYield { inner: sub } => { called_subjects(b, f, sub, out); },
-    NdTuplePut { inner: sub } => { called_subjects(b, f, sub, out); },
-    NdIf { cond: when, t: yes, f: no } => { called_subjects(b, f, when, out); called_subjects(b, f, yes, out); called_subjects(b, f, no, out); },
-    NdIter { create: made, next: walked, init: start } => { called_subjects(b, f, made, out); called_subjects(b, f, walked, out); called_subjects(b, f, start, out); },
+    NdCall { args: kids } => for kid in kids { called_subjects(s, b, f, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { called_subjects(s, b, f, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { called_subjects(s, b, f, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { called_subjects(s, b, f, kid, out); },
+    NdInsert { items: kids } => for kid in kids { called_subjects(s, b, f, kid, out); },
+    NdTuple { items: kids } => for kid in kids { called_subjects(s, b, f, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { called_subjects(s, b, f, kid, out); },
+    NdSet { inner: sub } => { called_subjects(s, b, f, sub, out); },
+    NdReturn { inner: sub } => { called_subjects(s, b, f, sub, out); },
+    NdDrop { inner: sub } => { called_subjects(s, b, f, sub, out); },
+    NdYield { inner: sub } => { called_subjects(s, b, f, sub, out); },
+    NdTuplePut { inner: sub } => { called_subjects(s, b, f, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { called_subjects(s, b, f, when, out); called_subjects(s, b, f, yes, out); called_subjects(s, b, f, no, out); },
+    NdIter { create: made, next: walked, init: start } => { called_subjects(s, b, f, made, out); called_subjects(s, b, f, walked, out); called_subjects(s, b, f, start, out); },
     _ => {}
   }
 }
@@ -2628,6 +2644,9 @@ fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
     set_remove(s.var_order, x);
     s.ncc_lifts += [x];
     put(s.ncc_home, x, home);
+    if x != t && scope_read_holder::reader_keeps_holder() {
+      put(s.ncc_holder_of, x, t);
+    }
   }
 }
 

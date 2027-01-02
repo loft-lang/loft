@@ -805,7 +805,12 @@ fn block_member_root(leaf: &Value, data: &Data) -> Option<u16> {
     {
         return None;
     }
-    match args.first()?.unspan() {
+    // (The null of the list a block reads from may stand ahead of it.)
+    let base = match args.first()?.unspan() {
+        Value::Insert(ops) => ops.last()?.unspan(),
+        base => base,
+    };
+    match base {
         Value::Block(bl) if bl.name == "Object" || crate::keys::checked_member_copy() => {
             match bl.operators.last()?.unspan() {
                 Value::Var(w) => Some(*w),

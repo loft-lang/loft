@@ -1425,6 +1425,10 @@ or `null` freed it twice (loft#3748).
 list, and the program stopped later because it was freed twice (loft#3766).  `match e { A { l } => { r = l; r }, … }` no longer
 leaves a list behind on the interpreter (loft#3750).
 
+**A field read straight out of a list that a call answers is read before the list ends.**  In `mk(1)[0]!.name` and
+`(find(n) ?? mk(9))[0]!.id` the `drop` of the elements ran first, so a `drop` that changes its record changed the answer.
+And `(find(n) ?? make(9)).items[0]!.id` never ran the `drop` of the record that was found (#3775).
+
 **A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
 showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
 also in an arm and in a block (#3761).

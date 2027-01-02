@@ -1,0 +1,81 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I60 — Scope & dependency/lifetime tracker (deps): what a subscript reads from ends after the read.
+//
+// `mk(1)[0]!.nm` holds the list in a local of the block that checks the element, and that block answers a view of it
+// (`@FR-H-Drop`, loft#3775).  The reader declares the local: ended with the block, the elements' drop hooks ran before
+// the field was read.  `LOFT_NO_READ_HOLDER=1` ends it with the block.
+
+use ir;
+use scope_fn;
+use scope_drops;
+use type_hooks;
+
+pub fn reader_keeps_holder() -> boolean { env_variable("LOFT_NO_READ_HOLDER") == null }
+
+// The holder of a droppable list a subscript reads (`{ h = mk(1); h }`), however it is bound: a choice is written out
+// into its arms by now (`{ h = null; if c { h = mk(1) } else { … }; h }`); -1 for any other node.
+pub fn list_holder(b: ir::Bundle, cascades: vector<integer>, f: ir::Function, node: ir::Node) -> integer {
+  match scope_fn::unspan(node) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "inline_container" || len(bl.operators) == 0 || !reader_keeps_holder() {
+        return -1;
+      }
+      match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) {
+        NdVar { n: h } => if scope_fn::is_compiler_generated(f, h) && droppable_vector(b, cascades, scope_fn::tp(f, h)) { h } else { -1 },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+pub fn droppable_vector(b: ir::Bundle, cascades: vector<integer>, t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyVector { inner } => scope_drops::vector_cascade_of(b, cascades, inner) != type_hooks::NONE,
+    _ => false
+  }
+}
+
+// [`list_holder`] of a choice that is written out.
+pub fn held_choice(b: ir::Bundle, cascades: vector<integer>, f: ir::Function, node: ir::Node) -> integer {
+  holder = list_holder(b, cascades, f, node);
+  if holder < 0 {
+    return -1;
+  }
+  match scope_fn::unspan(node) {
+    NdBlock { block } => if (scope_fn::unspan(block[0]!.operators[0]!) is NdInsert) { holder } else { -1 },
+    _ => -1
+  }
+}
+
+// `node` without the null its holder starts from: the reader declares it.
+pub fn declared_by_the_reader(node: ir::Node, holder: integer) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: declared_by_the_reader(inner, holder) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [for op in bl.operators { without_null(op, holder) }];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    _ => node
+  }
+}
+
+fn without_null(op: ir::Node, holder: integer) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: without_null(inner, holder) },
+    NdInsert { items } => ir::NdInsert { items: [for o in items if !starts_from_null(o, holder) { o }] },
+    _ => op
+  }
+}
+
+fn starts_from_null(op: ir::Node, holder: integer) -> boolean {
+  match scope_fn::unspan(op) {
+    NdSet { var, inner } => var == holder && (scope_fn::unspan(inner) is NdNull),
+    _ => false
+  }
+}

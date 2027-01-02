@@ -78,6 +78,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     pre_lift_tmp: [],
     ncc_lifts: [],
     ncc_home: [],
+    ncc_holder_of: [],
     read_blocks: [],
     ncc_bound: [],
     lift_texts: [],
