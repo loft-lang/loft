@@ -42,6 +42,7 @@ use scope_reshape_refusals;
 use scope_pure_reuse;
 use scope_capture_ends;
 use scope_view_walk;
+use scope_view_args;
 use scope_link_keep;
 
 // The origin tag of a by-index form.
@@ -141,12 +142,12 @@ fn bound_in(n: ir::Node, v: integer, found: Counter) -> ir::Node {
 // The value an argument hands on, past `OpCreateStack` and `OpVarRef`, and past the temp a lifting
 // preamble inside the argument binds (`&vector` parameters take their place so).
 fn handed(b: ir::Bundle, arg: ir::Node) -> ir::Node {
-  t = scope_fn::unspan(scope_view_walk::tail(arg));
+  t = scope_fn::unspan(scope_view_args::tail(arg));
   match t {
     NdCall { def_nr: d, args: a } => {
       nm = op_name(b, d);
       if (nm == "OpCreateStack" || nm == "OpVarRef") && len(a) > 0 {
-        t = scope_fn::unspan(scope_view_walk::tail(a[0]!));
+        t = scope_fn::unspan(scope_view_args::tail(a[0]!));
       }
     },
     _ => {}
@@ -168,7 +169,7 @@ fn handed(b: ir::Bundle, arg: ir::Node) -> ir::Node {
 // preamble binds, or the one a form's own link was bound by (`links`: the caller's own).
 // `found.n` is 0 for none.
 fn passed_projection(b: ir::Bundle, arg: ir::Node, links: vector<FormLink>, found: Counter) -> ir::Node {
-  match scope_view_walk::arg_target(b, arg) {
+  match scope_view_args::arg_target(b, arg) {
     NdVar { n: t } => {
       sub = Counter { n: 0 };
       x = bound_in(arg, t, sub);

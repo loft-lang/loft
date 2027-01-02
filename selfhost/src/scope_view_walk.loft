@@ -36,6 +36,8 @@
 //   anyway).
 
 use scope_view_tree;
+use scope_view_args;
+use scope_closure_reach;
 use ir;
 use scope_fn;
 use binds;
@@ -113,7 +115,9 @@ pub struct VWCache {
   // What the walk of definition `plain_of` condemns with no parameter seeded, -1 for none kept.
   pub plain_of: integer = -1, pub plain_out: vector<integer> = [],
   // The children of every definition, read at the first question that needs them.
-  pub kids: scope_fn::Kids
+  pub kids: scope_fn::Kids,
+  // What calls write through closures (`reach_closures`).
+  reach: scope_closure_reach::Reach
 }
 
 struct VW {
@@ -160,6 +164,8 @@ struct VW {
   loop_level: integer,
   loop_edge: integer,
   copy_rule_on: boolean,
+  // Does a call end what the closures it runs write (`written_by_closures`)?
+  closures: boolean,
   // `@FR-B-Copy`, `@FR-L-CapWrite`: the locals the closures built here write when they are
   // called, what a call that reaches one of them may write (`call_reaches_a_closure`).
   closure_written: vector<integer>,
@@ -335,7 +341,22 @@ pub struct CopiedView {
 }
 
 pub fn copied_views_on(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, def_line: integer) -> vector<CopiedView> {
+  out = copied_views(cache, b, d_nr, code, f, def_line, false);
+  if cache.reach.on && scope_capture_writes::has_captures(f) {
+    // A closure's write ends the captures of a pattern alone.
+    scope_closure_reach::enter(cache.reach, b, d_nr);
+    for x in copied_views(cache, b, d_nr, code, f, def_line, true) {
+      if scope_capture_keep::ends_with_its_place(f, x.view) && len([for o in out if o.view == x.view { 1 }]) == 0 {
+        out += [x];
+      }
+    }
+  }
+  out
+}
+
+fn copied_views(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, def_line: integer, closures: boolean) -> vector<CopiedView> {
   w = blank_vw(f);
+  w.closures = closures;
   reset_walk(w, cache, b, d_nr, code, f, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "", true);
   w.line = def_line;
   w.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
@@ -540,7 +561,7 @@ fn blank_vw(f: ir::Function) -> VW {
     shaken: [], shaken_by: [], maybe_own: [], out: [], out_c: [], dists: [],
     cause: RESHAPED, via: -1, opaque: false, absent_fill: false, line: 0,
     rebound: -1, loop_level: 0, loop_edge: 0,
-    copy_rule_on: false, closure_written: [], copy_rule: [], plain_binds: [],
+    copy_rule_on: false, closures: false, closure_written: [], copy_rule: [], plain_binds: [],
     names: scope_copy_events::no_names(), own_copies: [], copy_seq: 0,
     steps: [], defs: own::new_defs(), fn_defs_on: false,
     proven: scope_index_proof::empty_proven(),
@@ -620,8 +641,14 @@ pub fn new_walker(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>) -> VWCach
     rr_done: [for _ in 0..nd { false }], rr_mask: [for _ in 0..nd { 0 }],
     holds: [], pd_memo: [],
     ss_done: [for _ in 0..nd { false }], ss_start: [for _ in 0..nd { 0 }], ss_end: [for _ in 0..nd { 0 }],
-    ss_p: [], ss_q: [], ev: scope_state::no_facts(), kids: scope_fn::no_kids()
+    ss_p: [], ss_q: [], ev: scope_state::no_facts(), kids: scope_fn::no_kids(),
+    reach: scope_closure_reach::no_reach()
   }
+}
+
+// Lets the walks of captures on this cache see what a call writes through a closure it runs.
+pub fn reach_closures(c: VWCache, b: ir::Bundle) {
+  c.reach = scope_closure_reach::of(b, c.dmap);
 }
 
 pub fn clear_pd_memo(c: VWCache) {
@@ -1768,7 +1795,7 @@ fn resolve(w: VW, container: integer, field: integer) -> Root {
     }
     outer = if use_step { w.step_c[0]! } else { w.open[k]!.c };
     outer_field = if use_step { w.step_f[0]! } else { w.open[k]!.f };
-    through_capture = scope_fn::is_pattern_capture(w.f, outer) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
+    through_capture = scope_fn::is_capture(w.f, outer) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
     if outer == c || (scope_fn::is_hidden_container(w.f, outer) && !through_capture) {
       return Root { c: c, f: f, depth: depth, hops: hops, has_outer_idx: has_outer_idx, outer_idx_has: outer_idx_has, outer_idx_run: outer_idx_run, outer_idx_val: outer_idx_val };
     }
@@ -2626,7 +2653,7 @@ fn established(w: VW, b: ir::Bundle, n: ir::Node) {
       } else if (nm == "OpReplaceKeyed" || nm == "OpReplaceVector") {
         dest = if nm == "OpReplaceKeyed" { 1 } else { 0 };
         if dest < len(args) {
-          match peel_stack_ref(b, args[dest]!) {
+          match scope_view_args::peel_stack_ref(b, args[dest]!) {
             NdVar { n: t } => note_established(w, t),
             _ => {}
           }
@@ -2733,20 +2760,9 @@ fn may_hold_its_own(w: VW, v: integer) -> boolean {
   w.maybe_own[v]! || (env_variable("LOFT_NO_PLACE_REBIND_ENDS") == null && (w.out[v]! >= 0 || (w.plain_binds[v]! && w.copy_rule[v]!)))
 }
 
-fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {
-  match arg { NdSpan { inner } => { return peel_stack_ref(b, inner); }, _ => {} }
-  match arg {
-    NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpCreateStack" && len(args) > 0 { scope_fn::unspan(args[0]!) } else { arg },
-    _ => arg
-  }
-}
-
 // `disturb_via_calls`, one call: the places callee `d` disturbs through its parameters, at the
 // arguments the call hands it; a place a closure captured (`CAPTURE` slot) at the variable the
-// function value `fv` captured.  A whole-container binding no deeper than what is disturbed keeps
-// the state it had; one below an element that moves (`c` in `match e.ds[0]!.s { B { c } => … }`
-// beside `grow(e)`) names a slot that moves with it.  A capture the call's statement writes through
-// keeps it too (`w.through`): a copy of it in front of that statement would take the write.
+// function value `fv` captured.
 fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<ir::Node>, fv: integer) {
   if d < 0 || d >= len(cache.dhas) || !cache.dhas[d]! {
     return;
@@ -2765,60 +2781,89 @@ fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<i
     } else if slot < len(args) {
       base = opt_vr_disturb::call_arg_place(b, args[slot]!);
     }
-    if base.v < 0 {
+    if base.v >= 0 {
+      shake_place(w, b, e, base, d);
+    }
+  }
+}
+
+// What the event `e` of callee `d` ends, at the place `base` of this frame.  A whole-container binding
+// no deeper than what is disturbed keeps the state it had; one below an element that moves (`c` in
+// `match e.ds[0]!.s { B { c } => … }` beside `grow(e)`) names a slot that moves with it.  A capture
+// the call's statement writes through keeps it too (`w.through`): a copy of it in front of that
+// statement would take the write.
+fn shake_place(w: VW, b: ir::Bundle, e: opt_vr_disturb::DPlace, base: opt_vr_disturb::Place, d: integer) {
+  comp = opt_vr_disturb::compose(base, e.f, e.depth, e.at);
+  cf = comp.f;
+  cd = comp.depth;
+  ri_c: opt_vr_disturb::ElemIdx? = if comp.at.idx == opt_vr_disturb::NO_IDX { null } else { comp.at };
+  if opt_vr_disturb::slot_of(e.slot) != e.slot {
+    at_n = opt_vr_disturb::Place { v: base.v, f: cf, depth: if cd > MAXD { MAXD } else { cd } };
+    end_covered_captures(w, b, at_n, e.span, ri_c, scope_capture_keep::UNKNOWN, d);
+    return;
+  }
+  saved_sh: vector<integer> = [];
+  saved_by: vector<integer> = [];
+  saved_v: vector<integer> = [];
+  for wc in w.wc_c {
+    vw = wc#index;
+    if (wc >= 0 && w.view_depth[vw]! <= cd) || w.through.contains(vw) {
+      saved_v += [vw];
+      saved_sh += [w.shaken[vw]!];
+      saved_by += [w.shaken_by[vw]!];
+    }
+  }
+  w.cause = if e.cause == opt_vr_disturb::GROWN { GROWN } else if e.cause == opt_vr_disturb::RELEASED { RELEASED } else if e.cause == opt_vr_disturb::OVERWRITTEN { OVERWRITTEN } else { RESHAPED };
+  w.via = d;
+  w.opaque = e.opaque;
+  // A whole record the callee writes ends the views at every slot inside it, not only at the
+  // place's offset (`overwritten_slots` over the fact's span).
+  slots: vector<integer> = if e.span >= 0 && base.depth == 0 { overwritten_slots(w, base.v, cf, e.span) } else { [cf] };
+  has_c = ri_c != null;
+  dp_c = if w.cause == GROWN { if base.depth + e.deepest > MAXD { MAXD } else { base.depth + e.deepest } } else { -1 };
+  for sl in slots {
+    shake_deeper(w, base.v, sl, if cd > MAXD { MAXD } else { cd }, true, deepest: dp_c, has_idx: has_c, idx_run: comp.at.run, idx_val: comp.at.idx);
+  }
+  w.via = -1;
+  w.opaque = false;
+  for vw in saved_v {
+    if ends_write(w, vw) && saved_sh[vw#index]! < 0 {
       continue;
     }
-    comp = opt_vr_disturb::compose(base, e.f, e.depth, e.at);
-    cf = comp.f;
-    cd = comp.depth;
-    ri_c: opt_vr_disturb::ElemIdx? = if comp.at.idx == opt_vr_disturb::NO_IDX { null } else { comp.at };
-    if slot != e.slot {
-      at_n = opt_vr_disturb::Place { v: base.v, f: cf, depth: if cd > MAXD { MAXD } else { cd } };
-      end_covered_captures(w, b, at_n, e.span, ri_c, scope_capture_keep::UNKNOWN, d);
-      continue;
+    w.shaken[vw] = saved_sh[vw#index]!;
+    w.shaken_by[vw] = saved_by[vw#index]!;
+  }
+  if e.cause == opt_vr_disturb::OVERWRITTEN {
+    end_variant_views(w, base.v, cf, if base.depth == 0 { e.span } else { -1 }, if cd > MAXD { MAXD } else { cd }, d, has_idx: has_c, idx_run: comp.at.run, idx_val: comp.at.idx);
+  }
+  if w.keeps.on {
+    at_c = opt_vr_disturb::Place { v: base.v, f: cf, depth: if cd > MAXD { MAXD } else { cd } };
+    if e.span >= 0 || e.cause == opt_vr_disturb::OVERWRITTEN {
+      end_covered_captures(w, b, at_c, e.span, ri_c, scope_capture_keep::UNKNOWN, d);
     }
-    saved_sh: vector<integer> = [];
-    saved_by: vector<integer> = [];
-    saved_v: vector<integer> = [];
-    for wc in w.wc_c {
-      vw = wc#index;
-      if (wc >= 0 && w.view_depth[vw]! <= cd) || w.through.contains(vw) {
-        saved_v += [vw];
-        saved_sh += [w.shaken[vw]!];
-        saved_by += [w.shaken_by[vw]!];
-      }
+    if e.replaced {
+      end_covered_captures(w, b, at_c, COLLECTION_SLOT, ri_c, scope_capture_keep::UNKNOWN, d);
     }
-    w.cause = if e.cause == opt_vr_disturb::GROWN { GROWN } else if e.cause == opt_vr_disturb::RELEASED { RELEASED } else if e.cause == opt_vr_disturb::OVERWRITTEN { OVERWRITTEN } else { RESHAPED };
-    w.via = d;
-    w.opaque = e.opaque;
-    // A whole record the callee writes ends the views at every slot inside it, not only at the
-    // place's offset (`overwritten_slots` over the fact's span).
-    slots: vector<integer> = if e.span >= 0 && base.depth == 0 { overwritten_slots(w, base.v, cf, e.span) } else { [cf] };
-    has_c = ri_c != null;
-    dp_c = if w.cause == GROWN { if base.depth + e.deepest > MAXD { MAXD } else { base.depth + e.deepest } } else { -1 };
-    for sl in slots {
-      shake_deeper(w, base.v, sl, if cd > MAXD { MAXD } else { cd }, true, deepest: dp_c, has_idx: has_c, idx_run: comp.at.run, idx_val: comp.at.idx);
-    }
-    w.via = -1;
-    w.opaque = false;
-    for vw in saved_v {
-      if ends_write(w, vw) && saved_sh[vw#index]! < 0 {
+  }
+}
+
+// `@FR-P-Cap-View`, `@FR-L-CapWrite` — the places of this frame the call `n` writes through a
+// closure it runs (`scope_closure_reach`).
+fn shake_by_closures(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
+  if !w.closures || len(w.open) == 0 {
+    return;
+  }
+  for x in scope_closure_reach::written_by(cache.reach, b, n) {
+    for ei in cache.dstart[x.closure]!..cache.dend[x.closure]! {
+      if cache.dmap[ei]!.slot != x.slot {
         continue;
       }
-      w.shaken[vw] = saved_sh[vw#index]!;
-      w.shaken_by[vw] = saved_by[vw#index]!;
-    }
-    if e.cause == opt_vr_disturb::OVERWRITTEN {
-      end_variant_views(w, base.v, cf, if base.depth == 0 { e.span } else { -1 }, if cd > MAXD { MAXD } else { cd }, d, has_idx: has_c, idx_run: comp.at.run, idx_val: comp.at.idx);
-    }
-    if w.keeps.on {
-      at_c = opt_vr_disturb::Place { v: base.v, f: cf, depth: if cd > MAXD { MAXD } else { cd } };
-      if e.span >= 0 || e.cause == opt_vr_disturb::OVERWRITTEN {
-        end_covered_captures(w, b, at_c, e.span, ri_c, scope_capture_keep::UNKNOWN, d);
+      e = cache.dmap[ei]!;
+      if !x.itself {
+        e.f = ANY;
+        e.span = -1;
       }
-      if e.replaced {
-        end_covered_captures(w, b, at_c, COLLECTION_SLOT, ri_c, scope_capture_keep::UNKNOWN, d);
-      }
+      shake_place(w, b, e, opt_vr_disturb::Place { v: x.v, f: x.f, depth: 0 }, x.closure);
     }
   }
 }
@@ -2960,6 +3005,7 @@ fn via_calls_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
     NdSpan { inner } => via_calls_walk(w, cache, b, inner),
     NdCall { def_nr, args } => {
       shake_callee(w, cache, b, def_nr, args, -1);
+      shake_by_closures(w, cache, b, n);
       for c in args {
         via_calls_walk(w, cache, b, c);
       }
@@ -2968,6 +3014,7 @@ fn via_calls_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
       if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null {
         shake_fn_value_call(w, cache, b, var, args);
       }
+      shake_by_closures(w, cache, b, n);
       for c in args {
         via_calls_walk(w, cache, b, c);
       }
@@ -3011,7 +3058,7 @@ fn callees_established_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
         lim = if len(args) < 60 { len(args) } else { 60 };
         for i in 0..lim {
           if (m & (1 << i)) != 0 {
-            match peel_stack_ref(b, args[i]!) {
+            match scope_view_args::peel_stack_ref(b, args[i]!) {
               NdVar { n: t } => note_established(w, t),
               _ => {}
             }
@@ -3106,11 +3153,11 @@ fn dead_handed_views(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node) -> ve
       cdef = &b.data.definitions[d]!;
       for arg in args {
         i = arg#index;
-        x = match arg_target(b, arg) {
+        x = match scope_view_args::arg_target(b, arg) {
           NdVar { n } => n,
           _ => -1
         };
-        if x < 0 || i >= len(cdef.attributes) || !open_view(w, x) || scope_view_tree::reads_of(stmt, x) != scope_view_tree::reads_of(arg, x) || !param_names_an_element(b, cdef.attributes[i]!.typedef[0] ?? ir::TyVoid, arg) {
+        if x < 0 || i >= len(cdef.attributes) || !open_view(w, x) || scope_view_tree::reads_of(stmt, x) != scope_view_tree::reads_of(arg, x) || !scope_view_args::param_names_an_element(b, cdef.attributes[i]!.typedef[0] ?? ir::TyVoid, arg) {
           continue;
         }
         judged = 0;
@@ -3143,20 +3190,6 @@ fn dead_handed_views(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node) -> ve
   out
 }
 
-// `reshape_refusals::place_holds` (`@FR-B-Ref-Reshape`: disturbing a container ends the `&`
-// references INTO it) — can place `(slot, fld)` of a parameter typed `holder` hold an element a
-// parameter typed `param` names?  The place is the field at byte offset `fld` of the holder's
-// record, or the whole holder at `ANY`; the holder's field with the largest position at or
-// below the offset holds every field nested at it, so its type bounds what the place holds.
-// Anything this cannot read — a parameter naming no record, a struct-enum holder — answers yes.
-pub fn place_holds(b: ir::Bundle, holder: ir::TypeT, fld: integer, param: ir::TypeT) -> boolean {
-  rec = element_record(param);
-  if rec < 0 {
-    return true;
-  }
-  own::type_reaches(b, place_type(b, holder, fld), rec, [])
-}
-
 struct HoldsEntry {
   key: text,
   holds: boolean
@@ -3165,75 +3198,19 @@ struct HoldsEntry {
 // `place_holds`, asked once per walk for each record, offset and element: a callee taking a
 // record of many fields disturbs each of them, at every call the walk judges.
 fn place_holds_memo(cache: VWCache, b: ir::Bundle, holder: ir::TypeT, fld: integer, param: ir::TypeT) -> boolean {
-  rec = element_record(param);
+  rec = scope_view_args::element_record(param);
   if rec < 0 {
     return true;
   }
-  record = holder_record(holder);
+  record = scope_view_args::holder_record(holder);
   k = "{record}:{fld}:{rec}";
   e = cache.holds[k];
   if e != null {
     return e!.holds;
   }
-  h = own::type_reaches(b, place_type(b, holder, fld), rec, []);
+  h = own::type_reaches(b, scope_view_args::place_type(b, holder, fld), rec, []);
   cache.holds += [HoldsEntry { key: k, holds: h }];
   h
-}
-
-// The record an element parameter of type `param` names, -1 for none.
-fn element_record(param: ir::TypeT) -> integer {
-  rec = own::heap_def_nr(scope_fn::base(param));
-  if rec == null {
-    rec = match scope_fn::base(param) {
-      TyRefVar { inner } => own::heap_def_nr(inner),
-      _ => null
-    };
-  }
-  rec ?? -1
-}
-
-// The record a parameter of type `holder` is, through one `&`; -1 for none.
-fn holder_record(holder: ir::TypeT) -> integer {
-  match scope_fn::base(holder) {
-    TyReference { n, dep: _ } => n,
-    TyRefVar { inner } => match scope_fn::base(inner) {
-      TyReference { n, dep: _ } => n,
-      _ => -1
-    },
-    _ => -1
-  }
-}
-
-// The type of place `fld` of a holder typed `holder`: the holder's field with the largest
-// position at or below the offset, or the whole holder at `ANY` or when it is no struct.
-fn place_type(b: ir::Bundle, holder: ir::TypeT, fld: integer) -> ir::TypeT {
-  record = holder_record(holder);
-  if record < 0 || record >= len(b.data.definitions) || fld == opt_vr_disturb::ANY {
-    return holder;
-  }
-  rd = b.data.definitions[record]!;
-  kt = rd.known_type;
-  if rd.def_type != 5 || kt < 0 || kt >= len(b.types) || len(b.types[kt].parts) == 0 {
-    return holder;
-  }
-  fields: vector<ir::DbField> = match b.types[kt].parts[0]! { PtStruct { fields } => fields, _ => [] };
-  // Each attribute's position, read from one table of the fields by name.
-  at: hash<FieldAt[name]> = [];
-  for fl in fields {
-    if at[fl.name] == null {
-      at += [FieldAt { name: fl.name, position: fl.position }];
-    }
-  }
-  best = -1;
-  tp = holder;
-  for a in rd.attributes {
-    p = at[a.name];
-    if p != null && len(a.typedef) > 0 && p!.position <= fld && p!.position > best {
-      best = p!.position;
-      tp = a.typedef[0]!;
-    }
-  }
-  tp
 }
 
 struct FieldAt {
@@ -3359,7 +3336,7 @@ pub fn dead_at_fact(cache: VWCache, b: ir::Bundle, d: integer, removes: text) ->
     for a in def.attributes {
       j = a#index;
       tp = a.typedef[0] ?? ir::TyVoid;
-      if j == slot || !may_name_element(tp) {
+      if j == slot || !scope_view_args::may_name_element(tp) {
         continue;
       }
       // A parameter whose record the place holds no value of is never asked (`place_holds`).
@@ -3374,145 +3351,11 @@ pub fn dead_at_fact(cache: VWCache, b: ir::Bundle, d: integer, removes: text) ->
   dead.join(" ")
 }
 
-// `reshape_refusals::may_name_element`: can a parameter of type `ptype` name an element of a
-// container, whatever it is handed?
-fn may_name_element(ptype: ir::TypeT) -> boolean {
-  match scope_fn::base(ptype) {
-    TyRefVar { inner } => (scope_fn::base(inner) is TyText) || is_scalar_param_type(inner) || own::heap_def_nr(inner) != null,
-    _ => own::heap_def_nr(scope_fn::base(ptype)) != null
-  }
-}
-
-// `reshape_refusals::param_names_an_element` — can a parameter of type `ptype`, handed `arg`,
-// NAME an element, the only kind of parameter a callee's growth or removal pins to a position?
-// A plain scalar or a text copies.  A scalar `&` parameter links to the element itself
-// (@FR-B-Ref-Lvalue), and a `&text` parameter handed a text field or element links that place
-// too (@PLN167 C3).  A collection parameter names its container, not an element.
-pub fn param_names_an_element(b: ir::Bundle, ptype: ir::TypeT, arg: ir::Node) -> boolean {
-  is_link = scope_fn::base(ptype) is TyRefVar;
-  ref_inner = match scope_fn::base(ptype) {
-    TyRefVar { inner } => inner,
-    _ => ir::TyVoid
-  };
-  text_place_link = is_link && (scope_fn::base(ref_inner) is TyText) && is_store_text_arg(b, arg);
-  scalar_link = text_place_link || (is_link && is_scalar_param_type(ref_inner));
-  ptp = if is_link { ref_inner } else { ptype };
-  // `@FR-N-Shape` — `heap_def_nr`, which peels `τ?`: a nullable record or struct-enum
-  // parameter aliases its element exactly as the dense one does.
-  own::heap_def_nr(ptp) != null || scalar_link
-}
-
-// A text handed as a place in a store.
-fn is_store_text_arg(b: ir::Bundle, arg: ir::Node) -> boolean {
-  match scope_fn::unspan(arg) {
-    NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name != "OpCreateStack" && (scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyReference),
-    _ => false
-  }
-}
-
-// `reshape_refusals::tail` — the last statement of a block or a list, `Line` markers skipped.
-pub fn tail(n: ir::Node) -> ir::Node {
-  match n {
-    NdSpan { inner } => tail(inner),
-    NdBlock { block } => {
-      ops = block[0]!.operators;
-      for i in 0..len(ops) {
-        o = ops[len(ops) - 1 - i]!;
-        if !(scope_fn::is_line(o)) {
-          return tail(o);
-        }
-      }
-      n
-    },
-    NdInsert { items } => {
-      for i in 0..len(items) {
-        o = items[len(items) - 1 - i]!;
-        if !(scope_fn::is_line(o)) {
-          return tail(o);
-        }
-      }
-      n
-    },
-    _ => n
-  }
-}
-
-pub fn is_stack_wrap(b: ir::Bundle, d: integer) -> boolean {
-  nm = scope_ask::def_name(b, d);
-  nm == "OpCreateStack" || nm == "OpVarRef"
-}
-
-// `reshape_refusals::arg_target` — the value an argument ultimately passes: the tail of any
-// lifting preamble, with the `OpCreateStack` or `OpVarRef` wrapper a `&` parameter adds peeled.
-pub fn arg_target(b: ir::Bundle, arg: ir::Node) -> ir::Node {
-  inner = scope_fn::unspan(tail(arg));
-  match inner {
-    NdCall { def_nr: gf, args: gargs } => {
-      if scope_ask::def_name(b, gf) == "OpGetField" && len(gargs) > 1 && (match scope_fn::unspan(gargs[1]!) { NdInt { n } => n == 0, _ => false }) {
-        cand = scope_fn::unspan(tail(gargs[0]!));
-        match cand {
-          NdCall { def_nr: cs } => if is_stack_wrap(b, cs) { inner = cand; },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  match inner {
-    NdCall { def_nr: cs, args: cargs } => if is_stack_wrap(b, cs) && len(cargs) > 0 {
-      return scope_fn::unspan(tail(cargs[0]!));
-    },
-    _ => {}
-  }
-  inner
-}
-
 struct Early {
   calls: integer,
   has_loop: boolean,
   any_var: boolean,
   counts: vector<integer>
-}
-
-fn is_scalar_param_type(t: ir::TypeT) -> boolean {
-  match scope_fn::base(t) {
-    TyInteger => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyBoolean => true,
-    TyEnum { is_ref } => !is_ref,
-    _ => false
-  }
-}
-
-// Can argument `i` of a call to `d_nr` hand the callee nothing that names a container's
-// storage: a scalar parameter, or a record literal building its own fresh record (loft#2349)?
-fn argument_cannot_carry_a_view(b: ir::Bundle, d_nr: integer, i: integer, arg: ir::Node) -> boolean {
-  d = b.data.definitions[d_nr];
-  if d != null && i >= 0 && i < len(d!.attributes) {
-    at = d!.attributes[i]!.typedef[0] ?? ir::TyVoid;
-    if !(scope_fn::base(at) is TyRefVar) && is_scalar_param_type(at) {
-      return true;
-    }
-  }
-  match scope_fn::unspan(arg) {
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name == "Object" && len(bl.operators) > 0 {
-        match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) {
-          NdVar { n: wv } => {
-            deps = scope_fn::depend(bl.result[0] ?? ir::TyVoid);
-            len(deps) == 1 && deps[0]! == wv
-          },
-          _ => false
-        }
-      } else {
-        false
-      }
-    },
-    _ => false
-  }
 }
 
 // Does a call to `def_nr` with `args` disturb anything one frame down: a growth or removal through
@@ -3525,7 +3368,7 @@ fn call_disturbs_below(w: VW, cache: VWCache, b: ir::Bundle, def_nr: integer, ar
   if m != 0 {
     lim = if len(args) < 60 { len(args) } else { 60 };
     for i in 0..lim {
-      if (m & (1 << i)) != 0 && (peel_stack_ref(b, args[i]!) is NdVar) {
+      if (m & (1 << i)) != 0 && (scope_view_args::peel_stack_ref(b, args[i]!) is NdVar) {
         return true;
       }
     }
@@ -3572,7 +3415,7 @@ fn walk_early(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node, st: Early) {
         st.calls += 1;
         if st.calls == 1 && !st.has_loop {
           for a in args {
-            if argument_cannot_carry_a_view(b, def_nr, a#index, a) {
+            if scope_view_args::argument_cannot_carry_a_view(b, def_nr, a#index, a) {
               count_vars_in(a, st);
             }
           }
@@ -3587,7 +3430,7 @@ fn walk_early(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node, st: Early) {
         st.calls += 1;
         if st.calls == 1 && !st.has_loop {
           for a in args {
-            if argument_cannot_carry_a_view(b, -1, a#index, a) {
+            if scope_view_args::argument_cannot_carry_a_view(b, -1, a#index, a) {
               count_vars_in(a, st);
             }
           }
@@ -3979,9 +3822,23 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
           if tvp != null && tvp!.v >= 0 && (w.keeps.on || !scope_fn::is_hidden_container(w.f, tvp!.v)) {
             places += [scope_view_places::VPlace { v: tvp!.v, f: opt_vr_disturb::text_field(tvp!.f, tvp!.depth, tga[1]!), depth: tvp!.depth }];
           }
+          // `@FR-L-CapHeap` — in a closure the record may be a captured variable.
+          held = if tvp == null && w.keeps.on { own::captured_place(b, tga[0]!) } else { null };
+          if held != null {
+            places += [scope_view_places::VPlace { v: held!.v, f: opt_vr_disturb::text_field(held!.f, 0, tga[1]!), depth: 0 }];
+          }
         }
       },
       _ => {}
+    }
+  }
+  // `@FR-P-Cap-View`, `@FR-L-CapHeap` — in a closure a `match` reads a captured variable into its
+  // subject's temp, and a `&` parameter is handed one: that temp is the variable, so what it reads
+  // and what is written through it lie there.
+  if len(places) == 0 && w.keeps.on && scope_fn::is_hidden_container(w.f, var) {
+    cap = own::captured_place(b, rhs);
+    if cap != null {
+      places += [scope_view_places::VPlace { v: cap!.v, f: cap!.f, depth: 0 }];
     }
   }
   if len(places) == 0 {
@@ -4924,6 +4781,10 @@ pub fn walk_captures(b: ir::Bundle, cache: VWCache, d: integer, code: ir::Node, 
   walker.line = b.data.definitions[d]!.position.line;
   walker.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
   walker.beside = beside;
+  if !beside.on && cache.reach.on {
+    walker.closures = true;
+    scope_closure_reach::enter(cache.reach, b, d);
+  }
   if beside.on {
     // The writes are what is asked for, whatever pattern the capture is of.
     walker.by_subject = [for _ in 0..scope_fn::count(f) { true }];

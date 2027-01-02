@@ -10,6 +10,25 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A pattern capture ends where any closure writes its place (loft#3777, loft#3770, loft#3769)
+
+`(P-Cap-View)` with `(L-CapWrite)`, both halves.  The walk that ends a capture (`scopes::capture_keep`) knew the writes of a
+closure called by its own name in the function that made it.  Three things were missing.
+
+- **Which closure a call runs.**  `src/closure_frame.rs` (port `closure_frame.loft`) answers which functions a function value may
+  be: by a second name, in a record's field, out of a branch, or captured by another closure.  A `Frame` gives each capture a
+  variable number of its own, so the same walk reads a function and a closure in it.  `src/scopes/closure_reach.rs` (port
+  `scope_closure_reach.loft`) follows such a value through the calls it is handed to, and names each place of the calling function
+  that is written.  A value that nothing names may be any closure that writes the variable.
+- **The place of a captured variable.**  In a closure, a `match` and a `&` parameter read the variable through a temp, which
+  had no place.  It has the captured variable's now.
+- **The capture of an `is`.**  The walk went through a `match` capture to the place under it and stopped at the field an `is`
+  binds.  `Function::is_capture` answers for both.
+
+A capture that no write reaches stays a view: a write through it reaches the variable.  The notice that a name was copied says
+"a closure" where it named the compiler's own function.  In the port a captured `&` link to an enum with fields is shared, as
+one to a record is, and the questions about a call's argument moved from `scope_view_walk.loft` to `scope_view_args.loft`.
+
 ### A local with an owner witness owes no release of its own (loft#3801)
 
 `(O-Witness)`, `(L-CapOwn)`, both halves.  `get_free_vars` released a witnessed local once more where no closure record was
