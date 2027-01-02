@@ -39,7 +39,6 @@ mod units;
 pub use link::{
     DROP_CLOSURE, NET_DEFINE, SIDECAR_OPEN, TYPE_NAMED, adopt_seed_types, dispatcher_code,
 };
-pub use place_form::carries_none as no_place_form;
 pub use units::COPY_MARK;
 mod wide_ledger;
 
@@ -432,6 +431,8 @@ pub(crate) struct Cx<'a> {
     /// `@FR-Fact-Twin` — the specialised writer twins the unit calls (`spell_twin`), in request
     /// order so transitive requests from a twin's own body append cleanly.
     twins: std::cell::RefCell<crate::twins::Twins>,
+    /// Per function a call hands a place, the group of each parameter (`place_form::Links`).
+    place_joins: std::cell::RefCell<std::collections::HashMap<u32, Vec<u16>>>,
     /// The compiled-target rewrite switches (`LOFT_NO_*`), read once, as native reads them.
     pub(crate) switches: crate::lower::switches::Switches,
     /// `@FR-Fact-One` — one long-lived cross-call fact handle for the unit (`hoist::hoistable`,
@@ -613,6 +614,7 @@ impl<'a> Cx<'a> {
             sql_plans: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             lazy_fetchers: std::cell::Cell::new(0),
             twins: std::cell::RefCell::new(crate::twins::Twins::default()),
+            place_joins: std::cell::RefCell::default(),
             switches: crate::lower::switches::Switches::from_env(),
             facts: std::cell::RefCell::new(crate::opt::facts::Facts::fresh()),
             vr: std::cell::OnceCell::new(),
@@ -6986,6 +6988,19 @@ fn framed(
     storage: &str,
     dv_frame: Option<&str>,
 ) -> String {
+    // The record its roomed variables lie in is the frame's: made before the body, released after.
+    let room = body
+        .strip_prefix(body::ROOM)
+        .and_then(|b| b.split_once("*/\n"));
+    let (body, room, with_room) = match room {
+        Some((size, rest)) => (rest, Some(size), format!("{params}, loft_ref loft_room")),
+        None => (body, None, String::new()),
+    };
+    let params = if room.is_some() {
+        with_room.as_str()
+    } else {
+        params
+    };
     // `@FR-R-CSplit`: a body over the size budget goes out as a chain of parts.
     let fr = format!("{name}__fr");
     let mut parts = split::split(cx.whole, storage, &held(cx, ret).clone(), &fr, params, body);
@@ -7087,6 +7102,13 @@ fn framed(
     let (walk_enter, walk_leave) = walk_frame(body);
     push.push_str(walk_enter);
     release.push_str(walk_leave);
+    if let Some(size) = room {
+        let _ = writeln!(
+            push,
+            "    loft_ref loft_room = loft_ref_null(cx);\n    loft_database(cx, &loft_room, (uint32_t) ({size}));"
+        );
+        release.push_str("    loft_free_ref(cx, loft_room);\n");
+    }
     if ret == CType::Void {
         format!(
             "{push}{dv_enter}    {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n"

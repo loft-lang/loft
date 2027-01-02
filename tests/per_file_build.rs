@@ -8583,42 +8583,51 @@ fn a_refused_build_says_where_and_why_and_builds_nothing_else() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// @PLN249, `@FR-B-Ref-Repoint` (a link binds again to any place) — a function whose link names
-/// its `&` parameter and then a variable has no form that takes store places, and its header says
-/// so, as does the header of one that hands its parameter on to it.  A caller in another file that
-/// hands either a variable builds and answers; one that hands a field is refused by name, before
-/// any C is compiled.  With the link's second bind taken out of `low`, the same caller builds.
-/// Answers by hand, `n` and `k` starting at 1: `swing` sets `k` to 4 and then only its own
-/// variable, `pass` adds 1 first, so both answer 4; without the second bind `swing` leaves 5.
-/// @falsified-at 0ba264b2a2: the first build says `swing: an & local bound to something other than a variable`.
-///   CHANNEL: the exit code, the output and the refusal's text.
+/// @PLN249, `@FR-B-Ref-Repoint` (a link binds again to any place) — functions whose link names
+/// their `&` parameter and then a variable, called from another file with a variable and with a
+/// field: by name, handed on (`pass`, `onward`), through a function value (`by_value`), and handed
+/// the record of the field too (`held`), so that the body sees the field change.
+/// Answers by hand, `k`, `e.n` and `e.m` starting at 1: `swing`, `pass` and `by_value` leave 4 each
+/// time; `held(e, k, e.n)` makes `e.n` 5, `k` 4 and `e.m` 2; `held(e, e.n, k)` makes `k` 5, `e.n` 4
+/// and `e.m` 3; `onward` leaves `e.n` 4 and makes `e.m` 4; `by_value` with `plus`, which has no such
+/// link, makes `e.n` 15.  With the second bind taken out of `held`, what it adds goes to `a` and
+/// `e.m` stays 1: `k` is 5 and then 6, and `e.n` is 5, then 16.
+/// @falsified-at a9b3f4bbf9: `a field or an element handed to swing of another file, which names
+///   it and a variable by one link`.
+///   CHANNEL: the exit code and the output.
 ///   WITNESS: exit 2 at the first build.
 ///   HOLDS: a file whose functions have no such link (the test above this one).
 #[test]
-fn a_link_that_names_a_handed_place_and_a_variable_keeps_its_function_from_a_place_form() {
+fn a_link_that_names_a_handed_place_and_a_variable_is_built_from_another_file() {
     let loft = env!("CARGO_BIN_EXE_loft");
-    let dir = scratch("no-place-form");
+    let dir = scratch("mixed-link");
     let _ = fa::remove_dir_all(&dir);
     fa::create_dir_all(dir.join("lib")).expect("lib dir");
     for (file, text) in [
         (
             "lib/low.loft",
-            "pub fn swing(a: &integer) { b = 2; p = &a; p = 4; p = &b; p += 1; }\n",
+            "pub struct El { pub n: integer, pub m: integer }\n\n\
+             pub fn swing(a: &integer) { b = 2; p = &a; p = 4; p = &b; p += 1; }\n\
+             pub fn plus(a: &integer) { a += 10; }\n\
+             pub fn held(e: El, a: &integer, b: &integer) { x = e.m; b += 1; p = &a; p = 4; p = &x; p += 1; e.m = x; }\n",
         ),
         (
             "lib/mid.loft",
-            "use low;\n\npub struct El { pub n: integer }\n\n\
-             pub fn pass(a: &integer) { a += 1; low::swing(a); }\n",
+            "use low;\n\npub fn pass(a: &integer) { a += 1; low::swing(a); }\n\
+             pub fn by_value(a: &integer, f: fn(&integer)) { a += 1; f(a); }\n\
+             pub fn onward(e: low::El, a: &integer) { y = 1; low::held(e, a, y); }\n",
         ),
         (
             "main.loft",
-            "use low;\nuse mid;\n\nfn main() {\n  k = 1;\n  e = mid::El { n: 1 };\n  \
-             low::swing(k);\n  mid::pass(k);\n  println(\"{k} {e.n}\");\n}\n",
+            "use low;\nuse mid;\n\nfn main() {\n  k = 1;\n  e = low::El { n: 1, m: 1 };\n  \
+             low::swing(k);\n  low::swing(e.n);\n  mid::pass(k);\n  mid::pass(e.n);\n  \
+             mid::by_value(k, low::swing);\n  mid::by_value(e.n, low::swing);\n  low::held(e, k, e.n);\n  \
+             low::held(e, e.n, k);\n  mid::onward(e, e.n);\n  mid::by_value(e.n, low::plus);\n  println(\"{k} {e.n} {e.m}\");\n}\n",
         ),
     ] {
         fa::write(dir.join(file), text).expect("write a source");
     }
-    let run = || {
+    let answers = |t: &str, when: &str| {
         let out = loft::platform::process::harness_command(loft)
             .current_dir(&dir)
             .env("LOFT_PER_FILE", "1")
@@ -8627,33 +8636,15 @@ fn a_link_that_names_a_handed_place_and_a_variable_keeps_its_function_from_a_pla
             .args(["--native", "--lib", "lib", "main.loft"])
             .output()
             .expect("run loft");
-        (
-            out.status.code(),
-            String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
-            String::from_utf8_lossy(&out.stderr).to_string(),
-        )
-    };
-    let answers = |t: &str, when: &str| {
-        let (code, out, err) = run();
-        assert_eq!((code, out.as_str()), (Some(0), t), "{when}: {err}");
-    };
-    let refused = |name: &str, when: &str| {
-        let (code, out, err) = run();
-        assert!(
-            code == Some(2)
-                && out.is_empty()
-                && err.contains(&format!(
-                    "a field or an element handed to {name} of another file"
-                )),
-            "{when}: {code:?} {out} {err}"
+        let said = String::from_utf8_lossy(&out.stdout);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            (out.status.code(), said.trim_end()),
+            (Some(0), t),
+            "{when}: {err}"
         );
     };
-    answers("4 1", "the first build");
-    edit(&dir, "main.loft", "low::swing(k)", "low::swing(e.n)");
-    refused("swing", "a field handed to it");
-    edit(&dir, "main.loft", "low::swing(e.n)", "low::swing(k)");
-    edit(&dir, "main.loft", "mid::pass(k)", "mid::pass(e.n)");
-    refused("pass", "a field handed on to it");
-    edit(&dir, "lib/low.loft", " p = &b;", "");
-    answers("5 5", "no second bind, so each has the form");
+    answers("5 15 4", "the first build");
+    edit(&dir, "lib/low.loft", " p = &x;", "");
+    answers("6 16 1", "no second bind in `held`");
 }

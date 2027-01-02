@@ -56,6 +56,10 @@ pub(crate) fn param_name(name: &str, i: u16) -> String {
     format!("v{i}_{clean}")
 }
 
+/// The first line of a body whose variables lie in a record of the frame's (`FnWriter::rooms`): its
+/// size follows.
+pub(crate) const ROOM: &str = "/*loft_room:";
+
 pub(crate) fn var_name(cx: &Cx, d: u32, v: u16) -> String {
     let name = cx.data.body(d).variables().name(v);
     let clean = |s: &str| -> String {
@@ -288,6 +292,13 @@ pub(crate) struct FnWriter<'a> {
     /// through the link's `DbRef`.  A link bound to a variable on one path and a place on
     /// another is not carried.
     store_links: Vec<bool>,
+    /// The variables a store link names beside other places, and where each lies in the record
+    /// the frame makes for them (`super::place_form::Links`).
+    rooms: Vec<(u16, super::place_form::Room, String)>,
+    /// The store links, and the variables of `rooms`.
+    in_store: Vec<bool>,
+    /// The bytes of that record, as C writes them.
+    room_size: String,
     ret: CType,
     body: String,
     /// Every temporary: its name and shape, declared at the top.
@@ -1054,7 +1065,7 @@ impl<'a> FnWriter<'a> {
             .iter()
             .filter(|v| borrowed.get(**v as usize).copied().unwrap_or(false))
             .count();
-        let w = FnWriter {
+        let mut w = FnWriter {
             cx,
             d,
             vars: def_body.variables(),
@@ -1082,13 +1093,10 @@ impl<'a> FnWriter<'a> {
             callref_buf: None,
             // A store instance's text parameter (`n_app@st1`, `parser/store_text.rs`) is a
             // store link: the IR reads and writes it as the field it names.
-            store_links: {
-                let vars = def_body.variables();
-                let seed: Vec<u16> = (0..vars.count())
-                    .filter(|&v| vars.is_store_text_link(v))
-                    .collect();
-                store_links(cx, def_body, &seed)
-            },
+            store_links: Vec::new(),
+            rooms: Vec::new(),
+            in_store: Vec::new(),
+            room_size: String::new(),
             ret,
             body: String::new(),
             temps: Vec::new(),
@@ -1242,6 +1250,7 @@ impl<'a> FnWriter<'a> {
             arm_fns: Vec::new(),
             param_decls: std::collections::HashMap::new(),
         };
+        w.link_places(&[]);
         cx.facts.borrow_mut().enter_fn(cx.data, d);
         crate::opt::range::enter_home(cx.data, d);
         w
@@ -1400,23 +1409,138 @@ impl FnWriter<'_> {
     /// a store link — a `loft_ref` to the place — as a `&` local bound to a field is.
     pub(crate) fn places(mut self, mask: u64) -> Self {
         if mask != 0 {
-            let def_body = self.cx.data.body(self.d);
-            let mut seed: Vec<u16> = self
-                .vars
-                .arguments()
-                .iter()
-                .enumerate()
-                .filter(|&(i, &a)| mask & (1 << i) != 0 || self.vars.is_store_text_link(a))
-                .map(|(_, &a)| a)
-                .collect();
-            for v in 0..self.vars.count() {
-                if self.vars.is_store_text_link(v) && !seed.contains(&v) {
-                    seed.push(v);
-                }
-            }
-            self.store_links = store_links(self.cx, def_body, &seed);
+            let args = self.vars.arguments();
+            let handed = (0..64).filter(|i| mask >> i & 1 != 0);
+            self.link_places(
+                &handed
+                    .filter_map(|i| args.get(i).copied())
+                    .collect::<Vec<_>>(),
+            );
         }
         self
+    }
+
+    /// Which `&` variables are places in a store, where the parameters `handed` are: a store
+    /// instance's text parameter (`n_app@st1`, `parser/store_text.rs`), which the IR reads and
+    /// writes as the field it names, and each link that names places only, a variable in its
+    /// room among them.
+    fn link_places(&mut self, handed: &[u16]) {
+        let (cx, d) = (self.cx, self.d);
+        let mut seed: Vec<u16> = (0..self.vars.count())
+            .filter(|&v| handed.contains(&v) || self.vars.is_store_text_link(v))
+            .collect();
+        let mut at = String::from("0");
+        if !handed.is_empty() && self.gen_elem.is_none() {
+            for (v, room) in
+                super::place_form::Links::of(cx.data, d).rooms(cx, self.vars, &self.shapes, handed)
+            {
+                seed.push(v);
+                let size = match self.shapes[v as usize] {
+                    _ if matches!(room, super::place_form::Room::Member(_)) => "8".to_string(),
+                    c @ CType::Tuple(_) => format!("(sizeof({}) + 7) / 8 * 8", held(cx, c)),
+                    _ => "8".to_string(),
+                };
+                self.rooms.push((v, room, at.clone()));
+                at = format!("{at} + {size}");
+            }
+        }
+        self.in_store = store_links(cx, cx.data.body(d), &seed);
+        self.store_links.clone_from(&self.in_store);
+        for (v, room, _) in &self.rooms {
+            self.store_links[*v as usize] = matches!(room, super::place_form::Room::Field);
+        }
+        if !self.rooms.is_empty() {
+            self.room_size = at;
+        }
+    }
+
+    /// Where the variable `v` lies in the record of the rooms, if it has one.
+    fn room(&self, v: u16) -> Option<&str> {
+        self.rooms
+            .iter()
+            .find(|(r, room, _)| *r == v && !matches!(room, super::place_form::Room::Member(_)))
+            .map(|(_, _, at)| at.as_str())
+    }
+
+    /// The members of the tuple `v` that lie in the record of the rooms, each with its place.
+    fn roomed_members<'b>(&'b self, v: u16) -> Vec<(&'b super::place_form::Member, String)> {
+        let of = |(r, room, at): &'b (u16, super::place_form::Room, String)| match room {
+            super::place_form::Room::Member(m) if *r == v => {
+                Some((m, format!("loft_field(cx, loft_room, {at})")))
+            }
+            _ => None,
+        };
+        self.rooms.iter().filter_map(of).collect()
+    }
+
+    /// The tuple `v` takes its members from the record of the rooms, before it is read whole.
+    fn take_members(&mut self, v: u16, ind: usize) {
+        let name = self.var(v);
+        let take = |(m, at): &(&super::place_form::Member, String)| {
+            format!("{name}.f{} = {};", m.i, m.read(at))
+        };
+        let lines: Vec<String> = self.roomed_members(v).iter().map(take).collect();
+        for l in lines {
+            self.line(ind, &l);
+        }
+    }
+
+    /// Those members take what was written to the tuple `v`: to its member `only`, or to all.
+    fn give_members(&mut self, v: u16, only: Option<u16>, ind: usize) {
+        let name = self.var(v);
+        let give = |(m, at): &(&super::place_form::Member, String)| {
+            let value = format!("{name}.f{}", m.i);
+            only.is_none_or(|i| i == m.i).then(|| m.write(at, &value))
+        };
+        let lines: Vec<String> = self.roomed_members(v).iter().filter_map(give).collect();
+        for l in lines {
+            self.line(ind, &l);
+        }
+    }
+
+    /// The store place of the variable, or the tuple member, that `OpCreateStack` names.
+    fn room_place(&self, x: &Value) -> Option<String> {
+        if let Value::TupleGet(v, i) = x.unspan()
+            && let Some((_, at)) = self.roomed_members(*v).into_iter().find(|(m, _)| m.i == *i)
+        {
+            return Some(at);
+        }
+        let (v, member) = match x.unspan() {
+            Value::Var(v) => (*v, String::new()),
+            Value::TupleGet(v, i) => (
+                *v,
+                format!(
+                    " + offsetof({}, f{i})",
+                    held(self.cx, self.shapes[*v as usize])
+                ),
+            ),
+            _ => return None,
+        };
+        let at = self.room(v)?;
+        Some(format!("loft_field(cx, loft_room, {at}{member})"))
+    }
+
+    /// The declarations of the variables in their rooms.
+    fn declare_rooms(&self, out: &mut String) {
+        for (v, room, at) in &self.rooms {
+            if matches!(room, super::place_form::Room::Member(_)) {
+                continue;
+            }
+            let (c, name) = (self.shapes[*v as usize], self.var_addr(*v));
+            if matches!(room, super::place_form::Room::Field) {
+                let _ = writeln!(
+                    out,
+                    "    loft_ref {name} = loft_field(cx, loft_room, {at});"
+                );
+                continue;
+            }
+            let c_type = held(self.cx, c);
+            let _ = writeln!(
+                out,
+                "    {c_type} {name}__in = {};\n    {c_type} *{name} = loft_place(cx, loft_field(cx, loft_room, {at}), 0);\n    *{name} = {name}__in;",
+                self.cx.initial(c)
+            );
+        }
     }
 
     /// This is an `__inv` twin (`@FR-R-Inputs`): `frame` is the headers its caller hands it,
@@ -1648,6 +1772,9 @@ impl FnWriter<'_> {
             })
         {
             let c = self.shapes[v];
+            if self.room(v as u16).is_some() {
+                continue;
+            }
             if self.store_links[v] {
                 let name = var_name(self.cx, self.d, v as u16);
                 let _ = writeln!(out, "    loft_ref {name} = {{ 0xFFFF, 0, 0, 0 }};");
@@ -1670,6 +1797,7 @@ impl FnWriter<'_> {
                 self.cx.initial(c)
             );
         }
+        self.declare_rooms(&mut out);
         self.declare_temps(&mut out);
         // An empty entry is a slot reserved by a choice that then declined (`tr_choice_of_two`).
         for d in self.decls.iter().filter(|d| !d.is_empty()) {
@@ -1695,8 +1823,11 @@ impl FnWriter<'_> {
             self.cx.gen_decls.borrow_mut().push_str(&decls);
             self.cx.gen_bodies.borrow_mut().push_str(&bodies);
         }
-        let out = self.rank_tokens(out);
-        Ok((self.park_work_texts(out), statements))
+        let mut out = self.park_work_texts(self.rank_tokens(out));
+        if !self.room_size.is_empty() {
+            out.insert_str(0, &format!("{ROOM}{}*/\n", self.room_size));
+        }
+        Ok((out, statements))
     }
 
     /// `@FR-R-WorkPark`: a frame's work texts — the `__work…` texts the parser builds a text into, owned by
@@ -1951,6 +2082,9 @@ impl FnWriter<'_> {
     /// passed by pointer (`Cx::vr_ptr_params`) is spelled the same way.
     fn var(&self, v: u16) -> String {
         let name = var_name(self.cx, self.d, v);
+        if self.room(v).is_some() {
+            return format!("(*{name}_rm)");
+        }
         // @PLN219 — a `&S` parameter whose `S` is held out of line points at a slot cell, which
         // may name a field: read through the test.  Written only by `link_rebind`.
         if self.links[v as usize] && self.cx.data.slot_link_def(self.vars.tp(v)).is_some() {
@@ -1965,7 +2099,9 @@ impl FnWriter<'_> {
     /// `v`'s address: the variable's own, or the one a link holds — a slot cell's pointer
     /// itself, never the read [`Self::var`] spells for it (@PLN219).
     fn var_addr(&self, v: u16) -> String {
-        if self.links[v as usize] || self.vr_ptr[v as usize] {
+        if self.room(v).is_some() {
+            format!("{}_rm", var_name(self.cx, self.d, v))
+        } else if self.links[v as usize] || self.vr_ptr[v as usize] {
             var_name(self.cx, self.d, v)
         } else {
             format!("&{}", self.var(v))
@@ -6827,7 +6963,9 @@ impl FnWriter<'_> {
                 {
                     return Ok(());
                 }
-                self.set_stmt(*var, x, ind)
+                self.set_stmt(*var, x, ind)?;
+                self.give_members(*var, None, ind);
+                Ok(())
             }
             Value::TuplePut(var, i, x) => {
                 let CType::Tuple(id) = self.shapes[*var as usize] else {
@@ -6839,6 +6977,7 @@ impl FnWriter<'_> {
                     .ok_or("a tuple index out of range")?;
                 let target = format!("{}.f{i}", self.var(*var));
                 self.assign(x, &target, c, ind)?;
+                self.give_members(*var, Some(*i), ind);
                 self.flush(ind);
                 Ok(())
             }
@@ -9064,8 +9203,10 @@ impl FnWriter<'_> {
     /// `min`, on `OpVarRef(v)` — the place itself.
     fn link_access(&self, v: u16, value: Option<&Value>) -> Result<Value, String> {
         use crate::data::Type;
-        let Type::RefVar(tp) = self.vars.tp(v).base() else {
-            return Err("a store link that is not a link".into());
+        let tp = match self.vars.tp(v).base() {
+            Type::RefVar(tp) => tp,
+            _ if self.room(v).is_some() => self.vars.tp(v),
+            _ => return Err("a store link that is not a link".into()),
         };
         let narrow = crate::data::NarrowSlot::of_type(tp);
         let (get, set) = match tp.base() {
@@ -9260,6 +9401,7 @@ impl FnWriter<'_> {
                 self.expr(&read, ind)
             }
             Value::Var(var) => {
+                self.take_members(*var, ind);
                 let name = self.var(*var);
                 Ok(match self.shapes[*var as usize] {
                     CType::Text if self.text_held(*var) => {
@@ -9271,6 +9413,13 @@ impl FnWriter<'_> {
             }
             Value::TupleGet(var, i) => {
                 let c = self.shape_of(&Value::TupleGet(*var, *i))?;
+                if let Some((m, at)) = self
+                    .roomed_members(*var)
+                    .into_iter()
+                    .find(|(m, _)| m.i == *i)
+                {
+                    return Ok(E::new(m.read(&at), kind_of(c)));
+                }
                 let place = format!("{}.f{i}", self.var(*var));
                 if c == CType::Text {
                     return Ok(E::new(format!("loft_view(cx, &{place})"), K::View));
@@ -9921,15 +10070,13 @@ impl FnWriter<'_> {
             }
         }
         let (values, mut places) = self.link_args(d, args, &shapes, &mut xs, ind)?;
-        // A function of another file is handed every link as a store place, or none (`place_form`).
+        // A function of another file is handed every link as a store place, or none (`place_form`);
+        // one of this file, each link its own links join with a place.
         let mut spilled = 0;
-        if places != 0 && !native && !cx.body_seen(self.d, d) {
-            if let Some(why) = cx.place_refused(d) {
-                return Err(why);
-            }
-            let all = cx.place_form(d);
+        if places != 0 && !native {
+            let all = cx.places_handed(d, places, cx.body_seen(self.d, d));
             spilled = all & !places;
-            places |= all;
+            places = all;
         }
         let ret = if vr_key.is_none() && !native && places != 0 {
             cx.return_ctype(d, places).unwrap_or(ret)
@@ -10700,11 +10847,16 @@ impl FnWriter<'_> {
             Value::Var(v) if self.store_links[*v as usize] => {
                 Ok(Some(var_name(self.cx, self.d, *v)))
             }
+            Value::Call(op, xs)
+                if self.cx.data.def(*op).name() == "OpCreateStack" && !self.rooms.is_empty() =>
+            {
+                Ok(xs.first().and_then(|x| self.room_place(x)))
+            }
             Value::Call(op, call_args)
                 if matches!(
                     self.cx.data.def(*op).name(),
                     "OpGetField" | "OpGetVector" | "OpVarRef"
-                ) || call_returns_store_place_in(self.cx, *op, call_args, &self.store_links) =>
+                ) || call_returns_store_place_in(self.cx, *op, call_args, &self.in_store) =>
             {
                 let e = self.expr(a, ind)?;
                 let t = self.temp(CType::Ref);
@@ -14245,7 +14397,7 @@ fn store_links(cx: &Cx, def_body: &crate::data::Body, seed: &[u16]) -> Vec<bool>
             }
             let all_places = binds[v].iter().all(|x| match x.unspan() {
                 Value::Call(d, xs) => match cx.data.def(*d).name() {
-                    "OpCreateStack" => false,
+                    "OpCreateStack" => names_a_room(xs, &store),
                     "OpVarRef" => matches!(xs.as_slice(), [Value::Var(a)] if store[*a as usize]),
                     "OpGetField" | "OpGetVector" | "OpVectorRef" => true,
                     _ => call_returns_store_place_in(cx, *d, xs, &store),
@@ -14383,11 +14535,16 @@ fn call_ref_returns_store_place_in(
     true
 }
 
+/// Does `OpCreateStack(xs)` name a variable, or a member of a tuple, that lies in a store?
+fn names_a_room(xs: &[Value], store: &[bool]) -> bool {
+    matches!(xs, [Value::Var(v) | Value::TupleGet(v, _)] if store.get(*v as usize) == Some(&true))
+}
+
 fn arg_is_store_place_in(cx: &Cx, a: &Value, store: &[bool]) -> bool {
     match a.unspan() {
         Value::Var(v) => store.get(*v as usize).copied().unwrap_or(false),
         Value::Call(op, args) => match cx.data.def(*op).name() {
-            "OpCreateStack" => false,
+            "OpCreateStack" => names_a_room(args, store),
             "OpVarRef" => {
                 matches!(args.as_slice(), [Value::Var(v)] if store.get(*v as usize).copied().unwrap_or(false))
             }

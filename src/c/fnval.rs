@@ -441,10 +441,7 @@ impl Cx<'_> {
         }
         let mut mask = mask & !text_bits;
         if mask != 0 {
-            if let Some(why) = self.place_refused(callee) {
-                return Err(why);
-            }
-            mask |= self.place_form(callee);
+            mask = self.places_handed(callee, mask, false);
         }
         let key = crate::twins::TwinKey::from_places(callee, mask);
         if !key.is_plain() {

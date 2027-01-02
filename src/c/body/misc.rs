@@ -65,7 +65,10 @@ impl FnWriter<'_> {
             }
             // The place a store link names (`c = &v[1]`): its `loft_ref`.
             ("OpVarRef", [Value::Var(v)]) if self.store_links[*v as usize] => {
-                Ok(E::new(super::var_name(self.cx, self.d, *v), K::Ref))
+                Ok(E::new(self.var_addr(*v), K::Ref))
+            }
+            ("OpCreateStack", [x]) if let Some(place) = self.room_place(x) => {
+                Ok(E::new(place, K::Ref))
             }
             // `@FR-B-RefType-Return` — a stack-backed `&scalar` / `&text` parameter or link
             // returned by a `-> &T` function: its C pointer.
