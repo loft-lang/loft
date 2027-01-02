@@ -88,6 +88,7 @@ use lil_layout;
 use lil_layout_base;
 use name_view;
 use lil_placement_rt;
+use el_ir;
 
 pub struct TestOutcome {
   pub fn_name: text,

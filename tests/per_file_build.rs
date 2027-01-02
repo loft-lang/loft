@@ -3715,6 +3715,63 @@ fn main() {
     }
 }
 
+/// `@FR-F-Package` — the program's own file is no library of it where a library `use`s it: a program
+/// and a library that `use` each other answer alike on every run, and the library is built again
+/// when the program's file changed (loft#3757).  By hand: `inner` is 3 + 7, `twice(3)` is
+/// (2 + 3) + 8 + 7 * 1000; with the constant at 8 they are 11 and 8013.
+/// @falsified-at 816557a227: the second run wrote no code for the functions `q.loft` declares.
+#[test]
+fn a_library_that_uses_the_programs_own_file_is_built_once() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    for (flags, entry) in [
+        (&["--native"][..], "fn main()"),
+        (&["--tests", "--native"][..], "fn test_both()"),
+    ] {
+        let dir = scratch(&format!("own_file_used_{}", flags.len()));
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(&dir).expect("program dir");
+        let q = |limit: u32| {
+            format!(
+                "use p;\npub const LIMIT = {limit};\n\
+                 pub fn grow(a: text, b: integer) -> integer {{ len(a) + b }}\n\
+                 pub fn inner() -> integer {{ grow(\"abc\", LIMIT) }}\n\
+                 pub struct Fire {{ pub n: integer }}\n\
+                 pub fn hit(f: Fire) -> integer {{ f.n }}\n\
+                 {entry} {{ println(\"{{inner()}} {{p::twice(3)}}\"); }}\n"
+            )
+        };
+        fa::write(dir.join("q.loft"), q(7)).expect("write q");
+        fa::write(
+            dir.join("p.loft"),
+            "use q::*;\npub fn twice(n: integer) -> integer {\n  \
+             grow(\"ab\", n) + hit(Fire { n: 8 }) + LIMIT * 1000\n}\n",
+        )
+        .expect("write p");
+        let answers = |want: &str, run: &str| {
+            let out = loft::platform::process::harness_command(loft)
+                .current_dir(&dir)
+                .args(flags)
+                .arg("q.loft")
+                .output()
+                .expect("run loft");
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                said.lines().any(|l| l.trim() == want),
+                "{flags:?}, the {run} run: {said}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        for run in ["first", "second", "third"] {
+            answers("10 7013", run);
+        }
+        fa::write(dir.join("q.loft"), q(8)).expect("edit q");
+        for run in ["edited", "second edited"] {
+            answers("11 8013", run);
+        }
+        let _ = fa::remove_dir_all(&dir);
+    }
+}
+
 /// `@FR-E-Place` — a function of another file that calls itself in a write to one list, called
 /// beside a write to another: both writes go to the element their index named, in a file built
 /// alone too.  By hand: `three` inserts twice in `xs` and `ys` and once in `ds`, and 5 lands in the

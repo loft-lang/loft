@@ -63,6 +63,7 @@ use lil_placement_serve;
 use loft_root;
 use loft_version::LOFT_VERSION;
 use lil_version;
+use lil_install;
 
 fn is_output_path(s: text) -> boolean {
   s != "" && !s.starts_with("-") && !s.ends_with(".loft")

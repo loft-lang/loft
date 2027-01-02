@@ -15,6 +15,7 @@ use lil_exit;
 use lil_test_run;
 use lil_native_tests;
 use lil_per_file;
+use lil_c_driver;
 
 fn stem_of(p: text) -> text {
   if p.ends_with(".loft") {
