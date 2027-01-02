@@ -1153,6 +1153,10 @@ impl Parser {
         ref_code: Value,
         val_code: Value,
     ) -> Value {
+        if matches!(elm_tp.base(), Type::Function(..)) {
+            let pos = Value::Int(i32::from(d_pos));
+            return self.fn_element_write(ref_code, pos, &val_code, elm_tp);
+        }
         let d_nr = self.data.type_def_nr(elm_tp);
         self.set_field_check(
             d_nr,

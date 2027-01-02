@@ -203,9 +203,15 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
           NdIf { cond: _, t: pt, f: pf } => if calls(e, pf, "OpNullRefSentinel") { el_ir::unspan(pt) } else if calls(e, pt, "OpNullRefSentinel") { el_ir::unspan(pf) } else { picked },
           _ => picked
         };
-        elem = match dst {
+        // (A function element's read is the pair of its number and no closure: the write is of the
+        // element the number is read from.)
+        read = match dst {
+          NdBlock { block: fb } => if fb[0].name == "fn_ref_field_read" && len(fb[0].operators) > 0 { el_ir::unspan(fb[0].operators[0]!) } else { dst },
+          _ => dst
+        };
+        elem = match read {
           NdCall { def_nr: _, args: da } => {
-            if element_read(e, dst) { dst } else if len(da) > 0 && element_read(e, da[0]!) { el_ir::unspan(da[0]!) } else { ir::NdNull }
+            if element_read(e, read) { read } else if len(da) > 0 && element_read(e, da[0]!) { el_ir::unspan(da[0]!) } else { ir::NdNull }
           },
           _ => ir::NdNull
         };
@@ -218,8 +224,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
             return el_ir::v_block([elem, a2[0]!], concrete, "tvtupleelem");
           }
           if cb0 is TyFunction {
-            fw0 = el_ex_object::fn_number_write(e, vars, elem, ir::NdInt { n: 0 }, a2[0]!, concrete);
-            if fw0 != null { return fw0!; }
+            return el_ex_object::fn_element_put(e, vars, elem, ir::NdInt { n: 0 }, a2[0]!, concrete);
           }
           return primitive_setter(e, concrete, elem, a2[0]!);
         }
@@ -416,8 +421,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
         out += [tw_el!];
       }
     } else if cb is TyFunction {
-      fw_el = el_ex_object::fn_number_write(e, vars, at, ir::NdInt { n: 0 }, src, concrete);
-      out += [fw_el ?? primitive_setter(e, concrete, at, src)];
+      out += [el_ex_object::fn_element_put(e, vars, at, ir::NdInt { n: 0 }, src, concrete)];
     } else {
       out += [primitive_setter(e, concrete, at, src)];
     }

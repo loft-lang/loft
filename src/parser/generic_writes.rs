@@ -163,10 +163,14 @@ impl Parser {
                 Value::Call(d, vec![elm, pos, src_value])
             }
             Type::Function(..) => {
-                // Plan-06 phase 4d.A.2 — fn-ref vector elements store the
-                // 4-byte i32 d_nr.  Same shape as `vectors.rs:1597`.
-                let d = data.def_nr("OpSetInt4");
-                Value::Call(d, vec![elm, pos, src_value])
+                // The element holds the function's number, which a value that is no local is
+                // projected to through a temporary: written in the instance's own frame
+                // (`fn_element_write`).
+                return Some(v_block(
+                    vec![elm, src_value],
+                    concrete.clone(),
+                    Self::TV_ELEM_SET,
+                ));
             }
             Type::Enum(_, false, _) => {
                 // Plain enum — variants encode as a small integer index.
@@ -936,6 +940,13 @@ impl Parser {
             && let [inner] = bl.operators.as_slice()
         {
             return Self::element_write_destination(inner, data);
+        }
+        // A function element's read is the pair of its number and no closure.
+        if let Value::Block(bl) = dest.unspan()
+            && bl.name == "fn_ref_field_read"
+            && let Some(Value::Call(_, number)) = bl.operators.first().map(Value::unspan)
+        {
+            return Self::element_write_destination(number.first()?, data);
         }
         let is_element_read = |v: &Value| {
             matches!(v.unspan(), Value::Call(d, _)

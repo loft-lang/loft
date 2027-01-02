@@ -3115,6 +3115,13 @@ impl Run<'_> {
             self.shapes_arg(&mut s2, a);
             if let Value::Var(x) = a.unspan() {
                 self.use_var(&s2, *x, "a call");
+                // A tuple is handed over by its members: each is read where the tuple is
+                // (loft#3793).  `LOFT_RECORDS_NO_TUPLE_USE=1` reads the name alone.
+                if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TUPLE_USE").is_some()) {
+                    for (m, _) in Self::members(&s2, *x) {
+                        self.use_var(&s2, m, "a call");
+                    }
+                }
             } else if matches!(a.unspan(), Value::Block(_))
                 && let Some(x) = Self::tail_var(a)
                 && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TAIL_USE").is_some())

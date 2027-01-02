@@ -2704,14 +2704,7 @@ impl Parser {
             // A vector element (and any other four-byte fn-ref slot) has no
             // `__closure_rec` half to receive a captured environment: the same
             // refusal the collection LITERAL gives, from its one home.
-            if !self.first_pass && self.fn_ref_source_captures(val) {
-                self.refuse_capturing_closure_in_collection();
-                return Value::Null;
-            }
-            let (dnr_val, mut ops) = self.fn_ref_slot_dnr(val, f_type);
-            let write = self.cl("OpSetInt4", &[host, pos, dnr_val]);
-            ops.push(write);
-            return v_block(ops, Type::Void, "fn_ref_slot_set");
+            return self.fn_element_write(host, pos, val, f_type);
         }
         if crate::parser::vectors::is_collection(f_type) {
             if let Value::Var(nr) = to.unspan() {
@@ -10026,7 +10019,9 @@ use #count instead"
         // answered the INNER element's 8: `reverse` on a `vector<vector<integer>>` emptied
         // all but one element, `[a, .., z]` read `z` as `[]`, and `insert` slid the
         // elements past each other.
-        if matches!(elm.base(), Type::Vector(..))
+        // A function value's element is its number alone (`fn_ref_slot_dnr`), not the number and
+        // closure record a local of the type holds (loft#3737).
+        if matches!(elm.base(), Type::Vector(..) | Type::Function(..))
             && let Some(row) = self.data.vector_element_type(elm, &mut self.database)
         {
             return i32::from(self.database.size(row));
@@ -10478,6 +10473,14 @@ use #count instead"
             scalar if crate::data::is_scalar(scalar) => {
                 let t = self.create_unique("ins_val", elm_tp);
                 self.vars.defined(t);
+                steps.push(v_set(t, elem));
+                Value::Var(t)
+            }
+            // A function value: one that holds captures is refused where the element is written.
+            Type::Function(..) if !self.fn_ref_source_captures(&elem) => {
+                let t = self.create_unique("ins_val", &elm_tp.without_deps());
+                self.vars.defined(t);
+                self.vars.set_skip_free(t);
                 steps.push(v_set(t, elem));
                 Value::Var(t)
             }

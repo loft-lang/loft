@@ -1209,6 +1209,8 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     } else if proj_vec {
       ivt = el_schema::content_type(e, el_types::base(vt_inner));
       el::cl(e, "OpCopyRecord", [ir::NdVar { n: fv }, w, ir::NdInt { n: ivt + 16384 }])
+    } else if el_types::base(vt_inner) is TyFunction {
+      el_ex_object::fn_element_put(e, vars, w, ir::NdInt { n: 0 }, ir::NdVar { n: fv }, vt_inner)
     } else if narrow_elem {
       // (A narrow element is written with its width's setter at its range's start.)
       el_ex_literal::elem_write(e, vt_inner, w, ir::NdVar { n: fv })

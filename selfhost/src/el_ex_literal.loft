@@ -2634,7 +2634,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         el::diag_error(e, it_tok, el_ex_object::CAPTURING_IN_COLLECTION);
         continue;
       }
-      fw = el_ex_object::fn_number_write(e, vars, at, ir::NdInt { n: 0 }, x.code, in_t);
+      fw = el_ex_object::fn_number_write(e, vars, at, ir::NdInt { n: 0 }, x.code, in_t, item: true);
       if fw == null {
         el::refuse(e, "a vector item of a function type that is no named function or local");
         return refused_build();

@@ -2982,7 +2982,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   fwd_elem = e.first_pass && match el_types::base(elm) { TyUnknown { n: fun } => fun > 0, _ => false };
   // (A keyed collection has no positions: it is matched as a whole, its elements never read.)
   is_vec_subj = el_types::base(x.tp) is TyVector;
-  if is_vec_subj && !(el_convert::plain_scalar(elm) || elm is TyText || sed >= 0 || pstruct || penum || (elm is TyVector) || tup_td >= 0 || opt_ok || fwd_elem) || (narrow && (e.first_pass && false)) {
+  if is_vec_subj && !(el_convert::plain_scalar(elm) || elm is TyText || elm is TyFunction || sed >= 0 || pstruct || penum || (elm is TyVector) || tup_td >= 0 || opt_ok || fwd_elem) || (narrow && (e.first_pass && false)) {
     el::refuse(e, "a vector match over this element type: {type_kind(elm)}");
     return void;
   }
