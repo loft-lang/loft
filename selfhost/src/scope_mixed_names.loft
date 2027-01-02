@@ -20,12 +20,12 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
 use scope_capture_builds;
 use scope_capture_adoption;
 use scope_closure_keep;
 use scope_displaced_closure;
 use scope_wrapper_chains;
+use scope_state;
 
 // What the body does with one fn local: the record locals of the closures built for it, whether it
 // is given a call's closure, and whether it is given or used in a way that is none of these.
@@ -65,7 +65,7 @@ fn under_a_wrapper(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<int
   }
   names: vector<Name> = [for v in 0..scope_fn::count(f) if names_a_closure(f, v) { Name { f: v } }];
   read_names(b, f, code, names, true);
-  lives = scope_capture_adoption::lifetimes_of(scope_scan::ops_of(b), b, code);
+  lives = scope_capture_adoption::lifetimes_of(scope_state::ops_of(b), b, code);
   for n in names {
     if len(n.built) != 1 || len([for p in over if p.value == n.f { 1 }]) == 0 {
       continue;
@@ -78,7 +78,7 @@ fn under_a_wrapper(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<int
       at += 1;
       for p in over {
         if p.value == from {
-          scope_scan::set_add(reach, p.name);
+          scope_state::set_add(reach, p.name);
         }
       }
     }
@@ -109,7 +109,7 @@ fn beside_a_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integ
   if len(mixed) == 0 {
     return out;
   }
-  lives = scope_capture_adoption::lifetimes_of(scope_scan::ops_of(b), b, code);
+  lives = scope_capture_adoption::lifetimes_of(scope_state::ops_of(b), b, code);
   for n in mixed {
     if scope_capture_adoption::outlive(lives, n.built[0]!, [n.f]) {
       out += [n.built[0]!];

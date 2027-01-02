@@ -20,10 +20,10 @@ ELEMENT = -1;
 // The place one source is built in: the variable it starts at, the fields and elements from
 // there, and which variables beside it may reach the same record.
 pub struct Place {
-  src: integer,
-  root: integer,
-  steps: vector<integer>,
-  others: vector<boolean>
+  pub src: integer,
+  pub root: integer,
+  pub steps: vector<integer>,
+  pub others: vector<boolean>
 }
 
 // What a node names inside one variable's own record (`root` is -1 where it names none), and

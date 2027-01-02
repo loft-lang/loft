@@ -10,21 +10,21 @@
 use ir;
 use binds;
 use scope_fn;
-use scope_scan;
 use scope_free_vars;
 use scope_get_free_vars;
 use ir_pass_tree;
+use scope_state;
 
 // port: release_lifts_on_exits — release the temps `var_order` holds from `from` on at each exit of
 // the operands that run after the bind of the temp, in `preamble` and in `ls`.
 // `LOFT_NO_EXIT_LIFT_RELEASE=1` leaves every exit as it is.
-pub fn release_lifts_on_exits(s: scope_scan::Scopes, b: ir::Bundle, from: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
+pub fn release_lifts_on_exits(s: scope_state::Scopes, b: ir::Bundle, from: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
   if from >= len(s.var_order) || env_variable("LOFT_NO_EXIT_LIFT_RELEASE") != null || !(any_leaves(preamble, 0) || any_leaves(ls, 0)) {
     return;
   }
   order: vector<integer> = [for v in s.var_order { v }];
   for lift in order[from..] {
-    if scope_scan::get(s.var_scope, lift) != s.scope {
+    if scope_state::get(s.var_scope, lift) != s.scope {
       continue;
     }
     bound = -1;

@@ -22,14 +22,14 @@ use ir_pass_tree;
 use opt_vr_disturb;
 use opt_vr_fnvalue;
 use written_params;
-use scope_args;
 use scope_fn;
 use scope_held_places;
 use scope_link_keep;
 use scope_pure;
 use scope_reshape_refusals;
 use scope_view_walk;
-use scope_link_reaim;
+use scope_ask;
+use scope_state;
 
 pub const HELD = "_called_";
 pub const GROUP_WRITE = "group_write";
@@ -50,7 +50,7 @@ fn has_group_write_choice(n: ir::Node) -> boolean {
   false
 }
 
-fn settle_group_write_node(b: ir::Bundle, n: ir::Node, f: ir::Function, dist: scope_held_places::MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>) -> ir::Node {
+fn settle_group_write_node(b: ir::Bundle, n: ir::Node, f: ir::Function, dist: scope_held_places::MoveDist, defs: own::Defs, seen: &vector<scope_state::SeenCallee>) -> ir::Node {
   kids = scope_fn::children(n);
   out = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { settle_group_write_node(b, c, f, dist, defs, seen) }]) };
   match out {
@@ -104,7 +104,7 @@ pub fn choose_group_writes(b: ir::Bundle, std_end: integer) {
   vw = scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b, std_end));
   dist = scope_held_places::MoveDist { dmap: vw.dmap, dstart: vw.dstart, dend: vw.dend, dhas: vw.dhas };
   ops = own::ops_of(b);
-  seen: vector<scope_link_reaim::SeenCallee> = [];
+  seen: vector<scope_state::SeenCallee> = [];
   for d in writing {
     f = b.data.bodies[d]!.variables;
     defs = if has_fn_var(f) { own::function_defs(b, d, ops) } else { own::new_defs() };
@@ -229,7 +229,7 @@ fn written_operand(name: text) -> integer {
   if tw >= 0 {
     return tw;
   }
-  if scope_args::is_vector_mutator(name) || scope_held_places::is_growth_op(name) || name == "OpHashRemove" || name == "OpCreateStack" {
+  if scope_ask::is_vector_mutator(name) || scope_held_places::is_growth_op(name) || name == "OpHashRemove" || name == "OpCreateStack" {
     return 0;
   }
   -1

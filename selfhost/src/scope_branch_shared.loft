@@ -7,11 +7,11 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
 use scope_closure_keep;
 use scope_capture_builds;
 use scope_capture_adoption;
-use scope_free_vars;
+use scope_ask;
+use scope_state;
 
 // What fn-ref local `v` may hold: the closures, each `local * 4294967296 + assignment count` of
 // the local that first held it, and whether a branch chose — an arm that captures nothing names
@@ -60,10 +60,10 @@ fn fn_value(sw: SharedWalk, n: ir::Node, fresh: integer, out: Held) {
     NdVar { n: x } => {
       at = held_at(sw.held, x);
       if at < 0 {
-        scope_scan::set_add(out.roots, x * ROOT);
+        scope_state::set_add(out.roots, x * ROOT);
       } else {
         for r in sw.held[at]!.roots {
-          scope_scan::set_add(out.roots, r);
+          scope_state::set_add(out.roots, r);
         }
         if sw.held[at]!.branch {
           out.branch = true;
@@ -89,10 +89,10 @@ fn fn_value(sw: SharedWalk, n: ir::Node, fresh: integer, out: Held) {
     NdNull => {},
     NdFnRef { var: r } => {
       if r >= 0 && r != scope_fn::NONE {
-        scope_scan::set_add(out.roots, fresh);
+        scope_state::set_add(out.roots, fresh);
       }
     },
-    _ => { scope_scan::set_add(out.roots, fresh); }
+    _ => { scope_state::set_add(out.roots, fresh); }
   }
 }
 
@@ -127,7 +127,7 @@ fn meet(sw: SharedWalk, other: vector<Held>) {
       sw.held[at]!.branch = true;
     }
     for r in theirs.roots {
-      scope_scan::set_add(sw.held[at]!.roots, r);
+      scope_state::set_add(sw.held[at]!.roots, r);
     }
   }
 }
@@ -142,7 +142,7 @@ fn set_on_one_path(sw: SharedWalk, one: Held) {
   }
   if scope_fn::is_argument(sw.f, one.v) {
     one.branch = true;
-    scope_scan::set_add(one.roots, one.v * ROOT);
+    scope_state::set_add(one.roots, one.v * ROOT);
   }
 }
 
@@ -157,7 +157,7 @@ fn note_capture(sw: SharedWalk, w: integer, c: integer) {
         sw.caps[i]!.branch = true;
       }
       for r in roots {
-        scope_scan::set_add(sw.caps[i]!.roots, r);
+        scope_state::set_add(sw.caps[i]!.roots, r);
       }
       return;
     }
@@ -176,9 +176,9 @@ fn visit(b: ir::Bundle, sw: SharedWalk, n: ir::Node) {
       then = copy_held(sw.held);
       sw.held = before;
       visit(b, sw, e);
-      if scope_free_vars::expr_ends_in_return(e) {
+      if scope_ask::expr_ends_in_return(e) {
         sw.held = then;
-      } else if !scope_free_vars::expr_ends_in_return(t) {
+      } else if !scope_ask::expr_ends_in_return(t) {
         meet(sw, then);
       }
     },
@@ -197,9 +197,9 @@ fn visit(b: ir::Bundle, sw: SharedWalk, n: ir::Node) {
       // A name set to null holds nothing to share: the scope pass empties each name where it
       // lets go, and this walk answers the same before that pass and after.
       if v >= 0 && is_fn_local(sw.f, v) && !(scope_fn::is_null(inner)) {
-        k = scope_scan::get(sw.count, v);
+        k = scope_state::get(sw.count, v);
         k = if k < 0 { 1 } else { k + 1 };
-        scope_scan::put(sw.count, v, k);
+        scope_state::put(sw.count, v, k);
         now = Held { v: v, roots: [], branch: false };
         fn_value(sw, inner, v * ROOT + k, now);
         at = held_at(sw.held, v);
@@ -213,7 +213,7 @@ fn visit(b: ir::Bundle, sw: SharedWalk, n: ir::Node) {
     NdCall { def_nr, args } => {
       if def_nr == sw.set_dbref && len(args) > 2 {
         w = match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
-        c = scope_capture_builds::filled_capture(b, args[2]);
+        c = scope_ask::filled_capture(b, args[2]);
         if w >= 0 && c >= 0 && c % 2 == 1 && scope_capture_builds::is_record_local(sw.f, w) {
           note_capture(sw, w, c / 2);
         }
@@ -326,7 +326,7 @@ fn borrow_group(b: ir::Bundle, f: ir::Function, code: ir::Node, caps: vector<FnC
     for j in leavers {
       if caps[j]!.w == caps[i]!.w && !caps[j]!.branch {
         for r in caps[j]!.roots {
-          scope_scan::set_add(named, r);
+          scope_state::set_add(named, r);
         }
       }
     }
@@ -343,7 +343,7 @@ fn borrow_group(b: ir::Bundle, f: ir::Function, code: ir::Node, caps: vector<FnC
     owns = !scope_fn::has(confined, caps[i]!.w) && !(covered && caps[i]!.branch);
     if !owns {
       match scope_fn::base(scope_fn::tp(f, caps[i]!.w)) {
-        TyReference { n: record } => { scope_scan::set_add(out, record * 65536 + caps[i]!.c); },
+        TyReference { n: record } => { scope_state::set_add(out, record * 65536 + caps[i]!.c); },
         _ => {}
       }
     }

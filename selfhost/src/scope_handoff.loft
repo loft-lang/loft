@@ -14,8 +14,6 @@ use ir;
 use type_hooks;
 use own;
 use scope_fn;
-use scope_scan;
-use scope_args;
 use scope_backings;
 use scope_drops;
 use scope_witness;
@@ -23,6 +21,8 @@ use opt_lease;
 use scope_join_rewrite;
 use scope_handles;
 use yield_hand;
+use scope_ask;
+use scope_state;
 
 // A `(destination, source)` pair as `per_path_pairs` holds it.
 pub fn pair(dst: integer, src: integer) -> integer {
@@ -31,7 +31,7 @@ pub fn pair(dst: integer, src: integer) -> integer {
 
 // The side of `v = src` that stops dropping (the
 // source), -1 where the copy moves nothing.  `@FR-H-Drop`: responsibility moves with a copy.
-pub fn copy_moves_drop_from(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, src: integer, buffer_dst: boolean) -> integer {
+pub fn copy_moves_drop_from(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, v: integer, src: integer, buffer_dst: boolean) -> integer {
   if v == src
     || (!buffer_dst && scope_fn::is_argument(f, v) && !scope_drops::is_promoted_ret_buffer(s, b, f, v))
     || scope_fn::is_captured(f, v)
@@ -103,7 +103,7 @@ fn refilled_walk(n: ir::Node, f: ir::Function, h: Homes) {
         }
         home = h.first[v]!;
         if home != here && scope_fn::has(h.path, home) && !(inner is NdNull) && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) {
-          scope_scan::set_add(h.out, v);
+          scope_state::set_add(h.out, v);
         }
       }
     },
@@ -142,7 +142,7 @@ pub fn per_path_handoffs(code: ir::Node, refilled: vector<integer>) -> vector<in
     arm_copies(code, copies);
     for p in copies {
       if scope_fn::has(refilled, p % 65536) {
-        scope_scan::set_add(out, p);
+        scope_state::set_add(out, p);
       }
     }
   }
@@ -181,7 +181,7 @@ fn arm_copies(a: ir::Node, out: vector<integer>) {
   match a { NdSpan { inner } => { arm_copies(inner, out); return; }, _ => {} }
   match a {
     NdSet { var: v, inner } => match scope_fn::unspan(inner) {
-      NdVar { n: src } => scope_scan::set_add(out, pair(v, src)),
+      NdVar { n: src } => scope_state::set_add(out, pair(v, src)),
       _ => {}
     },
     _ => {}
@@ -207,13 +207,13 @@ fn arm_copies(a: ir::Node, out: vector<integer>) {
 
 // The whole-value copies written inside a LOOP
 // body that stop their DESTINATION (`per_path_stops`).
-pub fn loop_self_stopping_copies(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+pub fn loop_self_stopping_copies(s: scope_state::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   loop_copies_walk(s, b, code, f, out);
   out
 }
 
-fn loop_copies_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
+fn loop_copies_walk(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
   match n { NdSpan { inner } => { loop_copies_walk(s, b, inner, f, out); return; }, _ => {} }
   match n {
     NdLoop { block } => for op in block[0].operators {
@@ -240,7 +240,7 @@ fn loop_copies_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fu
   }
 }
 
-fn self_stopping_in(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
+fn self_stopping_in(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
   match n {
     NdSpan { inner } => { self_stopping_in(s, b, inner, f, out); return; },
     _ => {}
@@ -248,7 +248,7 @@ fn self_stopping_in(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fu
   match n {
     NdSet { var: v, inner } => match scope_fn::unspan(inner) {
       NdVar { n: src } => if per_path_stops(s, b, f, v, src) == v {
-        scope_scan::set_add(out, pair(v, src));
+        scope_state::set_add(out, pair(v, src));
       },
       _ => {}
     },
@@ -276,13 +276,13 @@ fn self_stopping_in(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fu
 
 // The side a whole-value copy written in a branch arm
 // stops on the path that runs it, -1 for none.
-pub fn per_path_stops(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, dst: integer, src: integer) -> integer {
+pub fn per_path_stops(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, dst: integer, src: integer) -> integer {
   copy_moves_drop_from(s, b, f, dst, src, false)
 }
 
 // The store whose elements' release a
 // whole-collection copy hands over, -1 for none.
-fn collection_copy_handoff(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
+fn collection_copy_handoff(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
   ends = collection_copy_ends(s, b, d_nr, args, f);
   if ends < 0 {
     return -1;
@@ -314,8 +314,8 @@ fn collection_copy_handoff(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, 
 
 // The `(destination, source)` locals of a
 // whole-collection copy as a pair, -1 for none.
-fn collection_copy_ends(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
-  nm = scope_args::def_name(b, d_nr);
+fn collection_copy_ends(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
+  nm = scope_ask::def_name(b, d_nr);
   if nm == "OpAppendVector" || nm == "OpReplaceVector" {
     if len(args) < 2 {
       return -1;
@@ -324,7 +324,7 @@ fn collection_copy_ends(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, arg
     if src < 0 {
       return -1;
     }
-    dst = scope_args::accessor_root_var(b, args[0]!);
+    dst = scope_ask::accessor_root_var(b, args[0]!);
     if dst < 0 {
       return -1;
     }
@@ -342,7 +342,7 @@ fn collection_copy_ends(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, arg
 
 // Is this the copy of a collection into the new element of a vector of vectors
 // (`OpCopyRecord(v, _elm_N, …)`)?
-fn is_element_copy(s: scope_scan::Scopes, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> boolean {
+fn is_element_copy(s: scope_state::Scopes, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> boolean {
   if d_nr != s.ops.copy_record || len(args) < 2 {
     return false;
   }
@@ -354,11 +354,11 @@ fn is_element_copy(s: scope_scan::Scopes, d_nr: integer, args: vector<ir::Node>,
 // answered by a lambda, copied into the caller's buffer; `[for … ]` staged for a write through a
 // `&` variable, loft#3004): nobody else names it, so its elements move with the copy and
 // the backing ends without their hooks (`@FR-H-Move`, loft#2984).  -1 for none.
-fn literal_copy_backing(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
+fn literal_copy_backing(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
   if d_nr < 0 || len(args) < 2 {
     return -1;
   }
-  nm = scope_args::def_name(b, d_nr);
+  nm = scope_ask::def_name(b, d_nr);
   copied = is_element_copy(s, d_nr, args, f);
   if nm != "OpAppendVector" && nm != "OpReplaceVector" && !copied {
     return -1;
@@ -377,12 +377,12 @@ fn literal_copy_backing(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, arg
     return -1;
   }
   bk = scope_fn::deps(f, t)[0]!;
-  if bk < scope_fn::count(f) && !scope_fn::is_argument(f, bk) && scope_fn::fn_label(f, bk).starts_with("__vdb_") && scope_args::accessor_root_var(b, dst) != bk && scope_drops::drop_hook(s, b, f, bk) != null { bk } else { -1 }
+  if bk < scope_fn::count(f) && !scope_fn::is_argument(f, bk) && scope_fn::fn_label(f, bk).starts_with("__vdb_") && scope_ask::accessor_root_var(b, dst) != bk && scope_drops::drop_hook(s, b, f, bk) != null { bk } else { -1 }
 }
 
 // Every store a whole-collection copy may move its elements out of: the one its source's type
 // names, and every other producer the source is bound to.
-fn collection_copy_backings(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> vector<integer> {
+fn collection_copy_backings(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> vector<integer> {
   first = collection_copy_handoff(s, b, d_nr, args, f);
   if first < 0 {
     lit = literal_copy_backing(s, b, d_nr, args, f);
@@ -396,7 +396,7 @@ fn collection_copy_backings(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer,
   dst = ends / 65536;
   src = ends % 65536;
   dst_deps = scope_fn::deps(f, dst);
-  for bk in scope_scan::list_of(s.vector_backings, src) + scope_scan::list_of(s.producer_owned, src) {
+  for bk in scope_state::list_of(s.vector_backings, src) + scope_state::list_of(s.producer_owned, src) {
     if bk != dst && !scope_fn::has(dst_deps, bk) && !scope_fn::has(out, bk) && scope_drops::drop_hook(s, b, f, bk) != null {
       out += [bk];
     }
@@ -406,17 +406,17 @@ fn collection_copy_backings(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer,
 
 // Every store `collection_copy_handoff` answers for a
 // copy anywhere in `code`, sorted.
-pub fn collection_handoffs(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+pub fn collection_handoffs(s: scope_state::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   collection_walk(s, b, code, f, out);
   scope_handles::sorted(out)
 }
 
-fn collection_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
+fn collection_walk(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
   match n { NdSpan { inner } => { collection_walk(s, b, inner, f, out); return; }, _ => {} }
   match n {
     NdCall { def_nr, args } => for bk in collection_copy_backings(s, b, def_nr, args, f) {
-      scope_scan::set_add(out, bk);
+      scope_state::set_add(out, bk);
     },
     _ => {}
   }
@@ -442,7 +442,7 @@ fn collection_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fun
 // The user variables a copy hands to a CONTAINER
 // inside a branch ARM, whose type owns a droppable, and those of `refilled` (`refilled_deeper`)
 // such a copy hands over anywhere; sorted.
-pub fn arm_container_handoffs(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function, refilled: vector<integer>) -> vector<integer> {
+pub fn arm_container_handoffs(s: scope_state::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function, refilled: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   arm_container_walk(s, b, code, f, out);
   if len(refilled) > 0 {
@@ -450,14 +450,14 @@ pub fn arm_container_handoffs(s: scope_scan::Scopes, b: ir::Bundle, code: ir::No
     arm_container_copies(s, b, code, f, copied);
     for src in copied {
       if scope_fn::has(refilled, src) {
-        scope_scan::set_add(out, src);
+        scope_state::set_add(out, src);
       }
     }
   }
   scope_handles::sorted(out)
 }
 
-fn arm_container_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
+fn arm_container_walk(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
   match n { NdSpan { inner } => { arm_container_walk(s, b, inner, f, out); return; }, _ => {} }
   match n {
     NdIf { t, f: e } => {
@@ -485,7 +485,7 @@ fn arm_container_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::
   }
 }
 
-fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir::Function, out: vector<integer>) {
+fn arm_container_copies(s: scope_state::Scopes, b: ir::Bundle, a: ir::Node, f: ir::Function, out: vector<integer>) {
   match a { NdSpan { inner } => { arm_container_copies(s, b, inner, f, out); return; }, _ => {} }
   match a {
     NdCall { def_nr, args } => {
@@ -499,7 +499,7 @@ fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir
         src = handle_handoff(s, def_nr, args, f);
       }
       if src >= 0 && !scope_fn::is_compiler_generated(f, src) && !scope_fn::is_argument(f, src) {
-        scope_scan::set_add(out, src);
+        scope_state::set_add(out, src);
       }
     },
     _ => {}
@@ -526,7 +526,7 @@ fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir
 // The generator handle an `OpSetDbRef(host, pos, g)` MOVES
 // into a field or an element (loft#1585), -1 for none.
 // loft#1585 — the generator local an `OpSetDbRef` moves into a field or an element, -1 for none.
-pub fn handle_handoff(s: scope_scan::Scopes, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
+pub fn handle_handoff(s: scope_state::Scopes, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
   if d_nr != s.ops.set_dbref || len(args) < 3 {
     return -1;
   }
@@ -545,7 +545,7 @@ pub fn caller_record_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> v
   caller_record_walk(b, code, copies, disqualified);
   targets: vector<integer> = [];
   for c in copies {
-    scope_scan::set_add(targets, c / 65536);
+    scope_state::set_add(targets, c / 65536);
   }
   targets = scope_handles::sorted(targets);
   marked: vector<integer> = [];
@@ -593,11 +593,11 @@ fn caller_record_walk(b: ir::Bundle, n: ir::Node, copies: vector<integer>, disqu
     NdSet { var: t, inner } => match scope_fn::unspan(inner) {
       NdVar { n: src } => { copies += [pair(t, src)]; },
       _ => if !scope_witness::holds_no_store(b, inner) {
-        scope_scan::set_add(disqualified, t);
+        scope_state::set_add(disqualified, t);
       }
     },
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       place = -1;
       if nm == "OpCopyRecord" {
         place = 1;
@@ -605,15 +605,15 @@ fn caller_record_walk(b: ir::Bundle, n: ir::Node, copies: vector<integer>, disqu
         place = 0;
       }
       if place >= 0 && place < len(args) {
-        root = scope_args::accessor_root_var(b, args[place]!);
+        root = scope_ask::accessor_root_var(b, args[place]!);
         if root >= 0 {
-          scope_scan::set_add(disqualified, root);
+          scope_state::set_add(disqualified, root);
         }
       }
       if !nm.starts_with("Op") && !nm.ends_with("_#drop") && !nm.ends_with("_OpDropAll") {
         for a in args {
           match scope_fn::unspan(a) {
-            NdVar { n: x } => scope_scan::set_add(disqualified, x),
+            NdVar { n: x } => scope_state::set_add(disqualified, x),
             _ => {}
           }
         }
@@ -621,7 +621,7 @@ fn caller_record_walk(b: ir::Bundle, n: ir::Node, copies: vector<integer>, disqu
     },
     NdCallRef { args } => for a in args {
       match scope_fn::unspan(a) {
-        NdVar { n: x } => scope_scan::set_add(disqualified, x),
+        NdVar { n: x } => scope_state::set_add(disqualified, x),
         _ => {}
       }
     },
@@ -662,7 +662,7 @@ fn local_copy_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
         && !scope_fn::fn_label(f, dst).starts_with("__") && !scope_fn::is_argument(f, dst)
         && !scope_fn::is_captured(f, dst) && !scope_fn::was_loop_var(f, dst)
         && copy_carries_drop(b, f, dst, scope_fn::tp(f, src)) {
-        scope_scan::set_add(out, pair(dst, src));
+        scope_state::set_add(out, pair(dst, src));
       },
       _ => {}
     },
@@ -689,7 +689,7 @@ fn local_copy_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
 
 // Is `v` assigned, anywhere in `code`, a
 // whole-value copy that stops `v` itself (a copy off a PARAMETER)?
-pub fn assigns_a_self_stopping_copy(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, v: integer) -> boolean {
+pub fn assigns_a_self_stopping_copy(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, v: integer) -> boolean {
   match n { NdSpan { inner } => { return assigns_a_self_stopping_copy(s, b, inner, f, v); }, _ => {} }
   match n {
     NdSet { var: t, inner } => if t == v {
@@ -724,7 +724,7 @@ pub fn assigns_a_self_stopping_copy(s: scope_scan::Scopes, b: ir::Bundle, n: ir:
 
 // Which side of a whole-value copy stops dropping: the
 // DESTINATION for a per-path copy (a branch arm's lift), else `copy_moves_drop_from`'s; -1.
-fn handoff_target(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, dst: integer, src: integer, buffer_dst: boolean, per_path: boolean) -> integer {
+fn handoff_target(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, dst: integer, src: integer, buffer_dst: boolean, per_path: boolean) -> integer {
   moved = copy_moves_drop_from(s, b, f, dst, src, buffer_dst);
   if moved < 0 {
     return -1;
@@ -734,7 +734,7 @@ fn handoff_target(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, dst: in
 
 // The vars that HANDED OFF what they hold, over
 // all of `code`.  No arm lift exists yet, so nothing here is per path.
-pub fn collect_drop_transferred(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+pub fn collect_drop_transferred(s: scope_state::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   drop_handoff_walk(s, b, code, f, out, []);
   out
@@ -742,7 +742,7 @@ pub fn collect_drop_transferred(s: scope_scan::Scopes, b: ir::Bundle, code: ir::
 
 // `v.walk(|n| drop_handoff_node(n, …))` — the hand-offs every node of `n` makes, into `out`;
 // `per_path` the arm lift temps.
-pub fn drop_handoff_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>, per_path: vector<integer>) {
+pub fn drop_handoff_walk(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>, per_path: vector<integer>) {
   match n { NdSpan { inner } => { drop_handoff_walk(s, b, inner, f, out, per_path); return; }, _ => {} }
   drop_handoff_node(s, b, n, f, out, per_path);
   match n {
@@ -769,12 +769,12 @@ pub fn drop_handoff_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
 // `__ref`, a lambda's `__retbuf`, a local promoted onto the buffer) is a move (`@FR-H-Move`), so
 // the release goes with the value instead of running at the function's end (@PLN163: a leased
 // capture copy returned from a lambda was released twice).
-pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> integer {
+pub fn copy_record_handoff(s: scope_state::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> integer {
   record = converted_tuple_record(b, args[0]!, f);
   if record >= 0 {
     return record;
   }
-  src = scope_scan::drop_bearing_source(s, args[0]!, f);
+  src = scope_state::drop_bearing_source(s, args[0]!, f);
   dst = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
   to_buffer = dst >= 0 && (scope_fn::fn_label(f, dst).starts_with("__ref") || scope_fn::fn_label(f, dst) == "__retbuf" || scope_drops::is_promoted_ret_buffer(s, b, f, dst));
   if src >= 0 && to_buffer {
@@ -834,16 +834,16 @@ pub fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, f: ir::Fu
 // construction delivered to the binding that owns it, a whole-value copy between locals.  A
 // copy written in a branch ARM (`per_path_pairs`) stops its side only on the path that ran it,
 // which that side's flag records, so it never enters this set.  `per_path` the arm lift temps.
-pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>, per_path: vector<integer>) {
+pub fn drop_handoff_node(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>, per_path: vector<integer>) {
   match n {
     NdCall { def_nr, args } => {
       g = handle_handoff(s, def_nr, args, f);
       if g >= 0 && !scope_fn::has(s.per_path_pairs, pair(scope_fn::NONE, g)) {
-        scope_scan::set_add(out, g);
+        scope_state::set_add(out, g);
       } else if def_nr == s.ops.copy_record && len(args) >= 3 {
         stopped = copy_record_handoff(s, b, args, f);
         if stopped >= 0 && !scope_fn::has(s.per_path_pairs, pair(scope_fn::NONE, stopped)) {
-          scope_scan::set_add(out, stopped);
+          scope_state::set_add(out, stopped);
         }
       }
     },
@@ -853,7 +853,7 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
       if v < scope_fn::count(f) && scope_fn::proxy_says_owned(f, v) {
         for w in scope_backings::construction_work_refs(b, inner, f) {
           if w != v {
-            scope_scan::set_add(out, w);
+            scope_state::set_add(out, w);
           }
         }
       }
@@ -862,7 +862,7 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
         NdVar { n: src } => if !scope_fn::has(s.per_path_pairs, pair(v, src)) {
           moved = handoff_target(s, b, f, v, src, false, scope_fn::has(per_path, v));
           if moved >= 0 {
-            scope_scan::set_add(out, moved);
+            scope_state::set_add(out, moved);
           }
         },
         _ => {}
@@ -871,7 +871,7 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
     NdYield { inner } => {
       emptied = yield_hand::emptied_by_yield(b, inner);
       if emptied >= 0 {
-        scope_scan::set_add(out, emptied);
+        scope_state::set_add(out, emptied);
       }
     },
     _ => {}
@@ -881,7 +881,7 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
 // The per-path flags a copy sets when it runs: an
 // `OpCopyRecord` written in a branch arm, a whole-collection copy of a collection the function
 // owns, a generator handle placed in an arm.
-pub fn arm_handoff_flags(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> vector<integer> {
+pub fn arm_handoff_flags(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> vector<integer> {
   stopped: vector<integer> = [];
   g = handle_handoff(s, d_nr, args, f);
   if d_nr == s.ops.copy_record && len(args) >= 3 {
@@ -900,7 +900,7 @@ pub fn arm_handoff_flags(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, ar
   out: vector<integer> = [];
   for x in stopped {
     if scope_fn::has(s.per_path_pairs, pair(scope_fn::NONE, x)) {
-      flag = scope_scan::get(s.handed_off, x);
+      flag = scope_state::get(s.handed_off, x);
       if flag >= 0 {
         out += [flag];
       }
@@ -911,21 +911,21 @@ pub fn arm_handoff_flags(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, ar
 
 // `__hoff_<name>`, the per-path flag of `var`, minted
 // once.
-pub fn mint_handoff_flag(s: scope_scan::Scopes, f: ir::Function, var: integer) -> integer {
-  have = scope_scan::get(s.handed_off, var);
+pub fn mint_handoff_flag(s: scope_state::Scopes, f: ir::Function, var: integer) -> integer {
+  have = scope_state::get(s.handed_off, var);
   if have >= 0 {
     return have;
   }
   flag = scope_fn::add_temp_var(f, "__hoff_{scope_fn::name(f, var)}", ir::TyBoolean);
-  scope_scan::set_scope_of(s, flag, 0);
+  scope_state::set_scope_of(s, flag, 0);
   s.var_order += [flag];
-  scope_scan::put(s.handed_off, var, flag);
+  scope_state::put(s.handed_off, var, flag);
   flag
 }
 
 // Every entry's flag, sorted and NOT deduplicated, as Rust collects `handed_off.values()`: the
 // head of the body sets each false, a flag two ids share twice.
-pub fn handoff_flags(s: scope_scan::Scopes) -> vector<integer> {
+pub fn handoff_flags(s: scope_state::Scopes) -> vector<integer> {
   flags: vector<integer> = [];
   for x in s.handed_off {
     if x >= 0 {

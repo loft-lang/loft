@@ -16,7 +16,6 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
 use ir_pass_tree;
 use scope_wrapped_builds;
 use scope_value_names;
@@ -24,7 +23,8 @@ use scope_mixed_names;
 use scope_kept_closure;
 use scope_closure_copy;
 use own;
-use scope_by_value;
+use scope_ask;
+use scope_state;
 
 // What the name of a closure a call answers inside another call begins with (`scope_held_answer`).
 const HANDED_BACK = "handed back ";
@@ -43,7 +43,7 @@ fn is_closure(f: ir::Function, v: integer) -> boolean {
 // The locals the closure that the call `value` answers was made over.
 fn made_over(b: ir::Bundle, value: ir::Node) -> vector<integer> {
   // Handed over through a value, it may be: the answer is the only one to hold it.
-  out = scope_by_value::handed_locals(value);
+  out = scope_ask::handed_locals(value);
   if len(out) > 0 {
     return out;
   }
@@ -114,14 +114,14 @@ pub fn kept_under_a_wrapper(b: ir::Bundle, body: scope_kept_closure::Body, code:
     }
     record = scope_wrapped_builds::build_record(b, s.rhs);
     if record >= 0 && !scope_fn::has(borrows, record) && kept(b, body, s.var, s.loops, f).keeper >= 0 {
-      scope_scan::set_add(out, record);
+      scope_state::set_add(out, record);
     }
   }
   out
 }
 
 // The arguments of a call its closure is not made over; `ok` where it is made over one.
-pub struct Beside { ok: boolean, args: vector<ir::Node> }
+pub struct Beside { pub ok: boolean, pub args: vector<ir::Node> }
 
 pub fn beside_what_it_wraps(b: ir::Bundle, value: ir::Node) -> Beside {
   out = Beside { ok: len(made_over(b, value)) > 0, args: [] };
@@ -362,7 +362,7 @@ fn chained(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   for p in pairs {
     if p.value != p.name && !scope_fn::is_argument(f, p.value) && !scope_fn::is_argument(f, p.name) && len([for q in pairs if q.value == p.name { 1 }]) > 0 {
-      scope_scan::set_add(out, p.name);
+      scope_state::set_add(out, p.name);
     }
   }
   out
@@ -422,7 +422,7 @@ fn note_binds(b: ir::Bundle, n: ir::Node, binds: vector<Bound>, handed: vector<i
     _ => {}
   }
   for x in made_over(b, n) {
-    scope_scan::set_add(handed, x);
+    scope_state::set_add(handed, x);
   }
   for c in scope_fn::children(n) {
     note_binds(b, c, binds, handed);
@@ -500,7 +500,7 @@ fn declare_beside(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
 fn note_made(b: ir::Bundle, n: ir::Node, f: ir::Function, made: vector<Pair>, values: vector<integer>) {
   match n {
     NdSet { var, inner } => for x in made_over(b, inner) {
-      scope_scan::set_add(values, x);
+      scope_state::set_add(values, x);
       if x != var && !scope_fn::is_argument(f, var) && !scope_fn::is_argument(f, x) && len([for p in made if p.name == var && p.value == x { 1 }]) == 0 {
         made += [Pair { name: var, value: x }];
       }
@@ -796,7 +796,7 @@ fn kept(b: ir::Bundle, body: scope_kept_closure::Body, v: integer, pass: vector<
       if outside(body, s.var, pass, f) {
         return Kept { keeper: s.var, line: s.line };
       }
-      scope_scan::set_add(chain, s.var);
+      scope_state::set_add(chain, s.var);
     }
   }
   Kept { keeper: -1 }

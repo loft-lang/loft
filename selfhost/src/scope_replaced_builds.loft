@@ -23,6 +23,7 @@ use scope_closure_keep;
 use scope_displaced_closure;
 use scope_mixed_names;
 use ir_pass_tree;
+use scope_state;
 
 // What the text says `f` holds at a point: `Other` is not the closure, or one the record local let
 // go of, so that whatever `f` holds is `f`'s; `It` is the closure the frame built; after `Ended` the
@@ -68,7 +69,7 @@ pub fn let_go_where_kept(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::
   out = code;
   for v in names {
     r = held[v#index]!;
-    if scope_closure_keep::record_moved(keep, r) {
+    if scope_state::record_moved(keep, r) {
       continue;
     }
     p = Place { f: v, record: r, nothing: scope_fn::def_nr(b, "OpNullRefSentinel"), now: Other, inside: -1, known: true };

@@ -20,6 +20,7 @@ use ir_pass_tree;
 use scope_capture_copy;
 use scope_displaced_closure;
 use scope_arm_release;
+use scope_ask;
 
 // Write every held answer of the bodies from `from` on where it is given.
 pub fn answer_in_place(b: ir::Bundle, from: integer) {
@@ -244,7 +245,7 @@ fn name_args(b: ir::Bundle, f: ir::Function, call: ir::Node, ops: vector<ir::Nod
   for a in args {
     i = a#index;
     // An argument before a named one is evaluated before it still.
-    takes = callee >= 0 && scope_displaced_closure::takes_closure(b, callee, i) && has_call(a);
+    takes = callee >= 0 && scope_ask::takes_closure(b, callee, i) && has_call(a);
     if i <= last && i < len(params) && (made[i]! || takes || (is_scalar(params[i]!) && has_call(a))) {
       r = name_answer(b, f, a, scope_fn::without_deps(params[i]!), ops);
       if takes {
@@ -292,7 +293,7 @@ fn makes_closure(b: ir::Bundle, f: ir::Function, a: ir::Node) -> boolean {
 fn lent_made(b: ir::Bundle, f: ir::Function, call: ir::Node) -> vector<boolean> {
   match scope_fn::unspan(call) {
     NdCall { def_nr, args } => {
-      lent = [for a in args { !scope_displaced_closure::takes_closure(b, def_nr, a#index) }];
+      lent = [for a in args { !scope_ask::takes_closure(b, def_nr, a#index) }];
       beside = len([for a in args if lent[a#index]! && makes_closure(b, f, a) { 1 }]) > 0;
       [for a in args { lent[a#index]! && (makes_closure(b, f, a) || (beside && is_literal(a))) }]
     },
@@ -390,7 +391,7 @@ pub fn hands_back(b: ir::Bundle, f: ir::Function, call: ir::Node) -> boolean {
     NdCall { def_nr, args } => {
       g = b.data.definitions[def_nr]!;
       g.def_type == 1 && !ir_pass_tree::is_operator(g) && scope_fn::base(g.returned[0] ?? ir::TyVoid) is TyFunction
-        && len([for a in args if !scope_displaced_closure::takes_closure(b, def_nr, a#index) && lends(b, f, a) { 1 }]) > 0
+        && len([for a in args if !scope_ask::takes_closure(b, def_nr, a#index) && lends(b, f, a) { 1 }]) > 0
     },
     NdCallRef { args } => scope_fn::given_answer_refusal_off() && len([for a in args if lends(b, f, a) { 1 }]) > 0,
     _ => false

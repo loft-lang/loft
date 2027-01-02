@@ -32,9 +32,9 @@ use scope_wrapper_chains;
 use scope_nameless_parts;
 use scope_place_result;
 use scope_reshape_refusals;
-use scope_scan;
 use scope_view_walk;
 use ir_pass_tree;
+use scope_state;
 
 const FIELD_BUILD = "fn_ref_field_replace";
 
@@ -187,7 +187,7 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   lifted = copied_loop_vars(b, code, f, vw, d_nr, w);
   wrapped = scope_wrapper_chains::kept_under_a_wrapper(b, body, code, f);
   // A struct that stays borrows what the frame names for as long as it lives.
-  ops = scope_scan::ops_of(b);
+  ops = scope_state::ops_of(b);
   borrowed = scope_capture_adoption::borrowed_beside_its_own(ops, b, f, code, scope_capture_adoption::handed_host_records(ops, b, f, code));
   for m in w.builds {
     record = match scope_fn::base(scope_fn::tp(f, m.record)) { TyReference { n } => n, _ => -1 };

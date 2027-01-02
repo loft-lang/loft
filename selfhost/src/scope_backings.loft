@@ -8,153 +8,8 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
-
-pub fn block_tail_var(v: ir::Node) -> integer {
-  match scope_fn::unspan(v) {
-    NdVar { n } => n,
-    NdBlock { block } => {
-      k = len(block[0].operators);
-      if k == 0 { -1 } else { block_tail_var(block[0].operators[k - 1]!) }
-    },
-    NdInsert { items } => {
-      k = len(items);
-      if k == 0 { -1 } else { block_tail_var(items[k - 1]!) }
-    },
-    _ => -1
-  }
-}
-
-fn work_ref_name(f: ir::Function, v: integer) -> boolean {
-  n = scope_fn::fn_label(f, v);
-  n.starts_with("__ref_") || n.starts_with("__rref_")
-}
-
-// -1 for none.
-pub fn construction_work_ref(rhs: ir::Node, f: ir::Function) -> integer {
-  u = scope_fn::unspan(rhs);
-  if !(u is NdBlock) && !(u is NdInsert) {
-    return -1;
-  }
-  v = block_tail_var(rhs);
-  if v >= 0 && work_ref_name(f, v) { v } else { -1 }
-}
-
-// A `return` anywhere in `n` that answers something other than the variable `returned`.
-fn other_return(n: ir::Node, returned: integer) -> boolean {
-  match n { NdSpan { inner } => { return other_return(inner, returned); }, _ => {} }
-  match n {
-    NdReturn { inner } => if !(match scope_fn::unspan(inner) { NdVar { n: x } => x == returned, _ => false }) { return true; },
-    _ => {}
-  }
-  match n {
-    NdCall { args } => for kid in args { if other_return(kid, returned) { return true; } },
-    NdCallRef { args } => for kid in args { if other_return(kid, returned) { return true; } },
-    NdBlock { block } => for kid in block[0]!.operators { if other_return(kid, returned) { return true; } },
-    NdLoop { block } => for kid in block[0]!.operators { if other_return(kid, returned) { return true; } },
-    NdInsert { items } => for kid in items { if other_return(kid, returned) { return true; } },
-    NdTuple { items } => for kid in items { if other_return(kid, returned) { return true; } },
-    NdParallel { arms } => for kid in arms { if other_return(kid, returned) { return true; } },
-    NdSet { inner } => { if other_return(inner, returned) { return true; } },
-    NdReturn { inner } => { if other_return(inner, returned) { return true; } },
-    NdDrop { inner } => { if other_return(inner, returned) { return true; } },
-    NdYield { inner } => { if other_return(inner, returned) { return true; } },
-    NdTuplePut { inner } => { if other_return(inner, returned) { return true; } },
-    NdIf { cond: when, t: yes, f: no } => { if other_return(when, returned) { return true; } if other_return(yes, returned) { return true; } if other_return(no, returned) { return true; } },
-    NdIter { create, next, init } => { if other_return(create, returned) { return true; } if other_return(next, returned) { return true; } if other_return(init, returned) { return true; } },
-    _ => {}
-  }
-  false
-}
-
-// The function the last operator of `n` calls, through blocks and inserts; -1 for any other tail.
-fn tail_call(n: ir::Node) -> integer {
-  match n {
-    NdSpan { inner } => tail_call(inner),
-    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { tail_call(block[0].operators[len(block[0].operators) - 1]!) },
-    NdInsert { items } => if len(items) == 0 { -1 } else { tail_call(items[len(items) - 1]!) },
-    NdCall { def_nr } => def_nr,
-    _ => -1
-  }
-}
-
-// The work-ref whose record `rhs` delivers: a
-// construction bound directly, or one handed to a callee that hands that parameter back whole
-// (`s = me(Bx { … })`), so the binding and the work-ref name one record (loft#1575); -1 for none.
-pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> integer {
-  c = construction_work_ref(rhs, f);
-  if c >= 0 {
-    return c;
-  }
-  // Asked first: the steps below read copies of the value and of the callee's body.
-  callee = tail_call(rhs);
-  if callee < 0 || callee >= len(b.data.definitions) || b.data.definitions[callee]!.def_type != 1 || b.data.definitions[callee]!.name.starts_with("Op") {
-    return -1;
-  }
-  delivered_by_tail(b, rhs, f)
-}
-
-// `delivered_work_ref` of the call `n` ends in, read where it stands.
-fn delivered_by_tail(b: ir::Bundle, n: ir::Node, f: ir::Function) -> integer {
-  match n {
-    NdSpan { inner } => delivered_by_tail(b, inner, f),
-    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { delivered_by_tail(b, block[0].operators[len(block[0].operators) - 1]!, f) },
-    NdInsert { items } => if len(items) == 0 { -1 } else { delivered_by_tail(b, items[len(items) - 1]!, f) },
-    NdCall { def_nr, args } => delivered_by_call(b, def_nr, args, f),
-    _ => -1
-  }
-}
-
-// The local the body `n` answers at its end, -1 for anything else.
-fn answered_local(n: ir::Node) -> integer {
-  match n {
-    NdSpan { inner } => answered_local(inner),
-    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { answered_local(block[0].operators[len(block[0].operators) - 1]!) },
-    NdInsert { items } => if len(items) == 0 { -1 } else { answered_local(items[len(items) - 1]!) },
-    NdReturn { inner } => answered_local(inner),
-    NdVar { n: v } => v,
-    _ => -1
-  }
-}
-
-fn delivered_by_call(b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
-  def = b.data.definitions[d_nr];
-  def_body = b.data.bodies[d_nr];
-  if def == null || def!.def_type != 1 || def!.name.starts_with("Op") {
-    return -1;
-  }
-  returned = answered_local(def_body!.code[0] ?? ir::NdNull);
-  // Only a parameter its type names as borrowed can be the one handed back.
-  if returned < 0 || !scope_fn::has(scope_fn::depend(def!.returned[0] ?? ir::TyVoid), returned) {
-    return -1;
-  }
-  // loft#2674 — and EVERY return hands that parameter back: a callee that leaves earlier with a
-  // record of its own answers the construction on some runs only.
-  // `LOFT_NO_DELIVERED_EVERY_RETURN=1` reads the tail alone again.
-  if env_variable("LOFT_NO_DELIVERED_EVERY_RETURN") == null && other_return(def_body!.code[0] ?? ir::NdNull, returned) {
-    return -1;
-  }
-  for k in scope_fn::depend(def!.returned[0] ?? ir::TyVoid) {
-    a = def!.attributes[k];
-    if k != returned || a == null || a!.hidden {
-      continue;
-    }
-    arg = args[k];
-    if arg == null {
-      continue;
-    }
-    match scope_fn::unspan(arg!) {
-      NdVar { n: wv } => if work_ref_name(f, wv) { return wv; },
-      _ => {
-        c2 = construction_work_ref(arg!, f);
-        if c2 >= 0 {
-          return c2;
-        }
-      }
-    }
-  }
-  -1
-}
+use scope_ask;
+use scope_state;
 
 // loft#2697: the `__lift_N` argument a call whose hidden
 // buffer is `v` hands back whole on every return, or -1; `v` then names the lift's store as the
@@ -231,7 +86,7 @@ pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer)
   if returned < 0 {
     return -1;
   }
-  if env_variable("LOFT_NO_DELIVERED_EVERY_RETURN") == null && other_return(def_body!.code[0] ?? ir::NdNull, returned) {
+  if env_variable("LOFT_NO_DELIVERED_EVERY_RETURN") == null && scope_ask::other_return(def_body!.code[0] ?? ir::NdNull, returned) {
     return -1;
   }
   for k in scope_fn::depend(def!.returned[0] ?? ir::TyVoid) {
@@ -286,7 +141,7 @@ pub fn construction_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> 
     NdInsert { items } => if ends_in_join(u) { return construction_work_refs(b, items[-1]!, f); },
     _ => {}
   }
-  w = delivered_work_ref(b, rhs, f);
+  w = scope_ask::delivered_work_ref(b, rhs, f);
   if w >= 0 { [w] } else { [] }
 }
 
@@ -435,8 +290,8 @@ pub fn checked_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
 
 // The literal backings (`__vdb_N`) each vector
 // local is bound to anywhere in `code`, by the id the body names it with.
-pub fn vector_literal_backings(code: ir::Node, f: ir::Function, get_field: integer) -> vector<scope_scan::VarList> {
-  out: vector<scope_scan::VarList> = [];
+pub fn vector_literal_backings(code: ir::Node, f: ir::Function, get_field: integer) -> vector<scope_state::VarList> {
+  out: vector<scope_state::VarList> = [];
   backings_walk(code, f, get_field, true, out);
   out
 }
@@ -445,11 +300,11 @@ pub fn vector_literal_backings(code: ir::Node, f: ir::Function, get_field: integ
 // literal that reads the vector it replaces copies the old elements into `_build_src_N` first
 // (`@FR-I-Comp`), and the rebind's end releases them there.  `LOFT_NO_SNAPSHOT_RELEASE=1` names none:
 // the old elements run their hooks at the scope's end.
-pub fn snapshot_backings(code: ir::Node, f: ir::Function, get_field: integer, append_vector: integer) -> vector<scope_scan::VarList> {
-  out: vector<scope_scan::VarList> = [];
+pub fn snapshot_backings(code: ir::Node, f: ir::Function, get_field: integer, append_vector: integer) -> vector<scope_state::VarList> {
+  out: vector<scope_state::VarList> = [];
   if env_variable("LOFT_NO_SNAPSHOT_RELEASE") == null {
-    sources: vector<scope_scan::VarList> = [];
-    waiting: vector<scope_scan::VarList> = [];
+    sources: vector<scope_state::VarList> = [];
+    waiting: vector<scope_state::VarList> = [];
     snapshots_walk(code, f, get_field, append_vector, sources, waiting, out);
   }
   out
@@ -457,19 +312,19 @@ pub fn snapshot_backings(code: ir::Node, f: ir::Function, get_field: integer, ap
 
 // `code.walk`, pre-order: a snapshot is bound to its backing (`sources`), filled from a local
 // (`waiting`, by that local), and taken by the next literal bound to the local.
-fn snapshots_walk(n: ir::Node, f: ir::Function, get_field: integer, append_vector: integer, sources: vector<scope_scan::VarList>, waiting: vector<scope_scan::VarList>, out: vector<scope_scan::VarList>) {
+fn snapshots_walk(n: ir::Node, f: ir::Function, get_field: integer, append_vector: integer, sources: vector<scope_state::VarList>, waiting: vector<scope_state::VarList>, out: vector<scope_state::VarList>) {
   match n { NdSpan { inner } => { snapshots_walk(inner, f, get_field, append_vector, sources, waiting, out); return; }, _ => {} }
   match n {
     NdSet { var, inner } => {
       bv = literal_backing_of(inner, f, get_field);
       if bv >= 0 {
         if scope_fn::fn_label(f, var).starts_with("_build_src_") {
-          scope_scan::list_add(sources, var, bv);
+          scope_state::list_add(sources, var, bv);
         } else {
           for w in waiting {
             if w.v == var {
               for sb in w.items {
-                scope_scan::list_add(out, bv, sb);
+                scope_state::list_add(out, bv, sb);
               }
               w.items = [];
             }
@@ -481,8 +336,8 @@ fn snapshots_walk(n: ir::Node, f: ir::Function, get_field: integer, append_vecto
       src = match scope_fn::unspan(args[0]!) { NdVar { n: sv } => sv, _ => -1 };
       from = match scope_fn::unspan(args[1]!) { NdVar { n: fv } => fv, _ => -1 };
       if src >= 0 && from >= 0 {
-        for sb in scope_scan::list_of(sources, src) {
-          scope_scan::list_add(waiting, from, sb);
+        for sb in scope_state::list_of(sources, src) {
+          scope_state::list_add(waiting, from, sb);
         }
       }
     },
@@ -509,20 +364,20 @@ fn snapshots_walk(n: ir::Node, f: ir::Function, get_field: integer, append_vecto
 
 // The call buffers (`__ref_N`) each vector local is
 // bound through anywhere in `code`.
-pub fn vector_call_buffers(code: ir::Node, f: ir::Function) -> vector<scope_scan::VarList> {
-  out: vector<scope_scan::VarList> = [];
+pub fn vector_call_buffers(code: ir::Node, f: ir::Function) -> vector<scope_state::VarList> {
+  out: vector<scope_state::VarList> = [];
   backings_walk(code, f, -1, false, out);
   out
 }
 
 // `code.walk` over every `Set(v, rhs)`, pre-order, for the two censuses above.
-fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: boolean, out: vector<scope_scan::VarList>) {
+fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: boolean, out: vector<scope_state::VarList>) {
   match n { NdSpan { inner } => { backings_walk(inner, f, get_field, literal, out); return; }, _ => {} }
   match n {
     NdSet { var, inner } => {
       bv = if literal { literal_backing_of(inner, f, get_field) } else { producer_of(inner, f) };
       if bv >= 0 {
-        scope_scan::list_add(out, var, bv);
+        scope_state::list_add(out, var, bv);
       }
     },
     _ => {}
@@ -550,35 +405,6 @@ fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: bool
 pub fn is_backing_name(f: ir::Function, bv: integer) -> boolean {
   nm = scope_fn::fn_label(f, bv);
   nm.starts_with("__vdb_") || nm.starts_with("__ref_")
-}
-
-// The backing a tuple member's value lives in, where that
-// is one `__vdb_N` or `__ref_N`: named in the member's type, or through the compiler temp a
-// whole-tuple bind copied a vector member into (`_tupcopy_N`, loft#1361); -1 for none.
-pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
-  deps = scope_fn::depend(member);
-  if len(deps) != 1 {
-    return -1;
-  }
-  bk = deps[0]!;
-  // A dependency the member carries from a call (`??`, the callee's own buffer: `(mkf(), 1)`)
-  // names no variable of this function, so nothing here backs it.
-  if bk >= scope_fn::count(f) {
-    return -1;
-  }
-  n = scope_fn::fn_label(f, bk);
-  if n.starts_with("__vdb_") || n.starts_with("__ref_") {
-    return bk;
-  }
-  if scope_fn::is_compiler_generated(f, bk) && scope_fn::base(scope_fn::tp(f, bk)) is TyVector {
-    inner = scope_fn::deps(f, bk);
-    if len(inner) != 1 {
-      return -1;
-    }
-    n2 = scope_fn::fn_label(f, inner[0]!);
-    return if n2.starts_with("__vdb_") || n2.starts_with("__ref_") { inner[0]! } else { -1 };
-  }
-  -1
 }
 
 // The backing of vector local `v` that lives in

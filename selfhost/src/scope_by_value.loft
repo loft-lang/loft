@@ -24,12 +24,12 @@ use per_file;
 use scope_fn;
 use ir_pass_tree;
 use ir_value_record;
-use scope_drops;
 use scope_witness;
 use scope_variants;
 use scope_closure_copy;
 use scope_displaced_closure;
 use scope_wrapped_builds;
+use scope_ask;
 
 const MAX_BIT = 62;
 const NONE = 65535;
@@ -51,61 +51,6 @@ fn bit(i: integer) -> integer {
 }
 
 // ---- What a call says ------------------------------------------------------------------------
-
-// Is `a`, an argument of a call through a value, the callee's from the call on?
-pub fn is_handed(a: ir::Node) -> boolean {
-  binds::is_handed(a)
-}
-
-// The local whose closure the argument `a` hands over, -1 for none.
-pub fn handed_local(a: ir::Node) -> integer {
-  match a {
-    NdSpan { inner } => handed_local(inner),
-    NdBlock { block } => {
-      k = len(block[0]!.operators);
-      if block[0]!.name != binds::HANDED || k == 0 {
-        return -1;
-      }
-      match scope_fn::unspan(block[0]!.operators[k - 1]!) { NdVar { n: v } => v, _ => -1 }
-    },
-    _ => -1
-  }
-}
-
-// Reads a block of this name the function out of a field, an element or a capture first?
-fn reads_function(name: text) -> boolean {
-  name == "fn_call_tmp" || name == "fnlink" || name == "captured_fn_ref_call"
-}
-
-// The function value and the arguments of the call through a value that `n` answers: itself, or
-// the last of the block that reads the function first.  `value` is -1 for any other.
-pub struct Called {
-  pub value: integer,
-  pub args: vector<ir::Node>
-}
-
-pub fn called(n: ir::Node) -> Called {
-  match n {
-    NdSpan { inner } => called(inner),
-    NdBlock { block } => {
-      k = len(block[0]!.operators);
-      if k > 0 && reads_function(block[0]!.name) { called(block[0]!.operators[k - 1]!) } else { Called { value: -1, args: [] } }
-    },
-    NdCallRef { var, args } => Called { value: var, args: args },
-    _ => Called { value: -1, args: [] }
-  }
-}
-
-// The locals whose closures the call `n` through a value hands over.
-pub fn handed_locals(n: ir::Node) -> vector<integer> {
-  c = called(n);
-  [for a in c.args if handed_local(a) >= 0 { handed_local(a) }]
-}
-
-// Does `rhs`, a call through a value, hand over local `v`?
-pub fn hands(rhs: ir::Node, v: integer) -> boolean {
-  scope_fn::has(handed_locals(rhs), v)
-}
 
 // [`closures_taken`] of function `d`.
 pub fn taken_by(b: ir::Bundle, d: integer) -> integer {
@@ -459,7 +404,7 @@ fn walk(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::Node, 
     NdSet { var, inner } => {
       k = w.sets;
       w.sets += 1;
-      c = called(inner);
+      c = scope_ask::called(inner);
       if c.value >= 0 && binds::taken_through(f, c.value) != 0 {
         // The answer outlives the block or the pass that made what it holds, or leaves by a name.
         site = Site { to: var, set_k: k, inside: inside, named: mentions(code, var).named > 0, given: [] };
@@ -528,13 +473,13 @@ fn takes_in_an_arm(f: ir::Function, n: ir::Node) -> boolean {
     },
     _ => {}
   }
-  c = called(n);
+  c = scope_ask::called(n);
   c.value >= 0 && binds::taken_through(f, c.value) != 0
 }
 
 // Is this the block of one value, no arm's?
 fn one_value(name: text) -> boolean {
-  reads_function(name) || name == "fn_ref_with_closure"
+  scope_ask::reads_function(name) || name == "fn_ref_with_closure"
 }
 
 // A `match` puts what it matches on ahead of its branches.

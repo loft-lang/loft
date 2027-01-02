@@ -8,12 +8,12 @@
 // Part of the scope and lifetime tracker (`@I60`).
 use ir;
 use scope_fn;
-use scope_scan;
 use scope_capture_builds;
 use scope_capture_adoption;
 use scope_const_fn;
 use scope_unnamed_vectors;
 use type_hooks;
+use scope_state;
 
 // Where a value goes, beside a local or closure record of this frame (its number).
 const NOWHERE = -1;
@@ -44,7 +44,7 @@ struct Built {
 // (`@FR-L-CapScalar`), so it takes nothing over when it leaves.
 //
 // `LOFT_NO_STAYING_CLOSURE_BORROW=1` gives the store to the first of them that is built.
-pub fn stays_beside_a_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, code: ir::Node) -> vector<integer> {
+pub fn stays_beside_a_leaver(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, code: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   if env_variable("LOFT_NO_STAYING_CLOSURE_BORROW") != null {
     return out;
@@ -84,7 +84,7 @@ pub fn stays_beside_a_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functi
         if may_leave(records, r.record) {
           shared = true;
         } else {
-          scope_scan::set_add(stay, r.record * 65536 + c);
+          scope_state::set_add(stay, r.record * 65536 + c);
         }
       }
     }
@@ -96,7 +96,7 @@ pub fn stays_beside_a_leaver(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functi
 }
 
 // Does record type `record` hold the store of `c`, and is no local of it built in a loop?
-fn captures(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, records: vector<Built>, record: integer, c: integer) -> boolean {
+fn captures(b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, records: vector<Built>, record: integer, c: integer) -> boolean {
   slot = scope_capture_builds::local_slot(b, f, record, c, "");
   if slot < 0 || inline_value_capture(b, b.data.definitions[record]!.attributes[slot]!.typedef[0] ?? ir::TyVoid) {
     return false;

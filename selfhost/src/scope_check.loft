@@ -21,10 +21,8 @@ use scope_returned_build;
 use scope_fn;
 use scope_copy_events;
 use ir_pass_tree;
-use scope_scan;
 use scope_scan_set;
 use scope_phase;
-use scope_args;
 use scope_wrapper;
 use scope_join_rewrite;
 use scope_own_tail;
@@ -104,6 +102,7 @@ use scope_held_places;
 use store_records;
 use call_groups;
 use frame;
+use scope_state;
 
 // Every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
@@ -117,7 +116,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   refused: vector<text> = [];
   all_reasons = (env_variable("LOFT_SCOPE_ALL_REASONS") ?? "0") != "0";
   b.scoped = true;
-  ops = scope_scan::ops_of(b);
+  ops = scope_state::ops_of(b);
   iops = scope::ops_of(b);
   empty_iv = scope::intervals(ir::NdNull, b.data.bodies[0]!.variables, iops);
   free = scope_pure::effect_free(b);
@@ -364,10 +363,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
         if len(confined) > 0 {
           cmap: vector<integer> = [];
           for c in confined {
-            scope_scan::put(cmap, c.vdb, c.block);
+            scope_state::put(cmap, c.vdb, c.block);
             dl = scope_fn::deps(ph.function, c.local);
             if len(dl) == 1 && dl[0] == c.vdb {
-              scope_scan::put(cmap, c.local, c.block);
+              scope_state::put(cmap, c.local, c.block);
             }
           }
           ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, cmap, late, sunk, installed, standing);

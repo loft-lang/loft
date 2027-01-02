@@ -17,7 +17,6 @@
 
 use ir;
 use scope_fn;
-use scope_args;
 use opt_names;
 use opt_vr_disturb;
 use own;
@@ -25,6 +24,8 @@ use scope_call_writes;
 use scope_par_writes;
 use scope_view_places;
 use unseen_code;
+use scope_ask;
+use scope_state;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -58,35 +59,20 @@ struct Vars { vs: vector<integer> }
 // name of the program reaches it (`@FR-F-Ret`).
 pub struct Names {
   pub ready: boolean,
-  of: vector<Places>,
-  plain: vector<boolean>,
-  moving: vector<boolean>,
-  parents: vector<Vars>,
+  pub of: vector<Places>,
+  pub plain: vector<boolean>,
+  pub moving: vector<boolean>,
+  pub parents: vector<Vars>,
   pub foreign: vector<integer>,
-  given: vector<integer>
+  pub given: vector<integer>
 }
 
 pub fn no_names() -> Names {
   Names { ready: false, of: [], plain: [], moving: [], parents: [], foreign: [], given: [] }
 }
 
-// What the questions about a type and a callee answered, for the whole program: per definition
-// whether a value of it can hold a function value or a generator (`code_in`) and whether a
-// caller can hand it one (`takes`), each 0 not asked yet, 1 no, 2 yes; and what may run one, or a
-// generator (`unseen`).
-pub struct Facts {
-  kids: scope_fn::Kids,
-  code_in: vector<integer>,
-  takes: vector<integer>,
-  unseen: unseen_code::Answers
-}
-
-pub fn no_facts() -> Facts {
-  Facts { kids: scope_fn::no_kids(), code_in: [], takes: [], unseen: unseen_code::no_answers() }
-}
-
 // Fills `facts` for the program as it stands.  The scope pass asks before it changes a body.
-pub fn settle(b: ir::Bundle, facts: Facts) {
+pub fn settle(b: ir::Bundle, facts: scope_state::Facts) {
   if len(facts.code_in) < len(b.data.definitions) {
     facts.kids = scope_fn::kids_of(b);
     facts.code_in = [for _ in b.data.definitions { 0 }];
@@ -118,7 +104,7 @@ fn names_a_heap(t: ir::TypeT) -> boolean {
 }
 
 // Can a value of type `t` hold a function value or a generator?
-fn holds_code(b: ir::Bundle, facts: Facts, t: ir::TypeT) -> boolean {
+fn holds_code(b: ir::Bundle, facts: scope_state::Facts, t: ir::TypeT) -> boolean {
   if scope_fn::is_untyped_vector(t) {
     return false;
   }
@@ -134,7 +120,7 @@ fn holds_code(b: ir::Bundle, facts: Facts, t: ir::TypeT) -> boolean {
 }
 
 // Can a caller hand the function `d` a function value or a generator, by itself or in a value?
-fn takes_code(b: ir::Bundle, facts: Facts, d: integer) -> boolean {
+fn takes_code(b: ir::Bundle, facts: scope_state::Facts, d: integer) -> boolean {
   if facts.takes[d]! == 0 {
     ans = 1;
     for a in b.data.definitions[d]!.attributes {
@@ -152,7 +138,7 @@ fn peel_place(b: ir::Bundle, e: ir::Node) -> ir::Node {
   match e { NdSpan { inner } => { return peel_place(b, inner); }, _ => {} }
   match e {
     NdCall { def_nr, args } => if len(args) == 1 {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpRefFromChildRec" {
         return peel_place(b, args[0]!);
       }
@@ -174,7 +160,7 @@ fn add_roots(b: ir::Bundle, args: vector<ir::Node>, out: vector<integer>) {
 
 // ── the names of a body ───────────────────────────────────────────────────────────────────────
 
-pub fn names_of(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function, steps: vector<scope_call_writes::StepPlace>) -> Names {
+pub fn names_of(b: ir::Bundle, facts: scope_state::Facts, code: ir::Node, f: ir::Function, steps: vector<scope_call_writes::StepPlace>) -> Names {
   settle(b, facts);
   n = scope_fn::count(f);
   names = Names {
@@ -215,7 +201,7 @@ pub fn names_of(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function, st
   names
 }
 
-fn bind_names(b: ir::Bundle, facts: Facts, f: ir::Function, nd: ir::Node, names: Names, sets: vector<integer>, handed: vector<integer>, steps: vector<scope_call_writes::StepPlace>) {
+fn bind_names(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, nd: ir::Node, names: Names, sets: vector<integer>, handed: vector<integer>, steps: vector<scope_call_writes::StepPlace>) {
   match nd {
     NdSpan { inner } => { bind_names(b, facts, f, inner, names, sets, handed, steps); return; },
     NdSet { var, inner } => {
@@ -285,7 +271,7 @@ fn bind_name(b: ir::Bundle, f: ir::Function, v: integer, rhs: ir::Node, names: N
   // An element just added is no place anything else names yet.
   fresh = match scope_fn::unspan(rhs) {
     NdCall { def_nr } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       nm == "OpNewRecord" || nm == "OpNewRecordNP" || nm == "OpInsertVector" || nm == "OpPlaceRecord"
     },
     _ => false
@@ -461,7 +447,7 @@ fn place_type(b: ir::Bundle, f: ir::Function, e: ir::Node) -> vector<ir::TypeT> 
   match peel_place(b, e) {
     NdVar { n: v } => [scope_fn::base(opt_names::peel_link(scope_fn::tp(f, v)))],
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if nm == "OpGetField" && len(args) >= 2 {
         off = scope_view_places::int_arg(args, 1);
         base = place_type(b, f, args[0]!);
@@ -534,7 +520,7 @@ fn is_tagged(b: ir::Bundle, t: vector<ir::TypeT>) -> boolean {
 // Can the change be seen in a value of `view`'s type?  Two places that share storage are one
 // inside the other, so their types hold one another; a scalar of a record is seen only by what
 // holds that record.
-fn shows(b: ir::Bundle, facts: Facts, f: ir::Function, view: integer, tp: vector<ir::TypeT>, scalar: boolean) -> boolean {
+fn shows(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, view: integer, tp: vector<ir::TypeT>, scalar: boolean) -> boolean {
   if len(tp) == 0 {
     return true;
   }
@@ -585,7 +571,7 @@ pub struct Walk {
 }
 
 // The open plain binds the write `w` reaches, whatever name it goes through (`@FR-I-Write`).
-fn reached_binds(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk, w: Write, hit: vector<integer>) {
+fn reached_binds(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, names: Names, walk: Walk, w: Write, hit: vector<integer>) {
   if !names_a_heap(scope_fn::tp(f, w.at.v)) {
     return;
   }
@@ -707,7 +693,7 @@ fn collect_writes(b: ir::Bundle, f: ir::Function, n: ir::Node, own_copies: vecto
       return;
     },
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if nm.starts_with("Op") {
         mine = false;
         if nm == "OpCopyRecord" {
@@ -751,7 +737,7 @@ fn collect_writes(b: ir::Bundle, f: ir::Function, n: ir::Node, own_copies: vecto
 }
 
 // The plain binds the operators of `stmt` write, by whatever name (`shake_written_by_name`).
-pub fn reached_by_name(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk, stmt: ir::Node, own_copies: vector<integer>) -> vector<integer> {
+pub fn reached_by_name(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, names: Names, walk: Walk, stmt: ir::Node, own_copies: vector<integer>) -> vector<integer> {
   hit: vector<integer> = [];
   writes: vector<Write> = [];
   grown: vector<At> = [];
@@ -770,7 +756,7 @@ pub fn reached_by_name(b: ir::Bundle, facts: Facts, f: ir::Function, names: Name
 
 // The plain binds that view a place of a variable `written` or `unseen` names, or of one its name
 // stands for.  A bind handed over itself is written THROUGH, and has its copy.
-fn reached_through(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk, written: vector<integer>, unseen: vector<integer>) -> vector<integer> {
+fn reached_through(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, names: Names, walk: Walk, written: vector<integer>, unseen: vector<integer>) -> vector<integer> {
   hit: vector<integer> = [];
   if len(written) == 0 && len(unseen) == 0 {
     return hit;
@@ -818,7 +804,7 @@ fn by_name(f: ir::Function, names: Names, walk: Walk, r: integer, views: vector<
 // writes through a parameter (`roots`), a closure of this frame that writes what it captured
 // (`by_closures`), and a function value or a generator of another frame, which may write whatever
 // was handed to that frame.  A drop hook `stmt` may run is such code too.
-pub fn reached_by_calls(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk, stmt: ir::Node, roots: vector<integer>, by_closures: vector<integer>, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+pub fn reached_by_calls(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, names: Names, walk: Walk, stmt: ir::Node, roots: vector<integer>, by_closures: vector<integer>, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   written: vector<integer> = [for r in roots { r }];
   cp = closure_of(f);
   if cp >= 0 && scope_call_writes::writes_a_capture(b, stmt, cp, cw_done, cw_mask) && !scope_fn::has(written, cp) {
@@ -835,12 +821,12 @@ pub fn reached_by_calls(b: ir::Bundle, facts: Facts, f: ir::Function, names: Nam
 // run a function value (loft#3627)?  A new value releases the one before it, and the end of the block
 // the last.  That end is no event of its own: it follows the bind, and a place bound between the two
 // ends with the block too.
-pub fn releases_unseen(b: ir::Bundle, facts: Facts, f: ir::Function, n: ir::Node) -> boolean {
+pub fn releases_unseen(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, n: ir::Node) -> boolean {
   settle(b, facts);
   len(facts.unseen.dropped) > 0 && binds_released(b, facts, f, n)
 }
 
-fn binds_released(b: ir::Bundle, facts: Facts, f: ir::Function, n: ir::Node) -> boolean {
+fn binds_released(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, n: ir::Node) -> boolean {
   match n {
     NdSet { var } => if unseen_code::release_runs(b, facts.unseen, facts.kids, scope_fn::tp(f, var)) {
       return true;
@@ -857,7 +843,7 @@ fn binds_released(b: ir::Bundle, facts: Facts, f: ir::Function, n: ir::Node) -> 
 
 // `@FR-G-Arg-Share` — the plain binds a `yield` reaches: a generator's arguments are its
 // consumer's too, which may write them between two steps.
-pub fn reached_at_yield(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk) -> vector<integer> {
+pub fn reached_at_yield(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, names: Names, walk: Walk) -> vector<integer> {
   handed: vector<integer> = [];
   handed += names.given;
   handed += names.foreign;
@@ -970,7 +956,7 @@ fn peel_link_type(tp: ir::TypeT) -> ir::TypeT {
 // function value or a generator of another frame may write, and a generator's own arguments,
 // which its consumer writes between two steps (`@FR-G-Arg-Share`), and what a closure built here
 // writes of its captures.
-pub fn frame_writes(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+pub fn frame_writes(b: ir::Bundle, facts: scope_state::Facts, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   written = scope_call_writes::frame_written_through(b, code, cw_done: cw_done, cw_mask: cw_mask);
   if (env_variable("LOFT_NO_COPY_RULE") ?? "") != "" {
     return written;
@@ -991,7 +977,7 @@ pub fn frame_writes(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function
   written
 }
 
-fn frame_events(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, n: ir::Node, written: vector<integer>) {
+fn frame_events(b: ir::Bundle, facts: scope_state::Facts, f: ir::Function, names: Names, n: ir::Node, written: vector<integer>) {
   add: vector<integer> = match n {
     NdSet { var, inner } => if (scope_fn::base(scope_fn::tp(f, var)) is TyRefVar) && !scope_fn::link_set_repoints(b, f, var, inner) { vars_of(names, var) } else { [] },
     NdYield => names.given,
@@ -1024,12 +1010,12 @@ fn frame_events(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, n: i
 
 // May the call `n` run a function value or step a generator another frame made?  One that hands
 // such a value to a function no body of which runs it does not.
-fn runs_foreign_code(b: ir::Bundle, facts: Facts, n: ir::Node) -> boolean {
+fn runs_foreign_code(b: ir::Bundle, facts: scope_state::Facts, n: ir::Node) -> boolean {
   match n {
     NdSpan { inner } => runs_foreign_code(b, facts, inner),
     NdCallRef => true,
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if nm.starts_with("Op") {
         return nm == "OpCoroutineNext";
       }
@@ -1050,7 +1036,7 @@ fn runs_foreign_code(b: ir::Bundle, facts: Facts, n: ir::Node) -> boolean {
   }
 }
 
-pub fn runs_foreign_code_in(b: ir::Bundle, facts: Facts, n: ir::Node) -> boolean {
+pub fn runs_foreign_code_in(b: ir::Bundle, facts: scope_state::Facts, n: ir::Node) -> boolean {
   if runs_foreign_code(b, facts, n) {
     return true;
   }
@@ -1076,7 +1062,7 @@ pub fn runs_foreign_code_in(b: ir::Bundle, facts: Facts, n: ir::Node) -> boolean
 }
 
 // `call_writes_below`'s part: does the call itself run foreign code that was handed something?
-pub fn call_runs_foreign(b: ir::Bundle, facts: Facts, names: Names, n: ir::Node) -> boolean {
+pub fn call_runs_foreign(b: ir::Bundle, facts: scope_state::Facts, names: Names, n: ir::Node) -> boolean {
   len(names.foreign) > 0 && runs_foreign_code(b, facts, n)
 }
 

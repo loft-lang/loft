@@ -17,9 +17,8 @@
 
 use ir;
 use ir_pass_tree;
-use scope_drops;
 use scope_fn;
-use scope_scan;
+use scope_state;
 
 // One rewrite: the locals the exit frees (`released`), the names a store may pass through on its way
 // to the return (`names`, the value's temp first), and the locals handed up where no arm can take
@@ -41,7 +40,7 @@ fn leaf_name(b: ir::Bundle, n: ir::Node) -> integer {
   }
 }
 
-fn take_leaf(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, n: ir::Node) -> ir::Node {
+fn take_leaf(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, n: ir::Node) -> ir::Node {
   from = leaf_name(b, n);
   if from < 0 || from == to {
     return n;
@@ -54,7 +53,7 @@ fn take_leaf(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to
   }
   held = scope_fn::add_temp_var(f, "__took_{scope_fn::count(f)}", scope_fn::tp(f, from));
   f.variables[held].skip_free = true;
-  scope_scan::set_scope_of(s, held, s.scope);
+  scope_state::set_scope_of(s, held, s.scope);
   ir::NdInsert { items: [
     scope_fn::v_set(held, scope_fn::op(b, "OpRefAlias", [ir::NdVar { n: from }])),
     scope_fn::v_set(from, scope_fn::op(b, "OpNullRefSentinel", [])),
@@ -63,7 +62,7 @@ fn take_leaf(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to
 }
 
 // `ops` with the leaves of its value, its last op that is not a line marker, taken.
-fn take_last(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, ops: vector<ir::Node>) -> vector<ir::Node> {
+fn take_last(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, ops: vector<ir::Node>) -> vector<ir::Node> {
   last = -1;
   for op in ops {
     if !(scope_fn::unspan(op) is NdLine) {
@@ -74,7 +73,7 @@ fn take_last(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to
 }
 
 // Each leaf of the value `n` hands up: a block's last value, each arm of a branch.
-fn take_value(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, n: ir::Node) -> ir::Node {
+fn take_value(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, n: ir::Node) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: take_value(s, b, f, t, to, inner) },
     NdIf { cond, t: then, f: other } => {
@@ -91,7 +90,7 @@ fn take_value(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, t
 }
 
 // Every bind of `to` in `n`.  A bare name on the right is a bind of its own, which copies.
-fn take_binds(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, n: ir::Node) -> ir::Node {
+fn take_binds(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, n: ir::Node) -> ir::Node {
   here = match n {
     NdSet { var, inner } => if var == to && !(scope_fn::unspan(inner) is NdVar) {
       ir::NdSet { var: var, inner: take_value(s, b, f, t, to, inner) }
@@ -136,7 +135,7 @@ fn value_names(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
     _ => {
       v = leaf_name(b, n);
       if v >= 0 || !(scope_fn::is_null(n) || is_no_record(b, n)) {
-        scope_scan::set_add(out, v);
+        scope_state::set_add(out, v);
       }
     }
   }
@@ -188,7 +187,7 @@ pub fn chosen_names(b: ir::Bundle, ops: vector<ir::Node>, v: integer) -> vector<
 
 // Take the store of each local `released` frees out of it where an arm of `ls` hands it up into
 // `ret`, directly or through a temp the arm's value was bound to.
-pub fn take_in_arms(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>, ret: integer, released: vector<integer>) -> Takes {
+pub fn take_in_arms(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>, ret: integer, released: vector<integer>) -> Takes {
   t = Takes { released: released, names: [ret], undecided: [] };
   i = 0;
   #ends "a name joins names once"
@@ -209,7 +208,7 @@ pub fn take_in_arms(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: v
   }
   for v in t.names {
     if v != ret {
-      scope_scan::set_add(s.handed_out, v);
+      scope_state::set_add(s.handed_out, v);
     }
   }
   t

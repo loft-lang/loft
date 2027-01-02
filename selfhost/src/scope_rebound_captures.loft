@@ -11,7 +11,6 @@
 use ir;
 use type_hooks;
 use scope_fn;
-use scope_scan;
 use scope_backings;
 use scope_capture_builds;
 use scope_capture_adoption;
@@ -19,9 +18,9 @@ use scope_closure_keep;
 use ir_pass_tree;
 use scope_drops;
 use scope_scan_set;
-use scope_text_replace;
 use own;
 use store_records_unbuilt;
+use scope_state;
 
 struct Slot {
   record: integer,
@@ -237,7 +236,7 @@ pub fn built_backing(rhs: ir::Node, database: integer, get_field: integer) -> in
   -1
 }
 
-fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> Rebound? {
+fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_state::Ops) -> Rebound? {
   rebound: vector<integer> = [];
   scope_capture_builds::captures_rebound_in_a_loop(code, ops.set_dbref, -1, rebound);
   if len(rebound) == 0 {
@@ -307,7 +306,7 @@ fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan
   rb
 }
 
-fn rebound_walk(root_code: ir::Node, n: ir::Node, f: ir::Function, ops: scope_scan::Ops, rebound: vector<integer>, rb: Rebound) {
+fn rebound_walk(root_code: ir::Node, n: ir::Node, f: ir::Function, ops: scope_state::Ops, rebound: vector<integer>, rb: Rebound) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr: d, args } => {
@@ -717,7 +716,7 @@ fn expand_rebuild_ops(b: ir::Bundle, vars: vector<ir::Variable>, ops: vector<ir:
 // Let-go point 4: the record's cascade
 // stays the statement right before its free and the releases follow it, so the cascade placed
 // before a record's free is found there and runs once (`@FR-L-CapOwn`, `@FR-H-FreeTwice`).
-fn release_confined_at_end(vars: vector<ir::Variable>, code: ir::Node, rb: Rebound, b: ir::Bundle, ops: scope_scan::Ops) -> ir::Node {
+fn release_confined_at_end(vars: vector<ir::Variable>, code: ir::Node, rb: Rebound, b: ir::Bundle, ops: scope_state::Ops) -> ir::Node {
   if len(rb.confined) == 0 {
     return code;
   }
@@ -743,7 +742,7 @@ fn scopes_of_blocks(n: ir::Node, out: vector<integer>) {
 
 // `others`: the scopes of the blocks that do not enclose `n`.  A local of one of those names
 // nothing at a release in it.
-fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops, others: vector<integer>) -> ir::Node {
+fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_state::Ops, others: vector<integer>) -> ir::Node {
   match n {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(vars, inner, rb, b, sops, others) },
     NdLoop => return n,
@@ -1392,7 +1391,7 @@ fn handed_over(b: ir::Bundle, c: integer, own: integer, value: ir::Node, vars: i
   ir::NdInsert { items: items }
 }
 
-pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
+pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_state::Ops) {
   if env_variable("LOFT_NO_REBOUND_CAPTURES") != null {
     return;
   }
@@ -1430,7 +1429,7 @@ pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<bo
   }
 }
 
-pub fn detach_staying_record_backings(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
+pub fn detach_staying_record_backings(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_state::Ops) {
   if env_variable("LOFT_NO_STAYING_RECORD_TAKES_BACKING") != null || env_variable("LOFT_NO_REBOUND_CAPTURES") != null {
     return;
   }

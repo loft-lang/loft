@@ -13,12 +13,12 @@
 
 use ir;
 use scope_fn;
-use scope_args;
 use binds;
 use ir_pass_tree;
+use scope_ask;
 
 fn is_len(b: ir::Bundle, d: integer) -> boolean {
-  nm = scope_args::def_name(b, d);
+  nm = scope_ask::def_name(b, d);
   nm == "t_6vector_len" || nm == "OpLengthVector"
 }
 
@@ -170,7 +170,7 @@ fn rewrite_block(b: ir::Bundle, ops: vector<ir::Node>, d_nr: integer, snap: ir::
     for x in i + 1..len(ops) {
       if j < 0 {
         match call_of(ops[x]!) {
-          NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpAppendVector" && match scope_fn::unspan(args[1] ?? ir::NdNull) { NdVar { n } => n == k, _ => false } {
+          NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpAppendVector" && match scope_fn::unspan(args[1] ?? ir::NdNull) { NdVar { n } => n == k, _ => false } {
             j = x;
           },
           _ => {}
@@ -232,7 +232,7 @@ fn rewrite_block(b: ir::Bundle, ops: vector<ir::Node>, d_nr: integer, snap: ir::
     ops.clear();
     ops += out;
     if env_variable("LOFT_TRACE_BOUND_APPEND") != null {
-      eprintln("[bound-append] {scope_args::def_name(b, d_nr)}: {cd.name} appended where it is made");
+      eprintln("[bound-append] {scope_ask::def_name(b, d_nr)}: {cd.name} appended where it is made");
     }
     return true;
   }

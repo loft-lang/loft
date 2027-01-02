@@ -38,7 +38,6 @@ use scope_witness;
 use scope_displaced_closure;
 use scope_held_answer;
 use scope_wrapper_chains;
-use scope_capture_builds;
 use scope_closure_copy;
 use scope_closure_depth;
 use scope_wrapped_builds;

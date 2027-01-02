@@ -1,6 +1,8 @@
 uncarried	0
 port	selfhost/src/scope_check.loft
 port	selfhost/src/scope_scan.loft
+port	selfhost/src/scope_ask.loft
+port	selfhost/src/scope_state.loft
 registered	@PLN166	The port keys its variable and definition maps as vectors indexed by number, so it has no hash table to pick.
 registered	loft#2620	A compile-speed memo the port does not keep: its `captured_record_stand_down` collects the fn-ref sets at each call, and it asks the parameter-write facts per callee.	selfhost/src/scope_get_free_vars.loft
 registered	loft#1665	The port refuses a text payload view that a disturbance materialises (`pre_scan_refusals`, "a text payload view"), so it has no report to deduplicate.	selfhost/src/scope_phase.loft

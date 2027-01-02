@@ -1,0 +1,1115 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Questions on the tree that need no state of the pass: what a tail answers, what an arm gives, which call
+// releases, how often a local is set.
+// A part of the scope and lifetime tracker, `@I60`.
+
+use binds;
+use ir;
+use ir_pass_tree;
+use lower;
+use own;
+use scope_fn;
+use scope_state;
+
+// The name of definition `d`, "" for none.
+pub fn def_name(b: ir::Bundle, d: integer) -> text {
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
+}
+
+// Is `n` a value produced by a branch, whose paths may each need a binding of their own: an `if`,
+// or a value block whose tail is one, or whose tail is a bare variable the block assigned (the one
+// arm a `?? return` discharge leaves)?
+pub fn is_value_branch(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf => true,
+    NdBlock { block } => {
+      bl = block[0];
+      r = bl.result[0] ?? ir::TyVoid;
+      if r is TyVoid || r is TyNull {
+        return false;
+      }
+      k = len(bl.operators);
+      if k == 0 {
+        return false;
+      }
+      tail = bl.operators[k - 1]!;
+      if is_value_branch(tail) {
+        return true;
+      }
+      match scope_fn::unspan(tail) {
+        NdVar { n: x } => {
+          for o in bl.operators {
+            match scope_fn::unspan(o) {
+              NdSet { var } => if var == x { return true; },
+              _ => {}
+            }
+          }
+          false
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+fn vector_type_key(b: ir::Bundle, t: ir::TypeT) -> text? {
+  match t {
+    TyOptional { inner } => {
+      k = vector_type_key(b, inner);
+      if k == null { null } else { "{k!}?" }
+    },
+    TyRewritten { inner } => vector_type_key(b, inner),
+    TyRefVar { inner } => {
+      k = vector_type_key(b, inner);
+      if k == null { null } else { "&{k!}" }
+    },
+    TyEnum { n } => b.data.definitions[n]?.name,
+    TyReference { n } => b.data.definitions[n]?.name,
+    TyText => "text",
+    TyVector { inner } => if inner is TyUnknown {
+      "vector"
+    } else {
+      k = vector_type_key(b, inner);
+      if k == null { null } else { "vector<{k!}>" }
+    },
+    TyInteger { spec } => if spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295) {
+      "integer"
+    } else if spec.min == 0 && spec.max == 256 {
+      "byte"
+    } else {
+      "integer({spec.min}, {spec.max})"
+    },
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyKeys => "keys",
+    TyIterator { step } => {
+      k = vector_type_key(b, step);
+      if k == null { null } else { "iterator<{k!}>" }
+    },
+    TyTuple { elems } => {
+      r = "";
+      for e in elems {
+        k = vector_type_key(b, e);
+        if k == null {
+          return null;
+        }
+        r += if e#index > 0 { ", {k!}" } else { k! };
+      }
+      "({r})"
+    },
+    _ => null
+  }
+}
+
+// Is `v` the temp a null discharge (`e ?? d`, `e ?? return`) hoists its subject into, so the
+// subject's value under a compiler name?
+pub fn is_discharge_hoist(f: ir::Function, v: integer) -> boolean {
+  nm = scope_fn::fn_label(f, v);
+  nm.starts_with("__ncc_") || nm.starts_with("_ncr_")
+}
+
+// Does an arm of the value branch hand back a
+// variable declared OUTSIDE the innermost loop this statement runs in, or a parameter?
+pub fn arm_source_outlives_loop(s: scope_state::Scopes, value: ir::Node, f: ir::Function) -> boolean {
+  for src in branch_tail_vars(value) {
+    if source_outlives_loop(s, src, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does `src` outlive the loop: is it not a variable the loop's body refills on every
+// pass (`loop_refills`)?
+pub fn source_outlives_loop(s: scope_state::Scopes, src: integer, f: ir::Function) -> boolean {
+  if len(s.loops) == 0 || scope_fn::is_compiler_generated(f, src) {
+    return false;
+  }
+  home = scope_state::get(s.var_scope, src);
+  if home >= 0 && loop_depth_at(s, home) >= len(s.loops) {
+    return false;
+  }
+  k = len(s.loop_refills);
+  !(k > 0 && scope_fn::has(s.loop_refills[k - 1].items, src))
+}
+
+// How many loops enclose scope `home`: the loop depth a binding declared there sees.
+pub fn loop_depth_at(s: scope_state::Scopes, home: integer) -> integer {
+  if home == s.scope {
+    return len(s.loops);
+  }
+  idx = scope_state::position(s.stack, home);
+  if idx < 0 {
+    return len(s.loops);
+  }
+  k = 0;
+  for l in s.loops {
+    if l == home || scope_fn::has(s.stack[0..idx], l) {
+      k += 1;
+    }
+  }
+  k
+}
+
+// The ops that change a vector's elements or its length (`VECTOR_MUTATORS`).
+pub fn is_vector_mutator(nm: text) -> boolean {
+  binds::is_vector_mutator(nm)
+}
+
+// The variable a chain of `OpGet…` accessors is rooted at, or -1.
+pub fn accessor_root_var(b: ir::Bundle, v: ir::Node) -> integer {
+  match v {
+    NdVar { n } => n,
+    NdSpan { inner } => accessor_root_var(b, inner),
+    NdCall { def_nr, args } => if def_nr < len(b.data.definitions) && def_name(b, def_nr).starts_with("OpGet") && len(args) > 0 { accessor_root_var(b, args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// loft#248: the owned type of an inline loft call producing a
+// heap value, read off its declared return as it stands.
+pub fn heap_call_return(b: ir::Bundle, val: ir::Node) -> ir::TypeT? {
+  outer = scope_fn::unspan(val);
+  inner = match outer {
+    NdInsert { items } => if len(items) == 0 { ir::NdNull } else { scope_fn::unspan(items[len(items) - 1]!) },
+    _ => outer
+  };
+  fn_nr = match inner { NdCall { def_nr } => def_nr, _ => return null };
+  d = b.data.definitions[fn_nr]!;
+  if !binds::loft_defined(b, fn_nr) {
+    return null;
+  }
+  match d.returned[0] ?? ir::TyVoid {
+    TyVector { inner: e } => ir::TyVector { inner: e, dep: [] },
+    TyReference { n } => ir::TyReference { n: n, dep: [] },
+    TyEnum { n, is_ref } => if is_ref { ir::TyEnum { n: n, is_ref: true, dep: [] } } else { null },
+    _ => null
+  }
+}
+
+// The record that wraps a vector of `elem` in a store of its own: its definition, its row in the
+// type table and the vector's row.
+pub struct Wrapper { pub wrapper: integer, pub row: integer, pub vec_row: integer }
+
+// The `main_vector<T>` of `elem`, null where the program has none.
+pub fn wrapper_of(b: ir::Bundle, elem: ir::TypeT) -> Wrapper? {
+  key = vector_type_key(b, elem);
+  if key == null {
+    return null;
+  }
+  wrapper = scope_fn::def_nr(b, lower::wrapper_name_of(b, elem));
+  wkt = if wrapper >= 0 { b.data.definitions[wrapper]!.known_type } else { -1 };
+  vec_kt = if wkt >= 0 && wkt < len(b.types) && len(b.types[wkt]!.parts) > 0 {
+    match b.types[wkt]!.parts[0]! {
+      PtStruct { fields } => if len(fields) > 0 { fields[0]!.content } else { -1 },
+      _ => -1,
+    }
+  } else {
+    -1
+  };
+  if vec_kt < 0 {
+    vdf = scope_fn::def_nr(b, "vector<{key!}>");
+    vec_kt = if vdf < 0 { -1 } else { b.data.definitions[vdf]!.known_type };
+  }
+  if wrapper < 0 || wkt < 0 || vec_kt < 0 {
+    return null;
+  }
+  Wrapper { wrapper: wrapper, row: wkt, vec_row: vec_kt }
+}
+
+// port: built_value_type — the type of a heap value an operand builds where it stands: a call's
+// answer, a literal or a block's last value, or a choice of them.  Null for a variable or a path.
+pub fn built_value_type(b: ir::Bundle, operand: ir::Node) -> ir::TypeT? {
+  match scope_fn::unspan(operand) {
+    NdBlock { block } => {
+      t = block[0]!.result[0] ?? ir::TyVoid;
+      match scope_fn::base(t) {
+        TyVector => t,
+        TyReference => t,
+        TyEnum { is_ref } => if is_ref { t } else { null },
+        _ => null
+      }
+    },
+    NdInsert { items } => if len(items) == 0 { null } else { built_value_type(b, items[len(items) - 1]!) },
+    NdIf { t: yes, f: no } => {
+      a = built_value_type(b, yes);
+      c = built_value_type(b, no);
+      if a == null {
+        return c;
+      }
+      if c == null {
+        return a;
+      }
+      deps = scope_fn::depend(a!);
+      for v in scope_fn::depend(c!) {
+        if !scope_fn::has(deps, v) {
+          deps += [v];
+        }
+      }
+      ir_pass_tree::with_deps(a!, deps)
+    },
+    _ => heap_call_return(b, operand)
+  }
+}
+
+// The `__ref_N` an inline record literal
+// built and answers, -1 for none.
+fn inline_literal_work_ref(rhs: ir::Node, f: ir::Function, database: integer) -> integer {
+  ops: vector<ir::Node> = [];
+  match scope_fn::unspan(rhs) {
+    NdBlock { block } => { ops = block[0].operators; },
+    _ => { return -1; }
+  }
+  av = -1;
+  k = len(ops) - 1;
+  while k >= 0 {
+    o = scope_fn::unspan(ops[k]!);
+    if !(o is NdLine) {
+      match o {
+        NdVar { n } => { av = n; },
+        _ => { return -1; }
+      }
+      break;
+    }
+    k -= 1;
+  }
+  if av < 0 || av >= scope_fn::count(f) {
+    return -1;
+  }
+  nm = scope_fn::fn_label(f, av);
+  if !nm.starts_with("__ref_") && !nm.starts_with("__rref_") {
+    return -1;
+  }
+  for o in ops {
+    match scope_fn::unspan(o) {
+      NdCall { def_nr, args } => if def_nr == database && len(args) > 0 {
+        match scope_fn::unspan(args[0]!) {
+          NdVar { n: t } => if t == av { return av; },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  -1
+}
+
+// The operator that answers the value of `ops`: the last, before the releases of what the block bound
+// (`{ c = w[i]; d = c; d }` copies `d` out and releases it behind the copy); null where none does.
+fn answered_op(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
+  k = len(ops) - 1;
+  while k >= 0 {
+    if !scope_fn::is_line(ops[k]!) && !is_release(b, ops[k]!) {
+      return ops[k]!;
+    }
+    k -= 1;
+  }
+  null
+}
+
+fn is_release(b: ir::Bundle, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr } => own::def_name(b, def_nr).starts_with("OpFree"),
+    _ => false
+  }
+}
+
+// Is every value `v` can answer the store of one of `buffers`, or absent?
+pub fn answers_only(b: ir::Bundle, v: ir::Node, buffers: vector<integer>) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => buffers.contains(x),
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && own::def_name(b, def_nr) == "OpNullRefSentinel",
+    NdIf { t: a, f: e } => answers_only(b, a, buffers) && answers_only(b, e, buffers),
+    NdBlock { block } => tail_answers_only(b, block[0].operators, buffers),
+    NdInsert { items } => tail_answers_only(b, items, buffers),
+    _ => false
+  }
+}
+
+fn tail_answers_only(b: ir::Bundle, ops: vector<ir::Node>, buffers: vector<integer>) -> boolean {
+  last = answered_op(b, ops);
+  last != null && answers_only(b, last!, buffers)
+}
+
+// Every construction work-ref a right-hand side
+// delivers to its binding, through each `if` arm and each block's last operator, and the one a
+// call hands back whole (`delivered_work_ref`): the binding adopts that store as it adopts a
+// literal's (`@FR-O-Buffer`).
+pub fn adopted_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function, database: integer, out: vector<integer>) {
+  u = scope_fn::unspan(rhs);
+  match u {
+    NdIf { t, f: e } => {
+      adopted_work_refs(b, t, f, database, out);
+      adopted_work_refs(b, e, f, database, out);
+    },
+    NdBlock { block } => {
+      w = inline_literal_work_ref(u, f, database);
+      if w >= 0 {
+        out += [w];
+      } else {
+        last = answered_op(b, block[0].operators);
+        if last != null {
+          adopted_work_refs(b, last!, f, database, out);
+          // The subject of a `??` or a `!` is read once into a temp the block then answers, and a
+          // temp that frees nothing hands on what it was bound to (loft#3208).
+          subject = handed_on_subject(block[0], last!, f);
+          if subject != null {
+            adopted_work_refs(b, subject!, f, database, out);
+          }
+        }
+      }
+    },
+    NdInsert { items } => {
+      last = answered_op(b, items);
+      if last != null {
+        adopted_work_refs(b, last!, f, database, out);
+      }
+    },
+    NdCall => {
+      w = delivered_work_ref(b, u, f);
+      if w >= 0 {
+        out += [w];
+      }
+    },
+    _ => {}
+  }
+}
+
+// May `v` answer the local `t`, itself or in an arm?
+fn answers_temp(v: ir::Node, t: integer) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => x == t,
+    NdIf { t: a, f: e } => answers_temp(a, t) || answers_temp(e, t),
+    _ => false
+  }
+}
+
+// The subject of the `??` or `!` block `bl`, where its answer `last` may be the temp that holds it
+// and that temp releases nothing.
+fn handed_on_subject(bl: ir::Block, last: ir::Node, f: ir::Function) -> ir::Node? {
+  if bl.name != "ncc" && bl.name != "ncr" {
+    return null;
+  }
+  for o in bl.operators {
+    match scope_fn::unspan(o) {
+      NdSet { var: t, inner: subject } => if scope_fn::is_skip_free(f, t) && answers_temp(last, t) { return subject; },
+      _ => {}
+    }
+  }
+  null
+}
+
+// The capture a closure slot's fill names, as
+// `capture * 2 + fn_half`, or -1.
+pub fn filled_capture(b: ir::Bundle, fill: ir::Node?) -> integer {
+  if fill == null {
+    return -1;
+  }
+  match scope_fn::unspan(fill!) {
+    NdVar { n: c } => c * 2,
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || b.data.definitions[def_nr]!.name != "OpFnRefClosure" || len(args) == 0 {
+        return -1;
+      }
+      match scope_fn::unspan(args[0]!) {
+        NdVar { n: c } => c * 2 + 1,
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+// The variables whose STORE each leaf of a lift's value is
+// (`v` 1 = known, 0 = a leaf that is anything else).  `lv`/`lr`: the variables assigned once in
+// an enclosing block of the value, and what each was assigned.
+pub fn lift_store_leaves(b: ir::Bundle, n: ir::Node, lv: vector<integer>, lr: vector<ir::Node>) -> scope_state::VarList {
+  u = scope_fn::unspan(n);
+  if u is NdIf {
+    kids = binds::children(u);
+    a = lift_store_leaves(b, kids[1]!, lv, lr);
+    c = lift_store_leaves(b, kids[2]!, lv, lr);
+    if a.v == 1 && c.v == 1 {
+      return scope_state::VarList { v: 1, items: a.items + c.items };
+    }
+    return scope_state::VarList { v: 0, items: [] };
+  }
+  if u is NdBlock {
+    ops = binds::children(u);
+    nv = lv;
+    nr = lr;
+    twice: vector<integer> = [];
+    for op in ops {
+      o = scope_fn::unspan(op);
+      x = binds::var_named_here(o);
+      if o is NdSet && x != null {
+        if scope_fn::has(nv, x!) {
+          twice += [x!];
+        } else {
+          nv += [x!];
+          nr += [binds::children(o)[0]!];
+        }
+      }
+    }
+    kv: vector<integer> = [];
+    kr: vector<ir::Node> = [];
+    for i in 0..len(nv) {
+      if !scope_fn::has(twice, nv[i]) {
+        kv += [nv[i]];
+        kr += [nr[i]!];
+      }
+    }
+    t = block_tail(b, ops);
+    if t == null {
+      return scope_state::VarList { v: 0, items: [] };
+    }
+    return lift_store_leaves(b, t!, kv, kr);
+  }
+  x = binds::var_named_here(u);
+  if u is NdVar && x != null {
+    for i in 0..len(lv) {
+      if lv[i] == x! && !(scope_fn::is_null(lr[i]!)) {
+        return lift_store_leaves(b, lr[i]!, lv, lr);
+      }
+    }
+    return scope_state::VarList { v: 1, items: [x!] };
+  }
+  if u is NdCall {
+    r = binds::projection_container_var(b, u);
+    if r == null {
+      return scope_state::VarList { v: 0, items: [] };
+    }
+    for i in 0..len(lv) {
+      if lv[i] == r! {
+        return lift_store_leaves(b, lr[i]!, lv, lr);
+      }
+    }
+    return scope_state::VarList { v: 1, items: [r!] };
+  }
+  scope_state::VarList { v: 0, items: [] }
+}
+
+// A block's value: its last operator that is not a line mark or a scratch release.
+fn block_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
+  i = len(ops) - 1;
+  while i >= 0 {
+    o = scope_fn::unspan(ops[i]!);
+    skip = o is NdLine;
+    dn = match o { NdCall { def_nr } => def_nr, _ => -1 };
+    if dn >= 0 {
+      nm = b.data.definitions[dn]!.name;
+      skip = nm == "OpFreeText" || nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct";
+    }
+    if !skip {
+      return ops[i];
+    }
+    i -= 1;
+  }
+  null
+}
+
+// Is `a`, an argument of a call through a value, the callee's from the call on?
+pub fn is_handed(a: ir::Node) -> boolean {
+  binds::is_handed(a)
+}
+
+// The local whose closure the argument `a` hands over, -1 for none.
+pub fn handed_local(a: ir::Node) -> integer {
+  match a {
+    NdSpan { inner } => handed_local(inner),
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      if block[0]!.name != binds::HANDED || k == 0 {
+        return -1;
+      }
+      match scope_fn::unspan(block[0]!.operators[k - 1]!) { NdVar { n: v } => v, _ => -1 }
+    },
+    _ => -1
+  }
+}
+
+// Reads a block of this name the function out of a field, an element or a capture first?
+pub fn reads_function(name: text) -> boolean {
+  name == "fn_call_tmp" || name == "fnlink" || name == "captured_fn_ref_call"
+}
+
+// The function value and the arguments of the call through a value that `n` answers: itself, or
+// the last of the block that reads the function first.  `value` is -1 for any other.
+pub struct Called {
+  pub value: integer,
+  pub args: vector<ir::Node>
+}
+
+pub fn called(n: ir::Node) -> Called {
+  match n {
+    NdSpan { inner } => called(inner),
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      if k > 0 && reads_function(block[0]!.name) { called(block[0]!.operators[k - 1]!) } else { Called { value: -1, args: [] } }
+    },
+    NdCallRef { var, args } => Called { value: var, args: args },
+    _ => Called { value: -1, args: [] }
+  }
+}
+
+// The locals whose closures the call `n` through a value hands over.
+pub fn handed_locals(n: ir::Node) -> vector<integer> {
+  c = called(n);
+  [for a in c.args if handed_local(a) >= 0 { handed_local(a) }]
+}
+
+// Does `rhs`, a call through a value, hand over local `v`?
+pub fn hands(rhs: ir::Node, v: integer) -> boolean {
+  scope_fn::has(handed_locals(rhs), v)
+}
+
+pub fn is_value_return_type(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyTuple { elems } => {
+      if len(elems) == 0 {
+        return false;
+      }
+      for e in elems {
+        if !is_value_return_type(e) {
+          return false;
+        }
+      }
+      true
+    },
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+pub fn collect_return_sources(b: ir::Bundle, s: scope_state::Scopes, n: ir::Node, out: vector<integer>) {
+  match n {
+    NdVar { n: v } => if !scope_fn::has(out, v) { out += [v]; },
+    NdBlock { block } => {
+      l = last_non_free_result(s, block[0].operators);
+      if l >= 0 {
+        collect_return_sources(b, s, block[0].operators[l]!, out);
+      }
+    },
+    NdReturn { inner } => collect_return_sources(b, s, inner, out),
+    NdDrop { inner } => collect_return_sources(b, s, inner, out),
+    NdInsert { items } => {
+      l = last_non_free_result(s, items);
+      if l >= 0 {
+        collect_return_sources(b, s, items[l]!, out);
+      }
+    },
+    NdIf { t, f } => {
+      collect_return_sources(b, s, t, out);
+      collect_return_sources(b, s, f, out);
+    },
+    NdSpan { inner } => collect_return_sources(b, s, inner, out),
+    // `@FR-L-CapOwn` — a closure handed to a moved variant is the callee's from the call on: it leaves
+    // with this value or was released there, and the frame releases neither.
+    NdCall { def_nr, args } => for a in args {
+      if takes_closure(b, def_nr, a#index) {
+        collect_return_sources(b, s, a, out);
+      }
+    },
+    // The same through a function value (`scope_by_value`).
+    NdCallRef { args: given } => for a in given {
+      if is_handed(a) {
+        collect_return_sources(b, s, a, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+// Its index, -1 for none.
+pub fn last_non_free_result(s: scope_state::Scopes, ops: vector<ir::Node>) -> integer {
+  last_result(s.ops, ops)
+}
+
+pub fn last_result(o: scope_state::Ops, ops: vector<ir::Node>) -> integer {
+  k = len(ops);
+  i = k - 1;
+  while i >= 0 {
+    op = ops[i]!;
+    if !is_cleanup(o, op) && !(scope_fn::is_line(op)) {
+      return i;
+    }
+    i -= 1;
+  }
+  -1
+}
+
+pub fn is_cleanup(o: scope_state::Ops, op: ir::Node) -> boolean {
+  // A drop hook comes ahead of the emptying of the store it reads: `{ v = mk(1); len(v) }` as a
+  // function's answer was read off the hook (loft#3134).
+  if scope_state::freed_var(o, op) >= 0 || scope_state::is_emptying(o, op) || scope_state::is_drop_hook(o, op) {
+    return true;
+  }
+  match scope_fn::unspan(op) {
+    NdCall { def_nr, args } => def_nr == o.drop_fn_ref || (scope_state::is_free_op(o, def_nr) && scope_fn::unspan(args[0] ?? ir::NdNull) is NdTupleGet),
+    NdSet { inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr, args } => len(args) == 0 && def_nr == o.null_ref_sentinel,
+      _ => false
+    },
+    NdIf { cond, t, f } => {
+      (is_distinct_op(o, cond) && scope_fn::is_null(f) && is_cleanup(o, t)) || (scope_fn::is_null(t) && is_cleanup(o, f))
+    },
+    NdInsert { items } => len(items) > 0 && is_cleanup(o, items[len(items) - 1]!),
+    _ => false
+  }
+}
+
+pub fn is_distinct_op(o: scope_state::Ops, cond: ir::Node) -> boolean {
+  match scope_fn::unspan(cond) {
+    NdCall { def_nr } => def_nr == o.distinct_store,
+    _ => false
+  }
+}
+
+// `Value::tail()` is a `Return`.
+pub fn expr_ends_in_return(n: ir::Node) -> boolean {
+  tail(n) is NdReturn
+}
+
+pub fn tail(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => tail(inner),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      i = len(ops) - 1;
+      while i >= 0 {
+        if !(scope_fn::is_line(ops[i]!)) {
+          return tail(ops[i]!);
+        }
+        i -= 1;
+      }
+      n
+    },
+    NdInsert { items } => {
+      i = len(items) - 1;
+      while i >= 0 {
+        if !(scope_fn::is_line(items[i]!)) {
+          return tail(items[i]!);
+        }
+        i -= 1;
+      }
+      n
+    },
+    _ => n
+  }
+}
+
+// Is `v` a text temp that stages a value across the statement or return that reads it: a `??`
+// subject (`__ncc_N`) or a return stage (`__ret_N`, `__ret_text_N`)?  The pass that staged it
+// releases it, never the scope-exit sweep (@FR-O-Override).
+fn is_staged_text_temp(f: ir::Function, v: integer) -> boolean {
+  if !scope_fn::is_skip_free(f, v) || !scope_fn::is_text(scope_fn::tp(f, v)) {
+    return false;
+  }
+  n = scope_fn::fn_label(f, v);
+  n.starts_with("__ncc_") || n.starts_with("__ret_")
+}
+
+// Collects the text `__ncc_N` temps whose `??` block sits inside `n` as a sub-expression, the temps
+// the statement consumes in place, each with whether it sits under an `if` arm.
+pub fn collect_consumed_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, vs: vector<integer>, arms: vector<boolean>) {
+  match n {
+    NdSpan { inner } => collect_consumed_ncc_text(inner, f, under_arm, vs, arms),
+    NdIf { cond, t, f: e } => {
+      collect_consumed_ncc_text(cond, f, under_arm, vs, arms);
+      collect_consumed_ncc_text(t, f, true, vs, arms);
+      collect_consumed_ncc_text(e, f, true, vs, arms);
+    },
+    NdBlock { block } => {
+      if block[0].name == "ncc" {
+        for op in block[0].operators {
+          match scope_fn::unspan(op) {
+            NdSet { var, inner } => {
+              iv = scope_fn::unspan(inner);
+              if is_staged_text_temp(f, var) && scope_fn::fn_label(f, var).starts_with("__ncc_") && !(iv is NdText) && !(iv is NdNull) {
+                vs += [var];
+                arms += [under_arm];
+              }
+            },
+            _ => {}
+          }
+        }
+        // The default of `a ?? (b ?? c)` is a `??` block at this one's tail: its temp is left to
+        // the reader too.
+        n_ncc = len(block[0].operators);
+        if n_ncc > 0 {
+          collect_answered_ncc_text(block[0].operators[n_ncc - 1]!, f, under_arm, vs, arms);
+        }
+      } else if scope_fn::base(block[0].result[0] ?? ir::TyVoid) is TyText {
+        // A block that answers a text leaves the temp its answer lives in to whoever reads the
+        // answer (`x = { …; s[k..] ?? "" }`): that is this statement (loft#3144).
+        n_ops = len(block[0].operators);
+        if n_ops > 0 {
+          collect_answered_ncc_text(block[0].operators[n_ops - 1]!, f, under_arm, vs, arms);
+        }
+      }
+    },
+    NdLoop => {},
+    _ => {
+      match n {
+        NdSpan { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdCall { args: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdCallRef { args: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdInsert { items: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdTuple { items: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdParallel { arms: kids } => for kid in kids { collect_consumed_ncc_text(kid, f, under_arm, vs, arms); },
+        NdSet { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdReturn { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdDrop { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdYield { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdTuplePut { inner: sub } => { collect_consumed_ncc_text(sub, f, under_arm, vs, arms); },
+        NdIf { cond: when, t: yes, f: no } => { collect_consumed_ncc_text(when, f, under_arm, vs, arms); collect_consumed_ncc_text(yes, f, under_arm, vs, arms); collect_consumed_ncc_text(no, f, under_arm, vs, arms); },
+        NdIter { create: made, next: walked, init: start } => { collect_consumed_ncc_text(made, f, under_arm, vs, arms); collect_consumed_ncc_text(walked, f, under_arm, vs, arms); collect_consumed_ncc_text(start, f, under_arm, vs, arms); },
+        _ => {}
+      }
+    }
+  }
+}
+
+// The temps the text a block answers lives in: a `??` at the end of the block, of a nested block
+// or of an arm.  What the tail only reads on the way (a condition, an argument) the block itself
+// releases, so nothing else is descended into.
+fn collect_answered_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, vs: vector<integer>, arms: vector<boolean>) {
+  match scope_fn::unspan(n) {
+    NdIf { t, f: e } => {
+      collect_answered_ncc_text(t, f, true, vs, arms);
+      collect_answered_ncc_text(e, f, true, vs, arms);
+    },
+    NdInsert { items } => {
+      n_ops = len(items);
+      if n_ops > 0 {
+        collect_answered_ncc_text(items[n_ops - 1]!, f, under_arm, vs, arms);
+      }
+    },
+    NdBlock => collect_consumed_ncc_text(scope_fn::unspan(n), f, under_arm, vs, arms),
+    _ => {}
+  }
+}
+
+// Does the text `n` answers live in a `??` temp of this frame, on some path?
+pub fn answers_ncc_text(n: ir::Node, f: ir::Function) -> boolean {
+  vs: vector<integer> = [];
+  arms: vector<boolean> = [];
+  collect_answered_ncc_text(n, f, false, vs, arms);
+  len(vs) > 0
+}
+
+pub fn block_tail_var(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) {
+    NdVar { n } => n,
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      if k == 0 { -1 } else { block_tail_var(block[0].operators[k - 1]!) }
+    },
+    NdInsert { items } => {
+      k = len(items);
+      if k == 0 { -1 } else { block_tail_var(items[k - 1]!) }
+    },
+    _ => -1
+  }
+}
+
+fn work_ref_name(f: ir::Function, v: integer) -> boolean {
+  n = scope_fn::fn_label(f, v);
+  n.starts_with("__ref_") || n.starts_with("__rref_")
+}
+
+// -1 for none.
+pub fn construction_work_ref(rhs: ir::Node, f: ir::Function) -> integer {
+  u = scope_fn::unspan(rhs);
+  if !(u is NdBlock) && !(u is NdInsert) {
+    return -1;
+  }
+  v = block_tail_var(rhs);
+  if v >= 0 && work_ref_name(f, v) { v } else { -1 }
+}
+
+// A `return` anywhere in `n` that answers something other than the variable `returned`.
+pub fn other_return(n: ir::Node, returned: integer) -> boolean {
+  match n { NdSpan { inner } => { return other_return(inner, returned); }, _ => {} }
+  match n {
+    NdReturn { inner } => if !(match scope_fn::unspan(inner) { NdVar { n: x } => x == returned, _ => false }) { return true; },
+    _ => {}
+  }
+  match n {
+    NdCall { args } => for kid in args { if other_return(kid, returned) { return true; } },
+    NdCallRef { args } => for kid in args { if other_return(kid, returned) { return true; } },
+    NdBlock { block } => for kid in block[0]!.operators { if other_return(kid, returned) { return true; } },
+    NdLoop { block } => for kid in block[0]!.operators { if other_return(kid, returned) { return true; } },
+    NdInsert { items } => for kid in items { if other_return(kid, returned) { return true; } },
+    NdTuple { items } => for kid in items { if other_return(kid, returned) { return true; } },
+    NdParallel { arms } => for kid in arms { if other_return(kid, returned) { return true; } },
+    NdSet { inner } => { if other_return(inner, returned) { return true; } },
+    NdReturn { inner } => { if other_return(inner, returned) { return true; } },
+    NdDrop { inner } => { if other_return(inner, returned) { return true; } },
+    NdYield { inner } => { if other_return(inner, returned) { return true; } },
+    NdTuplePut { inner } => { if other_return(inner, returned) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if other_return(when, returned) { return true; } if other_return(yes, returned) { return true; } if other_return(no, returned) { return true; } },
+    NdIter { create, next, init } => { if other_return(create, returned) { return true; } if other_return(next, returned) { return true; } if other_return(init, returned) { return true; } },
+    _ => {}
+  }
+  false
+}
+
+// The function the last operator of `n` calls, through blocks and inserts; -1 for any other tail.
+fn tail_call(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => tail_call(inner),
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { tail_call(block[0].operators[len(block[0].operators) - 1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { tail_call(items[len(items) - 1]!) },
+    NdCall { def_nr } => def_nr,
+    _ => -1
+  }
+}
+
+// The work-ref whose record `rhs` delivers: a
+// construction bound directly, or one handed to a callee that hands that parameter back whole
+// (`s = me(Bx { … })`), so the binding and the work-ref name one record (loft#1575); -1 for none.
+pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> integer {
+  c = construction_work_ref(rhs, f);
+  if c >= 0 {
+    return c;
+  }
+  // Asked first: the steps below read copies of the value and of the callee's body.
+  callee = tail_call(rhs);
+  if callee < 0 || callee >= len(b.data.definitions) || b.data.definitions[callee]!.def_type != 1 || b.data.definitions[callee]!.name.starts_with("Op") {
+    return -1;
+  }
+  delivered_by_tail(b, rhs, f)
+}
+
+// `delivered_work_ref` of the call `n` ends in, read where it stands.
+fn delivered_by_tail(b: ir::Bundle, n: ir::Node, f: ir::Function) -> integer {
+  match n {
+    NdSpan { inner } => delivered_by_tail(b, inner, f),
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { delivered_by_tail(b, block[0].operators[len(block[0].operators) - 1]!, f) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { delivered_by_tail(b, items[len(items) - 1]!, f) },
+    NdCall { def_nr, args } => delivered_by_call(b, def_nr, args, f),
+    _ => -1
+  }
+}
+
+// The local the body `n` answers at its end, -1 for anything else.
+fn answered_local(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => answered_local(inner),
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { answered_local(block[0].operators[len(block[0].operators) - 1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { answered_local(items[len(items) - 1]!) },
+    NdReturn { inner } => answered_local(inner),
+    NdVar { n: v } => v,
+    _ => -1
+  }
+}
+
+fn delivered_by_call(b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
+  def = b.data.definitions[d_nr];
+  def_body = b.data.bodies[d_nr];
+  if def == null || def!.def_type != 1 || def!.name.starts_with("Op") {
+    return -1;
+  }
+  returned = answered_local(def_body!.code[0] ?? ir::NdNull);
+  // Only a parameter its type names as borrowed can be the one handed back.
+  if returned < 0 || !scope_fn::has(scope_fn::depend(def!.returned[0] ?? ir::TyVoid), returned) {
+    return -1;
+  }
+  // loft#2674 — and EVERY return hands that parameter back: a callee that leaves earlier with a
+  // record of its own answers the construction on some runs only.
+  // `LOFT_NO_DELIVERED_EVERY_RETURN=1` reads the tail alone again.
+  if env_variable("LOFT_NO_DELIVERED_EVERY_RETURN") == null && other_return(def_body!.code[0] ?? ir::NdNull, returned) {
+    return -1;
+  }
+  for k in scope_fn::depend(def!.returned[0] ?? ir::TyVoid) {
+    a = def!.attributes[k];
+    if k != returned || a == null || a!.hidden {
+      continue;
+    }
+    arg = args[k];
+    if arg == null {
+      continue;
+    }
+    match scope_fn::unspan(arg!) {
+      NdVar { n: wv } => if work_ref_name(f, wv) { return wv; },
+      _ => {
+        c2 = construction_work_ref(arg!, f);
+        if c2 >= 0 {
+          return c2;
+        }
+      }
+    }
+  }
+  -1
+}
+
+// The variables a join's arms yield.  A `??` chain's
+// block is not read through: the binding views the chain's own temps, and its `__ncc_N` read as a
+// copied source was freed by the binding and the temp both (loft#2550).
+pub fn branch_tail_vars(n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  tail_walk(n, out);
+  out
+}
+
+fn tail_walk(n: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => if !scope_fn::has(out, x) { out += [x]; },
+    NdIf { t, f } => {
+      tail_walk(t, out);
+      tail_walk(f, out);
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name != "join-arm-owner" && bl.name != "ncc" && len(bl.operators) > 0 {
+        tail_walk(bl.operators[len(bl.operators) - 1]!, out);
+      }
+    },
+    NdInsert { items } => if len(items) > 0 { tail_walk(items[len(items) - 1]!, out); },
+    _ => {}
+  }
+}
+
+// The variable of the hidden return buffer, -1.
+pub fn hidden_return_buffer_var(b: ir::Bundle, d_nr: integer, f: ir::Function) -> integer {
+  d = b.data.definitions[d_nr]!;
+  idx = binds::hidden_return_buffer_attr(d);
+  if idx == null {
+    return -1;
+  }
+  a = d.attributes[idx!];
+  if a == null {
+    return -1;
+  }
+  v = binds::var_named(f, a!.name);
+  if v == own::MAX { -1 } else { v }
+}
+
+// The variables bound at two or more sites.
+pub fn multi_assigned_in(n: ir::Node) -> vector<integer> {
+  counts: vector<integer> = [];
+  count_sets(n, counts);
+  [for c in counts if c >= 2 { c#index }]
+}
+
+// A set behind a span counts at the span and at itself.
+fn count_set(n: ir::Node, counts: vector<integer>) {
+  match n {
+    NdSpan { inner } => count_set(inner, counts),
+    NdSet { var } => {
+      #decreases var - len(counts)
+      while len(counts) <= var {
+        counts += [0];
+      }
+      counts[var] = counts[var]! + 1;
+    },
+    _ => {}
+  }
+}
+
+fn count_sets(n: ir::Node, counts: vector<integer>) {
+  count_set(n, counts);
+  match n {
+    NdSpan { inner } => { count_sets(inner, counts); },
+    NdCall { args } => for kid in args { count_sets(kid, counts); },
+    NdCallRef { args } => for kid in args { count_sets(kid, counts); },
+    NdBlock { block } => for kid in block[0]!.operators { count_sets(kid, counts); },
+    NdLoop { block } => for kid in block[0]!.operators { count_sets(kid, counts); },
+    NdInsert { items } => for kid in items { count_sets(kid, counts); },
+    NdTuple { items } => for kid in items { count_sets(kid, counts); },
+    NdParallel { arms } => for kid in arms { count_sets(kid, counts); },
+    NdSet { inner } => { count_sets(inner, counts); },
+    NdReturn { inner } => { count_sets(inner, counts); },
+    NdDrop { inner } => { count_sets(inner, counts); },
+    NdYield { inner } => { count_sets(inner, counts); },
+    NdTuplePut { inner } => { count_sets(inner, counts); },
+    NdIf { cond: when, t: yes, f: no } => { count_sets(when, counts); count_sets(yes, counts); count_sets(no, counts); },
+    NdIter { create, next, init } => { count_sets(create, counts); count_sets(next, counts); count_sets(init, counts); },
+    _ => {}
+  }
+}
+
+// The variables any `Set` in `n` assigns.  For a parameter one `Set` already means it stops naming
+// the caller's store.
+pub fn assigned_in(n: ir::Node) -> vector<integer> {
+  counts: vector<integer> = [];
+  count_sets(n, counts);
+  [for c in counts if c >= 1 { c#index }]
+}
+
+// How many nodes name each variable.
+pub fn var_mentions_in(n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  mentions_into(n, out);
+  out
+}
+
+// The variable `n` names, through its spans, or -1.
+pub fn named(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => named(inner),
+    NdVar { n: v } => v,
+    NdSet { var } => var,
+    NdTupleGet { var } => var,
+    NdTuplePut { var } => var,
+    NdFnRefDnr { n: v } => v,
+    NdCallRef { var } => var,
+    NdIter { var } => var,
+    NdFnRef { var } => if var == scope_fn::NONE { -1 } else { var },
+    _ => -1
+  }
+}
+
+fn mentions_into(n: ir::Node, out: vector<integer>) {
+  v = named(n);
+  if v >= 0 {
+    #decreases v - len(out)
+    while len(out) <= v {
+      out += [0];
+    }
+    out[v] = out[v]! + 1;
+  }
+  match n {
+    NdSpan { inner: sub } => { mentions_into(sub, out); },
+    NdCall { args: kids } => for kid in kids { mentions_into(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { mentions_into(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { mentions_into(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { mentions_into(kid, out); },
+    NdInsert { items: kids } => for kid in kids { mentions_into(kid, out); },
+    NdTuple { items: kids } => for kid in kids { mentions_into(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { mentions_into(kid, out); },
+    NdSet { inner: sub } => { mentions_into(sub, out); },
+    NdReturn { inner: sub } => { mentions_into(sub, out); },
+    NdDrop { inner: sub } => { mentions_into(sub, out); },
+    NdYield { inner: sub } => { mentions_into(sub, out); },
+    NdTuplePut { inner: sub } => { mentions_into(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { mentions_into(when, out); mentions_into(yes, out); mentions_into(no, out); },
+    NdIter { create: made, next: walked, init: start } => { mentions_into(made, out); mentions_into(walked, out); mentions_into(start, out); },
+    _ => {}
+  }
+}
+
+// `@FR-L-CapOwn` — is parameter `i` of `d_nr` a function value the callee owns (a moved variant's,
+// `scope_variants`)?  The caller then holds no name for the closure it hands over there.
+pub fn takes_closure(b: ir::Bundle, d_nr: integer, i: integer) -> boolean {
+  if i > 62 || d_nr < 0 || d_nr >= len(b.data.definitions) {
+    return false;
+  }
+  d = b.data.definitions[d_nr]!;
+  i < len(d.attributes) && (binds::moved_params(d) & (1 << i)) != 0 && scope_fn::base(d.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyFunction
+}

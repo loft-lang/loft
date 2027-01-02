@@ -15,8 +15,8 @@ use type_hooks;
 use own;
 use binds;
 use scope_fn;
-use scope_args;
 use opt_names;
+use scope_ask;
 
 JOIN_ARM_OWNER = "join-arm-owner";
 
@@ -150,7 +150,7 @@ fn joined_here(b: ir::Bundle, n: ir::Node, copy_d: integer, f: ir::Function) -> 
 pub fn copy_site(b: ir::Bundle, node: ir::Node, copy_d: integer, f: ir::Function) -> ir::Node {
   match node {
     NdCall { def_nr, args } => {
-      if def_nr != copy_d || len(args) != 3 || !scope_args::is_value_branch(args[0]!) || !writable(args[0]!) {
+      if def_nr != copy_d || len(args) != 3 || !scope_ask::is_value_branch(args[0]!) || !writable(args[0]!) {
         return node;
       }
       match scope_fn::unspan(args[2]!) {
@@ -253,7 +253,7 @@ pub fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean
     }
     match scope_fn::unspan(cur) {
       NdCall { def_nr, args } => {
-        nm = scope_args::def_name(b, def_nr);
+        nm = scope_ask::def_name(b, def_nr);
         if nm != "OpGetField" && nm != "OpGetVector" && nm != "OpVectorRef" || len(args) == 0 {
           return false;
         }

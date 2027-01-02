@@ -16,7 +16,6 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
 use scope_backings;
 use scope_move_elide;
 use ir_pass_tree;
@@ -25,6 +24,7 @@ use scope_call_writes;
 use scope_pass_handover;
 use scope_reshape_refusals;
 use type_hooks;
+use scope_state;
 
 // A literal bind of a captured local: the backing it fills, its place in the text, its loop depth.
 struct Bind { x: integer, backing: integer, at: integer, depth: integer }
@@ -41,7 +41,7 @@ struct Found {
 }
 
 // Give each vector local captured in a loop one backing, where its binds allow it.
-pub fn one_backing_per_capture(code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
+pub fn one_backing_per_capture(code: ir::Node, f: ir::Function, ops: scope_state::Ops) -> ir::Node {
   if env_variable("LOFT_NO_ONE_CAPTURED_BACKING") != null {
     return code;
   }
@@ -103,7 +103,7 @@ fn rename_backing(n: ir::Node, from: integer, to: integer) -> ir::Node {
   ir_pass_tree::with_children(n, [for c in kids { rename_backing(c, from, to) }])
 }
 
-fn find(n: ir::Node, f: ir::Function, ops: scope_scan::Ops, depth: integer, found: Found) {
+fn find(n: ir::Node, f: ir::Function, ops: scope_state::Ops, depth: integer, found: Found) {
   match n { NdSpan { inner } => { find(inner, f, ops, depth, found); return; }, _ => {} }
   found.at += 1;
   inner_depth = if n is NdLoop { depth + 1 } else { depth };
@@ -194,7 +194,7 @@ struct Lift { list: integer, at: integer, x: integer }
 // declared where the first of those structs is, so the frame's release of it comes after theirs.
 // Not across a loop: a struct from outside it keeps closures of one pass, and
 // `scope_pass_handover` says what each of them reads.
-pub fn live_as_long_as_the_holders(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
+pub fn live_as_long_as_the_holders(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_state::Ops) -> ir::Node {
   lifts: vector<Lift> = [];
   for s in shared_captures(b, code, f, ops.set_dbref, ops.copy_record, ops.child_rec) {
     // A vector's store has a backing local, which the frame declares: only the hooks of its elements

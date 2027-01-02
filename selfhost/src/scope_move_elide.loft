@@ -163,14 +163,14 @@ fn elide_rewrite(n: ir::Node, x: ElideOps) -> ir::Node {
 // ── move_elide ──
 
 pub struct MoveOps {
-  op_database: integer,
-  op_copy_record: integer,
-  op_free: integer,
-  op_new_record: integer,
-  op_get_field: integer,
-  op_get_vector: integer,
+  pub op_database: integer,
+  pub op_copy_record: integer,
+  pub op_free: integer,
+  pub op_new_record: integer,
+  pub op_get_field: integer,
+  pub op_get_vector: integer,
   // A link to a local: `&r`, and a `&` argument.
-  op_create_stack: integer
+  pub op_create_stack: integer
 }
 
 pub fn move_ops(b: ir::Bundle) -> MoveOps {
@@ -187,8 +187,8 @@ pub fn move_ops(b: ir::Bundle) -> MoveOps {
 
 // A source's destination: the source and the slot expression it is moved into.
 pub struct Dest {
-  src: vector<integer>,
-  slot: vector<ir::Node>
+  pub src: vector<integer>,
+  pub slot: vector<ir::Node>
 }
 
 pub fn dest_of(d: Dest, s: integer) -> ir::Node? {

@@ -17,21 +17,21 @@ use scope_vec_copy;
 use scope_text_run;
 
 pub struct Ops {
-  pre_alloc: integer,
-  conv_bool_from_int: integer,
-  conv_int_from_null: integer,
-  add_int: integer,
-  le_int: integer,
-  push_byte: integer,
-  byte_at: integer,
-  land_int: integer,
-  size_text: integer,
-  append: integer,
-  get_byte: integer,
-  get_nullable: integer,
-  length_vector: integer,
-  min_int: integer,
-  slice: integer
+  pub pre_alloc: integer,
+  pub conv_bool_from_int: integer,
+  pub conv_int_from_null: integer,
+  pub add_int: integer,
+  pub le_int: integer,
+  pub push_byte: integer,
+  pub byte_at: integer,
+  pub land_int: integer,
+  pub size_text: integer,
+  pub append: integer,
+  pub get_byte: integer,
+  pub get_nullable: integer,
+  pub length_vector: integer,
+  pub min_int: integer,
+  pub slice: integer
 }
 
 pub fn ops_of(b: ir::Bundle) -> Ops {

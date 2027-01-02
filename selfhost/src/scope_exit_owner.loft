@@ -122,17 +122,17 @@ struct Left { named: vector<integer>, itself: boolean }
 // Where the closures built over one parameter take it.
 pub struct Exits {
   // The records built in an exit: they own it from the build on.
-  built: vector<integer>,
-  named: vector<Named>,
+  pub built: vector<integer>,
+  pub named: vector<Named>,
   // An exit leaves with the parameter, or with what a call it is handed to answers.
-  itself: boolean,
+  pub itself: boolean,
   // Each local given a value, once per bind.
-  binds: vector<integer>,
+  pub binds: vector<integer>,
   // Locals read as a value other than as what an exit answers.
-  read: vector<integer>,
+  pub read: vector<integer>,
   // The closures over the parameter an exit names: at most one leaves there.
-  in_exit: integer,
-  left: vector<Left>,
+  pub in_exit: integer,
+  pub left: vector<Left>,
   pub ok: boolean
 }
 

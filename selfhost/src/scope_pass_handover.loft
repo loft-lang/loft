@@ -29,7 +29,6 @@ use ir;
 use type_hooks;
 use own;
 use scope_fn;
-use scope_scan;
 use scope_handles;
 use scope_backings;
 use scope_call_writes;
@@ -37,6 +36,7 @@ use scope_closure_keep;
 use scope_capture_adoption;
 use scope_capture_builds;
 use ir_pass_tree;
+use scope_state;
 
 // One capture a closure record's build writes, the slot the closure reads it from (-1: not known),
 // and the innermost loop around the build (0: none).
@@ -111,11 +111,11 @@ pub struct Owner {
   // The local that names the store while the pass runs.
   pub store: integer,
   // What the frame owned before the second and each later one of `made` was bound.
-  before: vector<integer>
+  pub before: vector<integer>
 }
 
 // The operators that move a store from one name to another, and the names made so far.
-pub struct Names { pub free: integer, alias: integer, nothing: ir::Node, tp: ir::TypeT, pub first: vector<ir::Node> }
+pub struct Names { pub free: integer, pub alias: integer, pub nothing: ir::Node, pub tp: ir::TypeT, pub first: vector<ir::Node> }
 
 // One build that takes a store: its record, the captured local, and the slot that owns the store
 // where the slot the closure reads only borrows it (-1: it owns).
@@ -526,7 +526,7 @@ fn record_type(f: ir::Function, r: integer) -> integer {
 }
 
 // `code` with what each pass captured given to the closure that captured it.
-pub fn hand_over_each_pass(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn hand_over_each_pass(b: ir::Bundle, ops: scope_state::Ops, code: ir::Node, f: ir::Function) -> ir::Node {
   if off() || !builds_records(f) {
     return code;
   }

@@ -12,9 +12,9 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
 use scope_capture_builds;
 use ir_pass_tree;
+use scope_state;
 
 // A lambda a fn local is bound to, and the closure record its build fills.
 struct Lambda { def_nr: integer, record: integer }
@@ -41,7 +41,7 @@ struct Copy { x: integer, c: integer }
 
 // Give each closure built in a loop a copy of the closures it captures, where a copy cannot be told
 // from the original.
-pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
+pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_state::Ops) -> ir::Node {
   if env_variable("LOFT_NO_CAPTURED_CLOSURE_COPY") != null {
     return code;
   }
@@ -298,7 +298,7 @@ fn plain_record(b: ir::Bundle, rec: integer) -> boolean {
 }
 
 // Walk the statement lists, each build's copies going ahead of the statement it lies in.
-fn lists(b: ir::Bundle, n: ir::Node, f: ir::Function, ops: scope_scan::Ops, held: Held, taken: Taken, in_loop: boolean) -> ir::Node {
+fn lists(b: ir::Bundle, n: ir::Node, f: ir::Function, ops: scope_state::Ops, held: Held, taken: Taken, in_loop: boolean) -> ir::Node {
   u = scope_fn::unspan(n);
   is_list = match u { NdBlock => !is_build(u), NdLoop => true, NdInsert => true, _ => false };
   inner_loop = in_loop || u is NdLoop;
@@ -320,7 +320,7 @@ fn lists(b: ir::Bundle, n: ir::Node, f: ir::Function, ops: scope_scan::Ops, held
 }
 
 // The builds of statement `n` outside any statement list of its own.
-fn builds(b: ir::Bundle, n: ir::Node, f: ir::Function, ops: scope_scan::Ops, held: Held, taken: Taken, in_loop: boolean, ahead: vector<ir::Node>) -> ir::Node {
+fn builds(b: ir::Bundle, n: ir::Node, f: ir::Function, ops: scope_state::Ops, held: Held, taken: Taken, in_loop: boolean, ahead: vector<ir::Node>) -> ir::Node {
   u = scope_fn::unspan(n);
   if !is_build(u) {
     kids = scope_fn::children(n);
@@ -351,7 +351,7 @@ fn builds(b: ir::Bundle, n: ir::Node, f: ir::Function, ops: scope_scan::Ops, hel
 }
 
 // The fn local whose closure the capture write `s` hands to the record, or -1.
-fn captured(s: ir::Node, ops: scope_scan::Ops) -> integer {
+fn captured(s: ir::Node, ops: scope_state::Ops) -> integer {
   match scope_fn::unspan(s) {
     NdCall { def_nr: d, args } => if d == ops.set_dbref && len(args) > 2 { closure_of(args[2]!, ops) } else { -1 },
     _ => -1
@@ -359,7 +359,7 @@ fn captured(s: ir::Node, ops: scope_scan::Ops) -> integer {
 }
 
 // The fn local whose closure `n` reads, or -1.
-fn closure_of(n: ir::Node, ops: scope_scan::Ops) -> integer {
+fn closure_of(n: ir::Node, ops: scope_state::Ops) -> integer {
   match scope_fn::unspan(n) {
     NdCall { def_nr: d, args } => if d == ops.fn_ref_closure && len(args) > 0 { ir_pass_tree::var_of(args[0]!) ?? -1 } else { -1 },
     _ => -1
@@ -368,7 +368,7 @@ fn closure_of(n: ir::Node, ops: scope_scan::Ops) -> integer {
 
 // The statements that copy the closure `x` holds, into `ahead`; answers the local that holds the
 // copy, or -1 where the build shares it.
-fn copy(b: ir::Bundle, s: ir::Node, x: integer, f: ir::Function, ops: scope_scan::Ops, held: Held, ahead: vector<ir::Node>) -> integer {
+fn copy(b: ir::Bundle, s: ir::Node, x: integer, f: ir::Function, ops: scope_state::Ops, held: Held, ahead: vector<ir::Node>) -> integer {
   from = copyable(b, held, x, f);
   if len(from.lambdas) == 0 {
     return -1;
@@ -413,7 +413,7 @@ fn copy(b: ir::Bundle, s: ir::Node, x: integer, f: ir::Function, ops: scope_scan
 }
 
 // Make the build statement `n` read each copied closure from its copy.
-fn name_the_copy(n: ir::Node, ops: scope_scan::Ops, mine: vector<Copy>) -> ir::Node {
+fn name_the_copy(n: ir::Node, ops: scope_state::Ops, mine: vector<Copy>) -> ir::Node {
   x = closure_of(n, ops);
   for m in mine {
     if m.x == x {

@@ -10,13 +10,13 @@
 
 use ir;
 use scope_fn;
-use scope_args;
 use binds;
 use opt_vr_disturb;
 use own;
 use cgen_types;
 use scope_capture_keep;
-use scope_call_writes::(Env, StepPlace);
+use scope_ask;
+use scope_call_writes;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -106,14 +106,14 @@ fn place_ref_inner_vw(bl: ir::Block) -> ir::Node {
 // step variable reads out of, one element read below the collection its `OpStep` /
 // `OpStepKey` steps or its nullable element read indexes.  Read off the step's `Set`, where
 // the parser registers it while it builds that `Set`.
-pub fn loop_step_view_places(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<StepPlace> {
-  out: vector<StepPlace> = [];
+pub fn loop_step_view_places(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<scope_call_writes::StepPlace> {
+  out: vector<scope_call_writes::StepPlace> = [];
   step_sets_in(b, code, f, code, out);
   out
 }
 
 // The step reads of `n` itself, where it sets a loop's step view.
-fn step_set(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+fn step_set(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<scope_call_writes::StepPlace>) {
   match n {
     NdSpan { inner } => step_set(b, inner, f, code, out),
     NdSet { var, inner } => if own::is_loop_step_view(f, var) {
@@ -123,7 +123,7 @@ fn step_set(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: ve
   }
 }
 
-fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<scope_call_writes::StepPlace>) {
   step_set(b, n, f, code, out);
   match n {
     NdSpan { inner } => { step_sets_in(b, inner, f, code, out); },
@@ -177,10 +177,10 @@ fn first_set_of(n: ir::Node, v: integer, found: vector<ir::Node>) -> boolean {
   false
 }
 
-fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, step: integer, out: vector<StepPlace>) {
+fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, step: integer, out: vector<scope_call_writes::StepPlace>) {
   match scope_fn::unspan(n) {
     NdCall { def_nr, args } => {
-      name = scope_args::def_name(b, def_nr);
+      name = scope_ask::def_name(b, def_nr);
       if (name == "OpGetVectorNullable" || name == "OpVectorRefNullable") && len(args) > 0 {
         add_step_place(b, f, code, args[0]!, step, out);
       } else if (name == "OpStep" || name == "OpStepKey") && len(args) >= 2 {
@@ -211,7 +211,7 @@ fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, st
 
 fn walk_copy_source(b: ir::Bundle, n: ir::Node, cp: integer) -> ir::Node {
   match scope_fn::unspan(n) {
-    NdCall { def_nr, args } => if len(args) >= 2 && scope_args::def_name(b, def_nr) == "OpReplaceKeyed" {
+    NdCall { def_nr, args } => if len(args) >= 2 && scope_ask::def_name(b, def_nr) == "OpReplaceKeyed" {
       match scope_fn::unspan(args[1]!) {
         NdVar { n: dst } => if dst == cp {
           return args[0]!;
@@ -233,7 +233,7 @@ fn walk_copy_source(b: ir::Bundle, n: ir::Node, cp: integer) -> ir::Node {
 // `add_expr`: a sorted, hash, spatial or trie range reads its collection argument; the place is
 // `named_place_depth`'s (a bare variable is the whole of it, `OpWalkVec` peeled) one element
 // read deeper.
-fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, step: integer, out: vector<StepPlace>) {
+fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, step: integer, out: vector<scope_call_writes::StepPlace>) {
   inner = scope_fn::unspan(e);
   // The parser registers the places before `isolate_replaced_walk_sources`
   // steps the walk through `if __walk_rep_N == 0 { source } else { __walk_cp_N }`: the
@@ -249,7 +249,7 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
   }
   match inner {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if len(args) > 0 && (nm == "n_hash_sorted" || nm == "n_hash_unsorted" || nm == "n_radix_sorted" || nm == "n_spatial_range" || nm == "n_trie_prefix" || nm == "OpWalkVec") {
         inner = scope_fn::unspan(args[0]!);
       }
@@ -296,7 +296,7 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
       return;
     }
   }
-  out += [StepPlace { var: step, v: p!.v, f: p!.f, depth: elems }];
+  out += [scope_call_writes::StepPlace { var: step, v: p!.v, f: p!.f, depth: elems }];
 }
 
 // Every place the value of a `Set` views (the twin
@@ -305,7 +305,7 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
 // `@FR-O-Complete`'s per-path fact, not one verdict for the whole `Set`.
 pub fn value_view_places_depth(b: ir::Bundle, value: ir::Node, f: ir::Function) -> vector<VPlace> {
   out: vector<VPlace> = [];
-  view_place_in(b, value, f, Env { vars: [], vals: [], steps: [] }, 0, out);
+  view_place_in(b, value, f, scope_call_writes::Env { vars: [], vals: [], steps: [] }, 0, out);
   out
 }
 
@@ -314,7 +314,7 @@ pub fn value_view_places_depth(b: ir::Bundle, value: ir::Node, f: ir::Function) 
 // compiler-generated container (a vector literal's backing) is a mint here, since nothing in the
 // program can disturb it.
 #long "inherited"
-pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
+pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: scope_call_writes::Env, depth: integer, out: vector<VPlace>) {
   if depth > 16 || len(out) >= 8 {
     return;
   }
@@ -513,7 +513,7 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, 
 // `(if c { a } else { b }).inner`): those the choice names, one per arm, with the projections
 // applied below each.  Unnamed, a removal from `v` or a write of `a` never reached the binding
 // and it read the record that moved into its place.
-fn choice_places(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
+fn choice_places(b: ir::Bundle, value: ir::Node, f: ir::Function, env: scope_call_writes::Env, depth: integer, out: vector<VPlace>) {
   if depth > 16 {
     return;
   }
@@ -530,7 +530,7 @@ fn choice_places(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
     NdCall { def_nr, args } => {
       inner: vector<VPlace> = [];
       choice_places(b, args[0]!, f, env, depth + 1, inner);
-      is_field = scope_args::def_name(b, def_nr) == "OpGetField";
+      is_field = scope_ask::def_name(b, def_nr) == "OpGetField";
       off = if is_field { int_arg(args, 1) } else { null };
       for ip in inner {
         pf = if ip.depth == 0 && off != null { if ip.f == ANY { off! } else { ip.f + off! } } else { ip.f };
@@ -543,7 +543,7 @@ fn choice_places(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
 
 // The places the arms of a choice answer, for a projection below it.  `view_place_in` with a
 // whole local counted: `a` itself is no view of `a`, and a part read out of it is.
-fn choice_arm_places(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
+fn choice_arm_places(b: ir::Bundle, value: ir::Node, f: ir::Function, env: scope_call_writes::Env, depth: integer, out: vector<VPlace>) {
   if depth > 16 {
     return;
   }
@@ -593,8 +593,8 @@ fn note_place(out: vector<VPlace>, v: integer, fld: integer, depth: integer) {
 }
 
 // `env` with what the statements of a value block bind.
-fn env_with(ops: vector<ir::Node>, env: Env) -> Env {
-  inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
+fn env_with(ops: vector<ir::Node>, env: scope_call_writes::Env) -> scope_call_writes::Env {
+  inner = scope_call_writes::Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
   for o in ops {
     match scope_fn::unspan(o) {
       NdSet { var, inner: val } => {
@@ -607,7 +607,7 @@ fn env_with(ops: vector<ir::Node>, env: Env) -> Env {
   inner
 }
 
-fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
+fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: scope_call_writes::Env, depth: integer, out: vector<VPlace>) {
   k = len(ops) - 1;
   #decreases k
   while k >= 0 && (scope_fn::is_line(ops[k]!)) {

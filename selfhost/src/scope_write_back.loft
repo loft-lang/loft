@@ -10,7 +10,7 @@ use ir;
 use scope_value_struct;
 use own;
 use scope_fn;
-use scope_args;
+use scope_ask;
 
 pub struct PendingBack {
   pub view: integer,
@@ -88,7 +88,7 @@ fn expr_spelling(b: ir::Bundle, n: ir::Node) -> text {
     NdCall { def_nr, args } => {
       parts = [for a in args { expr_spelling(b, a) }];
       joined = parts.join(",");
-      "{scope_args::def_name(b, def_nr)}({joined})"
+      "{scope_ask::def_name(b, def_nr)}({joined})"
     },
     NdIf { cond, t, f } => "if({expr_spelling(b, cond)},{expr_spelling(b, t)},{expr_spelling(b, f)})",
     NdBlock { block } => {
@@ -114,7 +114,7 @@ fn place_key(b: ir::Bundle, n: ir::Node) -> PlaceKey {
   match u {
     NdVar { n: x } => PlaceKey { ok: true, key: "v{x}", shape: "v{x}", vars: [x] },
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3 {
         sub = place_key(b, args[0]!);
         if !sub.ok {
@@ -330,7 +330,7 @@ fn collect_write_roots(b: ir::Bundle, n: ir::Node, roots: &vector<integer>) {
         return;
       },
       NdCall { def_nr, args } => {
-        nm = scope_args::def_name(b, def_nr);
+        nm = scope_ask::def_name(b, def_nr);
         if (own::is_projection_op(b, def_nr) || nm.starts_with("OpGet") || nm == "OpRefFromChildRec" || nm == "OpVarRef" || nm == "OpCreateStack") && len(args) > 0 {
           cur = args[0]!;
         } else {
@@ -359,7 +359,7 @@ struct WriteEffect {
 fn walk_writes_through(b: ir::Bundle, n: ir::Node, v: integer, call_roots: vector<integer>, eff: WriteEffect) {
   match n {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if nm.starts_with("OpSet") && len(args) >= 2 {
         bv = match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
         off = match scope_fn::unspan(args[1]!) { NdInt { n: k } => k, _ => -1 };
@@ -544,7 +544,7 @@ fn walk_container_reads_dfs(b: ir::Bundle, f: ir::Function, env: WBEnv, n: ir::N
   seq += 1;
   match n {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       is_proj = own::is_store_view_op(b, def_nr);
       if nm.starts_with("OpGet") && !is_proj && len(args) >= 2 {
         off = match scope_fn::unspan(args[1]!) { NdInt { n: k } => k, _ => -1 };
@@ -700,7 +700,7 @@ fn note_copy_back(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node) {
   match stmt {
     NdSpan { inner } => note_copy_back(wb, b, env, inner),
     NdCall { def_nr, args } => {
-      if scope_args::def_name(b, def_nr) == "OpCopyRecord" && len(args) == 3 {
+      if scope_ask::def_name(b, def_nr) == "OpCopyRecord" && len(args) == 3 {
         k = match scope_fn::unspan(args[0]!) { NdVar { n: kv } => kv, _ => -1 };
         ix = if k >= 0 { find_pending(wb, k) } else { -1 };
         if ix >= 0 && wb.pending[ix]!.frame == env.nframes {

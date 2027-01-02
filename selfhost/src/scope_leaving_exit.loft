@@ -12,9 +12,9 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
 use scope_rebound_captures;
 use ir_pass_tree;
+use scope_state;
 
 struct Named {
   local: integer,
@@ -184,7 +184,7 @@ fn unchanged(head: Held, next: Held) -> boolean {
 }
 
 // Drop the releases a `return` inside a loop would make of what the returned closure holds.
-pub fn keep_captures_at_loop_returns(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
+pub fn keep_captures_at_loop_returns(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_state::Ops) {
   if env_variable("LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES") != null {
     return;
   }

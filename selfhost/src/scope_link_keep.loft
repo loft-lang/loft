@@ -26,7 +26,6 @@ use opt_vr_disturb;
 use opt_vr_fnvalue;
 use written_params;
 use scope_arm_binds;
-use scope_args;
 use scope_fn;
 use scope_held_places;
 use scope_link_reaim;

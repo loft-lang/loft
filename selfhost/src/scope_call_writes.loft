@@ -13,10 +13,10 @@ use binds;
 use ir;
 use type_hooks;
 use own;
-use scope_args;
 use scope_fn;
 use scope_value_struct;
 use tells_copy;
+use scope_ask;
 
 // `Function::loop_step_views` (`register_loop_step_view`): a loop's step
 // variable `__cur_x#@l:c` with a container place it reads its element out of, one row per place.
@@ -189,7 +189,7 @@ fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, cp: integer, env: Env, depth:
       }
     },
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if cp >= 0 && nm == "OpGetDbRef" && len(args) == 2 {
         off = capture_offset(args, cp);
         if off >= 0 && !scope_fn::has(out, off) {
@@ -1063,7 +1063,7 @@ fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, answered: boolea
         inner_fields = lambda_written_fields(b, inner_d, answered, cw_done, cw_mask, visiting);
         for op in block[0]!.operators {
           match scope_fn::unspan(op) {
-            NdCall { def_nr: sd, args: sa } => if len(sa) == 3 && scope_args::def_name(b, sd) == "OpSetDbRef" {
+            NdCall { def_nr: sd, args: sa } => if len(sa) == 3 && scope_ask::def_name(b, sd) == "OpSetDbRef" {
               match scope_fn::unspan(sa[1]!) {
                 NdInt { n: ioff } => if scope_fn::has(inner_fields, ioff) {
                   add_field_roots(b, sa[2]!, cp, written);
@@ -1233,7 +1233,7 @@ fn closure_written_captures_in(b: ir::Bundle, n: ir::Node, cw_done: vector<boole
         if len(fields) > 0 {
           for op in block[0]!.operators {
             match scope_fn::unspan(op) {
-              NdCall { def_nr: sd, args: sa } => if len(sa) == 3 && scope_args::def_name(b, sd) == "OpSetDbRef" {
+              NdCall { def_nr: sd, args: sa } => if len(sa) == 3 && scope_ask::def_name(b, sd) == "OpSetDbRef" {
                 match scope_fn::unspan(sa[1]!) {
                   NdInt { n: off } => if scope_fn::has(fields, off) {
                     for r in arg_roots(b, sa[2]!) {
@@ -1334,7 +1334,7 @@ fn names_a_join(b: ir::Bundle, value: ir::Node) -> boolean {
       if len(args) == 0 || def_nr < 0 {
         return false;
       }
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       place = own::is_projection_op(b, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable";
       place && names_a_join(b, args[0]!)
     },
@@ -1423,7 +1423,7 @@ fn note_builds(b: ir::Bundle, n: ir::Node, f: ir::Function, k: KeptBuilds) {
       }
     },
     NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if !nm.starts_with("Op") {
         answer = scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid);
         if !(answer is TyFunction) && !scope_fn::holds_dbref(answer) {
@@ -1510,7 +1510,7 @@ fn reads_only(b: ir::Bundle, n: ir::Node, cp: integer, written: vector<integer>)
     NdSet { var, inner } => if scope_fn::has(written, var) && len(field_roots(b, inner, cp)) > 0 { return false; },
     NdCall { def_nr, args } => if len(args) > 0 {
       match scope_fn::unspan(args[0]!) {
-        NdVar { n: v } => { skip = v == cp && scope_args::def_name(b, def_nr).starts_with("OpGet"); },
+        NdVar { n: v } => { skip = v == cp && scope_ask::def_name(b, def_nr).starts_with("OpGet"); },
         _ => {}
       }
     },

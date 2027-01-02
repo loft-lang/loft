@@ -28,7 +28,6 @@ use type_hooks;
 use walk_view;
 use ir_pass_tree;
 use own;
-use scope_args;
 use scope_arm_binds;
 use scope_backings;
 use scope_capture_builds;
@@ -36,6 +35,7 @@ use scope_closure_keep;
 use scope_fn;
 use scope_loop_names;
 use scope_move_elide;
+use scope_ask;
 
 struct Cut {
   get_field: integer,
@@ -153,7 +153,7 @@ fn cut(b: ir::Bundle, ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut
   if !bound_once(out[..k], q) {
     at = behind_last_bind(out[..k], q, f, c);
     elem = match scope_fn::base(scope_fn::tp(f, q)) { TyVector { inner } => inner, _ => ir::TyVoid };
-    wv = scope_args::wrapper_of(b, elem);
+    wv = scope_ask::wrapper_of(b, elem);
     if at >= 0 && wv != null && walk_view::heap_def_nr(elem) >= 0 && !viewed_across(out, at, q, f) {
       w = backing(f, wv!.wrapper);
       head = apart(out[..at], q, f, c);
@@ -194,7 +194,7 @@ fn cut(b: ir::Bundle, ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut
 fn lent_until(b: ir::Bundle, ops: vector<ir::Node>, leaves: integer, q: integer, f: ir::Function, c: Cut) -> vector<ir::Node>? {
   at = behind_last_bind(ops[..leaves], q, f, c);
   elem = match scope_fn::base(scope_fn::tp(f, q)) { TyVector { inner } => inner, _ => ir::TyVoid };
-  wv = scope_args::wrapper_of(b, elem);
+  wv = scope_ask::wrapper_of(b, elem);
   if at < 0 || wv == null || walk_view::heap_def_nr(elem) < 0 || viewed_across(ops, at, q, f) {
     return null;
   }
@@ -750,7 +750,7 @@ pub fn backing(f: ir::Function, wrapper: integer) -> integer {
 
 // The statement that builds `q` a store of its own in `w` and moves `p`'s elements in, as `q = p`
 // is written.  A nullable vector's null is carried along.
-fn moved_into(b: ir::Bundle, q: integer, p: integer, wv: scope_args::Wrapper, w: integer, elem: ir::TypeT, f: ir::Function) -> ir::Node {
+fn moved_into(b: ir::Bundle, q: integer, p: integer, wv: scope_ask::Wrapper, w: integer, elem: ir::TypeT, f: ir::Function) -> ir::Node {
   copy = if scope_fn::tp(f, q) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
   row = b.data.definitions[walk_view::heap_def_nr(elem)]!.known_type;
   ir::NdInsert { items: [

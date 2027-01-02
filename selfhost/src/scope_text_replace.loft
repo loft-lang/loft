@@ -13,7 +13,6 @@
 use ir;
 use binds;
 use scope_fn;
-use scope_args;
 use scope_scan_set;
 use scope_text_append;
 use ir_vr_shape;

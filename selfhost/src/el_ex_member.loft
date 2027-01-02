@@ -72,6 +72,7 @@ use el_place_node;
 use el_ex_report;
 use el_ex_tuple;
 use el_held_args;
+use scope_ask;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -3896,7 +3897,7 @@ pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> bo
       if d.def_type != el::DT_FUNCTION || ir_pass_tree::is_operator(d) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
         return false;
       }
-      len([for a in args if !scope_displaced_closure::takes_closure(e.b, def_nr, a#index) && may_carry_fn(e, vars, a) { 1 }]) == 0
+      len([for a in args if !scope_ask::takes_closure(e.b, def_nr, a#index) && may_carry_fn(e, vars, a) { 1 }]) == 0
     },
     _ => false
   }

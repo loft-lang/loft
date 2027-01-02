@@ -13,10 +13,10 @@ use type_hooks;
 use own;
 use binds;
 use scope_fn;
-use scope_scan;
-use scope_args;
 use param_walk;
 use ir_pass_tree;
+use scope_ask;
+use scope_state;
 
 // The calls at the VALUE positions of a branch, whose buffers
 // the binding adopts (`@FR-O-Buffer`).
@@ -154,7 +154,7 @@ fn hands_over(c: ir::Node, t: integer) -> boolean {
 // first (`@FR-H-ClearRelease`).  One whose record a stored reference names is copied out to the
 // holder, once in the life of its store (`@FR-H-RefHome`).
 #long "inherited"
-pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn reuse_record_buffers(s: scope_state::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   ops: vector<ir::Node> = [];
   match code {
     NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: reuse_record_buffers(s, b, inner, f) }; },
@@ -183,7 +183,7 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   reassigned: vector<integer> = [for v in s.multi_assigned if !scope_fn::has(s.null_led_first, v) { v }];
   for c in s.split_count {
     copy = c#index;
-    orig = scope_scan::get(s.split_from, copy);
+    orig = scope_state::get(s.split_from, copy);
     if c >= 2 && orig >= 0 && !scope_fn::has(s.null_led_first, orig) && !scope_fn::has(reassigned, copy) {
       reassigned += [copy];
     }
@@ -252,7 +252,7 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
       }
     }
     for v in fed {
-      if scope_fn::owner_witness(f, v) >= 0 || scope_scan::get(s.owner_witness, v) >= 0 {
+      if scope_fn::owner_witness(f, v) >= 0 || scope_state::get(s.owner_witness, v) >= 0 {
         skip = true;
       }
       // `@FR-L-CapOwn` — a captured result local's store is released by the closure record,
@@ -353,7 +353,7 @@ pub fn amp_rebound_locals(b: ir::Bundle, create_stack: integer, ops: vector<ir::
   while ti < len(todo) {
     for w in binds {
       if w.to >= 0 && w.name == todo[ti]! && !scope_fn::has(out, w.to) {
-        scope_scan::set_add(out, w.to);
+        scope_state::set_add(out, w.to);
         todo += [w.to];
       }
     }
@@ -396,7 +396,7 @@ fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: &p
         if x >= 0 && i < len(attrs) && is_amp_rebindable_heap(attrs[i]!.typedef[0] ?? ir::TyVoid) {
           cr = param_walk::query(b, d, cache);
           if cr[i] ?? true {
-            scope_scan::set_add(out, x);
+            scope_state::set_add(out, x);
           }
         }
       }
@@ -463,7 +463,7 @@ fn releases_what_it_held(b: ir::Bundle, t: ir::TypeT) -> boolean {
 
 // A scalar lives inline in its slot and owns no store (formal/types.md's scalar/heap split);
 // a `τ?` scalar answers as `τ`, stored in `τ`'s own width with an in-band sentinel (@C90).
-fn is_scalar(t: ir::TypeT) -> boolean {
+pub fn is_scalar(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyInteger => true,
     TyFloat => true,
@@ -621,7 +621,7 @@ fn frees_unguarded(b: ir::Bundle, op: ir::Node, local: integer, buffer: integer)
   match op { NdSpan { inner } => { return frees_unguarded(b, inner, local, buffer); }, _ => {} }
   match op {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       first_is_local = len(args) > 0 && is_var(args[0]!, local);
       if first_is_local && nm == "OpFreeRef" {
         return true;
@@ -645,7 +645,7 @@ fn frees_unguarded(b: ir::Bundle, op: ir::Node, local: integer, buffer: integer)
             if is_var(a, local) { hit_l = true; }
             if is_var(a, buffer) { hit_b = true; }
           }
-          scope_args::def_name(b, def_nr) == "OpDistinctStore" && hit_l && hit_b
+          scope_ask::def_name(b, def_nr) == "OpDistinctStore" && hit_l && hit_b
         },
         _ => false
       };
@@ -770,7 +770,7 @@ fn place_arm(n: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) 
 // `OpRefIsNull`, instead of at function entry.  Declined for a body that suspends or forks, a
 // buffer with a second assignment, a `vector<T>?` buffer, and the buffer a `for` iterates.
 // `LOFT_NO_LAZY_BUFFER=1` leaves every mint at the entry.
-pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn lazy_buffer_mints(s: scope_state::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_LAZY_BUFFER") != null {
     return code;
   }

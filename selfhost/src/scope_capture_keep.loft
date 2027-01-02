@@ -23,10 +23,10 @@ use ir;
 use own;
 use scope_fn;
 use scope_link_reaim;
-use scope_inline_returns;
 use ir_fill_loop;
 use ir_pass_tree;
 use vp_census;
+use scope_state;
 
 // The prefix of the local that holds a capture's copy.
 const KEEP = "__keep_capture_";
@@ -44,8 +44,8 @@ pub const UNKNOWN = -2;
 // The statements that ended one capture on the paths to this point; `always`: every path here
 // passed one of them, so a later one ends nothing more.
 pub struct Ended {
-  at: vector<integer>,
-  always: boolean
+  pub at: vector<integer>,
+  pub always: boolean
 }
 
 // Capture `v` needs its copy in front of statement `at`.
@@ -70,7 +70,7 @@ pub struct Keeps {
   // The appends spelled against the field a linked group's capture projects, where the capture may
   // have ended.
   pub grouped: vector<Kept> = [],
-  built: vector<Kept> = [],
+  pub built: vector<Kept> = [],
   pub inner: vector<integer> = []
 }
 
@@ -768,7 +768,7 @@ pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, fou
             eprintln("[materialise] {b.data.definitions[d]!.name[2..]} `{vp_census::author_spelling(scope_fn::name(f, v))}` out of `{if place != null { scope_fn::name(f, place!) } else { "" }}`");
           }
           k = scope_fn::add_temp_var(f, "{KEEP}{scope_fn::count(f)}", scope_fn::without_deps(t));
-          f.variables[v].type_def = [scope_inline_returns::with_deps(t, scope_fn::depend(t) + [k])];
+          f.variables[v].type_def = [scope_state::with_deps(t, scope_fn::depend(t) + [k])];
           keeps += [k];
         }
         add_before(plan, x.at, copy_of(b, code, v, k, t, get_field));

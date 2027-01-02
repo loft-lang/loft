@@ -2,3 +2,5 @@ uncarried	0
 port	selfhost/src/scope.loft
 port	selfhost/src/scope_free_vars.loft
 port	selfhost/src/scope_scan.loft
+port	selfhost/src/scope_ask.loft
+port	selfhost/src/scope_state.loft

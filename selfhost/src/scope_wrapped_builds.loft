@@ -13,13 +13,12 @@
 use ir;
 use binds;
 use scope_fn;
-use scope_scan;
 use scope_closure_keep;
 use scope_capture_takeover;
 use scope_closure_depth;
-use scope_displaced_closure;
 use ir_pass_tree;
-use scope_by_value;
+use scope_ask;
+use scope_state;
 
 fn off() -> boolean {
   env_variable("LOFT_NO_WRAPPED_BUILD_MOVE") != null
@@ -179,8 +178,8 @@ fn build_type(n: ir::Node) -> ir::TypeT {
 
 // The records of the closures that move to their name, each with the backings it takes along.
 // Only where the record can leave its local (`scope_closure_keep::builds_given`).
-pub fn moved(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_scan::VarList> {
-  out: vector<scope_scan::VarList> = [];
+pub fn moved(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_state::VarList> {
+  out: vector<scope_state::VarList> = [];
   if off() {
     return out;
   }
@@ -204,7 +203,7 @@ fn handed(b: ir::Bundle, n: ir::Node, looped: boolean, f: ir::Function, out: Han
   match n {
     NdCall { def_nr, args } => {
       for a in args {
-        if scope_displaced_closure::takes_closure(b, def_nr, a#index) {
+        if scope_ask::takes_closure(b, def_nr, a#index) {
           note_handed(a, true, f, out);
         }
       }
@@ -215,8 +214,8 @@ fn handed(b: ir::Bundle, n: ir::Node, looped: boolean, f: ir::Function, out: Han
       }
     },
     NdCallRef { args: given } => for a in given {
-      if scope_by_value::is_handed(a) {
-        note_handed(ir::NdVar { n: scope_by_value::handed_local(a) }, true, f, out);
+      if scope_ask::is_handed(a) {
+        note_handed(ir::NdVar { n: scope_ask::handed_local(a) }, true, f, out);
       }
     },
     _ => {}
@@ -304,7 +303,7 @@ fn bound_builds(b: ir::Bundle, vars: ir::Function, n: ir::Node, looped: boolean,
 // answer holds directly too.
 fn call_builds(b: ir::Bundle, vars: ir::Function, n: ir::Node, one_deep: boolean, out: vector<integer>) {
   // A call through a value takes over the closure it is handed (`scope_by_value`).
-  c = scope_by_value::called(n);
+  c = scope_ask::called(n);
   if c.value >= 0 {
     if binds::taken_through(vars, c.value) != 0 {
       for a in c.args {
@@ -312,7 +311,7 @@ fn call_builds(b: ir::Bundle, vars: ir::Function, n: ir::Node, one_deep: boolean
         if r < 0 {
           call_builds(b, vars, a, one_deep, out);
         } else {
-          scope_scan::set_add(out, r);
+          scope_state::set_add(out, r);
         }
       }
     }
@@ -326,7 +325,7 @@ fn call_builds(b: ir::Bundle, vars: ir::Function, n: ir::Node, one_deep: boolean
         if r < 0 {
           call_builds(b, vars, a, one_deep, out);
         } else if (one_deep && scope_fn::has(over, a#index)) || scope_closure_depth::buried(b, def_nr, a#index) {
-          scope_scan::set_add(out, r);
+          scope_state::set_add(out, r);
         }
       }
     },

@@ -4326,4 +4326,3 @@ fn resolve_nulls(b: ir::Bundle, w: RefWalk, code: ir::Node) {
     w.removals += found;
   }
 }
-

@@ -16,17 +16,17 @@ use ir;
 use binds;
 use el_ir;
 use own;
-use scope_args;
 use ir_pass_tree;
 use scope_buffers;
 use scope_capture_keep;
 use scope_fn;
 use scope_pure;
 use scope_pure_reuse;
-use scope_scan;
 use opt_vr_disturb;
 use scope_link_keep;
 use scope_link_reaim;
+use scope_ask;
+use scope_state;
 
 // What evaluating an operand does to the lists of the program, the least first: of two, the later one holds.
 pub const LM_NONE = 0;
@@ -139,7 +139,7 @@ fn may_move_here(b: ir::Bundle, n: ir::Node, disturbs: vector<boolean>) -> boole
     NdCall { def_nr: d } => {
       nm = def_name(b, d);
       if nm.starts_with("Op") {
-        scope_args::is_vector_mutator(nm) || is_growth_op(nm) || nm == "OpCopyRecord"
+        scope_ask::is_vector_mutator(nm) || is_growth_op(nm) || nm == "OpCopyRecord"
       } else if binds::loft_defined(b, d) {
         disturbs[d] ?? true
       } else {
@@ -159,7 +159,7 @@ fn moves_an_argument(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> boole
   false
 }
 
-fn callee_move(b: ir::Bundle, d: integer, args: vector<ir::Node>, dist: MoveDist, places: PlaceLists, f: ir::Function, seen: &vector<scope_link_reaim::SeenCallee>) -> ListMoveAns {
+fn callee_move(b: ir::Bundle, d: integer, args: vector<ir::Node>, dist: MoveDist, places: PlaceLists, f: ir::Function, seen: &vector<scope_state::SeenCallee>) -> ListMoveAns {
   does = LM_NONE;
   stands = true;
   def = &b.data.definitions[d]!;
@@ -203,7 +203,7 @@ fn callee_move(b: ir::Bundle, d: integer, args: vector<ir::Node>, dist: MoveDist
   ListMoveAns { does: does, stands: stands }
 }
 
-fn list_move_walk(b: ir::Bundle, n: ir::Node, held: integer, places: PlaceLists, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>, made: &vector<integer>, ans: &ListMoveAns) {
+fn list_move_walk(b: ir::Bundle, n: ir::Node, held: integer, places: PlaceLists, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_state::SeenCallee>, made: &vector<integer>, ans: &ListMoveAns) {
   match n {
     NdSet { var: t, inner: value } => {
       match scope_fn::unspan(value) {
@@ -317,7 +317,7 @@ fn list_move_walk(b: ir::Bundle, n: ir::Node, held: integer, places: PlaceLists,
   }
 }
 
-pub fn list_move(b: ir::Bundle, v: ir::Node, held: integer, places: PlaceLists, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>) -> ListMoveAns {
+pub fn list_move(b: ir::Bundle, v: ir::Node, held: integer, places: PlaceLists, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_state::SeenCallee>) -> ListMoveAns {
   if len(dist.dhas) == 0 {
     return ListMoveAns { does: LM_OTHER, stands: false };
   }
@@ -342,7 +342,7 @@ pub fn address_where_used(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::F
   reads = [for _ in 0..scope_fn::count(f) { 0 }];
   count_reads(code, reads);
   defs = own::function_defs(b, d_nr, own_ops);
-  seen: vector<scope_link_reaim::SeenCallee> = [];
+  seen: vector<scope_state::SeenCallee> = [];
   in_lists(b, code, f, dist, defs, seen, reads, standing)
 }
 
@@ -357,7 +357,7 @@ fn count_reads(n: ir::Node, reads: vector<integer>) {
 }
 
 // `n` with every statement list in it treated, an outer list before the lists its statements hold.
-fn in_lists(b: ir::Bundle, n: ir::Node, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>, reads: vector<integer>, standing: &vector<integer>) -> ir::Node {
+fn in_lists(b: ir::Bundle, n: ir::Node, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_state::SeenCallee>, reads: vector<integer>, standing: &vector<integer>) -> ir::Node {
   out = match n {
     NdBlock { block } => {
       bl = block[0]!;
@@ -375,7 +375,7 @@ fn in_lists(b: ir::Bundle, n: ir::Node, f: ir::Function, dist: MoveDist, defs: o
   ir_pass_tree::with_children(out, [for c in scope_fn::children(out) { in_lists(b, c, f, dist, defs, seen, reads, standing) }])
 }
 
-fn one_list(b: ir::Bundle, list: vector<ir::Node>, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>, reads: vector<integer>, standing: &vector<integer>) -> vector<ir::Node> {
+fn one_list(b: ir::Bundle, list: vector<ir::Node>, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_state::SeenCallee>, reads: vector<integer>, standing: &vector<integer>) -> vector<ir::Node> {
   ops: vector<ir::Node> = [for o in list { o }];
   at = 0;
   #ends "each turn passes a statement or takes one apart into its indices, which hold no place"
@@ -437,7 +437,7 @@ fn held_place(b: ir::Bundle, op: ir::Node, f: ir::Function) -> Held? {
 
 // Is `v` used only after `ops[at]`, may its place be found after what runs up to its last use
 // (`place_goes_last`), and does nothing there give a variable `path` starts at another value?
-fn moved_before_its_last_use(b: ir::Bundle, ops: vector<ir::Node>, at: integer, v: integer, path: ir::Node, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_link_reaim::SeenCallee>, reads: vector<integer>, stays: vector<integer>) -> boolean {
+fn moved_before_its_last_use(b: ir::Bundle, ops: vector<ir::Node>, at: integer, v: integer, path: ir::Node, f: ir::Function, dist: MoveDist, defs: own::Defs, seen: &vector<scope_state::SeenCallee>, reads: vector<integer>, stays: vector<integer>) -> boolean {
   last = -1;
   uses = 0;
   for k in at + 1..len(ops) {
@@ -543,7 +543,7 @@ pub fn is_followed(place: ir::Node, f: ir::Function) -> boolean {
 // them the receiver the path starts at (`receiver_type`).  Answers the place over the temps.  `s` homes the temps when the scan asks; the pass before it has none.
 // With `tests`, the test of each `!` in the path goes along, behind the indices it reads (`@FR-E-Asgn`).
 // The temps in `reuse` are taken first, in order: a place that is written twice reads one set of them.
-pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean, tests: boolean = false, reuse: vector<integer> = []) -> ir::Node {
+pub fn lift_indices(s: scope_state::Scopes?, b: ir::Bundle, place: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean, tests: boolean = false, reuse: vector<integer> = []) -> ir::Node {
   receiver = receiver_type(b, place, f);
   if receiver != null {
     held = next_temp(s, f, receiver!, reuse);
@@ -674,7 +674,7 @@ pub fn unchecked(b: ir::Bundle, place: ir::Node) -> ir::Node {
   place
 }
 
-fn next_temp(s: scope_scan::Scopes?, f: ir::Function, tp: ir::TypeT, reuse: vector<integer>) -> integer {
+fn next_temp(s: scope_state::Scopes?, f: ir::Function, tp: ir::TypeT, reuse: vector<integer>) -> integer {
   if len(reuse) == 0 {
     return new_temp(s, f, tp);
   }
@@ -683,11 +683,11 @@ fn next_temp(s: scope_scan::Scopes?, f: ir::Function, tp: ir::TypeT, reuse: vect
   held
 }
 
-pub fn new_temp(s: scope_scan::Scopes?, f: ir::Function, tp: ir::TypeT) -> integer {
+pub fn new_temp(s: scope_state::Scopes?, f: ir::Function, tp: ir::TypeT) -> integer {
   if s == null {
     scope_fn::add_temp_var(f, "__at_{scope_fn::count(f)}", tp)
   } else {
-    scope_scan::new_lift_var(s!, f, tp)
+    scope_state::new_lift_var(s!, f, tp)
   }
 }
 
@@ -699,7 +699,7 @@ pub fn receiver_type(b: ir::Bundle, v: ir::Node, f: ir::Function) -> ir::TypeT? 
   if !(runs_a_call(b, v) || scope_fn::unspan(v) is NdIf) || !receiver_stands(b, v, f) {
     return null;
   }
-  scope_args::built_value_type(b, v)
+  scope_ask::built_value_type(b, v)
 }
 
 // port: receiver_stands — does the address `v` answers stand while the lists of the program are
@@ -741,7 +741,7 @@ fn in_buffers(f: ir::Function, views: vector<integer>) -> boolean {
   at > 0
 }
 
-fn lift_in_bind(s: scope_scan::Scopes?, b: ir::Bundle, op: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean, tests: boolean, reuse: vector<integer>) -> ir::Node {
+fn lift_in_bind(s: scope_state::Scopes?, b: ir::Bundle, op: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean, tests: boolean, reuse: vector<integer>) -> ir::Node {
   match op {
     NdSpan { pos, inner } => {
       r = lift_in_bind(s, b, inner, before, f, every, tests, reuse);
@@ -1003,7 +1003,7 @@ pub fn moves_a_list_here(b: ir::Bundle, n: ir::Node, disturbs: vector<boolean>) 
     NdCall { def_nr: d } => {
       nm = def_name(b, d);
       if nm.starts_with("Op") {
-        scope_args::is_vector_mutator(nm) || is_growth_op(nm) || nm == "OpCopyRecord"
+        scope_ask::is_vector_mutator(nm) || is_growth_op(nm) || nm == "OpCopyRecord"
       } else if ir_pass_tree::has_body(b.data.definitions[d]!, b.data.bodies[d]!) {
         disturbs[d] ?? true
       } else {

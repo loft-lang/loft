@@ -19,7 +19,6 @@ use scope_tuple_members;
 use scope_scan;
 use binds;
 use own;
-use scope_args;
 use scope_witness;
 use scope_inline_returns;
 use scope_backings;
@@ -37,6 +36,8 @@ use scope_store_flow;
 use ir_pass_tree;
 use scope_steps;
 use scope_mixed_names;
+use scope_ask;
+use scope_state;
 
 pub struct Phase {
   pub code: ir::Node,
@@ -55,9 +56,9 @@ pub struct Phase {
 // for a settled body after `check`'s loop, where `mark_borrowed_captures` asks the capture
 // analyses of it.
 #long "inherited"
-pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node) -> scope_scan::Scopes {
+pub fn new_scopes(b: ir::Bundle, ops: scope_state::Ops, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node) -> scope_state::Scopes {
   flow = scope_store_flow::of(orig_code, scope_fn::count(orig_vars), d_nr);
-  scope_scan::Scopes {
+  scope_state::Scopes {
     ops: ops,
     d_nr: d_nr,
     max_scope: 1,
@@ -86,7 +87,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     late_owners: [for x in late { x }],
     skipped_viewers: [],
     value_hoists: [],
-    multi_assigned: multi_assigned_in(orig_code),
+    multi_assigned: scope_ask::multi_assigned_in(orig_code),
     dep_reserved: [],
     whole_value_hoists: whole_value_hoists_in(b, orig_code, orig_vars),
     first_set: scope_fn::NONE,
@@ -99,12 +100,12 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     par_rows: [],
     par_hooked: [],
     par_unreached: [],
-    mentions: var_mentions_in(orig_code),
+    mentions: scope_ask::var_mentions_in(orig_code),
     sunk: [for x in sunk { x }],
     written_out_v: [],
     written_out_t: [],
     built_depth: 0,
-    assigned: assigned_in(orig_code),
+    assigned: scope_ask::assigned_in(orig_code),
     own_ops: own::shared_ops(b, d_nr),
     fn_defs: [],
     owned_refs: [],
@@ -209,7 +210,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
 // `confined` is the confinement rescan's map, `late` the late owners of an earlier phase;
 // `sunk` the bindings an earlier phase wrote out per arm.
 #long "inherited"
-pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::VWCache, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node, standing: vector<integer> = []) -> Phase {
+pub fn run_scan_phase(b: ir::Bundle, ops: scope_state::Ops, vw: scope_view_walk::VWCache, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node, standing: vector<integer> = []) -> Phase {
   s = new_scopes(b, ops, d_nr, orig_code, orig_vars, stale, confined, late, sunk, def_code);
   s.standing_places = standing;
   // @PLN85 `local_source` — read before any dep strip below.  A right-hand side the oracle
@@ -218,7 +219,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
     rhss: vector<ir::Node> = [];
     s.displaced_owned = own::displaced_owned_slots(b, orig_code, orig_vars, rhss);
     for r in rhss {
-      scope_scan::oracle_guard(s, r);
+      scope_state::oracle_guard(s, r);
     }
   }
   s.null_led_first = null_led_first_binds_in(b, orig_code);
@@ -232,7 +233,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   // it through (the `[materialise]` line the Rust walk prints, without its source positions).
   if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
     for mv in 0..scope_fn::count(orig_vars) {
-      c = scope_scan::get(s.views_to_materialise, mv);
+      c = scope_state::get(s.views_to_materialise, mv);
       if c >= 0 {
         eprintln("[materialise] {b.data.definitions[d_nr]!.name[2..]} `{scope_fn::name(orig_vars, mv)}` out of `{scope_fn::name(orig_vars, c)}`");
       }
@@ -241,23 +242,23 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   s.vp_views = scope_view_walk::vp_census_table(b, orig_code, orig_vars, ops.disturbed, ir::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
   function = scope_fn::copy_function(orig_vars);
   for mv in 0..scope_fn::count(function) {
-    if scope_scan::get(s.views_to_materialise, mv) >= 0 {
+    if scope_state::get(s.views_to_materialise, mv) >= 0 {
       function.variables[mv].materialised = true;
     }
   }
   s.capture_build_backing = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, function, orig_code, s.views_to_materialise);
   s.capture_build_backing.stays_beside_a_leaver = scope_staying_closures::stays_beside_a_leaver(s, b, function, s.capture_build_backing, orig_code);
   for lent in scope_closure_keep::captures_lent_to_a_call(b, function, orig_code) {
-    scope_scan::set_add(s.capture_build_backing.stays_beside_a_leaver, lent);
+    scope_state::set_add(s.capture_build_backing.stays_beside_a_leaver, lent);
   }
   borrowing: vector<integer> = [];
   for w in scope_mixed_names::frame_builds(b, function, orig_code) {
     match scope_fn::base(scope_fn::tp(function, w)) {
-      TyReference { n: r } => scope_scan::set_add(borrowing, r),
+      TyReference { n: r } => scope_state::set_add(borrowing, r),
       _ => {}
     }
   }
-  ops.frames += [scope_scan::FrameRecords { d_nr: d_nr, stays_beside: s.capture_build_backing.stays_beside_a_leaver, borrowing: borrowing }];
+  ops.frames += [scope_state::FrameRecords { d_nr: d_nr, stays_beside: s.capture_build_backing.stays_beside_a_leaver, borrowing: borrowing }];
   if env_variable("LOFT_TRACE_CAPTURE_BUILDS") != null && scope_capture_builds::builds_closures(function) {
     t = scope_capture_builds::trace(b.data.definitions[d_nr]!.name, s.capture_build_backing);
     eprintln("{t}");
@@ -267,27 +268,27 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   s.owned_handle_members = scope_handles::owned_handle_members(b, orig_code, function);
   for v in function.variables {
     if v.argument {
-      scope_scan::set_scope_of(s, v#index, 0);
+      scope_state::set_scope_of(s, v#index, 0);
     }
   }
   scope_tuple_members::settle_rebound_tuples(b, orig_code, function);
   // `@FR-B-Disturb`'s materialise buffers, made before the scan in variable order so every exit
   // before the bind frees them (`Scopes::materialise_buffers`).
   for v in 0..scope_fn::count(function) {
-    if scope_scan::get(s.views_to_materialise, v) >= 0 {
+    if scope_state::get(s.views_to_materialise, v) >= 0 {
       vtp_m = scope_fn::tp(function, v);
       match scope_fn::base(vtp_m) {
         TyVector { inner } => {
           mb_tp = ir::TyVector { inner: inner, dep: [] };
-          mb = scope_scan::new_buffer_var(s, function, mb_tp);
-          scope_scan::set_scope_of(s, mb, 1);
-          scope_scan::put(s.materialise_buffers, v, mb);
+          mb = scope_state::new_buffer_var(s, function, mb_tp);
+          scope_state::set_scope_of(s, mb, 1);
+          scope_state::put(s.materialise_buffers, v, mb);
           scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, mb);
         },
         _ => if scope_fn::is_keyed(vtp_m) && !function.variables[v]!.amp_link && len(scope_fn::deps(function, v)) > 0 {
-          mb = scope_scan::new_buffer_var(s, function, scope_fn::without_deps(vtp_m));
-          scope_scan::set_scope_of(s, mb, 1);
-          scope_scan::put(s.materialise_buffers, v, mb);
+          mb = scope_state::new_buffer_var(s, function, scope_fn::without_deps(vtp_m));
+          scope_state::set_scope_of(s, mb, 1);
+          scope_state::put(s.materialise_buffers, v, mb);
           scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, mb);
         }
       }
@@ -308,10 +309,10 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   }
   // loft#1128 — the return buffer's runtime ownership witness, minted before the scan for a
   // body that reaches a displacing site.
-  buf = hidden_return_buffer_var(b, d_nr, function);
+  buf = scope_ask::hidden_return_buffer_var(b, d_nr, function);
   if buf >= 0 && displaces_return_buffer(b, held_code, buf) {
     flag = scope_fn::add_temp_var(function, "__rbo_{scope_fn::name(function, buf)}", ir::TyBoolean);
-    scope_scan::set_scope_of(s, flag, 0);
+    scope_state::set_scope_of(s, flag, 0);
     s.var_order += [flag];
     s.rbuf_buf = buf;
     s.rbuf_flag = flag;
@@ -323,7 +324,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
     if rec != null {
       w = scope_fn::add_temp_var(function, "__rbw_{scope_fn::name(function, buf)}", ir::TyReference { n: rec!, dep: [] });
       function.variables[w].type_def = [ir::TyReference { n: rec!, dep: [w] }];
-      scope_scan::set_scope_of(s, w, 0);
+      scope_state::set_scope_of(s, w, 0);
       s.var_order += [w];
       s.entry_buf = buf;
       s.entry_w = w;
@@ -334,14 +335,14 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   // there on, and its build mints a store of its own (`@FR-O-Buffer`).
   starts_null = s.entry_w >= 0 && starts_unbuilt(b, function, s.entry_buf, orig_code);
   if starts_null {
-    scope_scan::put(s.owned_refs, s.entry_buf, 0);
+    scope_state::put(s.owned_refs, s.entry_buf, 0);
   }
   // `@FR-O-Owner` — producer-owned vector locals (`producer_owned_vectors`), whose call
   // buffers release through themselves from here on.
   s.producer_owned = scope_drops::producer_owned_vectors(s, b, held_code, orig_vars, s.vector_call_buffers, s.vector_backings);
   for po in s.producer_owned {
     for bf in po.items {
-      scope_scan::set_add(s.self_dropping_buffers, bf);
+      scope_state::set_add(s.self_dropping_buffers, bf);
     }
   }
   // loft#1336 / @FR-O-Witness — the OWNER WITNESS of a local whose assignments MIX ownership,
@@ -359,9 +360,9 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
       function.variables[w].type_def = [ir::TyReference { n: rec!, dep: [w] }];
       function.variables[v].skip_free = true;
       function.variables[v].owner_witness = w;
-      scope_scan::set_scope_of(s, w, 0);
+      scope_state::set_scope_of(s, w, 0);
       s.var_order += [w];
-      scope_scan::put(s.owner_witness, v, w);
+      scope_state::put(s.owner_witness, v, w);
       // loft#2443, loft#2628 — every named local a view bind into `v` is rooted at JOINS its
       // dep list, so its lifetime covers `v`'s.
       bases = scope_witness::view_bind_bases(b, held_code, v, function);
@@ -374,7 +375,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
         }
         incoming: vector<integer> = [for d in joined if d != scope_fn::NONE { d }];
         if len(incoming) > 0 {
-          function.variables[v].type_def = [scope_inline_returns::with_deps(scope_fn::tp(function, v), incoming)];
+          function.variables[v].type_def = [scope_state::with_deps(scope_fn::tp(function, v), incoming)];
         }
       }
     }
@@ -394,7 +395,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
       }
       if len(joined) > before {
         incoming: vector<integer> = [for d in joined if d != scope_fn::NONE { d }];
-        function.variables[v].type_def = [scope_inline_returns::with_deps(scope_fn::tp(function, v), incoming)];
+        function.variables[v].type_def = [scope_state::with_deps(scope_fn::tp(function, v), incoming)];
       }
     }
   }
@@ -403,7 +404,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   // (`nullable_locals_that_displace` answers none while `τ?` has a buffer); a witnessed local
   // keeps its witness and a materialised view owns its copy.
   for v in scope_witness::nullable_view_locals(b, held_code, function, own::projection_ops(b)) {
-    if !scope_fn::has(witness_locals, v) && scope_scan::get(s.views_to_materialise, v) < 0 {
+    if !scope_fn::has(witness_locals, v) && scope_state::get(s.views_to_materialise, v) < 0 {
       function.variables[v].skip_free = true;
     }
   }
@@ -412,7 +413,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   slot_cells: vector<integer> = [];
   collect_slot_cells(s, b, held_code, function, slot_cells);
   for c in slot_cells {
-    scope_scan::set_scope_of(s, c, 0);
+    scope_state::set_scope_of(s, c, 0);
     s.var_order += [c];
   }
   // `@FR-H-Drop` — the locals that hold the caller's record on every path, marked before any
@@ -425,7 +426,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   refilled = scope_handoff::refilled_deeper(held_code, function);
   pairs = scope_handoff::per_path_handoffs(held_code, refilled);
   for p in scope_handoff::loop_self_stopping_copies(s, b, held_code, function) {
-    scope_scan::set_add(pairs, p);
+    scope_state::set_add(pairs, p);
   }
   if env_variable("LOFT_NO_PAR_ROW_HOOK") == null {
     hooked_par_rows(s, b, held_code, function, scope_fn::def_nr(b, "n_parallel_buf_get_ref"));
@@ -435,7 +436,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
     st = scope_handoff::per_path_stops(s, b, function, p / 65536, p % 65536);
     if st >= 0 {
       s.per_path_pairs += [p];
-      scope_scan::set_add(stopped, st);
+      scope_state::set_add(stopped, st);
     }
   }
   for var in scope_handles::sorted(stopped) {
@@ -444,7 +445,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   // D-heap-14 — the same per-path fact for a copy that hands a droppable to a CONTAINER inside a
   // branch arm, recorded as the pair `(u16::MAX, source)`.
   for src in scope_handoff::arm_container_handoffs(s, b, held_code, function, refilled) {
-    scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, src));
+    scope_state::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, src));
     _ = scope_handoff::mint_handoff_flag(s, function, src);
   }
   // A generator local given a member's handle on one path and a frame of its own on another
@@ -460,7 +461,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   // D-heap-23 — the store behind a collection the function owns, whose elements a
   // whole-collection copy moved elsewhere, stops releasing them on the path the copy ran.
   for backing in scope_handoff::collection_handoffs(s, b, held_code, function) {
-    scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, backing));
+    scope_state::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, backing));
     _ = scope_handoff::mint_handoff_flag(s, function, backing);
   }
   // loft#1336 / `@FR-H-Drop` — a witnessed local assigned a copy off a PARAMETER anywhere in the
@@ -486,7 +487,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
     for p in copy_pairs {
       dst = p / 65536;
       src = p % 65536;
-      if scope_scan::get(s.handed_off, src) >= 0 && scope_scan::get(s.handed_off, dst) < 0 {
+      if scope_state::get(s.handed_off, src) >= 0 && scope_state::get(s.handed_off, dst) < 0 {
         _ = scope_handoff::mint_handoff_flag(s, function, dst);
         minted = true;
       }
@@ -547,7 +548,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   if len(s.entry_inits) > 0 {
     inits: vector<integer> = [];
     for v in s.entry_inits {
-      sc = scope_scan::get(s.var_scope, v);
+      sc = scope_state::get(s.var_scope, v);
       if sc >= 0 {
         key = sc * 65536 + v;
         if !scope_fn::has(inits, key) {
@@ -581,21 +582,6 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   Phase { code: code, function: function, why: s.why, whys: s.whys, late: late_now, written_v: s.written_out_v, written_t: s.written_out_t }
 }
 
-// The variable of the hidden return buffer, -1.
-pub fn hidden_return_buffer_var(b: ir::Bundle, d_nr: integer, f: ir::Function) -> integer {
-  d = b.data.definitions[d_nr]!;
-  idx = binds::hidden_return_buffer_attr(d);
-  if idx == null {
-    return -1;
-  }
-  a = d.attributes[idx!];
-  if a == null {
-    return -1;
-  }
-  v = binds::var_named(f, a!.name);
-  if v == own::MAX { -1 } else { v }
-}
-
 // Is `buf` a local the program named, or the temp a `??` binds its value to, renamed onto the
 // return buffer, whose type runs a hook at its release and which some path has not built where the body leaves with another answer or
 // builds it (loft#2976)?  `LOFT_NO_UNBUILT_LOCAL_NULL=1` answers no.
@@ -613,7 +599,7 @@ fn starts_unbuilt(b: ir::Bundle, f: ir::Function, buf: integer, code: ir::Node) 
     return false;
   }
   found = first_unbuilt(code, buf, scope_fn::def_nr(b, "OpDatabase"));
-  found == 1 || found == 0 && scope_backings::block_tail_var(code) != buf
+  found == 1 || found == 0 && scope_ask::block_tail_var(code) != buf
 }
 
 // Does `n` build `buf`: a bind of it to a value, or a mint into it?
@@ -628,7 +614,7 @@ fn builds_local(n: ir::Node, buf: integer, mint: integer) -> boolean {
 // Does `n` leave the function with an answer other than `buf`?
 fn leaves_without(n: ir::Node, buf: integer) -> boolean {
   match n {
-    NdReturn { inner } => scope_backings::block_tail_var(inner) != buf,
+    NdReturn { inner } => scope_ask::block_tail_var(inner) != buf,
     _ => false
   }
 }
@@ -761,12 +747,12 @@ fn par_row_binds(n: ir::Node, row: integer, whole: vector<integer>) {
 
 // `@FR-H-Drop`, loft#3053 — the rows of a `par` loop whose hook the scope pass runs at their round's
 // end.  `LOFT_NO_PAR_ROW_HOOK=1` finds none.
-fn hooked_par_rows(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, row: integer) {
+fn hooked_par_rows(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, row: integer) {
   match n { NdSpan { inner } => { hooked_par_rows(s, b, inner, f, row); return; }, _ => {} }
   match n {
     NdSet { var: v, inner } => {
       if scope_fn::owns_par_row(f, v, inner, row) && scope_drops::release_cascade_nr(s, b, scope_fn::tp(f, v)) != type_hooks::NONE {
-        scope_scan::set_add(s.par_hooked, v);
+        scope_state::set_add(s.par_hooked, v);
       }
     },
     _ => {}
@@ -917,7 +903,7 @@ fn prepend_scope_inits(code: ir::Node, inits: vector<integer>) -> ir::Node {
 
 // The analyses `run_scan_phase` runs before the scan that change the body or the table there:
 // each refuses where its Rust gate can fire.
-fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) {
+fn pre_scan_refusals(s: scope_state::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) {
   // loft#1664 `group_write_views` (not in the image): a `_mv_` payload binding some group write
   // names through its element, with the collection type its own bind reads the field as —
   // the `known_tp` / `keyed_known_type` the parser records.
@@ -928,7 +914,7 @@ fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir
   for v in grouped {
     gt = mv_bind_type(b, code, v);
     if gt >= 0 {
-      scope_scan::put(s.group_write_views, v, gt);
+      scope_state::put(s.group_write_views, v, gt);
     }
   }
 }
@@ -989,7 +975,7 @@ fn arm_proj_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, temps: vector<inte
         k = len(ops);
         if k > 0 {
           x = match scope_fn::unspan(ops[k - 1]!) { NdVar { n: v } => v, _ => -1 };
-          if x >= 0 && scope_fn::is_compiler_generated(f, x) && !scope_args::is_discharge_hoist(f, x) {
+          if x >= 0 && scope_fn::is_compiler_generated(f, x) && !scope_ask::is_discharge_hoist(f, x) {
             has_proj = false;
             for op in ops {
               match scope_fn::unspan(op) {
@@ -998,7 +984,7 @@ fn arm_proj_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, temps: vector<inte
               }
             }
             if has_proj {
-              scope_scan::set_add(temps, x);
+              scope_state::set_add(temps, x);
             }
           }
         }
@@ -1008,7 +994,7 @@ fn arm_proj_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, temps: vector<inte
   } else {
     match n {
       NdSet { var: sv, inner: rhs } => if scope_fn::has(temps, sv) && !(scope_fn::is_null(rhs)) && !is_proj_rhs(b, rhs) {
-        scope_scan::set_remove(temps, sv);
+        scope_state::set_remove(temps, sv);
       },
       _ => {}
     }
@@ -1033,13 +1019,13 @@ fn arm_proj_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, temps: vector<inte
 }
 
 // Per `v` in `Set(v, CallRef)`, its nameable `Join` bases.
-fn callref_join_bases_in(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, out: vector<scope_scan::VarList>) {
+fn callref_join_bases_in(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, out: vector<scope_state::VarList>) {
   match n { NdSpan { inner } => { callref_join_bases_in(s, b, inner, out); return; }, _ => {} }
   match n {
     NdSet { var: v, inner: rhs } => if scope_fn::unspan(rhs) is NdCallRef {
-      match scope_scan::ownership(s, b, rhs) {
+      match scope_state::ownership(s, b, rhs) {
         Join { base } => if base != scope_fn::NONE {
-          scope_scan::list_add(out, v, base);
+          scope_state::list_add(out, v, base);
         },
         _ => {}
       }
@@ -1132,7 +1118,7 @@ fn covered_by_deps(f: ir::Function, x: integer, deps: vector<integer>) -> boolea
 // borrows from another variable and is assigned by two or more binds.  A witnessed local takes
 // the join by its own protocol and a materialised one owns its copy; an argument's binds are
 // the caller's, and a compiler temp releases its own store by its own rule.
-fn rebound_view_locals(s: scope_scan::Scopes, code: ir::Node, f: ir::Function) -> vector<integer> {
+fn rebound_view_locals(s: scope_state::Scopes, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   for v in 0..len(f.variables) {
     has_other_dep = false;
@@ -1144,8 +1130,8 @@ fn rebound_view_locals(s: scope_scan::Scopes, code: ir::Node, f: ir::Function) -
     if has_other_dep
       && !scope_fn::is_argument(f, v)
       && !scope_fn::is_compiler_generated(f, v)
-      && scope_scan::get(s.owner_witness, v) < 0
-      && scope_scan::get(s.views_to_materialise, v) < 0
+      && scope_state::get(s.owner_witness, v) < 0
+      && scope_state::get(s.views_to_materialise, v) < 0
       && scope_fn::is_record(scope_fn::tp(f, v))
       && count_sets_of(code, v) > 1 {
       out += [v];
@@ -1296,14 +1282,14 @@ fn null_led_node(b: ir::Bundle, w: NullLed, n: ir::Node) {
       if op == w.database && len(filled) > 0 {
         match scope_fn::unspan(filled[0]!) {
           NdVar { n: v } => {
-            scope_scan::set_add(w.filled_in_place, v);
+            scope_state::set_add(w.filled_in_place, v);
           },
           _ => {}
         }
       }
     },
     NdSet { var, inner } => {
-      i = scope_scan::position(w.vars, var);
+      i = scope_state::position(w.vars, var);
       if i < 0 {
         i = len(w.vars);
         w.vars += [var];
@@ -1314,7 +1300,7 @@ fn null_led_node(b: ir::Bundle, w: NullLed, n: ir::Node) {
       }
       is_null = match scope_fn::unspan(inner) {
         NdNull => true,
-        NdCall { def_nr, args } => len(args) == 0 && scope_args::def_name(b, def_nr) == "OpNullRefSentinel",
+        NdCall { def_nr, args } => len(args) == 0 && scope_ask::def_name(b, def_nr) == "OpNullRefSentinel",
         _ => false
       };
       if is_null {
@@ -1367,7 +1353,7 @@ fn led_by(nulls: vector<integer>, here: vector<integer>) -> boolean {
 pub struct LiteralMoves {
   pub moves: vector<integer>,
   pub linked: vector<integer>,
-  pub buffers: vector<scope_scan::VarList>
+  pub buffers: vector<scope_state::VarList>
 }
 
 // The record locals a scope moves a literal's store into:
@@ -1420,10 +1406,10 @@ struct LiteralWalk {
   next: integer,
   counts: vector<integer>,
   owning: vector<boolean>,
-  firsts: vector<scope_scan::VarList>,
+  firsts: vector<scope_state::VarList>,
   linked: vector<integer>,
   // Per local, the buffers of the literals the binds of its first binding take.
-  buffers: vector<scope_scan::VarList>,
+  buffers: vector<scope_state::VarList>,
   database: integer,
   per_binding: boolean
 }
@@ -1441,9 +1427,9 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
         w.counts += [0];
         w.owning += [true];
       }
-      first = scope_scan::list_of(w.firsts, v);
-      if !scope_scan::list_has_key(w.firsts, v) {
-        w.firsts += [scope_scan::VarList { v: v, items: [for p in w.path { p }] }];
+      first = scope_state::list_of(w.firsts, v);
+      if !scope_state::list_has_key(w.firsts, v) {
+        w.firsts += [scope_state::VarList { v: v, items: [for p in w.path { p }] }];
         first = [for p in w.path { p }];
       }
       if starts_with(w.path, first) || !w.per_binding {
@@ -1470,8 +1456,8 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
   if every_arm >= 0 && !literal_candidate(f, every_arm) {
     every_arm = -1;
   }
-  if every_arm >= 0 && !scope_scan::list_has_key(w.firsts, every_arm) {
-    w.firsts += [scope_scan::VarList { v: every_arm, items: [for p in w.path { p }] }];
+  if every_arm >= 0 && !scope_state::list_has_key(w.firsts, every_arm) {
+    w.firsts += [scope_state::VarList { v: every_arm, items: [for p in w.path { p }] }];
   }
   block = n is NdBlock || n is NdLoop;
   if block {
@@ -1498,7 +1484,7 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
   if block {
     w.path.remove(len(w.path) - 1);
   }
-  if every_arm >= 0 && (starts_with(w.path, scope_scan::list_of(w.firsts, every_arm)) || !w.per_binding) {
+  if every_arm >= 0 && (starts_with(w.path, scope_state::list_of(w.firsts, every_arm)) || !w.per_binding) {
     w.counts[every_arm] = w.counts[every_arm]! - 1;
   }
 }
@@ -1558,22 +1544,22 @@ fn literal_owning_bind(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function
           return literal_owning_bind(b, tail, v, f);
         }
       }
-      scope_backings::construction_work_ref(u, f) >= 0
+      scope_ask::construction_work_ref(u, f) >= 0
     },
-    NdInsert => scope_backings::construction_work_ref(u, f) >= 0,
+    NdInsert => scope_ask::construction_work_ref(u, f) >= 0,
     _ => false
   }
 }
 
 // Per local, the frame temporaries its binds view: a vector
 // literal's `__vdb_N` backing or a vector call buffer.
-pub fn view_temps_in(code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> vector<scope_scan::VarList> {
-  out: vector<scope_scan::VarList> = [];
+pub fn view_temps_in(code: ir::Node, f: ir::Function, ops: scope_state::Ops) -> vector<scope_state::VarList> {
+  out: vector<scope_state::VarList> = [];
   view_temps_walk(code, f, ops, out);
   out
 }
 
-fn view_temps_walk(n: ir::Node, f: ir::Function, ops: scope_scan::Ops, out: vector<scope_scan::VarList>) {
+fn view_temps_walk(n: ir::Node, f: ir::Function, ops: scope_state::Ops, out: vector<scope_state::VarList>) {
   match n { NdSpan { inner } => { view_temps_walk(inner, f, ops, out); return; }, _ => {} }
   match n {
     NdSet { var: v, inner } => {
@@ -1582,7 +1568,7 @@ fn view_temps_walk(n: ir::Node, f: ir::Function, ops: scope_scan::Ops, out: vect
         t = scope_backings::call_buffer_of(inner, f);
       }
       if t >= 0 && t != v {
-        scope_scan::list_add(out, v, t);
+        scope_state::list_add(out, v, t);
       }
     },
     _ => {}
@@ -1608,35 +1594,35 @@ fn view_temps_walk(n: ir::Node, f: ir::Function, ops: scope_scan::Ops, out: vect
 
 // Add to `out` the buffers of the literals the bind `v = rhs` takes, without the ones it moves
 // into `v` itself.
-fn literal_buffers_of(b: ir::Bundle, v: integer, rhs: ir::Node, f: ir::Function, database: integer, out: vector<scope_scan::VarList>) {
+fn literal_buffers_of(b: ir::Bundle, v: integer, rhs: ir::Node, f: ir::Function, database: integer, out: vector<scope_state::VarList>) {
   buffers: vector<integer> = [];
-  scope_capture_builds::adopted_work_refs(b, rhs, f, database, buffers);
+  scope_ask::adopted_work_refs(b, rhs, f, database, buffers);
   if len(buffers) == 0 {
     return;
   }
   moved = scope_inline_returns::moved_join_holders(b, rhs, f);
   for t in buffers {
     if t != v && !scope_fn::has(moved, t) {
-      scope_scan::list_add(out, v, t);
+      scope_state::list_add(out, v, t);
     }
   }
 }
 
 // Per local, the record CONSTRUCTION work-refs its
 // assignments adopt (`construction_work_ref`), listed only where there are two or more.
-pub fn construction_temps_in(code: ir::Node, f: ir::Function) -> vector<scope_scan::VarList> {
-  out: vector<scope_scan::VarList> = [];
+pub fn construction_temps_in(code: ir::Node, f: ir::Function) -> vector<scope_state::VarList> {
+  out: vector<scope_state::VarList> = [];
   construction_temps_walk(code, f, out);
   [for e in out if len(e.items) > 1 { e }]
 }
 
-fn construction_temps_walk(n: ir::Node, f: ir::Function, out: vector<scope_scan::VarList>) {
+fn construction_temps_walk(n: ir::Node, f: ir::Function, out: vector<scope_state::VarList>) {
   match n { NdSpan { inner } => { construction_temps_walk(inner, f, out); return; }, _ => {} }
   match n {
     NdSet { var: v, inner } => {
-      t = scope_backings::construction_work_ref(inner, f);
+      t = scope_ask::construction_work_ref(inner, f);
       if t >= 0 && t != v {
-        scope_scan::list_add(out, v, t);
+        scope_state::list_add(out, v, t);
       }
     },
     _ => {}
@@ -1674,7 +1660,7 @@ fn has_block(n: ir::Node, nm: text) -> boolean {
 }
 
 // `Set(p, OpCreateStack(Var(c)))` with `p` a parameter or local slot link and `c` a compiler cell.
-fn collect_slot_cells(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
+fn collect_slot_cells(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
   match n {
     NdSet { var: p, inner } => {
       if scope_fn::is_argument(f, p) || binds::slot_link_def(b, scope_fn::tp(f, p)) != null {
@@ -1713,58 +1699,6 @@ fn collect_slot_cells(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::
   }
 }
 
-// The variables bound at two or more sites.
-pub fn multi_assigned_in(n: ir::Node) -> vector<integer> {
-  counts: vector<integer> = [];
-  count_sets(n, counts);
-  [for c in counts if c >= 2 { c#index }]
-}
-
-// A set behind a span counts at the span and at itself.
-fn count_set(n: ir::Node, counts: vector<integer>) {
-  match n {
-    NdSpan { inner } => count_set(inner, counts),
-    NdSet { var } => {
-      #decreases var - len(counts)
-      while len(counts) <= var {
-        counts += [0];
-      }
-      counts[var] = counts[var]! + 1;
-    },
-    _ => {}
-  }
-}
-
-fn count_sets(n: ir::Node, counts: vector<integer>) {
-  count_set(n, counts);
-  match n {
-    NdSpan { inner } => { count_sets(inner, counts); },
-    NdCall { args } => for kid in args { count_sets(kid, counts); },
-    NdCallRef { args } => for kid in args { count_sets(kid, counts); },
-    NdBlock { block } => for kid in block[0]!.operators { count_sets(kid, counts); },
-    NdLoop { block } => for kid in block[0]!.operators { count_sets(kid, counts); },
-    NdInsert { items } => for kid in items { count_sets(kid, counts); },
-    NdTuple { items } => for kid in items { count_sets(kid, counts); },
-    NdParallel { arms } => for kid in arms { count_sets(kid, counts); },
-    NdSet { inner } => { count_sets(inner, counts); },
-    NdReturn { inner } => { count_sets(inner, counts); },
-    NdDrop { inner } => { count_sets(inner, counts); },
-    NdYield { inner } => { count_sets(inner, counts); },
-    NdTuplePut { inner } => { count_sets(inner, counts); },
-    NdIf { cond: when, t: yes, f: no } => { count_sets(when, counts); count_sets(yes, counts); count_sets(no, counts); },
-    NdIter { create, next, init } => { count_sets(create, counts); count_sets(next, counts); count_sets(init, counts); },
-    _ => {}
-  }
-}
-
-// The variables any `Set` in `n` assigns.  For a parameter one `Set` already means it stops naming
-// the caller's store.
-pub fn assigned_in(n: ir::Node) -> vector<integer> {
-  counts: vector<integer> = [];
-  count_sets(n, counts);
-  [for c in counts if c >= 1 { c#index }]
-}
-
 // The locals with one real bind and at least one null.
 pub fn null_led_in(b: ir::Bundle, n: ir::Node) -> vector<integer> {
   nulls: vector<integer> = [];
@@ -1791,7 +1725,7 @@ fn null_led_count(b: ir::Bundle, n: ir::Node, nulls: vector<integer>, reals: vec
       }
       is_null = match scope_fn::unspan(inner) {
         NdNull => true,
-        NdCall { def_nr, args } => len(args) == 0 && scope_args::def_name(b, def_nr) == "OpNullRefSentinel",
+        NdCall { def_nr, args } => len(args) == 0 && scope_ask::def_name(b, def_nr) == "OpNullRefSentinel",
         _ => false
       };
       if is_null {
@@ -1821,62 +1755,10 @@ fn null_led_count(b: ir::Bundle, n: ir::Node, nulls: vector<integer>, reals: vec
   }
 }
 
-// How many nodes name each variable.
-pub fn var_mentions_in(n: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
-  mentions_into(n, out);
-  out
-}
-
-// The variable `n` names, through its spans, or -1.
-fn named(n: ir::Node) -> integer {
-  match n {
-    NdSpan { inner } => named(inner),
-    NdVar { n: v } => v,
-    NdSet { var } => var,
-    NdTupleGet { var } => var,
-    NdTuplePut { var } => var,
-    NdFnRefDnr { n: v } => v,
-    NdCallRef { var } => var,
-    NdIter { var } => var,
-    NdFnRef { var } => if var == scope_fn::NONE { -1 } else { var },
-    _ => -1
-  }
-}
-
-fn mentions_into(n: ir::Node, out: vector<integer>) {
-  v = named(n);
-  if v >= 0 {
-    #decreases v - len(out)
-    while len(out) <= v {
-      out += [0];
-    }
-    out[v] = out[v]! + 1;
-  }
-  match n {
-    NdSpan { inner: sub } => { mentions_into(sub, out); },
-    NdCall { args: kids } => for kid in kids { mentions_into(kid, out); },
-    NdCallRef { args: kids } => for kid in kids { mentions_into(kid, out); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { mentions_into(kid, out); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { mentions_into(kid, out); },
-    NdInsert { items: kids } => for kid in kids { mentions_into(kid, out); },
-    NdTuple { items: kids } => for kid in kids { mentions_into(kid, out); },
-    NdParallel { arms: kids } => for kid in kids { mentions_into(kid, out); },
-    NdSet { inner: sub } => { mentions_into(sub, out); },
-    NdReturn { inner: sub } => { mentions_into(sub, out); },
-    NdDrop { inner: sub } => { mentions_into(sub, out); },
-    NdYield { inner: sub } => { mentions_into(sub, out); },
-    NdTuplePut { inner: sub } => { mentions_into(sub, out); },
-    NdIf { cond: when, t: yes, f: no } => { mentions_into(when, out); mentions_into(yes, out); mentions_into(no, out); },
-    NdIter { create: made, next: walked, init: start } => { mentions_into(made, out); mentions_into(walked, out); mentions_into(start, out); },
-    _ => {}
-  }
-}
-
 // `var_mentions_in`'s count for one variable.  (Asked per local at every `if`: it reads the tree
 // where it stands, as `scope_fn::children` hands out a copy of each subtree.)
 pub fn mentions_of(n: ir::Node, v: integer) -> integer {
-  k = if named(n) == v { 1 } else { 0 };
+  k = if scope_ask::named(n) == v { 1 } else { 0 };
   k + match n {
     NdSpan { inner } => mentions_of(inner, v),
     NdSet { inner } => mentions_of(inner, v),

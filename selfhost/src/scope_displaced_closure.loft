@@ -21,12 +21,13 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
 use ir_pass_tree;
 use binds;
 use scope_capture_copy;
 use scope_closure_keep;
 use scope_closure_copy;
+use scope_ask;
+use scope_state;
 
 // What a fn local holds at a point of the body, least known first: something this pass cannot
 // vouch for; no closure at all; a closure a call answered, which this local alone names, with those
@@ -87,7 +88,7 @@ struct Walk {
 }
 
 // Parameter `at` of function `g`.
-pub struct Lent { g: integer, at: integer }
+pub struct Lent { pub g: integer, pub at: integer }
 
 // What `follow` found: the body with each call `v` is lent to under a number of its own, those calls,
 // and whether `v` held a closure it alone names, or none, at every point and at every write.
@@ -98,7 +99,7 @@ pub const FIRST_FOUND = -2;
 
 // Follow `v` through a body ahead of the scan: nothing is placed.  `through`: it is the function's own
 // `&` parameter, which holds a closure of the caller's alone; a local holds nothing known yet.
-pub fn follow(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f: ir::Function, v: integer, through: boolean, able: vector<Lent>) -> Followed {
+pub fn follow(b: ir::Bundle, ops: scope_state::Ops, code: ir::Node, f: ir::Function, v: integer, through: boolean, able: vector<Lent>) -> Followed {
   now = if through { SOLE } else { UNKNOWN };
   none = Borrowers { records: [], called: [], holders: [] };
   w = Walk { v: v, borrowers: none, ended: [], at: 0, lent: [], seen: [], now: now, low: now, high: now, write: true, temps: 0, through: through, ahead: true, able: able, ties: if through { tied_builds(code, f, v) } else { [] } };
@@ -242,7 +243,7 @@ fn holds_a_closure(t: ir::TypeT) -> boolean {
 }
 
 // `code` with every closure released that an assignment displaces and nothing else names.
-pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn release_displaced(b: ir::Bundle, ops: scope_state::Ops, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_DISPLACED_CLOSURE_RELEASE") != null {
     return code;
   }
@@ -420,7 +421,7 @@ fn lend(w: Walk, x: integer) {
 }
 
 // `n` followed, whose value is given to fn local `to` (-1 for none).
-fn visit(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Function, to: integer) -> ir::Node {
+fn visit(w: Walk, b: ir::Bundle, ops: scope_state::Ops, n: ir::Node, f: ir::Function, to: integer) -> ir::Node {
   record = record_built(n);
   if record >= 0 && w.borrowers.records.contains(record) {
     if names(n, w.v) || len([for x in w.lent if names(n, x) { x }]) > 0 {
@@ -549,12 +550,12 @@ fn visit(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Funct
 }
 
 // The statements `list` followed, whose last one is the value given to `to`.
-fn visit_list(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, list: vector<ir::Node>, f: ir::Function, to: integer) -> vector<ir::Node> {
+fn visit_list(w: Walk, b: ir::Bundle, ops: scope_state::Ops, list: vector<ir::Node>, f: ir::Function, to: integer) -> vector<ir::Node> {
   last = len(list) - 1;
   [for i in 0..len(list) { visit(w, b, ops, list[i]!, f, if i == last { to } else { -1 }) }]
 }
 
-fn visit_loop(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Function) -> ir::Node {
+fn visit_loop(w: Walk, b: ir::Bundle, ops: scope_state::Ops, n: ir::Node, f: ir::Function) -> ir::Node {
   low = w.low;
   high = w.high;
   write = w.write;
@@ -683,7 +684,7 @@ pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> bo
         return false;
       }
       for a in args {
-        if !takes_closure(b, def_nr, a#index) && value_may_carry(b, a, f) {
+        if !scope_ask::takes_closure(b, def_nr, a#index) && value_may_carry(b, a, f) {
           return false;
         }
       }
@@ -715,7 +716,7 @@ pub fn answer_is_the_callers(b: ir::Bundle, call: ir::Node, f: ir::Function) -> 
         return false;
       }
       for a in args {
-        if !takes_closure(b, def_nr, a#index) && value_may_carry(b, a, f) && !scope_closure_keep::only_calls_argument(b, def_nr, a#index) {
+        if !scope_ask::takes_closure(b, def_nr, a#index) && value_may_carry(b, a, f) && !scope_closure_keep::only_calls_argument(b, def_nr, a#index) {
           return false;
         }
       }
@@ -791,16 +792,6 @@ fn bound_last(n: ir::Node) -> ir::Node {
   }
 }
 
-// `@FR-L-CapOwn` — is parameter `i` of `d_nr` a function value the callee owns (a moved variant's,
-// `scope_variants`)?  The caller then holds no name for the closure it hands over there.
-pub fn takes_closure(b: ir::Bundle, d_nr: integer, i: integer) -> boolean {
-  if i > 62 || d_nr < 0 || d_nr >= len(b.data.definitions) {
-    return false;
-  }
-  d = b.data.definitions[d_nr]!;
-  i < len(d.attributes) && (binds::moved_params(d) & (1 << i)) != 0 && scope_fn::base(d.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyFunction
-}
-
 // Can `n` hold a function value somewhere inside it?  Read from its type, and from the variables
 // and calls it reads.  A lambda written in place is a fn-ref whose closure record is a variable, and a
 // call through a fn-ref names that fn-ref the same way; both carry one.
@@ -866,7 +857,7 @@ fn members_may(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
 }
 
 // `stmt`, with the closure it displaces copied aside before it and released after it.
-fn released(w: Walk, ops: scope_scan::Ops, stmt: ir::Node, f: ir::Function) -> ir::Node {
+fn released(w: Walk, ops: scope_state::Ops, stmt: ir::Node, f: ir::Function) -> ir::Node {
   w.temps += 1;
   t = match scope_fn::base(scope_fn::tp(f, w.v)) { TyRefVar { inner } => ir_pass_tree::without_deps(inner), _ => scope_fn::tp(f, w.v) };
   tmp = scope_fn::add_temp_var(f, "__fdisp_s{w.temps}", t);

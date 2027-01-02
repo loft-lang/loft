@@ -29,16 +29,16 @@ struct Capture { record: integer, x: integer, loops: vector<integer>, after: int
 struct Leave { value: ir::Node, loops: vector<integer>, line: integer }
 
 pub struct Body {
-  set_op: integer,
-  closure_op: integer,
-  copy_op: integer,
+  pub set_op: integer,
+  pub closure_op: integer,
+  pub copy_op: integer,
   // `(from, to)` in pairs: the struct in `from` is copied into a place of `to`.
-  copies: vector<integer>,
-  sets: vector<Bind>,
-  captures: vector<Capture>,
-  returns: vector<Leave>,
-  choices: vector<Choice> = [],
-  loops: integer
+  pub copies: vector<integer>,
+  pub sets: vector<Bind>,
+  pub captures: vector<Capture>,
+  pub returns: vector<Leave>,
+  pub choices: vector<Choice> = [],
+  pub loops: integer
 }
 
 // The refusals of every definition from `std_end` on: a closure kept from a loop, and else
