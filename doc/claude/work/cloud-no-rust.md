@@ -12,7 +12,7 @@ relative to the folder it runs in.
 **Owed by the cut, in one line of your next offer:** the copies in the C of `cgen` and `lil_middle` before and after, as `SCOPE_CUT.md`
 promises, and the instructions of both where you can count them.
 
-**First, seven programs that only loft in loft gets wrong** (red in the four corpus jobs of pull request #3792).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
+**First, ten programs that only loft in loft gets wrong** (red in the four corpus jobs of `main`).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
 - `B-Copy/3706-a-copy-is-told-from-its-place-wherever-the-test-stands`: refused, interpreted and compiled.
 - `O-Opaque/3716-a-function-that-answers-its-linked-parameter-answers-a-value-of-its-own`: four stores left.
 - `O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner`, the test on a circle of calls: six stores left, and compiled
@@ -21,6 +21,9 @@ promises, and the instructions of both where you can count them.
 - `selfhost/tests/called_parsed_once_test.loft`: "unexpected 'use'" in the library `pairpkg`, on its second line.
 - `selfhost/tests/called_prompt_test.loft`, the test of what a policy refuses, and `called_pages_test.loft`, one page of 48: these two may
   be the texts that were recorded or the machine, and not the compiler.
+- `G-Sat-Print/3781-data-form-of-every-printable-type-in-a-generic`: refused, interpreted and compiled.
+- `R-Const/3345-a-refused-constant-is-told-once-refused`: loft in loft does not say what the Rust says.
+- `G-Own/3704-a-closure-yielded-in-a-tuple-stays-the-generators`: six stores left.
 Run them on today's line first; offer what you have as one cure, and leave a hard one out of it.
 
 **Your next task: issues #3347, #3349 and #3356, looked at as one set**, both halves: each is a
