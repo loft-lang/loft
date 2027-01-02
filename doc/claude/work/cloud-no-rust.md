@@ -12,6 +12,10 @@ relative to the folder it runs in.
 **Owed by the cut, in one line of your next offer:** the copies in the C of `cgen` and `lil_middle` before and after, as `SCOPE_CUT.md`
 promises, and the instructions of both where you can count them.
 
+**Before anything else: offer your cure of issue #3797**, with issues #3349 and #3798 to #3800 as far as they are ready.  The last
+release answers that program right when interpreted, so the January release wants the cure, and waits at most a day for it.
+Leave out what is not finished, and the change of the allocation limits: the owner decides that number.
+
 **First, seven programs that only loft in loft gets wrong** (red in the four corpus jobs of pull request #3792).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
 - `B-Copy/3706-a-copy-is-told-from-its-place-wherever-the-test-stands`: refused, interpreted and compiled.
 - `O-Opaque/3716-a-function-that-answers-its-linked-parameter-answers-a-value-of-its-own`: four stores left.
