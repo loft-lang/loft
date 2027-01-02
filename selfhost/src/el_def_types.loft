@@ -230,7 +230,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   el::set_returned(e, d, el_types::without_deps(x.tp));
   e.b.data.bodies[d].variables = el_vars::stored(vars);
   // (Where it is used it may not name a slot of this frame: the second pass refuses it.)
-  e.b.data.bodies[d].code = [if slot { ir::NdNull } else { x.code }];
+  e.b.data.bodies[d].code = [if slot { el_ir::refused_value() } else { x.code }];
   if !e.first_pass {
     advise_const_reevaluated(e, at, name, x.code);
   }

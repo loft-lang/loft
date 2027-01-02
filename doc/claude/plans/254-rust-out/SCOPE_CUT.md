@@ -78,7 +78,7 @@ are changed last in each offer, after a merge.
   - from `scope_scan_set`: `branch_tail_vars`, `tail_walk`
 - **`scope_capture_names`**, the name, the slot and the definition of a capture (346 lines moved in):
   - from `scope_capture_builds`: `adoption_build_is_conditional`, `attr`, `backing_chain`, `capture_name`,
-    `capture_slot`, `captured_local`, `captured_local_of_type`, `frame_def`, `frame_ids`, `frame_local_name`,
+    `capture_slot`, `captured_local`, `captured_local_of_type`, `frame_ids`, `frame_local_name`,
     `goes_by`, `is_build_snapshot`, `is_record_local`, `local_slot`, `reference_def`, `viewed_without_a_backing`
   - from `scope_get_free_vars`: `Named`, `closure_leaf`
   - from `scope_mixed_names`: `releases_its_closure`
