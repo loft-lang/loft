@@ -29,6 +29,7 @@ use el_ex_deliver_exit;
 use el_ex_slot;
 use el_ex_deliver_syntax;
 use el_ex_deliver_arms;
+use el_walk;
 
 // A `vector<T>?` local's type.
 pub fn nullable_vector(t: ir::TypeT) -> boolean {

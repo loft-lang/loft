@@ -31,6 +31,7 @@ use walk_view;
 use el_ex_closure;
 use el_ex_tail_view;
 use el_ex_text_return;
+use el_ex_into;
 
 // `RetSite`: where the candidate's value leaves the function.
 pub const BLOCK_TAIL = 0;

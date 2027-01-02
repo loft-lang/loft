@@ -51,6 +51,8 @@ use el_ex_substitute;
 use el_ex_elsewhere;
 use el_ex_slot;
 use el_ex_assign_link;
+use el_ex_generic;
+use el_ex_name;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).

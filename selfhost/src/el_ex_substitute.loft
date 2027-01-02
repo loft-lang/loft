@@ -14,6 +14,9 @@ use el_vars;
 use el_types;
 use el_schema;
 use binds;
+use el_dispatch;
+use el_ex_name;
+use own;
 
 // `Data::type_def_nr` for the scalar and record types: the definition a type is named by.
 pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
