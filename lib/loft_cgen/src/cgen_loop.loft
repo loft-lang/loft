@@ -592,7 +592,8 @@ fn open_sticky_sums(x: Cx, w: W, lp: ir::Block, ind: integer) -> vector<Sum> {
   });
   code = x.b.data.bodies[w.index]!.code[0]!;
   for v in cands {
-    if (w.shapes[v] ?? "") != "int" || sticky_flag(w, v) != "" || sum_ranged(x, w, lp, v) {
+    // A link whose place lies in a store has no C variable the operator can add in.
+    if (w.shapes[v] ?? "") != "int" || (w.store_links[v] ?? false) || sticky_flag(w, v) != "" || sum_ranged(x, w, lp, v) {
       continue;
     }
     s = Sums { updates: 0, temps: [] };

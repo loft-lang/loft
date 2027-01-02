@@ -40,6 +40,7 @@ use lib_ids;
 use cgen_units;
 use cgen_link;
 use cgen_seen;
+use cgen_place;
 use cgen_ask;
 use cgen_typedefs;
 use opt_apart_records;
@@ -65,6 +66,14 @@ pub struct Assembled {
   pub fns: vector<integer>,
   // What a per-file unit leaves out (`emit_per_file`).
   pub left_out: vector<LeftOut>,
+  // The forms of its functions that other files hand a store place to (`cgen_place`).
+  pub forms: vector<FormName>,
+}
+
+// The C name of the form of function `d` other files call.
+pub struct FormName {
+  pub d: integer,
+  pub name: text,
 }
 
 // A function a per-file unit does not hold, and the least refusal of the C writer its calls reach.
@@ -74,7 +83,7 @@ pub struct LeftOut {
 }
 
 fn not_carried(why: text) -> Assembled {
-  Assembled { defines: "", written: "", refused: why, fns: [] }
+  Assembled { defines: "", written: "", refused: why, fns: [], forms: [] }
 }
 
 // `resolve_hot_helpers`: the helper markers resolved — `static inline` / `LOFT_HOT_INLINE` for a
@@ -428,14 +437,14 @@ fn wrap_split_fn(file: text?, body: text) -> text {
   "\n{cgen_units::split_fn()}{file!}*/\n{body}{cgen_units::split_fn_end()}\n"
 }
 
-fn placed_prototype(x: Cx, d: integer, why: &text) -> text {
+fn placed_prototype(x: Cx, d: integer, places: integer, why: &text) -> text {
   def = x.b.data.definitions[d]!;
   def_body = x.b.data.bodies[d]!;
   if !x.b.open_world {
     why = "a function placed from its header, in a program closed for rewrites";
     return "";
   }
-  ret = if len(def.returned) == 0 { "void" } else { cgen_types::return_ctype(def, def_body, 0) ?? "" };
+  ret = if len(def.returned) == 0 { "void" } else { cgen_types::return_ctype(def, def_body, places) ?? "" };
   if ret == "" {
     why = "returns an uncarried type";
     return "";
@@ -459,7 +468,9 @@ fn placed_prototype(x: Cx, d: integer, why: &text) -> text {
       why = "parameter {a.name} of uncarried type";
       return "";
     }
-    params += [if by_ref {
+    params += [if i < 63 && places & (1 << i) != 0 {
+      "loft_ref a{i + 1}"
+    } else if by_ref {
       "{held(c)} *a{i + 1}"
     } else if vr_ptr.contains(i) {
       "const {passed(c)} *a{i + 1}"
@@ -467,7 +478,7 @@ fn placed_prototype(x: Cx, d: integer, why: &text) -> text {
       "{passed(c)} a{i + 1}"
     }];
   }
-  name = cgen_names::twin_name_mode(x.b, x.dups, cgen_names::plain(d), x.per_file);
+  name = cgen_names::twin_name_mode(x.b, x.dups, cgen_place::twin(d, places), x.per_file);
   // A tuple among them is numbered here, ahead of the structs the unit writes.
   resolve_tuples(x, "static {held(ret)} {name}({params.join(", ")})")
 }
@@ -475,13 +486,14 @@ fn placed_prototype(x: Cx, d: integer, why: &text) -> text {
 // One function or twin written into `p`, or why not.
 fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>) -> text {
   // `@PLN249`: a function placed from its header has its body in that file's unit; declare its prototype here.
-  if cgen_names::is_plain(t) && per_file::is_placed_bodied(x.placed, t.d) && !(x.split_units && cgen_seen::from_declaration(x.b, t.d)) {
+  place_form = cgen_place::is_form(x, t);
+  if (cgen_names::is_plain(t) || place_form) && per_file::is_placed_bodied(x.placed, t.d) && !(x.split_units && cgen_seen::from_declaration(x.b, t.d)) {
     cr = per_file::placed_fact(x.placed, t.d, "c_refuses");
     if cr != null && cr! != per_file::PLACED_FACT_ABSENT && cr! != "" {
       return cr!;
     }
     pwhy = "";
-    sig = placed_prototype(x, t.d, pwhy);
+    sig = placed_prototype(x, t.d, t.places, pwhy);
     if pwhy != "" {
       return "{x.b.data.definitions[t.d]!.name}: {pwhy}";
     }
@@ -493,7 +505,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   }
   sfile: text? = if !x.split_units {
     null
-  } else if !cgen_names::is_plain(t) && x.per_file {
+  } else if !cgen_names::is_plain(t) && !place_form && x.per_file {
     cgen_units::SPLIT_COPY
   } else {
     cgen_seen::split_file(x, t.d)
@@ -655,6 +667,11 @@ pub fn emit_per_file(
           if !keep_out.contains(cn) {
             keep_out += [cn];
           }
+          for f in a.forms {
+            if f.d == c {
+              keep_out += [f.name];
+            }
+          }
         }
       }
       for sk in cgen_link::seeded_kept(seed) {
@@ -804,6 +821,16 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     why = write_one(x, cgen_names::plain(f), pieces, candidates);
     if why != "" {
       return not_carried(why);
+    }
+  }
+  // The form other files hand a store place to, which no call in this unit may ask for.
+  forms: vector<FormName> = [];
+  for f in wfns {
+    places = cgen_place::form(x, f);
+    if places != 0 && !x.placed.bodied_elsewhere.contains(f) && binds::has_code(b.data.bodies[f]!) {
+      pt = cgen_place::twin(f, places);
+      request_twin(x, pt);
+      forms += [FormName { d: f, name: cgen_names::twin_name_mode(b, x.dups, pt, x.per_file) }];
     }
   }
   // The twins the bodies asked for, and the ones those ask for in turn (`write_twins`).
@@ -956,7 +983,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     written += table;
   }
   // @PLN229 B0: every tuple struct named from its members' shapes, in one pass at the end.
-  Assembled { defines: defs, written: name_tuples(x, written), refused: "", tables: cgen_tables::tables_line(x), fns: wfns }
+  Assembled { defines: defs, written: name_tuples(x, written), refused: "", tables: cgen_tables::tables_line(x), fns: wfns, forms: forms }
 }
 
 // `def_named`: the definition named `name`, or -1.

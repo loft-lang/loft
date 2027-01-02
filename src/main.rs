@@ -7095,15 +7095,6 @@ fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
 // LSP server gives editors, reachable from the shell for scripts and agents.
 // Human-readable by default; `--json` for structured output (mirrors `loft api`).
 
-/// This command again as a whole build (`LOFT_PER_FILE=0`), for a per-file build the C
-/// backend refused, in the program's file or a library's: its exit code.
-fn run_whole(why: &str) -> i32 {
-    if per_file_build::trace() {
-        eprintln!("per-file: refused ({why}); the whole build answers");
-    }
-    run_again(true, false)
-}
-
 /// Stop on the first of `args` that no loft text spells (`@FR-Path-Utf8`): read with U+FFFD it
 /// would name another file, or a new one.  An argument for the program is not among them.
 fn refuse_unspellable(args: &[std::ffi::OsString]) {
@@ -7113,17 +7104,16 @@ fn refuse_unspellable(args: &[std::ffi::OsString]) {
     }
 }
 
-/// The same command in a process of its own: as a whole build, or per file once more.  Where this
-/// process has said the program's warnings already, that one says none.
-fn run_again(whole: bool, warnings_said: bool) -> i32 {
+/// The same command in a process of its own.  After units built for another layout of a type were
+/// removed, `with` is empty and it builds their files again; where the C backend refused a file of
+/// a program nobody asked native code for, `with` is `--interpret` (@C102), and `--no-warnings`
+/// where this process has said the program's warnings already.
+fn run_again(with: &[&str]) -> i32 {
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
     let mut cmd = Spawn::new(Program::os(&exe))
         .tree(Tree::Foreground)
-        .args(warnings_said.then_some("--no-warnings"))
+        .args(with)
         .args(std::env::args_os().skip(1));
-    if whole {
-        cmd = cmd.env("LOFT_PER_FILE", "0");
-    }
     match cmd.status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
@@ -9916,15 +9906,34 @@ fn main() {
     if native_mode {
         build_times::start();
     }
+    // A run that asked for native code, or for what it is built into, gets that or the reason why not.
+    let native_asked = native_requested
+        || ship_build
+        || dist_dir.is_some()
+        || native_emit.is_some()
+        || loft::native_artifact::requires_units();
     let per_file = per_file_wanted.then(|| {
         match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
-            // A library file the C backend refuses: the whole build answers, refusing or
-            // falling back as it is asked to.  So it does for one its job finds an error in: a
-            // job reads the file by itself, where a type of the file that loads it is unknown,
-            // and only the whole build can say that the program is wrong (`@FR-F-Package`).
-            Err(per_file_build::Stop::Refused(why) | per_file_build::Stop::Diagnosed(why)) => {
-                std::process::exit(run_whole(&why))
+            // A build file by file that one file stops is no build: it says which and why, and
+            // the program is not built whole in its place.  A run that asked for no native code
+            // interprets (@C102), which says an error of a library file in the program's words.
+            Err(per_file_build::Stop::Refused { why, .. }) if !native_asked => {
+                if native_utils::loft_source_tree().is_some() {
+                    eprintln!("loft: {why}; running interpreted instead.");
+                }
+                std::process::exit(run_again(&["--interpret"]));
+            }
+            Err(per_file_build::Stop::Diagnosed(..)) if !native_asked => {
+                std::process::exit(run_again(&["--interpret"]));
+            }
+            Err(per_file_build::Stop::Refused { file, why }) => {
+                eprintln!("loft: {}", per_file_build::refusal(&file, &why));
+                std::process::exit(2);
+            }
+            Err(per_file_build::Stop::Diagnosed(why, code)) => {
+                eprintln!("{why}");
+                std::process::exit(code);
             }
             Err(per_file_build::Stop::Failed(why)) => {
                 eprintln!("{why}");
@@ -10204,13 +10213,14 @@ fn main() {
         }
     }
     // A unit generated with another layout of a type than this program gives it is not linked:
-    // its file is built again, and the program with it (loft#3041).  The second time removes the
-    // whole state; one that cannot be removed would answer the same again, so the whole build
-    // answers then.
+    // its file is built again, and the program with it (loft#3041): a layout is the program's, so
+    // no file's own build can know it moved.  The second time removes the whole state; one that
+    // cannot be removed would answer the same again, and is said.
     if let Some(prepared) = &per_file {
         let layouts = per_file_build::layouts_moved(prepared, &p.data, &p.database);
         if layouts != per_file_build::Layouts::Agree {
             // The next build takes the state's lock.
+            let state = prepared.state.clone();
             drop(per_file);
             std::process::exit(match layouts {
                 per_file_build::Layouts::Missing(why) => {
@@ -10218,9 +10228,14 @@ fn main() {
                     1
                 }
                 per_file_build::Layouts::Stuck => {
-                    run_whole("the state of a moved layout cannot be removed")
+                    eprintln!(
+                        "loft: {}: a type of this program has another layout now, and the stored \
+                         files cannot be removed",
+                        state.display()
+                    );
+                    1
                 }
-                _ => run_again(false, false),
+                _ => run_again(&[]),
             });
         }
     }
@@ -11968,15 +11983,24 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             Ok(c) => c,
             Err(r) => {
                 let reason = r.message();
-                // A per-file build answers as the whole build does: the whole build is the
-                // meaning, and a per-file one may root more than the program reaches and has
-                // no bodies for the files it placed.  The same command runs again whole, which
-                // refuses or falls back as it is asked to.
+                // A build file by file has no bodies for the files it placed, so this process
+                // can neither interpret it nor build it whole, which is made only where it is
+                // asked for: a run that asked for native code says why it has none, and any other
+                // is interpreted by a process of its own (@C102).
                 if per_file.is_some() {
-                    if per_file_build::trace() {
-                        eprintln!("per-file: refused ({reason}); the whole build answers");
+                    if !native_asked {
+                        if native_utils::loft_source_tree().is_some() {
+                            eprintln!("loft: {reason}; running interpreted instead.");
+                        }
+                        drop(per_file);
+                        std::process::exit(run_again(&["--interpret", "--no-warnings"]));
                     }
-                    std::process::exit(run_again(true, true));
+                    let named = (0..p.data.definitions())
+                        .map(|d| p.data.def(d))
+                        .find(|def| *def.original_name() == r.function)
+                        .map_or(abs_file.as_str(), |def| def.position.file.as_str());
+                    eprintln!("loft: {}", per_file_build::refusal(named, &reason));
+                    std::process::exit(2);
                 }
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers

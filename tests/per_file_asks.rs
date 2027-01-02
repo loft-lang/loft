@@ -177,13 +177,10 @@ fn build(dir: &Path, env: (&str, &str)) -> (bool, Vec<String>, String) {
     )
 }
 
-/// [`build`] of a program that is right and never refused.
+/// [`build`] of a program that is right and never refused: a refused build stops with an exit code of its own.
 fn run(dir: &Path, env: (&str, &str)) -> Vec<String> {
     let (ok, said, err) = build(dir, env);
-    assert!(
-        ok && !err.contains("per-file: refused"),
-        "{env:?}: {said:?}\n{err}"
-    );
+    assert!(ok, "{env:?}: {said:?}\n{err}");
     said
 }
 

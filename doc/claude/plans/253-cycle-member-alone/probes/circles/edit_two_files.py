@@ -30,7 +30,7 @@ def build(loft, top, state, whole):
     r = subprocess.run([loft, "--native", "--lib", "two-files", "circle-over-two-files.loft"], cwd=top, env=env,
                        capture_output=True, text=True, encoding="utf-8")
     lines = (r.stdout + r.stderr).replace(str(top), "").strip().splitlines()
-    refused = [x for x in lines if x.startswith("per-file: refused")]
+    refused = [x for x in lines if "does not carry this program yet" in x]
     return (r.returncode, "\n".join(x for x in lines if not x.startswith("per-file: "))), refused
 
 

@@ -9920,7 +9920,14 @@ impl FnWriter<'_> {
                 }
             }
         }
-        let (values, places) = self.link_args(d, args, &shapes, &mut xs, ind)?;
+        let (values, mut places) = self.link_args(d, args, &shapes, &mut xs, ind)?;
+        // A function of another file is handed every link as a store place, or none (`place_form`).
+        let mut spilled = 0;
+        if places != 0 && !native && !cx.body_seen(self.d, d) {
+            let all = cx.place_form(d);
+            spilled = all & !places;
+            places |= all;
+        }
         let ret = if vr_key.is_none() && !native && places != 0 {
             cx.return_ctype(d, places).unwrap_or(ret)
         } else {
@@ -9954,7 +9961,7 @@ impl FnWriter<'_> {
         let reads = places == 0 && cx.call_keeps_stores(d);
         let order = ArgOrder {
             reads,
-            hoist_writers: defer,
+            hoist_writers: defer || spilled != 0,
         };
         let r = self.value_args(args, &shapes, &values, &mut xs, order, ind);
         self.slice_carriers.truncate(carriers);
@@ -9968,6 +9975,11 @@ impl FnWriter<'_> {
                 xs[i] = self.tuple_arg_address(args, i, &xs[i], shapes[i], ind);
             }
         }
+        let spill = if spilled == 0 {
+            None
+        } else {
+            Some(self.spill_args(d, spilled, &shapes, &mut xs, ind)?)
+        };
         if let Some(i) = dropped {
             xs.remove(i);
         }
@@ -10143,6 +10155,13 @@ impl FnWriter<'_> {
             }
             _ => format!("{name}({})", super::cx_args(&xs)),
         };
+        if let Some((after, answered)) = spill {
+            let e = self.spilled_call(&call, ret, &after, answered, ind)?;
+            return match (vr_key, self.vr_forward_target(args, dropped)) {
+                (Some(key), Some(buf)) => self.vr_forward(&e.code, key, buf, ind),
+                _ => Ok(e),
+            };
+        }
         if let Some((w, x, size)) = fresh {
             let t = self.temp(CType::Ref);
             return Ok(E::new(
@@ -10582,6 +10601,81 @@ impl FnWriter<'_> {
             xs[i] = p;
         }
         Ok((values, places))
+    }
+
+    /// The variables of a call of `d` that go to the parameters `mask` as store places
+    /// (`Cx::spill`): `xs` names the places from here on.  Answers what follows the call, and the
+    /// address of the variable the call answers a link to, where it is one of them.
+    fn spill_args(
+        &mut self,
+        d: u32,
+        mask: u64,
+        shapes: &[CType],
+        xs: &mut [String],
+        ind: usize,
+    ) -> Result<(Vec<String>, Option<(String, CType)>), String> {
+        let def = self.cx.data.def(d);
+        let mut vars = Vec::new();
+        let mut answered = None;
+        for (i, a) in def.attributes().iter().enumerate() {
+            let crate::data::Type::RefVar(tp) = a.typedef.base() else {
+                continue;
+            };
+            if i > 63 || mask & (1 << i) == 0 {
+                continue;
+            }
+            let place = self.temp(CType::Ref);
+            let address = std::mem::replace(&mut xs[i], place.clone());
+            let named = if def.returned_ref_param == u16::MAX {
+                0
+            } else {
+                usize::from(def.returned_ref_param)
+            };
+            if def.returned_ref && named == i {
+                answered = Some((address.clone(), shapes[i]));
+            }
+            vars.push((super::place_form::Spilled { address, tp, place }, shapes[i]));
+        }
+        let rec = self.temp(CType::Ref);
+        let spill = super::place_form::spill(&rec, &vars)?;
+        for l in &spill.before {
+            self.line(ind, l);
+        }
+        Ok((spill.after, answered))
+    }
+
+    /// `call` with what follows it (`spill_args`), and its value.
+    fn spilled_call(
+        &mut self,
+        call: &str,
+        ret: CType,
+        after: &[String],
+        answered: Option<(String, CType)>,
+        ind: usize,
+    ) -> Result<E, String> {
+        let t = if ret == CType::Void || answered.is_some() {
+            self.line(ind, &format!("{call};"));
+            None
+        } else {
+            let t = self.temp(ret);
+            if ret == CType::Text {
+                self.line(ind, &format!("loft_text_free(cx, &{t});"));
+            }
+            self.line(ind, &format!("{t} = {call};"));
+            Some(t)
+        };
+        for l in after {
+            self.line(ind, l);
+        }
+        if let Some((address, c)) = answered {
+            let to = crate::c::LinkTarget::of(c).ok_or("a stack link of no pointer shape")?;
+            return Ok(E::new(address, K::Ptr(to)));
+        }
+        Ok(match t {
+            None => E::new("(void) 0".to_string(), K::Void),
+            Some(t) if ret == CType::Text => self.held(t, CType::Text),
+            Some(t) => E::new(t, kind_of(ret)),
+        })
     }
 
     /// A `&` argument that names a store place — a field (`OpGetField`), an element
@@ -13598,7 +13692,7 @@ fn compare(a: &str, op: &str, b: &str) -> E {
 }
 
 /// `n` as a C `int64_t` constant: the null as `LOFT_NULL`, since `INT64_C` cannot spell it.
-fn c_long(n: i64) -> String {
+pub(crate) fn c_long(n: i64) -> String {
     if n == i64::MIN {
         "LOFT_NULL".into()
     } else {

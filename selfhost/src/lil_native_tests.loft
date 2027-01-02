@@ -105,21 +105,19 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
   left_asked = env_variable(LEFT_ASKED) != null;
   leak_gate = left_asked || env_variable("LOFT_LEAK_CHECK") != null;
 
-  // The next file is built as one unit: its library files answered apart from it.
-  whole_next = false;
+  // How often the current file was taken again: its units held another layout of a type.
+  again = 0;
   at = 0;
-  #ends "a file is taken twice at most: the second time it is built as one unit"
+  #ends "a file is taken again three times at most"
   while at < len(specs) {
     idx = at;
     at += 1;
-    whole = whole_next;
-    whole_next = false;
     crt::timeout_again();
     spec = specs[idx]!;
     sel = lil_test_ann::parse_selector(spec);
     path_part = sel.path;
     // (Each file is counted with its directory when the next one starts.)
-    if !whole {
+    if again == 0 {
       lil_test_run::count_dir(dirs, counted, total_pass - pass_then, total_fail - fail_then);
       counted = path_part;
       pass_then = total_pass;
@@ -158,17 +156,14 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     // `@PLN249` — a test file is built file by file as a program is (`LOFT_PER_FILE`): its library
     // files' headers and units are brought up to date first, then the file is parsed with them placed
     // and its unit linked beside theirs.
-    apart = if whole { null } else { prepared(std, path_part, cli_libs, cli_project, ann, loft_root) };
+    apart = prepared(std, path_part, cli_libs, cli_project, ann, loft_root);
     if apart != null && apart!.build.status != 0 {
       let_go(apart!, path_part);
-      if apart!.build.status == 2 {
-        println("  FAIL  {path_part}  ({apart!.build.msg})");
-        files_failed += 1;
-        total_fail += 1;
-        continue;
-      }
-      // A library file the C backend refuses: the test file is built whole, which answers for it.
-      apart = null;
+      println("  FAIL  {path_part}  ({apart!.build.msg})");
+      files_failed += 1;
+      total_fail += 1;
+      again = 0;
+      continue;
     }
     placed = per_file::empty_placed_state();
     compiled = lil_test_run::compile_bundle_with_placed(std, std, path_part, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed, false);
@@ -176,14 +171,25 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       let_go(apart!, path_part);
       apart = null;
     }
-    // A unit built for another layout of a type is removed, and this file is built whole; its next
-    // run builds that unit again (loft#3041).
-    if apart != null && lil_per_file::layouts_of(apart!.build, compiled!, placed) != lil_per_file::LAYOUTS_AGREE {
-      let_go(apart!, path_part);
-      whole_next = true;
-      at = idx;
-      continue;
+    // A unit built for another layout of a type is removed, and this file is built again
+    // (loft#3041): the second time from nothing, so a third is a fault.
+    if apart != null {
+      moved = lil_per_file::layouts_of(apart!.build, compiled!, placed);
+      if moved != lil_per_file::LAYOUTS_AGREE {
+        let_go(apart!, path_part);
+        if moved == lil_per_file::LAYOUTS_MOVED && again < 3 {
+          again += 1;
+          at = idx;
+          continue;
+        }
+        println("  FAIL  {path_part}  ({apart!.build.state}: the stored files hold another layout of a type)");
+        files_failed += 1;
+        total_fail += 1;
+        again = 0;
+        continue;
+      }
     }
+    again = 0;
     if rep.sandbox_policy_seen {
       sb_seen = true;
     }
@@ -253,7 +259,6 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     };
     unit_c = unit.code;
     unspliced = "";
-    was_apart = apart != null;
     if apart != null {
       if unit.refused == "" {
         lil_c_driver::tell_left_out(b, placed, unit);
@@ -277,11 +282,6 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       // (A file of comments has nothing to run, as the interpreter finds.)
       if lil_c_driver::has_no_entry(unit.refused) {
         println("  ok    {path_part}  (0 fns)");
-        continue;
-      }
-      if was_apart {
-        whole_next = true;
-        at = idx;
         continue;
       }
       eprintln("cgen: not carried: {unit.refused}");
