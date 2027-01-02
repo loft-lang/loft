@@ -1022,13 +1022,13 @@ pub fn work_buffer_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node) -> 
 fn only_partners_answer(e: el::El, n: ir::Node) -> boolean {
   out: vector<ir::Node> = [];
   scope_closure_copy::arms(match el_ir::unspan(n) { NdReturn { inner } => inner, _ => n }, out);
-  len([for a in out if !(match el_ir::unspan(a) { NdCall { def_nr } => e.answering_circles.contains(def_nr), _ => false }) { 1 }]) == 0
+  len([for a in out if !(match el_ir::unspan(a) { NdCall { def_nr } => e.circles.owners.contains(def_nr), _ => false }) { 1 }]) == 0
 }
 
 // `Parser::lends_on_a_circle`: does this exit of a function on a circle of calls answer a place of a
 // parameter?  `ls` are its borrows.  A call of a partner does not: the partner answers its own.
 pub fn lends_on_a_circle(e: el::El, vars: el_vars::Vars, ls: vector<integer>, n: ir::Node) -> boolean {
-  if !e.answering_circles.contains(e.context) || only_partners_answer(e, n) {
+  if !e.circles.owners.contains(e.context) || only_partners_answer(e, n) {
     return false;
   }
   for v in ls {

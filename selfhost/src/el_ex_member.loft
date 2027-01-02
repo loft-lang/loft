@@ -1056,7 +1056,25 @@ pub fn is_renamed_return_buffer(e: el::El, vars: el_vars::Vars, v: integer) -> b
 // One more `=` or `+=` pass 1 read into `local`, whatever its value and whether it declares the type:
 // `v: vector<V> = []` binds as a call's member does.
 pub fn count_bind(e: el::El, local: integer) {
-  site = "{e.context}:{local}";
+  count_site(e, "{e.context}:{local}");
+}
+
+// `Parser::record_binds`: one more bind pass 1 read into `local`, and whether there is more than one.
+pub fn count_record_bind(e: el::El, local: integer) {
+  count_site(e, "r{e.context}:{local}");
+}
+
+pub fn is_bound_again(e: el::El, local: integer) -> boolean {
+  site = "r{e.context}:{local}";
+  for b in e.bind_sites {
+    if b == site {
+      return e.bind_counts[b#index]! > 1;
+    }
+  }
+  false
+}
+
+fn count_site(e: el::El, site: text) {
   for b in e.bind_sites {
     if b == site {
       e.bind_counts[b#index] = e.bind_counts[b#index]! + 1;

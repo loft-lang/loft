@@ -398,7 +398,10 @@ pub fn ow_walk(s: scope_state::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Functi
         if len(scope_fn::deps(f, t)) > 0 || is_view_of_storage(s, b, inner, f) {
           scope_state::set_add(viewed, t);
         }
-      } else if shows_an_arm_it_owns(s, b, inner, t, f) {
+      } else if shows_an_arm_it_owns(s, b, inner, t, f)
+        // A choice the parser typed as a view frees nothing of what its arms hold, so a local another
+        // bind gives a store of its own is mixed (`b = if c { d } else { null }; b = made()`).
+        || (len(scope_fn::deps(f, t)) > 0 && scope_ask::is_value_branch(inner) && env_variable("LOFT_NO_VIEW_CHOICE_WITNESS") == null) {
         scope_state::set_add(viewed, t);
       } else if is_view_of_storage(s, b, inner, f) {
         scope_state::set_add(viewed, t);

@@ -43,6 +43,7 @@ use el_ex_closure;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_into;
+use el_ex_slot;
 use el_ex_iter_attr;
 use el_ex_link;
 use el_ex_member;
@@ -1236,8 +1237,9 @@ pub fn copies_as(e: el::El, dst: integer, src: integer) -> boolean {
 // stores the bind leaves its local viewing are noted (`note_earlier_views`), a bind that is not
 // the local's `first` clears the owned mark of each `??` temp it names (loft#2737), and a bind
 // finished on the second pass leaves its local's borrows in `viewed` (`Function::note_bind`).
-pub fn noted_bind(e: el::El, vars: el_vars::Vars, x: Ex, first: boolean = true) -> Ex {
+pub fn noted_bind(e: el::El, vars: el_vars::Vars, given: Ex, first: boolean = true) -> Ex {
   part = -1;
+  x = with_named_arms(e, vars, given);
   match el_ir::unspan(x.code) {
     NdSet { var: bv, inner: brhs } => {
       bind_moves_owned_join(e, vars, bv, brhs);
@@ -1271,6 +1273,32 @@ pub fn noted_bind(e: el::El, vars: el_vars::Vars, x: Ex, first: boolean = true) 
     }
   }
   x
+}
+
+// `Parser::parse_assign`: the arms of a choice that end in a `??` or a `!` get a name
+// (`el_ex_slot::name_discharged_arms`), and the local views none of the temporaries those names took
+// their record out of.
+fn with_named_arms(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  match el_ir::unspan(x.code) {
+    NdSet { var: v, inner: rhs } => {
+      if v < 0 || v >= len(vars.vars) {
+        return x;
+      }
+      if e.first_pass {
+        el_ex_member::count_record_bind(e, v);
+        return x;
+      }
+      bound = el_vars::tp(vars, v);
+      taken: vector<integer> = [];
+      named = el_ex_slot::name_discharged_arms(e, vars, rhs, bound, false, el_ex_member::is_bound_again(e, v), taken);
+      if len(taken) == 0 {
+        return x;
+      }
+      el_vars::set_type(vars, v, el_types::with_deps(bound, [for d in el_types::deps(bound) if !taken.contains(d) { d }]));
+      ex(el_ir::v_set(v, named), x.tp)
+    },
+    _ => x
+  }
 }
 
 // `Parser::parse_assign` for a plain `name = value`: the left side names a local — created on
@@ -1427,7 +1455,7 @@ pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target:
 // local viewing stays in its borrows: the local is mixed, its witness releases the moved store,
 // and the return promotion never renames it onto the buffer.
 // `LOFT_NO_OWNED_JOIN_BIND=1` keeps every such local a view of the temps.
-fn bind_moves_owned_join(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::Node) {
+pub fn bind_moves_owned_join(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::Node) {
   if v < 0 || v >= len(vars.vars) || el_vars::is_compiler_generated(vars, v) || env_variable("LOFT_NO_OWNED_JOIN_BIND") != null {
     return;
   }
