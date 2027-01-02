@@ -342,40 +342,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
         }
         return FirstArm::CallCopy { d_nr: rec };
     }
-    // `@FR-B-Copy` — a choice handing another heap variable over whole on one arm and a store of
-    // its own on the others (`chain = if p { f() ?? NdNull } else { NdNull }`) joins on that
-    // variable, as the rebind does (`join_base`) and the C writer's `join_bind` does for a first
-    // bind.  Bound plainly, `v` named the variable's store, and a later rebind releasing what `v`
-    // displaces freed it under the variable (the self-hosted elaborator's `enum_field`).
-    if let Some(base) = first_bind_choice_join(data, d_nr, function, v, value)
-        && let Some(rec) = join_record(crate::use_analysis::first_bind_shape(tp))
-    {
-        return FirstArm::CallJoin { d_nr: rec, base };
-    }
     first_arm_plain(function, tp, value)
-}
-
-/// The variable a first bind from a choice joins on ([`choice_var_arm`]), for a local that OWNS
-/// what it binds: its deps are empty and no later copy witnessed it, as for an element copy.  A
-/// local that keeps its deps is a view the exit does not free, so a copy into it would leak.
-/// The C writer's `join_stmt` asks the same.
-pub(crate) fn first_bind_choice_join(
-    data: &Data,
-    d_nr: u32,
-    function: &Function,
-    v: u16,
-    value: &Value,
-) -> Option<u16> {
-    let tp = function.tp(v);
-    if !crate::keys::join_own_enabled()
-        || matches!(crate::use_analysis::first_bind_shape(tp), Type::Optional(_))
-        || !tp.depend().is_empty()
-        || function.owner_witness(v).is_some()
-        || function.is_view_elided(v)
-    {
-        return None;
-    }
-    choice_var_arm(data, d_nr, function, value, v)
 }
 
 /// The arms of a first assignment that is not a heap record bind: the null inits, a function
@@ -1783,7 +1750,7 @@ fn re_arm(
         && !matches!(value.unspan(), Value::Var(_))
         && crate::keys::join_own_enabled()
         && !function.is_view_elided(v)
-        && let Some(base) = join_base(data, d_nr, function, value, v)
+        && let Some(base) = join_base(data, d_nr, function, value)
         && base != u16::MAX
         && base != v
         && let Some(rec) = join_record(join_shape)
@@ -1986,19 +1953,13 @@ fn captured_call_arm(
     }
 }
 
-/// The record a runtime JOIN bind (`OpBindOrCopy`: adopt a fresh answer, copy a borrowed one)
-/// copies into, for a local of type `tp`: a heap record, or a heap enum, which the copy walks
-/// the same way (the C writer's `join_bind` takes both).  `None` for every other type, and for
-/// an enum under `LOFT_NO_ENUM_JOIN=1`, which deep-copies it at every bind as before.
-/// The base a rebind joins on (R1): a choice's whole-variable arm ([`choice_var_arm`]), else
-/// the oracle's `Join` base.
-fn join_base(data: &Data, d_nr: u32, function: &Function, value: &Value, v: u16) -> Option<u16> {
+/// The base a rebind joins on (R1): the oracle's `Join` base.
+fn join_base(data: &Data, d_nr: u32, function: &Function, value: &Value) -> Option<u16> {
     join_base_with(
         data,
         d_nr,
         function,
         value,
-        v,
         !crate::keys::discharge_block_join(),
     )
 }
@@ -2011,9 +1972,8 @@ pub(crate) fn join_base_c(
     d_nr: u32,
     function: &Function,
     value: &Value,
-    v: u16,
 ) -> Option<u16> {
-    join_base_with(data, d_nr, function, value, v, true)
+    join_base_with(data, d_nr, function, value, true)
 }
 
 fn join_base_with(
@@ -2021,24 +1981,21 @@ fn join_base_with(
     d_nr: u32,
     function: &Function,
     value: &Value,
-    v: u16,
     skip_discharge: bool,
 ) -> Option<u16> {
-    choice_var_arm(data, d_nr, function, value, v).or_else(|| {
-        if skip_discharge && block_hands_over_its_own(data, d_nr, function, value) {
-            return None;
-        }
-        // `@FR-H-Move` — a `??` the bind took hands over a store on every path.  The buffer a call
-        // in it answers (`r = ident(V { … }) ?? d`, loft#3538) is reset behind the bind, so it is
-        // no base to copy from: the store it names there is the one `v` takes.
-        if crate::scopes::binds_a_moved_join(function, value) {
-            return None;
-        }
-        match crate::use_analysis::ownership_of(data, d_nr, value) {
-            crate::use_analysis::Own::Join { base } => Some(base),
-            _ => None,
-        }
-    })
+    if skip_discharge && block_hands_over_its_own(data, d_nr, function, value) {
+        return None;
+    }
+    // `@FR-H-Move` — a `??` the bind took hands over a store on every path.  The buffer a call
+    // in it answers (`r = ident(V { … }) ?? d`, loft#3538) is reset behind the bind, so it is
+    // no base to copy from: the store it names there is the one `v` takes.
+    if crate::scopes::binds_a_moved_join(function, value) {
+        return None;
+    }
+    match crate::use_analysis::ownership_of(data, d_nr, value) {
+        crate::use_analysis::Own::Join { base } => Some(base),
+        _ => None,
+    }
 }
 
 /// `@FR-O-Move` — a block whose value is a local the block itself bound to a store of its own
@@ -2072,106 +2029,10 @@ fn block_hands_over_its_own(data: &Data, d_nr: u32, function: &Function, value: 
     })
 }
 
-/// `@FR-B-Copy` — the variable a CHOICE hands over whole on one of its arms
-/// (`class = bound ?? Owned`, `x = if c { y } else { mk() }`) while every other arm answers a
-/// store of its own or null.  Bound plainly, `v` named that variable's store beside it and the
-/// two were freed apart; the choice is a join on that variable, copied where the answer is its
-/// store and adopted where it is a fresh arm's.  Decided by the arms, not by the oracle's answer
-/// for the whole, which reads through the variable's own definitions (an owning local first
-/// bound from a parameter's view reads as that view).  `None` for anything else — a second
-/// such variable, or an arm that may be a view — which keeps the lowering it had
-/// (`LOFT_NO_CHOICE_VAR_JOIN=1` answers `None` always).
-pub(crate) fn choice_var_arm(
-    data: &Data,
-    d_nr: u32,
-    function: &Function,
-    value: &Value,
-    v: u16,
-) -> Option<u16> {
-    fn leaves<'a>(data: &Data, n: &'a Value, out: &mut Vec<&'a Value>) {
-        match n.unspan() {
-            Value::If(_, t, e) => {
-                leaves(data, t, out);
-                leaves(data, e, out);
-            }
-            Value::Block(b) if !b.operators.is_empty() => {
-                // A block's value is its tail; a block that ends in a jump answers nothing.  A
-                // `??` block (`ncc`) is the choice its `if` makes, followed by the frees of its
-                // lifted operands, which answer nothing.
-                let tail = if b.name == "ncc" && !crate::keys::ncc_choice_join_off() {
-                    b.operators.iter().rev().find(|op| !is_free_call(data, op))
-                } else {
-                    b.operators.last()
-                };
-                // The tail answers the block: a nested block or choice is walked the same way.
-                if let Some(last) = tail {
-                    if matches!(last.unspan(), Value::If(..) | Value::Block(_)) {
-                        leaves(data, last, out);
-                    } else {
-                        out.push(last);
-                    }
-                }
-            }
-            _ => out.push(n),
-        }
-    }
-    fn is_free_call(data: &Data, op: &Value) -> bool {
-        matches!(op.unspan(), Value::Call(f, _)
-            if matches!(data.def(*f).name(), "OpFreeRef" | "OpFreeRefIfDistinct"))
-    }
-    if crate::keys::choice_var_join_off() || !matches!(value.unspan(), Value::If(..)) {
-        return None;
-    }
-    // The temp of a `??` whose store the bind took holds nothing behind it (`@FR-H-Move`,
-    // loft#3291): no variable to copy from.
-    if crate::scopes::binds_a_moved_join(function, value) {
-        return None;
-    }
-    let mut arms = Vec::new();
-    leaves(data, value, &mut arms);
-    let mut var = None;
-    for arm in arms {
-        match arm.unspan() {
-            Value::Var(w)
-                if *w != v
-                    && *w < function.count()
-                    && !function.is_argument(*w)
-                    && function.tp(*w).base().heap_def_nr().is_some()
-                    // A `??`'s temp (`__ncc_N`) owns the store its subject answered, freed
-                    // where the `??` runs again and at the exit: a whole variable here too.
-                    // A `?? return` chain's temp (`_ncr_N`) that took an OWNED answer is no
-                    // variable to copy from: the value moves to the binding (`@FR-O-Move`),
-                    // which views the temp where the temp releases it (`Scopes::lift_viewers`).
-                    // Joined on, the bind deep-copied it and the copy and the temp each ran the
-                    // type's `OpDrop` (loft#2552).  One that VIEWS what a projection reads keeps
-                    // its deps and is copied from, as any view is.
-                    // `LOFT_NO_NCR_ARM_MOVE=1` joins on it again.
-                    && (!function.label(*w).starts_with("_ncr_")
-                        || !function.tp(*w).depend().is_empty()
-                        || crate::env_once!(std::env::var_os("LOFT_NO_NCR_ARM_MOVE").is_some()))
-                    && (!function.label(*w).starts_with("__")
-                        || (function.label(*w).starts_with("__ncc_")
-                            && !crate::keys::ncc_choice_join_off())) =>
-            {
-                if var.is_some_and(|x| x != *w) {
-                    return None;
-                }
-                var = Some(*w);
-            }
-            a if crate::use_analysis::holds_no_store(data, a) => {}
-            // A construction's work-ref (`{ OpDatabase(__ref_N); …; __ref_N }`) or a call that
-            // answers a store of its own.
-            Value::Var(w) if function.label(*w).starts_with("__ref_") => {}
-            a if matches!(
-                crate::use_analysis::ownership_of(data, d_nr, a),
-                crate::use_analysis::Own::Owned
-            ) && !matches!(a.unspan(), Value::Var(_)) => {}
-            _ => return None,
-        }
-    }
-    var
-}
-
+/// The record a runtime JOIN bind (`OpBindOrCopy`: adopt a fresh answer, copy a borrowed one)
+/// copies into, for a local of type `tp`: a heap record, or a heap enum, which the copy walks
+/// the same way (the C writer's `join_bind` takes both).  `None` for every other type, and for
+/// an enum under `LOFT_NO_ENUM_JOIN=1`, which deep-copies it at every bind as before.
 fn join_record(tp: &Type) -> Option<u32> {
     match tp {
         Type::Reference(rec, _) => Some(*rec),

@@ -7204,25 +7204,14 @@ impl FnWriter<'_> {
         if !crate::keys::join_own_enabled() || self.vars.is_view_elided(v) {
             return None;
         }
-        // `@FR-B-Copy` — a choice that hands another heap variable over whole on one arm
-        // joins on that variable, as `bind_lowering::re_bind` decides for the bytecode writer.
-        // A FIRST bind joins only into a local that owns what it binds
-        // (`bind_lowering::first_bind_choice_join`, the bytecode writer's question): a copy into
-        // a view the exits never free leaked one record per run (`call_args`' `last_t = if n > 0
-        // { def.attributes[-1].typedef[0] ?? TyVoid } else { TyVoid }`, which keeps `def`'s
-        // borrow).  `LOFT_C_FIRST_CHOICE_JOIN_ANY=1` joins any first bind as before.
+        // `@FR-B-Copy` — a rebind joins on the oracle's base, as `bind_lowering::re_bind` decides for
+        // the bytecode writer; a first bind from a choice takes what its arms made.
         let Some(f) = ua::callee_of(data, self.d, x) else {
-            let base = if first
-                && !crate::env_once!(std::env::var_os("LOFT_C_FIRST_CHOICE_JOIN_ANY").is_some())
-            {
-                crate::bind_lowering::first_bind_choice_join(data, self.d, self.vars, v, x)
-            } else if first {
-                crate::bind_lowering::choice_var_arm(data, self.d, self.vars, x, v)
-            } else if !matches!(x.unspan(), Value::Var(_)) {
-                crate::bind_lowering::join_base_c(data, self.d, self.vars, x, v)
-                    .filter(|&b| b != u16::MAX && b != v)
-            } else {
+            let base = if first || matches!(x.unspan(), Value::Var(_)) {
                 None
+            } else {
+                crate::bind_lowering::join_base_c(data, self.d, self.vars, x)
+                    .filter(|&b| b != u16::MAX && b != v)
             };
             return base.map(|base| (data.def(d).known_type(), base));
         };

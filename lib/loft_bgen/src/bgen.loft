@@ -2422,17 +2422,6 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     call_copy(g, v, value, own::heap_def_nr_bare(shape) ?? 0);
     return;
   }
-  // `first_bind_choice_join` (`@FR-B-Copy`): a choice handing another heap variable over whole
-  // on one arm and a store of its own on the others joins on that variable — `FirstArm::CallJoin`
-  // with the choice's variable as the base, as the rebind does.
-  if binds::join_record(shape) != null && !optional_shape(shape) && unwitnessed && !var.view_elided {
-    cj = binds::choice_var_arm(g.b, g.ops, g.d, f, value, v);
-    if cj != null {
-      reserve_ref_slot(g, v);
-      join_bind(g, v, value, binds::join_record(shape)!, cj!, true);
-      return;
-    }
-  }
   vector_base = match bs {
     TyVector { inner: _, dep: _ } => true,
     _ => false,

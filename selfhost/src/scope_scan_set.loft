@@ -3116,7 +3116,7 @@ fn move_discharged_literals(s: scope_state::Scopes, b: ir::Bundle, v: integer, o
     copied = if scope_fn::fn_label(f, v).starts_with("__ref_") {
       // Asked of the value as it is lowered: the scan took the copy out that the body's own text
       // still makes of a call's answer in an arm.
-      binds::join_base_c(b, s.own_ops, own::defs_of(b, [scanned], f, s.own_ops), s.d_nr, f, scanned, v) ?? -1
+      binds::join_base_c(b, s.own_ops, own::defs_of(b, [scanned], f, s.own_ops), s.d_nr, f, scanned) ?? -1
     } else { -1 };
     discharged_answers(s, b, scanned, f, Discharged { temps, copied, direct: discharge_tail(scanned) }, buffers);
   }

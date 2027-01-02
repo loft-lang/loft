@@ -1591,13 +1591,6 @@ pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
     }
     return fa_dec("F9c", shape_rec, -1, -1);
   }
-  jrec2 = binds::join_record(shape);
-  if jrec2 != null && !(shape is TyOptional) && unwitnessed && !vrec.view_elided {
-    cj = binds::choice_var_arm(r.b, r.ops.own_ops, r.d_nr, f, value, v);
-    if cj != null {
-      return fa_dec("F9a", jrec2!, cj!, -1);
-    }
-  }
   if u_null && (tp is TyOptional) && (bs is TyVector) {
     return fa_dec("F10", -1, -1, -1);
   }

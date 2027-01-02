@@ -374,16 +374,10 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   join_base = -1;
   if record >= 0 && !v_elided {
     if callee == null {
-      choice = if first {
-        if len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null { binds::choice_var_arm(b, x.ops, d, f, value, var) } else { null }
-      } else if bare_value is NdVar {
-        null
-      } else {
-        // `bind_lowering::join_base_c`: the choice's whole-variable arm, else the oracle's base.
-        jbc = binds::join_base_c(b, x.ops, w.defs, d, f, value, var);
-        if jbc == null || jbc! == var { null } else { jbc }
-      };
-      join_base = if choice != null && choice! != 65535 && choice! != var { choice! } else { -1 };
+      if !first && !(bare_value is NdVar) {
+        named = binds::join_base_c(b, x.ops, w.defs, d, f, value) ?? -1;
+        join_base = if named == 65535 || named == var { -1 } else { named };
+      }
     } else if (binds::is_loft_defined(b.data.definitions[callee!]!, b.data.bodies[callee!]!) || x.placed.bodied_elsewhere.contains(callee!)) && !b.data.definitions[callee!]!.returned_ref && !(first && bare_value is NdCallRef && env_variable("LOFT_NO_JOIN_OWN") != null) {
       join_base = own::named_join_base(own::ownership_of_with(b, x.ops, d, value, w.defs)) ?? -1;
     }

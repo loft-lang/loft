@@ -1,0 +1,118 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-FreeTwice`, `@FR-O-Buffer`, `@FR-O-Owner` — a name given a choice of calls and then a new value releases
+// the record it held once, and the record that an earlier pass of the loop built in the other arm as well
+// (loft#3647).
+//
+// Axes it MOVES: the new value (a call, both arms of an `if` that is a statement, one arm of it, a literal in
+// one arm, a part of a record on some passes only), what the called function answers (its argument or a record of its own, by itself and where it
+// stands on a circle of calls, its argument always), and the arm the first choice takes on each pass.
+//
+// @falsified-at: f460269edc — the five tests fail on both backends (loft#3647)
+//   CHANNEL: double free, leak.
+//   WITNESS: `a store was freed twice`; `1 stores not freed at program exit`.
+//   HOLDS: nothing; the values are the same on both.
+//   ARMED: each test asserts the values, so an arm that did not run fails too.
+// @catches: LOFT_NO_ONE_DISPLACED_RELEASE — the record is released ahead of the new value and behind it, or stays in the
+//   buffer of the arm that did not run
+
+struct Row { n: integer }
+
+fn rows() -> vector<Row> { [Row { n: 1 }, Row { n: 6 }, Row { n: 9 }] }
+
+// On a circle: `kept` → `back` → `kept`.
+fn kept(x: Row) -> Row { if x.n > 5 { back(x) } else { grown(x) } }
+fn back(x: Row) -> Row {
+  if x.n > 7 { return x; }
+  if x.n < 0 { return kept(x); }
+  grown(x)
+}
+fn grown(x: Row) -> Row { Row { n: x.n + 100 } }
+fn either(x: Row) -> Row { if x.n > 7 { x } else { Row { n: x.n + 100 } } }
+fn same(x: Row) -> Row { x }
+
+fn test_a_call_after_the_choice() {
+  t = 0;
+  for x in rows() {
+    q = if x.n == 6 { kept(x) } else { kept(x) };
+    t = t * 1000 + q.n;
+    q = kept(x);
+    t += q.n;
+  }
+  assert(t == 202212018, "got {t}");
+}
+
+fn test_both_arms_of_a_statement() {
+  t = 0;
+  for x in rows() {
+    q = if x.n == 6 { kept(x) } else { kept(x) };
+    t = t * 1000 + q.n;
+    if x.n == 6 { q = kept(x); } else { q = kept(x); }
+    t += q.n;
+  }
+  assert(t == 202212018, "got {t}");
+}
+
+fn test_one_arm_of_a_statement() {
+  t = 0;
+  for x in rows() {
+    q = if x.n == 6 { Row { n: 7 } } else { kept(x) };
+    t = t * 1000 + q.n;
+    if x.n == 6 { q = kept(x); }
+    t += q.n;
+  }
+  assert(t == 202113018, "got {t}");
+}
+
+fn test_a_call_that_may_be_either_in_one_arm() {
+  l = rows();
+  t = 0;
+  for x in l {
+    q = if x.n == 6 { either(x) } else { either(x) };
+    t = t * 1000 + q.n;
+    if x.n == 6 { q = either(x); } else { q = Row { n: 4 }; }
+    t += q.n;
+  }
+  assert(t == 105212013, "got {t}");
+  assert("{l}" == "[{{n:1}},{{n:6}},{{n:9}}]", "the list itself, got {l}");
+}
+
+fn test_a_call_that_answers_its_argument() {
+  l = rows();
+  t = 0;
+  for x in l {
+    q = if x.n == 6 { same(x) } else { same(x) };
+    t = t * 1000 + q.n;
+    if x.n == 6 { q = same(x); } else { q = Row { n: 4 }; }
+    t += q.n;
+  }
+  assert(t == 5012013, "got {t}");
+  assert("{l}" == "[{{n:1}},{{n:6}},{{n:9}}]", "the list itself, got {l}");
+}
+
+struct Held { row: Row }
+// The passes that do not bind the part leave what they built to a later pass.
+fn test_a_part_of_a_record_on_some_passes() {
+  h = Held { row: Row { n: 5 } };
+  got = "";
+  for k in 1..7 {
+    q = if k % 2 == 0 { Row { n: k + 10 } } else { same(Row { n: k + 30 }) };
+    got += " {q.n}";
+    if k % 3 == 0 { q = h.row; }
+    got += ".{q.n}";
+  }
+  assert(got == " 31.31 12.12 33.5 14.14 35.35 16.5", "got{got}");
+  assert(h.row.n == 5, "the record keeps its part, got {h.row.n}");
+}
+
+fn test_a_part_of_a_record_where_both_arms_call() {
+  h = Held { row: Row { n: 5 } };
+  got = "";
+  for k in 1..7 {
+    q = if k % 2 == 0 { same(Row { n: k + 10 }) } else { same(Row { n: k + 30 }) };
+    if k % 3 == 0 { q = h.row; }
+    got += " {q.n}";
+  }
+  assert(got == " 31 12 5 14 35 5", "got{got}");
+}

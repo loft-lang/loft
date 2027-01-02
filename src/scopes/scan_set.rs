@@ -3801,7 +3801,7 @@ impl Scopes<'_> {
         let copied = function
             .label(v)
             .starts_with("__ref_")
-            .then(|| crate::bind_lowering::join_base_c(data, self.d_nr, function, scanned, v))
+            .then(|| crate::bind_lowering::join_base_c(data, self.d_nr, function, scanned))
             .flatten();
         let direct = discharge_temp(scanned).map(|(_, t)| t);
         let mut taken = Vec::new();

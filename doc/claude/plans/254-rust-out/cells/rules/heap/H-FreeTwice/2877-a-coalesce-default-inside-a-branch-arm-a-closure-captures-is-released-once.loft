@@ -1,0 +1,212 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @falsified-at: 1eed7556ec — interpret exit 1 -> 0, native exit 1 -> 0
+// @falsified-by: tests/falsified/2877-a-coalesce-default-inside-a-branch-arm-a-closure-captures-is-released-once.patch — interpret exit 1 -> 0, native exit 1 -> 0
+// ARMED: no instrument — the run's own re-free check reports the second free.
+// HOLDS: no assertion fails on either tree; only the exit moves.
+// @catches: LOFT_NO_ARM_TAIL_STORES — the join's stores stop at the arm's block, so the `??`
+//   default's owner frees at the frame's end the store the closure record adopted: a second free
+//   on every backend.
+//
+// A COALESCE DEFAULT INSIDE A BRANCH ARM A CLOSURE CAPTURES IS RELEASED ONCE (`@FR-H-FreeTwice`,
+// `@FR-L-CapOwn`, loft#2877).  `b = if p { f() ?? g() } else { h() }` leaves in `b` the store of
+// whichever arm ran, the `??` default's owner included.  A closure that captures `b` takes its
+// release over, so each arm owner releases its store only where `b` holds another; an owner the
+// join forgot released the record's store a second time.  Each test binds `b` so, captures it and
+// reads it through the closure, on the path that takes the default and the paths that do not.
+// The run's re-free and leak checks catch a second release or a lost one.
+// Axes it MOVES: which arm holds the `??` (then, else, both), the chain's length (one default,
+//   two), a statement before the `??` in the arm, what the closure reads (a vector element, a
+//   field), where the closure goes (called here, returned), the branch form (`if`, `match`), what
+//   the other arm answers (a call, a parameter), the enclosing block (the function, a loop pass).
+//   what the `??` asks (a call, a part of a record).
+//   Controls: no closure, and the `??` bound outside a branch.
+// Values by hand: `mk(k)` is `{[1.5, 2.5], k}` for k >= 0 and null below, `other(k)` is
+//   `{[9.5], k}`.  A present `mk(4)` reads `4 1.5`; `other(5)` reads `5 9.5`; a default
+//   `other(1)` reads `1 9.5`.  The field-only closure adds 0, so `4 4`, `5 5`, `1 1`.  Returned
+//   closures read v[1] of mk(4) = 2.5, v[0] of other(5) = 9.5 and v[0] of other(1) = 9.5.  The
+//   loop: i = 0 takes the default other(10), 9.5 + 10; i = 1 other(1), 9.5 + 1; i = 2 mk(1),
+//   1.5 + 1; i = 3 other(3), 9.5 + 3; the sum is 45.
+
+struct Big { v: vector<float>, n: integer }
+fn mk(k: integer) -> Big? {
+  if k < 0 { return null; }
+  Big { v: [1.5, 2.5], n: k }
+}
+fn other(k: integer) -> Big { Big { v: [9.5], n: k } }
+
+fn then_arm(first: boolean, k: integer) -> text {
+  b = if first { mk(k) ?? other(1) } else { other(5) };
+  at = fn(i: integer) -> float { b.v[i] ?? 0.0 };
+  "{b.n} {at(0)}"
+}
+
+fn beside_a_parameter(first: boolean, k: integer, given: Big) -> text {
+  b = if first { mk(k) ?? other(1) } else { given };
+  at = fn(i: integer) -> float { b.v[i] ?? 0.0 };
+  "{b.n} {at(0)}"
+}
+
+fn else_arm(first: boolean, k: integer) -> text {
+  b = if !first { other(5) } else { mk(k) ?? other(1) };
+  at = fn(i: integer) -> float { b.v[i] ?? 0.0 };
+  "{b.n} {at(0)}"
+}
+
+fn both_arms(first: boolean, k: integer) -> text {
+  b = if first { mk(k) ?? other(1) } else { mk(k) ?? other(2) };
+  at = fn(i: integer) -> float { b.v[i] ?? 0.0 };
+  "{b.n} {at(0)}"
+}
+
+fn chained(first: boolean, k: integer) -> text {
+  b = if first { mk(k) ?? mk(k - 10) ?? other(1) } else { other(5) };
+  at = fn(i: integer) -> float { b.v[i] ?? 0.0 };
+  "{b.n} {at(0)}"
+}
+
+fn statement_first(first: boolean, k: integer) -> text {
+  b = if first { y = 1; mk(k) ?? other(y) } else { other(5) };
+  at = fn(i: integer) -> float { b.v[i] ?? 0.0 };
+  "{b.n} {at(0)}"
+}
+
+fn field_only(first: boolean, k: integer) -> text {
+  b = if first { mk(k) ?? other(1) } else { other(5) };
+  at = fn(i: integer) -> integer { b.n + i };
+  "{b.n} {at(0)}"
+}
+
+fn handed_out(first: boolean, k: integer) -> fn(integer) -> float {
+  b = if first { mk(k) ?? other(1) } else { other(5) };
+  fn(i: integer) -> float { b.v[i] ?? 0.0 }
+}
+
+fn by_match(first: boolean, k: integer) -> text {
+  b = match first { true => mk(k) ?? other(1), false => other(5) };
+  at = fn(i: integer) -> float { b.v[i] ?? 0.0 };
+  "{b.n} {at(0)}"
+}
+
+struct Held { part: Big? }
+fn part_arm(first: boolean, h: Held) -> text {
+  b = if first { h.part ?? other(1) } else { other(5) };
+  at = fn(i: integer) -> float { b.v[i] ?? 0.0 };
+  "{b.n} {at(0)}"
+}
+
+fn part_arm_may_be_absent(first: boolean, h: Held) -> text {
+  b: Big? = if first { h.part ?? other(1) } else { null };
+  at = fn() -> integer { number(b) };
+  "{number(b)} {at()}"
+}
+
+fn part_arm_beside_a_literal(first: boolean, there: boolean) -> integer {
+  h = Held { part: if there { other(4) } else { null } };
+  b: Big? = if first { h.part ?? other(1) } else { Big { v: [3.5], n: 3 } };
+  at = fn() -> integer { number(b) };
+  got = at();
+  got
+}
+fn number(b: Big?) -> integer { if b == null { -1 } else { b.n } }
+
+fn no_closure(first: boolean, k: integer) -> text {
+  b = if first { mk(k) ?? other(1) } else { other(5) };
+  "{b.n} {len(b.v)}"
+}
+
+fn outside_a_branch(k: integer) -> text {
+  b = mk(k) ?? other(1);
+  at = fn(i: integer) -> float { b.v[i] ?? 0.0 };
+  "{b.n} {at(0)}"
+}
+
+#test
+fn test_the_then_arm_holds_the_default() {
+  assert(then_arm(true, 4) == "4 1.5", "present: {then_arm(true, 4)}");
+  assert(then_arm(false, 4) == "5 9.5", "other arm: {then_arm(false, 4)}");
+  assert(then_arm(true, -1) == "1 9.5", "default: {then_arm(true, -1)}");
+}
+
+#test
+fn test_the_other_arm_is_a_parameter() {
+  given = other(5);
+  assert(beside_a_parameter(true, 4, given) == "4 1.5", "present: {beside_a_parameter(true, 4, given)}");
+  assert(beside_a_parameter(false, 4, given) == "5 9.5", "other arm: {beside_a_parameter(false, 4, given)}");
+  assert(beside_a_parameter(true, -1, given) == "1 9.5", "default: {beside_a_parameter(true, -1, given)}");
+  assert(given.n == 5, "the parameter stays: {given.n}");
+}
+
+#test
+fn test_the_else_arm_holds_the_default() {
+  assert(else_arm(true, 4) == "4 1.5", "present: {else_arm(true, 4)}");
+  assert(else_arm(false, 4) == "5 9.5", "other arm: {else_arm(false, 4)}");
+  assert(else_arm(true, -1) == "1 9.5", "default: {else_arm(true, -1)}");
+}
+
+#test
+fn test_both_arms_hold_a_default() {
+  assert(both_arms(true, -1) == "1 9.5", "then default: {both_arms(true, -1)}");
+  assert(both_arms(false, -1) == "2 9.5", "else default: {both_arms(false, -1)}");
+  assert(both_arms(false, 4) == "4 1.5", "present: {both_arms(false, 4)}");
+}
+
+#test
+fn test_a_chain_of_two_defaults() {
+  assert(chained(true, 4) == "4 1.5", "first: {chained(true, 4)}");
+  assert(chained(true, -1) == "1 9.5", "last default: {chained(true, -1)}");
+  assert(chained(false, 4) == "5 9.5", "other arm: {chained(false, 4)}");
+}
+
+#test
+fn test_a_statement_before_the_coalesce() {
+  assert(statement_first(true, -1) == "1 9.5", "default: {statement_first(true, -1)}");
+  assert(statement_first(true, 4) == "4 1.5", "present: {statement_first(true, 4)}");
+}
+
+#test
+fn test_a_closure_reading_a_field() {
+  assert(field_only(true, 4) == "4 4", "present: {field_only(true, 4)}");
+  assert(field_only(false, 4) == "5 5", "other arm: {field_only(false, 4)}");
+  assert(field_only(true, -1) == "1 1", "default: {field_only(true, -1)}");
+}
+
+#test
+fn test_the_closure_handed_out() {
+  f = handed_out(true, 4);
+  g = handed_out(false, 4);
+  h = handed_out(true, -1);
+  assert("{f(1)} {g(0)} {h(0)}" == "2.5 9.5 9.5", "handed out: {f(1)} {g(0)} {h(0)}");
+}
+
+#test
+fn test_a_match_arm_and_a_loop() {
+  assert(by_match(true, -1) == "1 9.5", "match default: {by_match(true, -1)}");
+  s = 0.0;
+  for i in 0..4 {
+    b = if i % 2 == 0 { mk(i - 1) ?? other(10) } else { other(i) };
+    at = fn(j: integer) -> float { b.v[j] ?? 0.0 };
+    s += at(0) + b.n as float;
+  }
+  assert(s == 45.0, "loop: {s}");
+}
+
+#test
+fn test_the_controls() {
+  assert(no_closure(true, -1) == "1 1", "no closure: {no_closure(true, -1)}");
+  assert(outside_a_branch(-1) == "1 9.5", "outside a branch: {outside_a_branch(-1)}");
+}
+
+#test
+fn test_a_part_of_a_record_before_the_default() {
+  there = Held { part: Big { v: [1.5], n: 4 } };
+  gone = Held { part: null };
+  assert(part_arm(true, there) == "4 1.5", "the part: {part_arm(true, there)}");
+  assert(part_arm(true, gone) == "1 9.5", "default: {part_arm(true, gone)}");
+  assert(part_arm(false, there) == "5 9.5", "other arm: {part_arm(false, there)}");
+  got = "{part_arm_may_be_absent(true, there)} {part_arm_may_be_absent(true, gone)} {part_arm_may_be_absent(false, there)}";
+  assert(got == "4 4 1 1 -1 -1", "may be absent: {got}");
+  got = "{part_arm_beside_a_literal(true, true)} {part_arm_beside_a_literal(true, false)} {part_arm_beside_a_literal(false, true)}";
+  assert(got == "4 1 3", "beside a literal: {got}");
+  assert(there.part.n == 4, "the record keeps its part: {there.part.n}");
+}
