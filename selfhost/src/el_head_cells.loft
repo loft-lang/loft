@@ -15,11 +15,10 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_schema;
-use el_convert;
 use el_type_text;
 use el_expr;
 use el_closure_slots;
+use el_layout_ask;
 
 pub fn record_deferred_lambda_fields(e: el::El) {
   // (Built file by file, the fields are settled once every file is read, `el_field_fills`.)
@@ -69,7 +68,7 @@ pub fn head_target(e: el::El, tp: ir::TypeT) -> integer {
     TyUnknown { n } => if n > 0 && n < len(e.b.data.definitions) && (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM) { n } else { -1 },
     _ => -1
   };
-  if t >= 0 && !starts_with(el::def(e, t).name, "__") && el_schema::on_size_cycle(e, t) { t } else { -1 }
+  if t >= 0 && !starts_with(el::def(e, t).name, "__") && el_layout_ask::on_size_cycle(e, t) { t } else { -1 }
 }
 
 // node_def
@@ -310,7 +309,7 @@ fn tagged_element_place(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boole
             } else { -1 },
             _ => -1
           };
-          (nullable || (ib is TyEnum)) && d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && el_schema::on_size_cycle(e, d)
+          (nullable || (ib is TyEnum)) && d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && el_layout_ask::on_size_cycle(e, d)
         },
         _ => false
       }
@@ -572,7 +571,7 @@ fn settle_unresolved_binds(e: el::El) {
         }
         atp = el::def(e, d).attributes[ai]!.typedef[0] ?? ir::TyVoid;
         if step_nm#index + 1 == len(ub.path) {
-          is_field = el_schema::out_of_line(e, d, ai);
+          is_field = el_layout_ask::out_of_line(e, d, ai);
           nd2 = node_def(e, atp);
           if nd2 >= 0 {
             put_link_node(node_of_link, ub.ctx, ub.link, nd2);
@@ -1143,7 +1142,7 @@ fn default_return_answer(e: el::El) -> ir::Node {
   if ret is TyVoid {
     return ir::NdNull;
   }
-  nl = el_convert::null_of(e, ret);
+  nl = el_expr::null_of(e, ret);
   nl ?? ir::NdNull
 }
 

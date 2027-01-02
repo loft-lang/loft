@@ -25,9 +25,9 @@ use el_retpromo;
 use el_ex_text_return;
 use el_expressions;
 use el_ex_slot;
-use el_ex_tuple;
 use scope_closure_copy;
 use el_syntax_text;
+use el_ir_ask;
 
 // The body's last statement as it stands (its span kept), `NdNull` for none.
 pub fn raw_tail(code: ir::Node) -> ir::Node {
@@ -191,7 +191,7 @@ pub fn bind_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
 // first pass binds the buffer and answers the value as it is); null where not carried.
 pub fn bind_value(e: el::El, vars: el_vars::Vars, value: ir::Node, result: ir::TypeT) -> ir::Node? {
   d = e.context;
-  td = heap_def(el_types::base(result));
+  td = el_ir_ask::heap_def(el_types::base(result));
   buf = el_ex_return::return_buffer(e, vars);
   if td < 0 || buf < 0 {
     return null;
@@ -212,7 +212,7 @@ pub fn bind_value(e: el::El, vars: el_vars::Vars, value: ir::Node, result: ir::T
 pub fn bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> ir::Node? {
   bl = match code { NdBlock { block } => block[0], _ => return null };
   d = e.context;
-  td = heap_def(el_types::base(result));
+  td = el_ir_ask::heap_def(el_types::base(result));
   buf = el_ex_return::return_buffer(e, vars);
   if td < 0 || buf < 0 || len(bl.operators) == 0 {
     return null;
@@ -373,7 +373,7 @@ pub fn enum_view_local_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, resu
 pub fn coalesce_bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_tp: ir::TypeT, result: ir::TypeT) -> boolean {
   ts = el_ex_deliver_syntax::tail_syntax(e, vars.body);
   coalesce = ts >= 0 && match e.p.nodes[ts] { SBin { op } => op == "??", _ => false };
-  if !coalesce || heap_def(result) < 0 {
+  if !coalesce || el_ir_ask::heap_def(result) < 0 {
     return false;
   }
   block = match el_ir::unspan(raw_tail(code)) { NdBlock { block: nb } => nb[0].name == "ncc", _ => false };
@@ -395,7 +395,7 @@ pub fn call_lent_local(e: el::El, vars: el_vars::Vars, tail: ir::Node, tp: ir::T
   match el_ir::unspan(tail) {
     NdCall { def_nr, args } => {
       own = hidden_ref_arg(vars, args);
-      if own < 0 || !binds::loft_defined(e.b, def_nr) || !returns_argument_view(el::def(e, def_nr)) {
+      if own < 0 || !binds::loft_defined(e.b, def_nr) || !el_ir_ask::returns_argument_view(el::def(e, def_nr)) {
         return -1;
       }
       for d in el_types::deps(tp) {
@@ -574,7 +574,7 @@ pub fn keyed_owned_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
   match el_ir::unspan(n) {
     NdIf { cond: _, t, f } => keyed_owned_leaves(e, vars, t) && keyed_owned_leaves(e, vars, f),
     NdBlock { block } => if block[0].name == "Vector" { el_types::keyed_kind(block[0].result[0] ?? ir::TyVoid) } else { len(block[0].operators) > 0 && keyed_owned_leaves(e, vars, el_ir::last(block[0].operators)) },
-    NdVar { n: lv } => lv >= 0 && lv < len(vars.vars) && (!vars.vars[lv]!.argument || !hidden_param(e, vars, lv)) && el_types::keyed_kind(el_types::base(el_vars::tp(vars, lv))),
+    NdVar { n: lv } => lv >= 0 && lv < len(vars.vars) && (!vars.vars[lv]!.argument || !el_ir_ask::hidden_param(e, vars, lv)) && el_types::keyed_kind(el_types::base(el_vars::tp(vars, lv))),
     _ => false
   }
 }
@@ -733,7 +733,7 @@ fn reads_unnamed_part(e: el::El, vars: el_vars::Vars, value: ir::Node, before: v
       false
     },
     NdCall { def_nr, args } => {
-      if len(args) == 0 || !el_ex_tuple::names_a_place(e, def_nr) {
+      if len(args) == 0 || !el_ir_ask::names_a_place(e, def_nr) {
         return false;
       }
       if held_subject(args[0]!) {
@@ -744,7 +744,7 @@ fn reads_unnamed_part(e: el::El, vars: el_vars::Vars, value: ir::Node, before: v
         NdNull => e.first_pass,
         NdBlock { block } => (block[0].name != "ncr" && block[0].name != "ncc" && block[0].name != "inline ref") || reads_unnamed_part(e, vars, args[0]!, []),
         // A member of a member of a call's answer: the inner part is copied out.
-        NdCall { def_nr: inner, args: below } => if el_ex_tuple::names_a_place(e, inner) && len(below) > 0 && (match el_ir::unspan(below[0]!) { NdCall { def_nr: made } => with_loft_body(e, made), _ => false }) { true } else { reads_unnamed_part(e, vars, args[0]!, []) },
+        NdCall { def_nr: inner, args: below } => if el_ir_ask::names_a_place(e, inner) && len(below) > 0 && (match el_ir::unspan(below[0]!) { NdCall { def_nr: made } => with_loft_body(e, made), _ => false }) { true } else { reads_unnamed_part(e, vars, args[0]!, []) },
         _ => reads_unnamed_part(e, vars, args[0]!, [])
       }
     },
@@ -802,7 +802,7 @@ fn projection_base(n: ir::Node) -> ir::Node {
 pub fn view_tail_of_answer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
   bl = match code { NdBlock { block } => block[0], _ => return null };
   d = e.context;
-  td = heap_def(el_types::base(result));
+  td = el_ir_ask::heap_def(el_types::base(result));
   if td < 0 || len(bl.operators) == 0 || el::def(e, d).def_type == el::DT_GENERIC {
     return null;
   }
@@ -958,29 +958,10 @@ pub fn if_tail_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
     },
     SBlock { at: _ } => if_tail_param(e, vars, el_ex_deliver_syntax::tail_syntax(e, n)),
     SNull { at: _ } => -2,
-    SMember { e: _ } => place_param(e, vars, n),
-    SIndex { e: _ } => place_param(e, vars, n),
+    SMember { e: _ } => el_ir_ask::place_param(e, vars, n),
+    SIndex { e: _ } => el_ir_ask::place_param(e, vars, n),
     _ => -1
   }
-}
-
-// The visible parameter a place's syntax is rooted at — through fields and plain element
-// reads (`q.items`, `w[0]`, `w[0].items`) — or -1.
-pub fn place_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
-  at = n;
-  #ends "at descends to the inner expression of a member or index node each round; the syntax tree is finite and anything else sets -1 or returns"
-  while at >= 0 {
-    match e.p.nodes[at] {
-      SMember { e: me, call } => { at = if call { -1 } else { me ?? -1 }; },
-      SIndex { e: ie, range, limit, spatial } => { at = if range || limit != null || spatial { -1 } else { ie ?? -1 }; },
-      SName { name, member } => {
-        v = el_vars::var(vars, name);
-        return if member == "" && v >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) { v } else { -1 };
-      },
-      _ => { at = -1; }
-    }
-  }
-  -1
 }
 
 // The table test of `Parser::work_buffer_candidate` with the definition declines a body can
@@ -1007,7 +988,7 @@ pub fn work_buffer_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node) -> 
     }
     match v.type_def[0] {
       TyVector { inner, dep } => {
-        if len(dep) == 1 && is_scalar(inner) && starts_with(el_vars::label(vars, dep[0]), "__vdb_") && el_ex_text_return::work_buffer_admits(e, code, v#index, dep[0]) {
+        if len(dep) == 1 && el_ir_ask::is_scalar(inner) && starts_with(el_vars::label(vars, dep[0]), "__vdb_") && el_ex_text_return::work_buffer_admits(e, code, v#index, dep[0]) {
           return true;
         }
       },
@@ -1034,7 +1015,7 @@ pub fn lends_on_a_circle(e: el::El, vars: el_vars::Vars, ls: vector<integer>, n:
     if v < 0 || v >= len(vars.vars) {
       continue;
     }
-    if el_ex_copy::views_an_argument(vars, v) || (vars.vars[v].argument && !hidden_param(e, vars, v)) {
+    if el_ex_copy::views_an_argument(vars, v) || (vars.vars[v].argument && !el_ir_ask::hidden_param(e, vars, v)) {
       return true;
     }
   }
@@ -1045,7 +1026,7 @@ pub fn lends_on_a_circle(e: el::El, vars: el_vars::Vars, ls: vector<integer>, n:
 // a work ref handed back in its place where the source reads the buffer.  Null where the copy is
 // of a shape not carried.
 pub fn own_on_a_circle(e: el::El, vars: el_vars::Vars, value: ir::Node, result: ir::TypeT) -> ir::Node? {
-  td = heap_def(el_types::base(result));
+  td = el_ir_ask::heap_def(el_types::base(result));
   buf = el_ex_return::return_buffer(e, vars);
   if td < 0 || buf < 0 {
     return null;

@@ -20,6 +20,7 @@ use el_ex_instance_rewrite;
 use el_ex_record_answers;
 use el_ex_tuple;
 use el_expr::*;
+use el_ir_ask;
 
 // What one instance's rewrite works with: `backings` are the stores it made, `declared` the names it
 // has met a bind of.
@@ -109,7 +110,7 @@ fn whole_tuple_value(vars: el_vars::Vars, name: integer, value: ir::Node) -> int
     return -1;
   }
   match el_types::base(el_vars::tp(vars, src)) {
-    TyTuple { elems } => if len([for t in elems if !is_scalar(el_types::base(t)) { 1 }]) > 0 { src } else { -1 },
+    TyTuple { elems } => if len([for t in elems if !el_ir_ask::is_scalar(el_types::base(t)) { 1 }]) > 0 { src } else { -1 },
     _ => -1
   }
 }
@@ -203,7 +204,7 @@ fn own_tuple_tails(e: el::El, vars: el_vars::Vars, n: ir::Node) -> Ex? {
 // or holds numbers only.
 fn own_held_members(e: el::El, vars: el_vars::Vars, held: integer) -> Ex? {
   elems: vector<ir::TypeT> = match el_types::base(el_vars::tp(vars, held)) { TyTuple { elems } => elems, _ => return null };
-  if len([for t in elems if !is_scalar(el_types::base(t)) { 1 }]) == 0 {
+  if len([for t in elems if !el_ir_ask::is_scalar(el_types::base(t)) { 1 }]) == 0 {
     return null;
   }
   items: vector<ir::Node> = [];

@@ -20,6 +20,7 @@ use el_ex_instance;
 use el_ex_instance_rewrite;
 use el_ex_tail_view;
 use el_ex_tuple;
+use el_ir_ask;
 
 // The `__tuple<…>` record a type names, -1 for any other type.
 fn tuple_record_of(e: el::El, t: ir::TypeT) -> integer {
@@ -167,7 +168,7 @@ fn type_bound_answer(vars: el_vars::Vars, v: integer, rhs: ir::Node) {
       }
     },
     _ => {
-      if (heap_def(vt) >= 0 || el_types::is_collection(el_types::base(vt))) && len(el_types::deps(vt)) == 0 && len(el_types::deps(member)) > 0 {
+      if (el_ir_ask::heap_def(vt) >= 0 || el_types::is_collection(el_types::base(vt))) && len(el_types::deps(vt)) == 0 && len(el_types::deps(member)) > 0 {
         el_vars::set_var_type(vars, v, el_types::with_deps(vt, el_types::deps(member)));
       }
     }
@@ -293,7 +294,7 @@ pub fn view_copy_target(vars: el_vars::Vars, bl: ir::Block) -> integer {
     NdCall { args } => len(args) == 3 && match el_ir::unspan(args[1]!) { NdVar { n } => n == w, _ => false },
     _ => false
   };
-  if w < 0 || !copied || heap_def(el_vars::tp(vars, w)) >= 0 { -1 } else { w }
+  if w < 0 || !copied || el_ir_ask::heap_def(el_vars::tp(vars, w)) >= 0 { -1 } else { w }
 }
 
 // `@FR-G-Mono` — a template's view copy at a type that is no record: a collection through its own
@@ -437,7 +438,7 @@ fn is_record_param_leaf(vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, tail: boolean, held: &vector<integer>) -> ir::Node {
-  td = heap_def(ret);
+  td = el_ir_ask::heap_def(ret);
   // One buffer for the view and the parameter: two owners, each kept for the return, were each
   // freed by the block the other arm stood in, before it was handed up.
   if tail && td >= 0 && (el_ex_generic::is_view_return_leaf(e, vars, n) || is_record_param_leaf(vars, n)) {
@@ -538,7 +539,7 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
         // return, and only the caller's copy is its own.
         for vs in value_sets(bl.operators) {
           if rebound.contains(vs.v) && view_copy_yielded(vs.rhs) >= 0 {
-            bl.operators = [for o in bl.operators { copy_returned_name(e, vars, o, heap_def(rb), o#index + 1 == k, vs.v, held) }];
+            bl.operators = [for o in bl.operators { copy_returned_name(e, vars, o, el_ir_ask::heap_def(rb), o#index + 1 == k, vs.v, held) }];
           }
         }
         bl.operators = [for o in bl.operators { copy_returned_params_in(e, vars, o, ret, o#index + 1 == k, held) }];

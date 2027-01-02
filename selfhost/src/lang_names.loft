@@ -6,7 +6,6 @@
 // told of its nodes (`El::told`).  So two locals of one name are two things, and `p.x` is no local `x`.
 use el;
 use el_ex_member;
-use el_ex_substitute;
 use el_length;
 use el_types;
 use ir;
@@ -117,7 +116,7 @@ fn element(t: ir::TypeT) -> ir::TypeT {
 
 fn bare(t: ir::TypeT) -> ir::TypeT { el_types::base(match el_types::base(t) { TyRefVar { inner } => inner, _ => t }) }
 
-fn record_of(e: el::El, t: ir::TypeT) -> integer { el_ex_substitute::type_def_nr(e, bare(t)) }
+fn record_of(e: el::El, t: ir::TypeT) -> integer { el_types::type_def_nr(e, bare(t)) }
 
 fn member(e: el::El, w: Walk, tok: integer, of: integer, name: text) {
   t = type_at(e, of);

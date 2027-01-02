@@ -12,8 +12,8 @@ use diagnostics;
 use el;
 use el_vars;
 use el_types;
-use el_dispatch;
 use el_vp_census;
+use el_overloads;
 
 // A parameter, a loop variable and a
 // pattern capture are never the target of `=` (@C194; `@FR-F-ParamNoAssign`,
@@ -80,7 +80,7 @@ fn refuse_binder_name(e: el::El, vars: el_vars::Vars, at: integer, named: intege
     // A lambda's parameter is typed by the call it is handed to, which takes no `&`.
     el::diag_error(e, at, "`{shown}` is a parameter and is not assigned: give the new value a name of its own (`next = …`)");
   } else {
-    tp = el_dispatch::source_type_name(e, el_vars::tp(vars, v));
+    tp = el_overloads::source_type_name(e, el_vars::tp(vars, v));
     el::diag_error(e, at, "`{shown}` is a parameter and is not assigned: give the new value a name of its own (`next = …`), or declare `{shown}: &{tp}` to replace the caller's value");
     diagnostics::fix_last(e.diags, "declare the parameter `{shown}: &{tp}`", "the caller is meant to see the new value", "reference · @F21");
   }
@@ -133,7 +133,7 @@ pub fn refuse_binder_link(e: el::El, vars: el_vars::Vars, v: integer, how: text,
     return false;
   }
   name = el_vp_census::author_spelling(el_vars::written_name_of(vars, d));
-  shown = el_dispatch::source_type_name(e, el_vars::tp(vars, d));
+  shown = el_overloads::source_type_name(e, el_vars::tp(vars, d));
   what = if how == "bind" { "no link is made of it" } else if how == "arg" && param == "" { "is not handed to a `&` parameter of `{callee}`" } else if how == "arg" { "is not handed to the `&` parameter `{param}` of `{callee}`" } else if how == "receiver" { "is not the receiver of `{callee}`, which takes `self: &…`" } else { "is not returned as a place" };
   cures: vector<text> = [];
   // A generator takes no `&` parameter (`@FR-G-Yield`), so it is offered none.

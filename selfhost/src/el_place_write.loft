@@ -9,10 +9,10 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_base;
 use el_ex_if;
 use el_ex_object;
 use el_expressions;
+use el_ir_ask;
 
 // port: fn tuple_place_write
 // The write of the tuple `val` into the place at `base` of the live record `r`.  The right side is
@@ -25,7 +25,7 @@ pub fn tuple_place_write(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT
   }
   scalars = true;
   for m in elems {
-    if !el_ex_base::is_scalar(el_types::base(m)) {
+    if !el_ir_ask::is_scalar(el_types::base(m)) {
       scalars = false;
     }
   }
@@ -90,7 +90,7 @@ fn members_may_read(e: el::El, vars: el_vars::Vars, r: ir::Node, elems: vector<i
       if v < 0 || v >= len(vars.vars) || made_in(e, leaf, v) {
         continue;
       }
-      if v == root || (!el_ex_base::is_scalar(el_types::base(el_vars::tp(vars, v))) && (host_is_view || is_view(vars, v))) {
+      if v == root || (!el_ir_ask::is_scalar(el_types::base(el_vars::tp(vars, v))) && (host_is_view || is_view(vars, v))) {
         return true;
       }
     }

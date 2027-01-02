@@ -38,3 +38,4 @@ port	selfhost/src/scope_reshape_refusals.loft
 registered	@FR-Op-Conv	the port answers a conversion's name and the `x as T` lookup in its operator-definition file (`conversion_name`)	selfhost/src/el_op_def.loft
 registered	tests/issues.rs	The staleness guards of the Rust interpreter's generated `fill.rs` tables; the port numbers its operators from the image and has no generated table.
 registered	@FR-R-OpPriority	the port lays the operators out in slot order where it creates the runner's tables (`slots`)	selfhost/src/create.loft
+port	selfhost/src/el_overloads.loft

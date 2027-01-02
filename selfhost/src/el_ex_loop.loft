@@ -18,7 +18,6 @@ use el_schema;
 use el_convert;
 use frame;
 use el_par;
-use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
@@ -36,7 +35,6 @@ use el_ex_instance_rewrite;
 use el_ex_generic;
 use el_ex_deliver_syntax;
 use el_ex_tuple;
-use el_ex_link;
 use el_ex_walk;
 use el_ex_iter_attr;
 use el_walk_replace;
@@ -55,6 +53,9 @@ use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_captures;
+use el_layout_ask;
+use el_ir_ask;
+use el_overloads;
 
 STEP_ITEM = "tvstepitem";
 
@@ -320,7 +321,7 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     }
   }
   // `@FR-B-Ref-Uniform`: a `&vector` walks as the vector it links (`peel_link`).
-  lx = ex(x.code, el_ex_vector::linked_vector(x.tp));
+  lx = ex(x.code, el_types::linked_vector(x.tp));
   // loft#2477: through a local — `x` may name a lifted call's field.
   x = lx;
   if par == null && !rev && !unordered {
@@ -847,7 +848,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   g = if held >= 0 { held } else if e.first_pass { -1 } else { el_vars::create_unique(vars, "__gen", el_types::without_deps(el_types::peel_link(x.tp))) };
   // A handle read out of a field or an element (`@FR-G-Hold`) is the container's: the loop
   // advances it in place and leaves the frame to its owner, as it leaves a variable's.
-  if held < 0 && g >= 0 && calls(e, el_ir::unspan(x.code), "OpGetDbRef") {
+  if held < 0 && g >= 0 && el_ir_ask::calls(e, el_ir::unspan(x.code), "OpGetDbRef") {
     el_vars::set_skip_free(vars, g, "generator_for");
   }
   if !e.first_pass && g >= 0 && lv >= 0 && el_types::keyed_kind(el_types::base(step)) {
@@ -1277,7 +1278,7 @@ pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Typ
       return v;
     }
     if !e.first_pass && el_types::type_owns(e, step, []) {
-      tnm = el_dispatch::source_type_name(e, el_types::without_deps(step));
+      tnm = el_overloads::source_type_name(e, el_types::without_deps(step));
       el::diag_error(e, e.at, "cannot yield an existing `{tnm}` here — a yield hands the consumer a copy it owns, and `{tnm}` owns a resource, so the copy would release it a second time. Yield a value built here instead (a literal, or a call that builds one)");
       return null;
     }
@@ -1415,7 +1416,7 @@ pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::T
     if yielded_tail(v) is NdCallRef {
       return v;
     }
-    tnm = el_dispatch::source_type_name(e, el_types::without_deps(step));
+    tnm = el_overloads::source_type_name(e, el_types::without_deps(step));
     el::diag_error(e, e.at, "cannot yield an existing `{tnm}` here — a yield hands the consumer a copy it owns, and `{tnm}` owns a resource, so the copy would release it a second time. Yield a value built here instead (a literal, or a call that builds one)");
     return null;
   }
@@ -1603,7 +1604,7 @@ fn par_text(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, loo
     }
     db = el_vars::work_vec_db(vars, ir::TyReference { n: r!.main_def, dep: [] });
     el_vars::set_var_type(vars, mat, ir::TyVector { inner: ct, dep: [db] });
-    el_vars::set_var_type(vars, celm, ir::TyReference { n: el_ex_substitute::type_def_nr(e, el_types::base(ct)), dep: [db] });
+    el_vars::set_var_type(vars, celm, ir::TyReference { n: el_types::type_def_nr(e, el_types::base(ct)), dep: [db] });
     brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     dest = ir::NdVar { n: mat };
     steps: vector<ir::Node> = [];
@@ -1754,7 +1755,7 @@ pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir
   fill = if parent_kt < 0 {
     el::cl(e, "OpFillKeyed", [parent, src, ir::NdInt { n: knr }, ir::NdInt { n: knr }, ir::NdInt { n: field }])
   } else {
-    fplace = el::cl(e, "OpGetField", [parent, ir::NdInt { n: el_schema::struct_fields(e, parent_kt)[field]!.position }, ir::NdInt { n: knr }]);
+    fplace = el::cl(e, "OpGetField", [parent, ir::NdInt { n: el_layout_ask::struct_fields(e, parent_kt)[field]!.position }, ir::NdInt { n: knr }]);
     el_group::fill_field(e, vars, fplace, parent, src, knr, parent_kt, field, 0)
   };
   if in_place {
@@ -3656,7 +3657,7 @@ pub fn special_form_hint(e: el::El, vars: el_vars::Vars, name: text, arg_idx: in
   }
   // (`Parser::collected_item`: a chained stage hands on the item the stage before it yields.)
   elem = if len(e.chain_made) > 0 && len(e.chain_tp) > 0 && e.chain_made[0]! == el_ir::unspan(recv) { match el_types::base(e.chain_tp[0]!) { TyIterator { step } => if el_types::is_unknown(step) { elem0! } else { step }, _ => elem0! } } else { elem0! };
-  clr = el_ex_base::const_view_root(e, recv, true);
+  clr = el_ir_ask::const_view_root(e, recv, true);
   elem_const = clr >= 0 && clr < len(vars.vars) && vars.vars[clr].value_const;
   if name == "map" && arg_idx == 1 {
     vars.lambda_node = node;
@@ -4015,14 +4016,14 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     if (acc_type is TyOptional) {
       init_tmp = el_vars::create_unique(vars, "reduce_init", acc_type);
       el_vars::set_defined(vars, init_tmp);
-      if !el_ex_link::gives_away_its_store(e, init_code) {
+      if !el_ir_ask::gives_away_its_store(e, init_code) {
         el_vars::set_skip_free(vars, init_tmp, "parse_reduce");
       }
       copy_tp = db_tp + 16384;
       copy_branch = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp }]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: init_tmp }, ir::NdVar { n: acc }, ir::NdInt { n: copy_tp }])], ir::TyVoid, "reduce init copy");
       ops = [el_ir::v_set(acc, ir::NdNull), el_ir::v_set(init_tmp, init_code), el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: init_tmp }]), ir::NdNull, copy_branch)];
     } else {
-      free_bit = if (el_ir::unspan(init_code) is NdCall) && el_ex_link::gives_away_its_store(e, init_code) { 32768 } else { 0 };
+      free_bit = if (el_ir::unspan(init_code) is NdCall) && el_ir_ask::gives_away_its_store(e, init_code) { 32768 } else { 0 };
       copy_tp = db_tp + free_bit + 16384;
       ops = [el_ir::v_set(acc, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp }]), el::cl(e, "OpCopyRecord", [init_code, ir::NdVar { n: acc }, ir::NdInt { n: copy_tp }])];
     }

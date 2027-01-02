@@ -4,7 +4,6 @@
 // Expression elaboration, part: loop and list-link variable attributes (`#last`, `#remove`, and
 // `@C192` list-unlink refusal — `loop_last_expr`, `iter_op` `#remove`, and the list unlink).
 // Part of the parser (`@I58`).
-use el_ex_base::*;
 use el_constant_place;
 use ir;
 use own;
@@ -29,6 +28,8 @@ use el_ex_frame_release;
 use diagnostics;
 use el_type_text;
 use el_expr::*;
+use el_layout_ask;
+use el_ir_ask;
 
 pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
 pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";
@@ -322,26 +323,6 @@ fn find_loop_coll(vars: el_vars::Vars, lv: integer) -> el_vars::LoopColl? {
   null
 }
 
-// `Data::nullable_payload_struct`.
-pub fn nullable_payload_struct(e: el::El, syn: integer) -> integer {
-  if syn < 0 || !starts_with(el::def(e, syn).name, "__nullable<") {
-    return syn;
-  }
-  for d in e.b.data.definitions {
-    if d.def_type == el::DT_ENUM_VALUE && d.parent == syn && d.name == "Some" {
-      for a in d.attributes {
-        if a.name == "payload" {
-          match a.typedef[0] ?? ir::TyVoid {
-            TyReference { n: sd } => return sd,
-            _ => {}
-          }
-        }
-      }
-    }
-  }
-  syn
-}
-
 // `Data::out_of_line_def` peeling `&` and `?`, unwrapped to payload struct.
 pub fn out_of_line_struct(e: el::El, tp: ir::TypeT) -> integer {
   p = el_types::base(el_types::peel_link(tp));
@@ -353,7 +334,7 @@ pub fn out_of_line_struct(e: el::El, tp: ir::TypeT) -> integer {
   if d0 < 0 {
     return -1;
   }
-  d = nullable_payload_struct(e, d0);
+  d = el_types::nullable_payload_struct(e, d0);
   if binds::held_out_of_line(e.b, d) || (d != d0 && binds::held_out_of_line(e.b, d0)) {
     d
   } else {
@@ -368,7 +349,7 @@ pub fn list_link_field(e: el::El, d: integer) -> integer {
   }
   found = -1;
   for a in el::def(e, d).attributes {
-    if !el_schema::out_of_line(e, d, a#index) {
+    if !el_layout_ask::out_of_line(e, d, a#index) {
       continue;
     }
     fd = out_of_line_struct(e, a.typedef[0] ?? ir::TyVoid);
@@ -436,7 +417,7 @@ pub fn remove_through_link(e: el::El, vars: el_vars::Vars, name: text, v: intege
   }
   own_fields: vector<text> = [];
   for a in el::def(e, d).attributes {
-    if el_schema::out_of_line(e, d, a#index) && out_of_line_struct(e, a.typedef[0] ?? ir::TyVoid) == d {
+    if el_layout_ask::out_of_line(e, d, a#index) && out_of_line_struct(e, a.typedef[0] ?? ir::TyVoid) == d {
       own_fields += [a.name];
     }
   }
@@ -605,7 +586,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     return ex(ir::NdNull, ir::TyVoid);
   }
   if !e.first_pass {
-    croot = el_ex_base::const_view_root(e, vars.active_values[k] ?? ir::NdNull, true);
+    croot = el_ir_ask::const_view_root(e, vars.active_values[k] ?? ir::NdNull, true);
     if croot < 0 || croot >= len(vars.vars) || !(vars.vars[croot].value_const || vars.foreign_bound.contains(croot)) {
       clc = find_loop_coll(vars, lv);
       croot = if clc != null { clc!.coll_var } else { -1 };
@@ -726,7 +707,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     vholders: vector<el_group::Holder> = if vgrouped { el_group::holders(e, vars, vcu) } else { [] };
     if vgrouped && !(vholders[0]!.link is NdNull) {
       // (The slot goes first: a row of four bytes that releases nothing.)
-      slot = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: von }, ir::NdInt { n: el_schema::schema_type(e, "single") }]);
+      slot = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: von }, ir::NdInt { n: el_layout_ask::schema_type(e, "single") }]);
       vrem = ir::NdInsert { items: [slot] + el_group_several::removed(e, vholders[0]!, ir::NdVar { n: step_v }) };
     } else if vgrouped {
       vrem = ir::NdInsert { items: el_group::sibling_unlinks(e, vars, vcu, ir::NdVar { n: step_v }) + [vrem] };

@@ -20,3 +20,4 @@ port	selfhost/src/el_ex_record_answers.loft
 port	selfhost/src/el_ex_substitute.loft
 port	selfhost/src/el_schema.loft
 port	selfhost/src/el_types.loft
+port	selfhost/src/el_overloads.loft

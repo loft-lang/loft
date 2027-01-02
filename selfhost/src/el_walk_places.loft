@@ -16,13 +16,12 @@ use el_ir;
 use el_types;
 use el_vars;
 use own;
-use el_ex_walk;
 use el_captured_slot;
-use el_ex_substitute;
-use el_schema;
 use ir_pass_tree;
 use scope_fn;
 use scope_pure_reuse;
+use el_layout_ask;
+use el_walk_ask;
 
 pub const CAPTURE_SLOT_BIT = 16384;
 
@@ -337,7 +336,7 @@ pub fn holder_type(e: el::El, vars: const vector<ir::Variable>, base: ir::Node) 
       }
       if hnm == "OpVectorRef" || hnm == "OpVectorRefNullable" || hnm == "OpGetVector" || hnm == "OpGetVectorNullable" {
         helem = vector_element_type(e, vars, args[0] ?? ir::NdNull);
-        return if helem < 0 { -1 } else { el_schema::key_owner(e, helem) };
+        return if helem < 0 { -1 } else { el_layout_ask::key_owner(e, helem) };
       }
       // A record a lambda captured, read from its slot.
       if hnm == "OpGetDbRef" {
@@ -369,7 +368,7 @@ pub fn record_type(e: el::El, tp: ir::TypeT) -> integer {
 
 // `Stores::field_content_at`: the type of the field at byte `off` of struct `s`, -1 for none.
 fn field_content_at(e: el::El, s: integer, off: integer) -> integer {
-  for f in el_schema::struct_fields(e, s) {
+  for f in el_layout_ask::struct_fields(e, s) {
     if f.position == off {
       return f.content;
     }
@@ -383,7 +382,7 @@ pub fn vector_element_type(e: el::El, vars: const vector<ir::Variable>, vec: ir:
   match through_null_arm(e, vec) {
     NdVar { n } => match el_types::base(var_tp(vars, n)) {
       TyVector { inner } => {
-        vd = el_ex_substitute::type_def_nr(e, el_types::base(inner));
+        vd = el_types::type_def_nr(e, el_types::base(inner));
         if vd < 0 || el::def(e, vd).known_type == el::NO_TYPE { -1 } else { el::def(e, vd).known_type }
       },
       _ => -1
@@ -393,7 +392,7 @@ pub fn vector_element_type(e: el::El, vars: const vector<ir::Variable>, vec: ir:
         return -1;
       }
       vt = holder_type(e, vars, vec);
-      if vt < 0 { -1 } else { el_schema::element_of(e, vt) }
+      if vt < 0 { -1 } else { el_layout_ask::element_of(e, vt) }
     },
     _ => -1
   }
@@ -961,7 +960,7 @@ pub fn store_sharing_params(e: el::El, d_nr: integer, p: integer) -> vector<inte
     }
     atp = a.typedef[0] ?? ir::TyVoid;
     a_heap = holds_dbref_tp(atp) || match el_types::base(atp) { TyRefVar { inner } => holds_dbref_tp(inner), _ => false };
-    if a_heap && (el_ex_walk::type_may_hold(e, own_tp, [atp]) || el_ex_walk::type_may_hold(e, atp, [own_tp])) {
+    if a_heap && (el_walk_ask::type_may_hold(e, own_tp, [atp]) || el_walk_ask::type_may_hold(e, atp, [own_tp])) {
       out += [a#index];
     }
   }
@@ -1811,9 +1810,9 @@ fn drop_followed_moves_node(node: ir::Node, vectors: vector<ir::Node>, ids: Foll
 fn value_may_hold_fn(e: el::El, f: ir::Function, val: ir::Node, goals: vector<ir::TypeT>) -> boolean {
   u = el_ir::unspan(val);
   match u {
-    NdVar { n: v } => el_ex_walk::type_may_hold(e, fn_var_tp(f, v), goals),
+    NdVar { n: v } => el_walk_ask::type_may_hold(e, fn_var_tp(f, v), goals),
     NdTupleGet { var: v, idx } => match el_types::base(fn_var_tp(f, v)) {
-      TyTuple { elems } => idx >= 0 && idx < len(elems) && el_ex_walk::type_may_hold(e, elems[idx]!, goals),
+      TyTuple { elems } => idx >= 0 && idx < len(elems) && el_walk_ask::type_may_hold(e, elems[idx]!, goals),
       _ => true
     },
     NdCall { def_nr } => {
@@ -1821,7 +1820,7 @@ fn value_may_hold_fn(e: el::El, f: ir::Function, val: ir::Node, goals: vector<ir
         return true;
       }
       def = el::def(e, def_nr);
-      def.name.starts_with("Op") || el_ex_walk::type_may_hold(e, def.returned[0] ?? ir::TyVoid, goals)
+      def.name.starts_with("Op") || el_walk_ask::type_may_hold(e, def.returned[0] ?? ir::TyVoid, goals)
     },
     NdBlock { block } => len(block) > 0 && len(block[0]!.operators) > 0 && value_may_hold_fn(e, f, block[0]!.operators[-1]!, goals),
     NdInsert { items } => len(items) > 0 && value_may_hold_fn(e, f, items[-1]!, goals),
@@ -1837,7 +1836,7 @@ fn fn_disturbance_in(e: el::El, f: ir::Function, node: ir::Node, walked: ir::Typ
   match node {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      if !el_ex_walk::reads_or_computes(nm) && el_ex_walk::call_may_reach_a_collection(e, def_nr) {
+      if !el_walk_ask::reads_or_computes(nm) && el_walk_ask::call_may_reach_a_collection(e, def_nr) {
         hit = !concrete;
         if !hit {
           for a in args {
@@ -1858,7 +1857,7 @@ fn fn_disturbance_in(e: el::El, f: ir::Function, node: ir::Node, walked: ir::Typ
     NdYield { inner: _ } => true,
     NdSet { var: v, inner } => {
       vt = fn_var_tp(f, v);
-      if el_types::base(vt) is TyRefVar || (!(el_ir::unspan(inner) is NdNull) && !scope_fn::is_compiler_generated(f, v) && el_ex_walk::rebind_frees_walk(e, vt, [walked])) {
+      if el_types::base(vt) is TyRefVar || (!(el_ir::unspan(inner) is NdNull) && !scope_fn::is_compiler_generated(f, v) && el_walk_ask::rebind_frees_walk(e, vt, [walked])) {
         true
       } else {
         fn_disturbance_in(e, f, inner, walked)

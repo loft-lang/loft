@@ -14,10 +14,9 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_buffers;
 use own;
 use per_file;
-use el_ex_text_return;
+use el_ir_ask;
 
 // Runs once both passes are done, where every declaration exists: a local bound to a call of a
 // function declared further down is typed by then, so the signature it grows is the one every
@@ -67,7 +66,7 @@ fn to_promote(e: el::El, asked: vector<integer>) -> vector<integer> {
     return flagged;
   }
   // (A `par` worker is no `FnRef` value: `targeted_tret_promotion` promotes it.)
-  taken = el_buffers::address_taken(e, workers: false);
+  taken = el_ir_ask::address_taken(e, workers: false);
   [for d in flagged if !taken.contains(d) { d }]
 }
 
@@ -121,7 +120,7 @@ fn promote_def(e: el::El, d: integer) {
   }
   ctx = e.context;
   e.context = d;
-  el_ex_text_return::text_return(e, vars, ir::TyText { dep: [tv] });
+  text_return(e, vars, ir::TyText { dep: [tv] });
   e.context = ctx;
   f = el_vars::stored(vars);
   bl.operators = ops;
@@ -385,7 +384,7 @@ fn patch(e: el::El, vars: el_vars::Vars, n: ir::Node, promoted: vector<integer>)
       if promoted.contains(def_nr) {
         for at in el::def(e, def_nr).attributes {
           if at#index >= len(na) {
-            na += [el_ex_text_return::default_text_ref(e, vars)];
+            na += [default_text_ref(e, vars)];
           }
         }
       }
@@ -415,4 +414,138 @@ fn patch(e: el::El, vars: el_vars::Vars, n: ir::Node, promoted: vector<integer>)
     NdIter { var, create, next, init } => ir::NdIter { var: var, create: patch(e, vars, create, promoted), next: patch(e, vars, next, promoted), init: patch(e, vars, init, promoted) },
     _ => n
   }
+}
+
+// `add_defaults`' `&text` arm: a hidden text buffer handed in as a fresh `__work_cN` of the
+// caller's, set empty and passed as a stack reference ("default ref").
+pub fn default_text_ref(e: el::El, vars: el_vars::Vars) -> ir::Node {
+  wv = el_vars::caller_text_buf(vars);
+  el_ir::v_block([el_ir::v_set(wv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv] }, "default ref")
+}
+
+// `Parser::text_return` for a body whose tail is a text: each variable the tail borrows becomes
+// part of the result's deps — a parameter by its number; a text local (on the first pass, or a
+// compiler buffer on either) promoted to a hidden `&text` parameter (`PromoteHidden`), the caller's
+// buffer, which the body then writes through.  The declared result takes those deps.  Any other
+// local the tail borrows — a record the body made, read through a field — is never promoted: it
+// stays a local the frame frees, where as a parameter the caller would never have been handed it
+// and it leaked once per call (loft#771).
+#long "inherited"
+pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = false) {
+  d = e.context;
+  // A generic template takes none of the TAIL's return promotion (`generic_promote_ok`): each
+  // instance decides its own delivery once its types are known.  A `return` statement's is asked
+  // all the same (`parse_return` has no such gate): `got = t.take(i); return got ?? "-"`.
+  if el::def(e, d).def_type == el::DT_GENERIC && !mid {
+    return;
+  }
+  ret = el::def(e, d).returned[0];
+  opt = ret is TyOptional;
+  rt = el_types::base(ret);
+  ls: vector<integer> = [];
+  match rt {
+    TyText { dep: _ } => {},
+    _ => { return; }
+  }
+  match el_types::base(t) {
+    TyText { dep } => { ls = dep; },
+    _ => { return; }
+  }
+  dep = el_types::deps(rt);
+  stack = ir::TyRefVar { inner: ir::TyText { dep: [] } };
+  for v in ls {
+    nm = el_vars::name_of(vars, v);
+    a = el_types::attr_nr(el::def(e, d), nm);
+    if a >= 0 {
+      if !dep.contains(a) {
+        dep += [a];
+      }
+      at = el::def(e, d).attributes[a];
+      if at.hidden && (at.typedef[0]) is TyRefVar {
+        el_vars::become_argument(vars, v);
+        el_vars::set_var_type(vars, v, stack);
+        if len([for ntb1 in e.nullable_text_bufs if ntb1.d == d && ntb1.name == nm { 1 }]) > 0 {
+          vars.vars[v].nullable_buffer = true;
+        }
+      }
+    } else if el_types::base(el_vars::tp(vars, v)) is TyText {
+      // (`classify_text_dep`'s `SkipCaptured`: a captured text is read from the closure record —
+      // its pass-1 placeholder never becomes a hidden `&text` argument, which would shift
+      // `__closure`'s position.)
+      if len([for ec in e.captures if ec.name == nm { 1 }]) > 0 {
+        continue;
+      }
+      // `@FR-L-CapWrite` (`classify_text_dep`, loft#2297): a text LOCAL a closure writes is boxed
+      // into a cell, the one place both the frame and the closure write; as the hidden `&text`
+      // buffer it would stay unboxed, so it stays a local, delivered by copy (`SkipOwnedLocal`).
+      if !vars.vars[v].argument && len([for sb in el::def(e, d).scalars_to_box if sb.name == nm { 1 }]) > 0 {
+        continue;
+      }
+      // `@FR-R-TextBorrow` (`classify_text_dep`'s loop arm): a `for` loop's own variable stays a
+      // local, delivered by copy — promoted to the caller's buffer it would be copied into on
+      // every turn, where left a local it borrows each element of the walked vector.
+      if el_vars::was_loop_var(vars, v) && !vars.vars[v].argument {
+        continue;
+      }
+      if !e.first_pass && !starts_with(el_vars::label(vars, v), "_") {
+        continue;
+      }
+      // (loft#2286, loft#1616: on the second pass a pooled `__work_N` is promoted only where the
+      // first pass promoted it — its number follows the pool, not the role — and another
+      // compiler temp only where the first pass published no hidden text buffer.)
+      if !e.first_pass && !starts_with(el::def(e, d).name, "i_") && (starts_with(el_vars::label(vars, v), "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && match pa.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti } => el_types::base(pti) is TyText, _ => false } { pa }]) > 0) {
+        continue;
+      }
+      // (…and a lambda's compiler temp on the first pass too, once the lambda holds a hidden text
+      // buffer — its `__work_ret`, or a local a `return` promoted: the temp is copied into it.)
+      if e.first_pass && starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && match pa2.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti2 } => el_types::base(pti2) is TyText, _ => false } { pa2 }]) > 0 {
+        continue;
+      }
+      na = el::attribute(nm, stack);
+      na.hidden = true;
+      na.name_made = el_vars::made(vars, v);
+      e.b.data.definitions[d].attributes += [na];
+      el_vars::become_argument(vars, v);
+      dep += [len(el::def(e, d).attributes) - 1];
+      if el_vars::tp(vars, v) is TyOptional && len([for ntb0 in e.nullable_text_bufs if ntb0.d == d && ntb0.name == nm { 1 }]) == 0 {
+        e.nullable_text_bufs += [el::StepOver { d: d, name: nm, site: 0 }];
+      }
+      if el_vars::tp(vars, v) is TyOptional {
+        vars.vars[v].nullable_buffer = true;
+      }
+      el_vars::set_var_type(vars, v, stack);
+    }
+  }
+  // @P227: every text-returning LAMBDA carries one hidden `&text` work buffer, `__work_ret`, so
+  // the fn-ref dispatch hands every such lambda exactly one — made on the first pass where the
+  // body promoted none, found again on the second.  One per lambda: a second text promotion in
+  // the same body takes none (loft#1113).
+  if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
+    held = false;
+    for ha in el::def(e, d).attributes {
+      if ha.hidden && (match ha.typedef[0] ?? ir::TyVoid { TyRefVar { inner: hti } => el_types::base(hti) is TyText, _ => false }) && own::attr_label(ha) != "__work_ret" {
+        held = true;
+      }
+    }
+    wa = el_types::attr_nr(el::def(e, d), "__work_ret");
+    if e.first_pass && !held && wa < 0 {
+      na = el::attribute("__work_ret", stack);
+      na.hidden = true;
+      na.name_made = true;
+      e.b.data.definitions[d].attributes += [na];
+      wa = len(el::def(e, d).attributes) - 1;
+      // (The result names the buffer from the pass that made it: a spelled lambda keeps that
+      // on the second pass; a short one, whose result is reset to its hint's, does not.)
+      if !dep.contains(wa) {
+        dep += [wa];
+      }
+    }
+    if wa >= 0 {
+      wv = el_vars::add_variable(vars, "__work_ret", stack, el_vars::Made);
+      el_vars::become_argument(vars, wv);
+      el_vars::set_var_type(vars, wv, stack);
+    }
+  }
+  nt = ir::TyText { dep: dep };
+  e.b.data.definitions[d].returned = [if opt { ir::TyOptional { inner: nt } } else { nt }];
 }

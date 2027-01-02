@@ -14,7 +14,6 @@ use el_vars;
 use el_types;
 use el_convert;
 use el_ex_assign;
-use el_ex_call;
 use el_ex_match;
 use el_ex_pattern;
 use el_ex_operator;
@@ -22,6 +21,8 @@ use diagnostics;
 use el_ex_slot;
 use el_type_text;
 use el_expr::*;
+use el_ir_ask;
+use el_syntax_text;
 
 // What a pattern below the arm adds to it: its own test, the tests its fields add, its bindings
 // and the names they took.  The two kinds of test are apart because a field asks its
@@ -65,7 +66,7 @@ pub fn payload_enum(e: el::El, t: ir::TypeT) -> integer {
     return -1;
   }
   sd = el_types::struct_enum_def(t);
-  if sd >= 0 { sd } else { el_ex_match::struct_enum_of(e, el_types::base(t)) }
+  if sd >= 0 { sd } else { el_types::struct_enum_of(e, el_types::base(t)) }
 }
 
 // The struct a record position's pattern names, or -1; on the first pass a struct declared below
@@ -494,7 +495,7 @@ pub fn refuse_capital_name(e: el::El, pn: integer, t: ir::TypeT, what: text) {
   if e.first_pass || el_types::is_unknown(t) {
     return;
   }
-  name = el_ex_pattern::capital_name(e, pn);
+  name = el_syntax_text::capital_name(e, pn);
   en = match el_types::base(t) { TyEnum { n } => if el_types::is_nullable_wrapper(e, t) { -1 } else { n }, _ => -1 };
   if en < 0 && el_ex_pattern::struct_over_value(e, pn, t) {
     return;
@@ -508,7 +509,7 @@ pub fn refuse_capital_name(e: el::El, pn: integer, t: ir::TypeT, what: text) {
 
 // Is `pn` a capitalised name that names nothing a value of type `t` can be?
 pub fn stray_capital(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
-  el_ex_pattern::capital_name(e, pn) != "" && payload_enum(e, t) < 0 && !el_ex_pattern::constant_pattern(e, pn, t) && el_ex_pattern::plain_variant_ord(e, pn, t) < 0 && record_def(e, el_ex_pattern::forward_field_type(e, t)) < 0
+  el_syntax_text::capital_name(e, pn) != "" && payload_enum(e, t) < 0 && !el_syntax_text::constant_pattern(e, pn, t) && el_ex_pattern::plain_variant_ord(e, pn, t) < 0 && record_def(e, el_ex_pattern::forward_field_type(e, t)) < 0
 }
 
 // `parse_tuple_pattern_elements`: the tuple pattern `pn` over the tuple `tmp`, whose elements have
@@ -555,7 +556,7 @@ pub fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<
       r.cond = and_test(r.cond, el_ex_operator::builtin_op(e, vars, "==", ex(read, et), element_literal(e, vars, lit)).code);
       continue;
     }
-    bare = el_ex_pattern::rename_of(e, np.pat);
+    bare = el_syntax_text::rename_of(e, np.pat);
     if bare != "" {
       r.binds += [bind_element(vars, bare, et, read, r.names)];
       continue;
@@ -565,7 +566,7 @@ pub fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<
       bad = true;
       continue;
     }
-    if !el_ex_call::scalar(el_types::base(et)) && !(el_types::base(et) is TyText) {
+    if !el_ir_ask::scalar(el_types::base(et)) && !(el_types::base(et) is TyText) {
       r.plain = false;
     }
     sub = sub_pattern(e, vars, np.pat, read, et, el_ex_match::match_borrow_source(e, vars, read));
@@ -603,7 +604,7 @@ pub fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<
 pub fn linear_names(e: el::El, pn: integer, names: vector<text>) {
   match e.p.nodes[pn] {
     PName { member, fields, braces, at } => {
-      bn = el_ex_pattern::rename_of(e, pn);
+      bn = el_syntax_text::rename_of(e, pn);
       if bn != "" {
         note_name(e, at, bn, names);
       } else if braces || len(fields) > 0 || member != "" {
@@ -618,7 +619,7 @@ pub fn linear_names(e: el::El, pn: integer, names: vector<text>) {
     PCap { name, pat, at } => {
       note_name(e, at, name, names);
       // (A bare name after the `:` is a sub-rule, or an element type: it binds nothing.)
-      if pat != null && !(e.p.nodes[pat!] is PName && el_ex_pattern::rename_of(e, pat!) != "") {
+      if pat != null && !(e.p.nodes[pat!] is PName && el_syntax_text::rename_of(e, pat!) != "") {
         linear_names(e, pat!, names);
       }
     },
@@ -637,7 +638,7 @@ fn alternative_names(e: el::El, alts: vector<integer>, names: vector<text>) {
   before = names;
   for a in alts {
     // (A bare name between `|` is a value the subject is compared with.)
-    if el_ex_pattern::rename_of(e, a) != "" {
+    if el_syntax_text::rename_of(e, a) != "" {
       continue;
     }
     one: vector<text> = before;

@@ -12,12 +12,12 @@ use ir;
 use el;
 use el_ir;
 use el_vars;
-use el_schema;
 use el_group;
 use el_ex_object;
 use el_captured_slot;
 use el_link_records;
 use ir_pass_tree;
+use el_layout_ask;
 
 // The link that `place` is a list of, where that link may name another list of the record too: the link
 // itself, or a list read from the record held for it, which is held for nothing else.  In a lambda both
@@ -89,7 +89,7 @@ fn length(e: el::El, list: ir::Node) -> ir::Node { el::cl(e, "OpLengthVector", [
 
 // The type of the records of the group of `h`, and its number.
 fn element(e: el::El, h: el_group::Holder) -> integer {
-  match e.b.types[el_schema::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.content]!.parts[0] ?? ir::PtBase {
+  match e.b.types[el_layout_ask::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.content]!.parts[0] ?? ir::PtBase {
     PtArray { content } => content,
     PtVector { content } => content,
     PtOrdered { content } => content,
@@ -111,7 +111,7 @@ fn filed(e: el::El, h: el_group::Holder, rec: ir::Node) -> ir::Node { on_field(e
 
 // `rec`, which stands in no member any more, is released.
 fn released(e: el::El, h: el_group::Holder, rec: ir::Node) -> ir::Node {
-  content = el_schema::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.content;
+  content = el_layout_ask::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.content;
   el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(h.place, h.off, content), rec, ir::NdInt { n: content }])
 }
 
@@ -134,7 +134,7 @@ fn from_start(e: el::El, at: integer, list: ir::Node, index: ir::Node) -> ir::No
 
 // The last record of the list `w` names stands at `index`.  Its slot is moved, and the record stays.
 fn last_to(e: el::El, vars: el_vars::Vars, w: ir::Node, index: ir::Node) -> vector<ir::Node> {
-  slot = ir::NdInt { n: el_schema::schema_type(e, "single") };
+  slot = ir::NdInt { n: el_layout_ask::schema_type(e, "single") };
   at = number(vars, "place_at");
   nr = number(vars, "place_nr");
   read = el::cl(e, "OpGetInt4Full", [el::cl(e, "OpGetVectorNullable", [w, ir::NdInt { n: 4 }, ir::NdVar { n: at }]), ir::NdInt { n: 0 }]);

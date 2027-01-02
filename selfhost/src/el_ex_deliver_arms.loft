@@ -23,6 +23,7 @@ use el_ex_deliver_exit;
 use el_ex_deliver;
 use el_ex_deliver_syntax;
 use el_walk;
+use el_ir_ask;
 
 // `classify_ret_promotion` over a branch or `??` tail on the first pass: the work ref the buffer is
 // renamed onto, the first call's `__ref_N` in arm order with no local held ahead of it — a visible
@@ -72,7 +73,7 @@ pub fn branch_call_ref(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
 // whose result borrows one, or a branch whose first arm does?
 fn reads_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdVar { n: v } => v >= 0 && v < len(vars.vars) && vars.vars[v]!.argument && !hidden_param(e, vars, v),
+    NdVar { n: v } => v >= 0 && v < len(vars.vars) && vars.vars[v]!.argument && !el_ir_ask::hidden_param(e, vars, v),
     NdIf { cond: _, t, f: _ } => reads_a_parameter(e, vars, t),
     NdBlock { block } => {
       ops = block[0]!.operators;
@@ -85,7 +86,7 @@ fn reads_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
       cd = el::def(e, def_nr);
       if projection_op(cd.name) {
         root = place_root(e, el_ir::unspan(n));
-        return root >= 0 && vars.vars[root]!.argument && !hidden_param(e, vars, root);
+        return root >= 0 && vars.vars[root]!.argument && !el_ir_ask::hidden_param(e, vars, root);
       }
       for p in el_types::deps(el_types::base(cd.returned[0] ?? ir::TyVoid)) {
         if p >= 0 && p < len(cd.attributes) && p < len(args) && !cd.attributes[p]!.hidden && reads_a_parameter(e, vars, args[p]!) {
@@ -103,7 +104,7 @@ fn reads_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 pub fn merge_arm_params(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   d = e.context;
   for ap in arm_params(n, []) + projection_params(e, vars, n, []) {
-    if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) {
+    if vars.vars[ap]!.argument && !el_ir_ask::hidden_param(e, vars, ap) {
       apa = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, ap));
       aret = el::def(e, d).returned[0] ?? ir::TyVoid;
       if apa >= 0 && !el_types::deps(aret).contains(apa) {
@@ -237,7 +238,7 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
       }
       // (A template lambda's read of a capture is one value, copied in as the read it becomes; so
       // is a template's field read, whose offset its instances fill in.)
-      if bl.name == "tvfield" || el_ex_base::reads_a_capture_whole(e, n) {
+      if bl.name == "tvfield" || el_ir_ask::reads_a_capture_whole(e, n) {
         return ir::NdInsert { items: el_ex_base::copy_view_into(e, b, n, rec) + [b] };
       }
       if bl.name == "Vector" && literal_backing_store(bl) >= 0 {
@@ -617,9 +618,9 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     }
   }
   ptail0 = el_ex_deliver_exit::peel_tail_blocks(tail);
-  param = match ptail0 { NdVar { n } => vars.vars[n]!.argument && !hidden_param(e, vars, n) && el_ex_base::stands_for_a_list(e, vars, n), _ => false };
+  param = match ptail0 { NdVar { n } => vars.vars[n]!.argument && !el_ir_ask::hidden_param(e, vars, n) && el_ex_base::stands_for_a_list(e, vars, n), _ => false };
   // A vector field of a parameter is copied in as a whole vector parameter is.
-  if !param && calls(e, ptail0, "OpGetField") {
+  if !param && el_ir_ask::calls(e, ptail0, "OpGetField") {
     param = el_ex_base::param_root(e, vars, ptail0) >= 0;
   }
   ncr_pr = if !param && !(result is TyOptional) { el_ex_deliver::ncr_param_root(e, vars, ptail0) } else { -1 };
@@ -651,7 +652,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
           leaves += [lv];
         }
       }
-      if calls(e, el_ir::unspan(last_value(arm)), "OpConstRef") {
+      if el_ir_ask::calls(e, el_ir::unspan(last_value(arm)), "OpConstRef") {
         for cv in el_types::deps(bl.result[0] ?? ir::TyVoid) {
           if starts_with(el_vars::label(vars, cv), "_const_view_") && !leaves.contains(cv) {
             leaves += [cv];
@@ -704,7 +705,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     // (`classify_ret_promotion` on pass 1 also merges any visible parameter arm into `returned`,
     // `MergeAttr`, before pass 2's per-arm copy prunes it back to the buffer.)
     for ap in arm_params(ptail, []) {
-      if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) {
+      if vars.vars[ap]!.argument && !el_ir_ask::hidden_param(e, vars, ap) {
         apa = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, ap));
         aret = el::def(e, d).returned[0] ?? ir::TyVoid;
         if apa >= 0 && !el_types::deps(aret).contains(apa) {
@@ -738,7 +739,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     tds = el_types::deps(bl.result[0] ?? ir::TyVoid);
     tall = len(tds) > 0;
     for tv in tds {
-      if !vars.vars[tv].argument || hidden_param(e, vars, tv) {
+      if !vars.vars[tv].argument || el_ir_ask::hidden_param(e, vars, tv) {
         tall = false;
       }
     }
@@ -795,7 +796,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     // (Arms of literals and nulls alone name the buffer on the second pass only: owed — except a
     // `τ?` result whose arms are all `null`, which delivers nothing into the buffer.)
     if !(result is TyOptional && el_ex_deliver_syntax::syntax_all_null_arms(e, el_ex_deliver_syntax::tail_syntax(e, vars.body))) && !e.owed_buffer.contains(d) { e.owed_buffer += [d]; }
-  } else if len([for ap in arm_params(tail, []) if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) { ap }]) > 0 {
+  } else if len([for ap in arm_params(tail, []) if vars.vars[ap]!.argument && !el_ir_ask::hidden_param(e, vars, ap) { ap }]) > 0 {
     // (A parameter arm beside a call's is copied in as well: the settled result borrows the
     // buffer alone.)
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, [ba])];
@@ -895,7 +896,7 @@ pub fn coalesce_param_tail(e: el::El, vars: el_vars::Vars, n: integer) -> intege
       match e.p.nodes[l] {
         SName { name, member } => {
           v = el_vars::var(vars, name);
-          if member == "" && v >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyOptional && (el_types::base(el_vars::tp(vars, v)) is TyVector) { v } else { -1 }
+          if member == "" && v >= 0 && vars.vars[v]!.argument && !el_ir_ask::hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyOptional && (el_types::base(el_vars::tp(vars, v)) is TyVector) { v } else { -1 }
         },
         _ => -1
       }
@@ -992,14 +993,14 @@ pub fn deliverable_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean 
     NdSpan { inner } => deliverable_arms(e, vars, inner),
     NdReturn { inner } => deliverable_arms(e, vars, inner),
     NdIf { cond, t, f } => (is_vec_null_guard(e, cond, t) || deliverable_arms(e, vars, t)) && deliverable_arms(e, vars, f),
-    NdVar { n: v } => (vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_ex_base::stands_for_a_list(e, vars, v)) || arm_vector_local(e, vars, v) || v == el_ex_return::vector_buffer(e, vars),
+    NdVar { n: v } => (vars.vars[v]!.argument && !el_ir_ask::hidden_param(e, vars, v) && el_ex_base::stands_for_a_list(e, vars, v)) || arm_vector_local(e, vars, v) || v == el_ex_return::vector_buffer(e, vars),
     NdBlock { block } => {
       ops = block[0].operators;
       if len(ops) == 0 {
         false
       } else if block[0].name == "Vector" {
         len(el_types::deps(block[0].result[0] ?? ir::TyVoid)) == 1
-      } else if block[0].name == "ncr" && (block[0].result[0] ?? ir::TyVoid) is TyVector && match el_ir::unspan(ops[-1]!) { NdVar { n: nv } => nv >= 0 && nv < len(vars.vars) && !hidden_param(e, vars, nv) && (el_types::base(el_vars::tp(vars, nv)) is TyVector), _ => false } {
+      } else if block[0].name == "ncr" && (block[0].result[0] ?? ir::TyVoid) is TyVector && match el_ir::unspan(ops[-1]!) { NdVar { n: nv } => nv >= 0 && nv < len(vars.vars) && !el_ir_ask::hidden_param(e, vars, nv) && (el_types::base(el_vars::tp(vars, nv)) is TyVector), _ => false } {
         true
       } else {
         deliverable_arms(e, vars, ops[-1]!)
@@ -1038,7 +1039,7 @@ pub fn arm_call_refs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<inte
     NdIf { cond: _, t, f } => arm_call_refs(e, vars, t) + arm_call_refs(e, vars, f),
     NdBlock { block } => if len(block[0].operators) > 0 { arm_call_refs(e, vars, block[0].operators[-1]!) } else { [] },
     NdInsert { items } => if len(items) > 0 { arm_call_refs(e, vars, items[-1]!) } else { [] },
-    NdCall { def_nr } => if returns_argument_view(el::def(e, def_nr)) { [] } else { el_ex_deliver::hidden_ref_args(e, vars, u) },
+    NdCall { def_nr } => if el_ir_ask::returns_argument_view(el::def(e, def_nr)) { [] } else { el_ex_deliver::hidden_ref_args(e, vars, u) },
     _ => []
   }
 }
@@ -1171,7 +1172,7 @@ pub fn projection_params(e: el::El, vars: el_vars::Vars, n: ir::Node, out: vecto
     },
     NdCall { def_nr } => {
       pr = if projection_op(el::def(e, def_nr).name) { place_root(e, n) } else { -1 };
-      if pr >= 0 && vars.vars[pr].argument && !hidden_param(e, vars, pr) && !r.contains(pr) {
+      if pr >= 0 && vars.vars[pr].argument && !el_ir_ask::hidden_param(e, vars, pr) && !r.contains(pr) {
         r += [pr];
       }
     },
@@ -1189,7 +1190,7 @@ fn param_projection_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boole
     NdBlock { block } => fresh_vector_build(block[0]) || el_ex_deliver::ncr_param_root(e, vars, n) >= 0 || (len(block[0].operators) > 0 && param_projection_leaves(e, vars, block[0].operators[-1]!)),
     NdInsert { items } => len(items) > 0 && param_projection_leaves(e, vars, items[-1]!),
     NdNull => true,
-    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" || (projection_op(el::def(e, def_nr).name) && place_root(e, n) >= 0 && vars.vars[place_root(e, n)]!.argument && !hidden_param(e, vars, place_root(e, n))),
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" || (projection_op(el::def(e, def_nr).name) && place_root(e, n) >= 0 && vars.vars[place_root(e, n)]!.argument && !el_ir_ask::hidden_param(e, vars, place_root(e, n))),
     _ => false
   }
 }
@@ -1496,7 +1497,7 @@ fn arm_local(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
     SVecLit { items } => if len(items) > 0 && !(e.p.nodes[items[-1]!] is SRepeat) { -2 } else { -1 },
     SName { name, member } => {
       v = el_vars::var(vars, name);
-      if member == "" && v >= 0 && !starts_with(el_vars::label(vars, v), "_") && el_types::base(el_vars::tp(vars, v)) is TyVector && !(el_vars::tp(vars, v) is TyOptional) && (!vars.vars[v]!.argument || hidden_param(e, vars, v)) { v } else { -1 }
+      if member == "" && v >= 0 && !starts_with(el_vars::label(vars, v), "_") && el_types::base(el_vars::tp(vars, v)) is TyVector && !(el_vars::tp(vars, v) is TyOptional) && (!vars.vars[v]!.argument || el_ir_ask::hidden_param(e, vars, v)) { v } else { -1 }
     },
     _ => -1
   }

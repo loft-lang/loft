@@ -1,0 +1,520 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What is asked of an expression's IR: whether it is a plain value, a view of a constant or of a frozen
+// field, which variables it writes, and whether a call answers a view of its argument.  Part of the
+// parser (`@I58`).
+
+use ir;
+use binds;
+use el;
+use el_field_places;
+use el_ir;
+use el_types;
+use el_vars;
+
+// Is the type AS IT STANDS a scalar?  `T?` is not: a caller that asks how a value is stored
+// (`@FR-N-Shape`) peels it first.  A value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
+// slot is one byte read and written with the enum ops — so a `&` to one links as a scalar's.
+pub fn is_scalar(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyBoolean => true,
+    TyEnum { n: _, is_ref, dep: _ } => !is_ref,
+    _ => false
+  }
+}
+
+// A node with its spans removed, for comparing two spellings of one place.
+pub fn bare(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => bare(inner),
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { bare(a) }] },
+    _ => n
+  }
+}
+
+// `@FR-Const-ScalarCollapse` — a local scalar declared `const`: its binding is all there is of it.
+pub fn const_scalar(vars: el_vars::Vars, v: integer) -> boolean {
+  vars.const_bindings.contains(v) && is_scalar(el_types::base(el_vars::tp(vars, v)))
+}
+
+// `Parser::const_view_root`: the variable `n` reads out of — a bare variable where `bare` (a
+// loop's elements), the variable a `&` link names, the container a projection reads (`p = ps[0]`,
+// `q = w.p`) — through the one-operator wrappers a right-hand side arrives in; -1 for none.
+pub fn const_view_root(e: el::El, n: ir::Node, bare: boolean) -> integer {
+  node = el_ir::unspan(n);
+  done = false;
+  #ends "each round steps into the only item of an insert or block: the IR is a finite tree, so another node sets `done`"
+  while !done {
+    match node {
+      NdInsert { items } => if len(items) == 1 { node = el_ir::unspan(items[0]!); } else { done = true; },
+      NdBlock { block } => if len(block[0].operators) == 1 { node = el_ir::unspan(block[0].operators[0]!); } else { done = true; },
+      _ => { done = true; }
+    }
+  }
+  match node {
+    NdVar { n: v } => if bare { v } else { -1 },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpCreateStack" || nm == "OpVarRef" {
+        return match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n: lv } => lv, _ => -1 };
+      }
+      binds::projection_container_var(e.b, node) ?? -1
+    },
+    _ => -1
+  }
+}
+
+// `Parser::mark_const_view` (loft#1540): `view` reads out of a value-const place — a projection,
+// a `&` link, a loop's elements (`bare`) — so it is read-only too.  (The foreign-data and the
+// const-field reaches, `@FR-Const-Foreign` and `frozen_through`, are not carried yet.)
+pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_leaf: boolean) -> text {
+  // A field is told by its place in the record, and the first pass has laid out no record.
+  if e.first_pass {
+    return "";
+  }
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => {
+      if len(block[0].operators) > 0 {
+        return frozen_field_origin(e, vars, block[0].operators[-1]!, include_leaf);
+      }
+      return "";
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        return frozen_field_origin(e, vars, items[-1]!, include_leaf);
+      }
+      return "";
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if len(args) > 0 {
+        inner_frz = frozen_field_origin(e, vars, args[0]!, true);
+        if inner_frz != "" {
+          return inner_frz;
+        }
+      }
+      if include_leaf && (nm == "OpGetField" || (nm.starts_with("OpGet") && nm != "OpGetVector" && nm != "OpGetRecord" && nm != "OpGetHash" && nm != "OpGetSorted" && nm != "OpGetIndex" && nm != "OpGetRadix")) && len(args) >= 2 {
+        off = match el_ir::unspan(args[1]!) { NdInt { n: o } => o, _ => -1 };
+        base_n = el_ir::unspan(args[0]!);
+        base_d = -1;
+        match base_n {
+          NdVar { n: bv } => if bv >= 0 && bv < len(vars.vars) {
+            base_d = el_types::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, bv))));
+          },
+          NdCall { def_nr: bd, args: ba } => {
+            if el::def(e, bd).name == "OpGetField" && len(ba) == 3 {
+              kt = match el_ir::unspan(ba[2]!) { NdInt { n: k } => k, _ => -1 };
+              for dd in e.b.data.definitions {
+                if (dd.def_type == el::DT_STRUCT || dd.def_type == el::DT_ENUM_VALUE) && dd.known_type == kt {
+                  base_d = dd#index;
+                  break;
+                }
+              }
+            }
+          },
+          _ => {}
+        }
+        // (Before the first pass's end no field has a place: each would equal every other.)
+        if base_d >= 0 && off >= 0 && off != el::NO_TYPE {
+          for fa in el::def(e, base_d).attributes {
+            if fa.value_const && !fa.hidden && el_field_places::field_position(e, base_d, fa.name) == off {
+              if el::def(e, base_d).name.starts_with("__closure_") {
+                return "closure:{fa.name}";
+              }
+              return "value-const field '{el::def(e, base_d).name}.{fa.name}'";
+            }
+            // `@FR-Const-ScalarCollapse` — a binding-const scalar has no inside apart from its
+            // place: a link to it, or a `&` argument of it, is read-only.
+            if fa.const_field && !fa.hidden && is_scalar(el_types::base(fa.typedef[0] ?? ir::TyVoid)) && el_field_places::field_position(e, base_d, fa.name) == off {
+              return "const field '{el::def(e, base_d).name}.{fa.name}'";
+            }
+          }
+        }
+      }
+      ""
+    },
+    _ => ""
+  }
+}
+
+// `Parser::reads_a_capture_whole` (loft#1489): `OpGetDbRef(__closure, off)` reading a capture's
+// pointer slot directly off the lambda's closure record: the captured collection a write lands
+// in, as `@PLN93` made a captured collection an append target.  A template lambda's read is stamped
+// `tvcapture` with the capture's name, and closes into that `OpGetDbRef` in each instance: the same
+// whole value, which a plain bind copies (`@FR-B-Copy`).
+pub fn reads_a_capture_whole(e: el::El, code: ir::Node) -> boolean {
+  e.closure_var >= 0 && match el_ir::unspan(code) {
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var },
+    NdBlock { block } => block[0].name == "tvcapture",
+    _ => false
+  }
+}
+
+// How many `Set`s target `x` (`set_counts`).
+pub fn sets(n: ir::Node, x: integer) -> integer {
+  match n {
+    NdSet { var, inner } => (if var == x { 1 } else { 0 }) + sets(inner, x),
+    NdSpan { inner } => sets(inner, x),
+    NdBlock { block } => sets_in(block[0].operators, x),
+    NdLoop { block } => sets_in(block[0].operators, x),
+    NdInsert { items } => sets_in(items, x),
+    NdIf { cond, t, f } => sets(cond, x) + sets(t, x) + sets(f, x),
+    NdCall { args } => sets_in(args, x),
+    NdReturn { inner } => sets(inner, x),
+    _ => 0
+  }
+}
+
+pub fn sets_in(l: vector<ir::Node>, x: integer) -> integer {
+  c = 0;
+  for o in l {
+    c += sets(o, x);
+  }
+  c
+}
+
+// `mark_const_view`'s type test: only a record, a struct enum, a collection — or a `&` link at
+// any type — can be a view; a scalar or a text read out of one is its own copy.
+pub fn view_type(t: ir::TypeT) -> boolean {
+  if t is TyRefVar {
+    return true;
+  }
+  match el_types::base(t) {
+    TyReference { n: _ } => true,
+    TyEnum { n: _, is_ref } => is_ref,
+    TyVector { inner: _ } => true,
+    TyHash { n: _ } => true,
+    TySorted { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    _ => false
+  }
+}
+
+// `Type::heap_def_nr`: the record a type names, or -1.
+pub fn heap_def(t: ir::TypeT) -> integer {
+  match el_types::base(t) {
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  }
+}
+
+// Is `n` (through its span) a call of the definition named `name`?
+pub fn calls(e: el::El, n: ir::Node, name: text) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => el::def(e, def_nr).name == name,
+    _ => false
+  }
+}
+
+// `Definition::returns_borrowed_view`: the result borrows one of the function's visible
+// parameters (a hidden buffer is no borrow).
+pub fn returns_argument_view(def: ir::Definition) -> boolean {
+  if def.returned_ref {
+    return true;
+  }
+  for x in el_types::deps(def.returned[0]) {
+    a = def.attributes[x];
+    if a == null || !a.hidden {
+      return true;
+    }
+  }
+  false
+}
+
+// A parameter the compiler added (a promoted return buffer, a text buffer).
+pub fn hidden_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  a = el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
+  a >= 0 && el::def(e, e.context).attributes[a].hidden
+}
+
+pub fn unsettled(t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  b is TyVoid || b is TyNull || b is TyNever || el_types::is_unknown(b)
+}
+
+// Is such a list copied into the buffer at the exit that hands it on?
+// `LOFT_NO_MID_FORWARD_DELIVERY=1` hands the call's list on.
+pub fn exits_fill_the_buffer() -> boolean {
+  env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null
+}
+
+pub fn mark_const_view(e: el::El, vars: el_vars::Vars, view: integer, source: ir::Node, bare: boolean) {
+  if view < 0 || view >= len(vars.vars) || !view_type(el_vars::tp(vars, view)) {
+    return;
+  }
+  frz = frozen_field_origin(e, vars, source, true);
+  if frz != "" && !frz.starts_with("closure:") {
+    el_vars::set_value_const(vars, view, "mark_const_view");
+    if !vars.const_view_vars.contains(view) {
+      vars.const_view_vars += [view];
+      vars.const_view_places += [frz];
+    }
+    return;
+  }
+  root = const_view_root(e, source, bare);
+  if root >= 0 && root < len(vars.vars) && (vars.vars[root].value_const || const_scalar(vars, root)) {
+    el_vars::set_value_const(vars, view, "mark_const_view");
+    if vars.foreign_bound.contains(root) && !vars.foreign_bound.contains(view) {
+      vars.foreign_bound += [view];
+    }
+    rnm = el_vars::written_name_of(vars, root);
+    origin = "{if vars.vars[root].argument { \"const parameter\" } else { \"const variable\" }} '{rnm}'";
+    for cv in vars.const_view_vars {
+      if cv == root {
+        origin = vars.const_view_places[cv#index] ?? origin;
+      }
+    }
+    if !vars.const_view_vars.contains(view) {
+      vars.const_view_vars += [view];
+      vars.const_view_places += [origin];
+    }
+  }
+}
+
+pub fn scalar(t: ir::TypeT) -> boolean {
+  match t {
+    TyVoid => true,
+    TyEnum { n: _, is_ref } => !is_ref,
+    TyInteger { spec: _ } => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    _ => false
+  }
+}
+
+// port: names_a_place
+pub fn names_a_place(e: el::El, def_nr: integer) -> boolean {
+  nm = el::def(e, def_nr).name;
+  el_ir::projection_op(nm) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable"
+}
+
+// The visible parameter a place's syntax is rooted at — through fields and plain element
+// reads (`q.items`, `w[0]`, `w[0].items`) — or -1.
+pub fn place_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
+  at = n;
+  #ends "at descends to the inner expression of a member or index node each round; the syntax tree is finite and anything else sets -1 or returns"
+  while at >= 0 {
+    match e.p.nodes[at] {
+      SMember { e: me, call } => { at = if call { -1 } else { me ?? -1 }; },
+      SIndex { e: ie, range, limit, spatial } => { at = if range || limit != null || spatial { -1 } else { ie ?? -1 }; },
+      SName { name, member } => {
+        v = el_vars::var(vars, name);
+        return if member == "" && v >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) { v } else { -1 };
+      },
+      _ => { at = -1; }
+    }
+  }
+  -1
+}
+
+pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      def = el::def(e, def_nr);
+      if def.rust != "" || def.def_type != el::DT_FUNCTION || !el::bodied(e, def_nr) || len(args) == 0 || len(def.attributes) != len(args) {
+        return false;
+      }
+      last = def.attributes[len(args) - 1]!;
+      last.hidden && !last.work_buffer && el_types::base(last.typedef[0] ?? ir::TyVoid) is TyVector
+    },
+    NdCallRef { var, args: _ } => {
+      if e.context < 0 || var < 0 || var >= len(el::body(e, e.context).variables.variables) {
+        return true;
+      }
+      match el_types::base(el::body(e, e.context).variables.variables[var].type_def[0] ?? ir::TyVoid) {
+        TyFunction { result, consts } => el_types::base(result) is TyVector && ((consts >> 32) & 1) == 0,
+        _ => true
+      }
+    },
+    _ => false
+  }
+}
+
+// `call_gives_away_its_store` (with `is_struct_returning_call`): on the second pass, a call of
+// a loft function that has a body and answers no view of its arguments — or a record literal's
+// block — hands its record's store over.  The conservative answer, for a site that emits no
+// @P290 bracket: a callee that may hand back a parameter's store (the callee-side half of
+// `@FR-O-Move`, `returns_argument_view`) gives none away, so its minting arm leaks rather than
+// freeing what the caller still owns — the trade formal/ownership.md records.
+// loft#953: decline the give-away bit for a call answering the caller's hidden buffer.
+pub fn answers_caller_buffer(e: el::El, vars: el_vars::Vars?, def_nr: integer, args: vector<ir::Node>) -> boolean {
+  if vars == null {
+    return false;
+  }
+  guard_off = env_variable("LOFT_NO_RETBUF_CLAIM_GUARD") ?? "";
+  if guard_off != "" && guard_off != "0" {
+    return false;
+  }
+  if !el_types::is_collection(el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid)) {
+    return false;
+  }
+  vs = vars!;
+  for a in args {
+    match el_ir::unspan(a) {
+      NdVar { n: b } => {
+        if b >= 0 && b < len(vs.vars) && vs.vars[b]!.caller_hidden_buf {
+          return true;
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+pub fn gives_away_its_store(e: el::El, code: ir::Node, vars: el_vars::Vars? = null) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => {
+      cd = el::def(e, def_nr);
+      // @FR-B-RefType-Return — a place-returning call never hands over a fresh store.
+      starts_with(cd.name, "n_") && !binds::native_callee(e.b, def_nr) && !cd.returned_ref && !returns_argument_view(cd) && !answers_caller_buffer(e, vars, def_nr, args)
+    },
+    NdBlock { block } => block[0].name == "Object",
+    _ => false
+  }
+}
+
+// `address_taken_defs`: every definition a `FnRef` names, and every `par` worker.
+// `workers: false` — `targeted_tret_promotion`'s set: the `FnRef` values alone.
+pub fn address_taken(e: el::El, workers: boolean = true) -> vector<integer> {
+  out: vector<integer> = [];
+  for d in e.b.data.bodies {
+    taken_in(e, d.code[0] ?? ir::NdNull, out, workers);
+  }
+  out
+}
+
+pub fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
+  match n {
+    NdFnRef { def_nr } => {
+      if def_nr >= 0 && !out.contains(def_nr) {
+        out += [def_nr];
+      }
+    },
+    NdCall { def_nr, args } => {
+      cd = el::def(e, def_nr);
+      // Only the standard library's parallel builtin takes a worker; a program's own
+      // `parallel_…` is its own function (`@FR-F-Std`).
+      if workers && starts_with(cd.name, "n_parallel_") && cd.source == el::STD_SOURCE {
+        for a in cd.attributes {
+          if a.name == "func" {
+            match el_ir::unspan(args[a#index] ?? ir::NdNull) {
+              NdInt { n: f } => {
+                if f >= 0 && !out.contains(f) {
+                  out += [f];
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdCall { args: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdCallRef { args: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { taken_in(e, kid, out, workers); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { taken_in(e, kid, out, workers); },
+    NdInsert { items: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdTuple { items: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdParallel { arms: kids } => for kid in kids { taken_in(e, kid, out, workers); },
+    NdSet { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdReturn { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdDrop { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdYield { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdTuplePut { inner: sub } => { taken_in(e, sub, out, workers); },
+    NdIf { cond: when, t: yes, f: no } => { taken_in(e, when, out, workers); taken_in(e, yes, out, workers); taken_in(e, no, out, workers); },
+    NdIter { create: made, next: walked, init: start } => { taken_in(e, made, out, workers); taken_in(e, walked, out, workers); taken_in(e, start, out, workers); },
+    _ => {}
+  }
+}
+
+// The variables a local's borrows reach: through its current borrows and every earlier bind's
+// (`Variable::viewed`), since a rebind on one path leaves the other path's view live.
+pub fn dep_closure(vars: el_vars::Vars, start: integer) -> vector<integer> {
+  seen: vector<integer> = [];
+  stack = [start];
+  #ends "each round pops one; a variable is pushed only when it first enters `seen`"
+  while len(stack) > 0 {
+    v = stack[-1];
+    stack = stack[..-1];
+    for d in el_types::deps(el_vars::tp(vars, v)) + (vars.viewed[v] ?? []) {
+      if d < el_vars::count(vars) && !seen.contains(d) {
+        seen += [d];
+        stack += [d];
+      }
+    }
+  }
+  seen
+}
+
+// `Type::heap_dep` is some: a type carrying a heap borrow list.
+pub fn heap_deps(t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyReference { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    TyHash { n: _ } => true,
+    TySorted { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    _ => false
+  }
+}
+
+// `Function::store_viewers`: every other variable that may view the store `root` reaches — one
+// whose borrows reach it, and, when it came from the caller, every other heap parameter (the
+// caller may hand in one store twice) and what views those.
+pub fn store_viewers(vars: el_vars::Vars, root: integer) -> vector<integer> {
+  roots = dep_closure(vars, root) + [root];
+  from_caller = false;
+  for r in roots {
+    if vars.vars[r].argument {
+      from_caller = true;
+    }
+  }
+  foreign: vector<integer> = [];
+  if from_caller {
+    for w in 0..el_vars::count(vars) {
+      if w != root && vars.vars[w].argument && heap_deps(el_vars::tp(vars, w)) {
+        foreign += [w];
+      }
+    }
+  }
+  out: vector<integer> = [];
+  for w in 0..el_vars::count(vars) {
+    if w == root {
+      continue;
+    }
+    hit = foreign.contains(w);
+    if !hit {
+      for d in dep_closure(vars, w) {
+        if roots.contains(d) || foreign.contains(d) {
+          hit = true;
+        }
+      }
+    }
+    if hit {
+      out += [w];
+    }
+  }
+  out
+}

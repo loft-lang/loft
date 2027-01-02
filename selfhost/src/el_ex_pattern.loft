@@ -16,7 +16,6 @@ use el_convert;
 use el_truth;
 use el_ex_assign;
 use el_ex_object;
-use el_ex_call;
 use el_ex_null;
 use el_ex_format;
 use el_ex_if;
@@ -36,6 +35,8 @@ use el_ex_report;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_layout_ask;
+use el_ir_ask;
 
 fn no_such_variant(e: el::El, pattern: integer, vname: text, element: ir::TypeT) {
   if vname == "" {
@@ -134,7 +135,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
               if e.p.nodes[pat!] is PWild {
                 is_wild = true;
               } else {
-                bind_nm = rename_of(e, pat!);
+                bind_nm = el_syntax_text::rename_of(e, pat!);
                 if bind_nm == "" {
                   el::refuse(e, "a field pattern with a sub-pattern");
                   return null;
@@ -192,7 +193,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   for h in slots {
     pos = if h#index < head_len { ir::NdInt { n: h#index } } else { ir::NdInt { n: h#index - head_len - tail_len } };
     at = el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, pos]);
-    nm = rename_of(e, h);
+    nm = el_syntax_text::rename_of(e, h);
     if e.p.nodes[h] is PWild {
       continue;
     } else if nm != "" {
@@ -225,7 +226,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         for bd in va!.binds {
           match bd {
             NdSet { var, inner } => {
-              nv = el_convert::null_of(e, el_types::base(el_vars::tp(vars, var)));
+              nv = el_expr::null_of(e, el_types::base(el_vars::tp(vars, var)));
               binds += [el_ir::v_set(var, if va!.cond == null || nv == null { inner } else { el_ir::v_if(va!.cond!, inner, nv!) })];
             },
             _ => { binds += [bd]; }
@@ -510,7 +511,7 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
           cft0 = el::def(e, vd).attributes[fa]!.typedef[0];
           np = field_name_pattern(e, fname, pat, cft0);
           if np.name != "" {
-            cft = if src >= 0 && (el_types::base(cft0) is TyVector || heap_def(el_types::base(cft0)) >= 0 || el_types::struct_enum_def(el_types::base(cft0)) >= 0) { el_types::with_deps(cft0, [src]) } else { el_types::without_deps(cft0) };
+            cft = if src >= 0 && (el_types::base(cft0) is TyVector || el_ir_ask::heap_def(el_types::base(cft0)) >= 0 || el_types::struct_enum_def(el_types::base(cft0)) >= 0) { el_types::with_deps(cft0, [src]) } else { el_types::without_deps(cft0) };
             br.caps += [el_ex_match::AltCap { name: np.name, pos: 0, vd: vd, fa: fa, ft: cft }];
           }
           // `@FR-P-Position`: a pattern of the field's own is a test of the branch.  It binds
@@ -684,10 +685,10 @@ pub fn absent_capture(e: el::El, t: ir::TypeT) -> ir::Node? {
         mb = el_types::base(m);
         mv = if mb is TyTuple {
           absent_capture(e, m)
-        } else if el_types::struct_enum_def(mb) >= 0 || heap_def(mb) >= 0 || (mb is TyVector) || el_types::keyed_elem(mb) >= 0 {
+        } else if el_types::struct_enum_def(mb) >= 0 || el_ir_ask::heap_def(mb) >= 0 || (mb is TyVector) || el_types::keyed_elem(mb) >= 0 {
           el::cl(e, "OpNullRefSentinel", [])
         } else {
-          el_convert::null_of(e, mb)
+          el_expr::null_of(e, mb)
         };
         if mv == null {
           return null;
@@ -701,10 +702,10 @@ pub fn absent_capture(e: el::El, t: ir::TypeT) -> ir::Node? {
   if bt is TyVector {
     return ir::NdNull;
   }
-  if el_types::struct_enum_def(bt) >= 0 || heap_def(bt) >= 0 {
+  if el_types::struct_enum_def(bt) >= 0 || el_ir_ask::heap_def(bt) >= 0 {
     return el::cl(e, "OpNullRefSentinel", []);
   }
-  el_convert::null_of(e, bt)
+  el_expr::null_of(e, bt)
 }
 
 // `elem_tag_int(read_slice_elem(…)) == d`: the element of `sv` at `pos` holds variant `d`.
@@ -754,7 +755,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   for h0 in elems[0..gi] {
     h = h0;
     at = el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, if len(cur) > 0 { el::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: h0#index }]) } else { ir::NdInt { n: h0#index } }]);
-    nm = rename_of(e, h);
+    nm = el_syntax_text::rename_of(e, h);
     lext = el_ex_match::lexeme_test(e, vars, sed, h, slice_elem(e, elm, at));
     if e.p.nodes[h] is PWild {
       continue;
@@ -894,7 +895,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     t = t0;
     pos = if forward { el::cl(e, "OpAddInt", [end, ir::NdInt { n: t0#index }]) } else { ir::NdInt { n: t0#index - tail_len } };
     at = el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, pos]);
-    nm = rename_of(e, t);
+    nm = el_syntax_text::rename_of(e, t);
     lext = el_ex_match::lexeme_test(e, vars, sed, t, slice_elem(e, elm, at));
     if e.p.nodes[t] is PWild {
       continue;
@@ -1326,7 +1327,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               ptr_opt = ft is TyOptional && el_types::is_pointer(el::def(e, pd).attributes[a]!.typedef[0] ?? ir::TyVoid);
               // (…and one held out of line, `next: Ch?` in `Ch`, as the child's view: its null is
               // the child number 0, no tag — `@FR-L-OutOfLine`.)
-              child_opt = !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, pd, a);
+              child_opt = !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 && el_layout_ask::out_of_line(e, pd, a);
               nwrap = if !ptr_opt && !child_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, el_types::struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
               if nwrap < 0 && el_types::is_nullable_wrapper(e, ft) {
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
@@ -1439,25 +1440,13 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
   r
 }
 
-// `field_pattern_rename` / `is_binding_name`: the name a sub-pattern that is one binding name
-// binds its field as, or "".
-pub fn rename_of(e: el::El, pat: integer) -> text {
-  match e.p.nodes[pat] {
-    PName { name, member, fields, braces } => {
-      first = name[0..1];
-      if member == "" && len(fields) == 0 && !braces && name != "_" && (first == "_" || (first >= "a" && first <= "z")) { name } else { "" }
-    },
-    _ => ""
-  }
-}
-
 // `field_pattern_name`: what the field pattern `fname` / `fname: pat` binds its field as ("" for
 // nothing), and the pattern still to ask of it (-1 for none).
 fn field_name_pattern(e: el::El, fname: text, pat: integer?, ft: ir::TypeT) -> el_ex_subpattern::NamedPat {
   if pat == null {
     return el_ex_subpattern::NamedPat { name: fname, pat: -1 };
   }
-  bare = rename_of(e, pat!);
+  bare = el_syntax_text::rename_of(e, pat!);
   if bare != "" {
     return el_ex_subpattern::NamedPat { name: bare, pat: -1 };
   }
@@ -1466,7 +1455,7 @@ fn field_name_pattern(e: el::El, fname: text, pat: integer?, ft: ir::TypeT) -> e
 }
 
 fn binding_cure(e: el::El, pat: integer, name: text) -> text {
-  if rename_of(e, pat) != "" && el::def_nr(e, name) < 0 { " — to bind the matched value, write `{name}: _`" } else { "" }
+  if el_syntax_text::rename_of(e, pat) != "" && el::def_nr(e, name) < 0 { " — to bind the matched value, write `{name}: _`" } else { "" }
 }
 
 // `scalar_field_test` and its `|` alternatives over the field's copy `tmp`; a range is its own
@@ -1625,7 +1614,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 // `ref(Doc)["m"]?`, as a `reference<Doc>` does — `@FR-H-RefHome`, loft#2612.)
                 ptr_opt = ft is TyOptional && el_types::is_pointer(ft);
                 // (One held out of line is the child's view, with no tag: `@FR-L-OutOfLine`.)
-                child_opt = !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, vd, fa);
+                child_opt = !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 && el_layout_ask::out_of_line(e, vd, fa);
                 // (A nullable record field `p: Pt?` is a tagged `__nullable<Pt>` slot: bound through
                 // its tag, `ref(Pt)["w"]?` — the payload where present, else the null sentinel.)
                 nwrap = if !ptr_opt && !child_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, el_types::struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
@@ -1648,7 +1637,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   sroot_p = el_ex_match::match_borrow_source(e, vars, subj);
                   inner_p = el_types::with_deps(el_types::base(ft), if sroot_p >= 0 { [sroot_p] } else { [] });
                   ft = if ft is TyOptional { ir::TyOptional { inner: inner_p } } else { inner_p };
-                } else if ft is TyVector || opt_vec || (ft is TyReference && el_types::struct_ref(e, ft) >= 0) || opt_ref || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft)) {
+                } else if ft is TyVector || opt_vec || (ft is TyReference && el_types::struct_ref(e, ft) >= 0) || opt_ref || el_layout_ask::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft)) {
                   // `@FR-P-Cap-View`: the capture borrows the subject's source variable — a place's
                   // root where the subject is read in place (`match_borrow_source`).
                   sroot = el_ex_match::match_borrow_source(e, vars, subj);
@@ -2123,28 +2112,6 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   ex(c!, if x.tp is TyOptional && !(at is TyOptional) { ir::TyOptional { inner: at } } else { at })
 }
 
-// `@FR-P-Position`, the NAME clause — is `pn` a bare CONSTANT, over a value of the scalar type
-// `t` it is compared with?  Judged by the spelling (`Parser::peek_constant_pattern`): pass 1
-// has not declared a constant written below its use.  False over any other type, where a
-// capitalised name is a variant or a struct.
-pub fn constant_pattern(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
-  nm = capital_name(e, pn);
-  if nm == "" || !(el_ex_call::scalar(el_types::base(t)) || el_types::base(t) is TyText) || el_types::base(t) is TyEnum {
-    return false;
-  }
-  // (`S`, a struct's own name, is spelled as a constant is and names none: `struct_over_value`.)
-  nr = el::def_nr(e, nm);
-  if nr >= 0 && el::def(e, nr).def_type == el::DT_STRUCT {
-    return false;
-  }
-  for c in nm {
-    if c.is_lowercase() {
-      return false;
-    }
-  }
-  true
-}
-
 // `@FR-P-Point` — a struct's own name (`S`, `S { … }`) over a value of type `t` that is no record:
 // refused, and true (loft#3156).
 pub fn struct_over_value(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
@@ -2157,17 +2124,6 @@ pub fn struct_over_value(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
     el::diag_error(e, e.p.nodes[pn].at, "cannot match {el_type_text::source_type_name(e, t)} against pattern of type {name}");
   }
   true
-}
-
-// The capitalised name a pattern that is one bare name spells, or "": it never binds.
-pub fn capital_name(e: el::El, pn: integer) -> text {
-  match e.p.nodes[pn] {
-    PName { name, member, fields, braces } => {
-      first = name[0..1];
-      if member == "" && len(fields) == 0 && !braces && first >= "A" && first <= "Z" { name } else { "" }
-    },
-    _ => ""
-  }
 }
 
 // The name a bare binding pattern binds (`n`), or "" — a lowercase name that names no
@@ -2250,7 +2206,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         return null;
       }
       // `@FR-P-Position` — a constant is a value the subject is compared with.
-      if constant_pattern(e, pn, st) {
+      if el_syntax_text::constant_pattern(e, pn, st) {
         e.p.nodes += [SName { at: e.p.nodes[pn].at, name: name, member: "" }];
         cx = el_ex_assign::expression(e, vars, len(e.p.nodes) - 1);
         cr = call_op(e, vars, "==", [ir::NdVar { n: v }, cx.code], [st, st]);
@@ -2260,7 +2216,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         return ir::NdBoolean { b: false };
       }
       // Any other capitalised name never binds; over a value of no enum it names nothing.
-      if capital_name(e, pn) != "" {
+      if el_syntax_text::capital_name(e, pn) != "" {
         if !e.first_pass {
           el::diag_error(e, e.p.nodes[pn].at, "'{name}' is not a variant — this value is {el_type_text::source_type_name(e, st)}, which has no variants; a binding is lower_case");
         }
@@ -2318,7 +2274,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
     // presence conversion.
     PNull => {
       if el_types::base(st) is TyBoolean {
-        nl = el_convert::null_of(e, ir::TyBoolean) ?? el::cl(e, "OpConvBoolFromNull", []);
+        nl = el_expr::null_of(e, ir::TyBoolean) ?? el::cl(e, "OpConvBoolFromNull", []);
         rb = call_op(e, vars, "==", [ir::NdVar { n: v }, nl], [ir::TyBoolean, ir::TyBoolean]);
         return if el_types::is_unknown(rb.tp) { null } else { rb.code };
       }
