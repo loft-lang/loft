@@ -38,6 +38,7 @@ use el_ex_member;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_field_places;
 
 pub fn ref_tuple_record_ok(elems: vector<ir::TypeT>) -> boolean {
   if len(elems) == 0 {
@@ -276,15 +277,6 @@ pub fn push_text_arms(e: el::El, n: ir::Node, av: integer) -> ir::Node {
       el_ir::v_set(av, n)
     },
     _ => el_ir::v_set(av, n)
-  }
-}
-
-// `peel_to_inner_call`: the value a `return` hands up, its spans and the `return` peeled.
-pub fn peel_return(n: ir::Node) -> ir::Node {
-  match n {
-    NdSpan { inner } => peel_return(inner),
-    NdReturn { inner } => peel_return(inner),
-    _ => n
   }
 }
 
@@ -1892,16 +1884,6 @@ pub fn reads_field(n: ir::Node, rec: integer, pos: integer) -> boolean {
   }
 }
 
-// `Parser::field_position`: a field's byte offset in its struct's store type — `u16::MAX`
-// while the struct has no type yet (the first pass).
-pub fn field_position(e: el::El, d: integer, name: text) -> integer {
-  k = el::def(e, d).known_type;
-  if k == el::NO_TYPE {
-    return k;
-  }
-  el_types::field_position(e, k, name)
-}
-
 // `NarrowSlot::of_slot` for an integer field: its width (the alias's `size(n)`, else the spec's
 // `byte_width`), the kind that width, its nullability and its range pick, and the `min` a narrow
 // kind encodes against.  `kind` is the op's suffix ("Byte", "ShortRaw", "Int4", "Int", …).
@@ -1938,7 +1920,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
   if el_types::is_open_instance(e, d) || def.def_type == el::DT_TYPE_TEMPLATE || (def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && (el_types::is_open_instance(e, def.parent) || el::def(e, def.parent).def_type == el::DT_TYPE_TEMPLATE)) {
     return el_ir::v_block([ir::NdInt { n: d }, ir::NdInt { n: a }, r], def.attributes[a]!.typedef[0] ?? ir::TyVoid, "tvfield");
   }
-  pos = ir::NdInt { n: field_position(e, d, def.attributes[a]!.name) };
+  pos = ir::NdInt { n: el_field_places::field_position(e, d, def.attributes[a]!.name) };
   ft = el_types::base(def.attributes[a]!.typedef[0]);
   // A field typed by a forward reference is resolved after the file: untyped on the first pass.
   if e.first_pass && el_types::is_unknown(ft) {
@@ -1997,7 +1979,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
         el::refuse(e, "a field read of a tuple with no record");
         return null;
       }
-      base = field_position(e, d, def.attributes[a]!.name);
+      base = el_field_places::field_position(e, d, def.attributes[a]!.name);
       tup_opt = tuple_field_read_at(e, r, base, td);
       if tup_opt == null {
         return null;
@@ -2043,7 +2025,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
         half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else if !e.first_pass && el_types::attr_nr(def, "{def.attributes[a]!.name}__clos") >= 0 {
           // loft#1869 — a closure record's captured function reads its closure half from the
           // `<name>__clos` capture beside it.
-          el::cl(e, "OpGetDbRef", [r, ir::NdInt { n: field_position(e, d, "{def.attributes[a]!.name}__clos") }])
+          el::cl(e, "OpGetDbRef", [r, ir::NdInt { n: el_field_places::field_position(e, d, "{def.attributes[a]!.name}__clos") }])
         } else { el::cl(e, "OpNullRefSentinel", []) };
         return el_ir::v_block([el::cl(e, "OpGetInt4", [r, pos]), half], el_types::without_deps(def.attributes[a]!.typedef[0]), "fn_ref_field_read");
       }
@@ -2059,7 +2041,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
 pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -> ir::Node? {
   items: vector<ir::Node> = [];
   for ta in el::def(e, td).attributes {
-    mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
+    mpos = ir::NdInt { n: base + el_field_places::field_position(e, td, ta.name) };
     if el_schema::out_of_line(e, td, ta#index) {
       mfd = el_schema::out_of_line_content(e, ta.typedef[0] ?? ir::TyVoid);
       mkt = if e.first_pass || mfd < 0 { 65535 } else { el::def(e, mfd).known_type };
@@ -2105,7 +2087,7 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
       },
       TyTuple { elems: sub_e } => {
         sub_td = el_types::tuple_def_of(e, [for sm in sub_e { el_types::without_deps(sm) }]);
-        sub_rd = if sub_td >= 0 { tuple_field_read_at(e, r, base + field_position(e, td, ta.name), sub_td) } else { null };
+        sub_rd = if sub_td >= 0 { tuple_field_read_at(e, r, base + el_field_places::field_position(e, td, ta.name), sub_td) } else { null };
         if sub_rd == null {
           return null;
         }
@@ -2412,14 +2394,6 @@ pub fn sets_var(n: ir::Node, v: integer) -> boolean {
   }
 }
 
-// The plain struct a type references, or -1.
-pub fn struct_ref(e: el::El, t: ir::TypeT) -> integer {
-  match t {
-    TyReference { n } => if n > 0 && el::def(e, n).def_type == el::DT_STRUCT { n } else { -1 },
-    _ => -1
-  }
-}
-
 // Is `t` a record: a plain struct, or ONE variant of a struct enum (`A { … }` beside `null`, whose
 // type is the variant's own until something widens it to the enum)?
 pub fn is_record(e: el::El, t: ir::TypeT) -> boolean {
@@ -2581,7 +2555,7 @@ pub fn slice_elem(e: el::El, elm: ir::TypeT, at: ir::Node) -> ir::Node {
   }
   // (A plain struct's element is read the same way, at the struct's own type: a view of its
   // slot.)
-  psd = struct_ref(e, el_types::base(elm));
+  psd = el_types::struct_ref(e, el_types::base(elm));
   place = if psd >= 0 { el::def(e, psd).known_type } else if el_types::base(elm) is TyVector { if e.first_pass { 1 } else { el_schema::vector_type(e, el::NO_TYPE) } } else { element_place_type(e, elm) };
   if (el_types::struct_enum_def(elm) >= 0 || psd >= 0 || (el_types::base(elm) is TyVector)) && place >= 0 && place != el::NO_TYPE {
     return el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: place }]);
@@ -2751,7 +2725,7 @@ pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_
         // (Before the first pass's end no field has a place: each would equal every other.)
         if base_d >= 0 && off >= 0 && off != el::NO_TYPE {
           for fa in el::def(e, base_d).attributes {
-            if fa.value_const && !fa.hidden && field_position(e, base_d, fa.name) == off {
+            if fa.value_const && !fa.hidden && el_field_places::field_position(e, base_d, fa.name) == off {
               if el::def(e, base_d).name.starts_with("__closure_") {
                 return "closure:{fa.name}";
               }
@@ -2759,7 +2733,7 @@ pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_
             }
             // `@FR-Const-ScalarCollapse` — a binding-const scalar has no inside apart from its
             // place: a link to it, or a `&` argument of it, is read-only.
-            if fa.const_field && !fa.hidden && is_scalar(el_types::base(fa.typedef[0] ?? ir::TyVoid)) && field_position(e, base_d, fa.name) == off {
+            if fa.const_field && !fa.hidden && is_scalar(el_types::base(fa.typedef[0] ?? ir::TyVoid)) && el_field_places::field_position(e, base_d, fa.name) == off {
               return "const field '{el::def(e, base_d).name}.{fa.name}'";
             }
           }

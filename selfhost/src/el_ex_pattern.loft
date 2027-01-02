@@ -1081,7 +1081,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   at = el_ir::v_block([advance, brk, i], int_t, "Iter range");
   sed = el_types::struct_enum_def(elm);
   // (A plain struct element is copied as a struct enum's is.)
-  psd = struct_ref(e, el_types::base(elm));
+  psd = el_types::struct_ref(e, el_types::base(elm));
   tvs = type_var_elem_stride(e, elm);
   es = if tvs != null { tvs! } else if sed >= 0 || psd >= 0 { el_ex_substitute::element_stride(e, elm) } else { elem_size(elm) };
   // `materialize_named_rest` over a TUPLE element (`[x, ..r]` of a `vector<(integer, integer)>`):
@@ -1136,7 +1136,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     return ir::NdInsert { items: tops };
   }
   read = ir::NdNull;
-  proj_rec = proj != null && (struct_ref(e, proj!.ft) >= 0 || el_convert::struct_enum(proj!.ft));
+  proj_rec = proj != null && (el_types::struct_ref(e, proj!.ft) >= 0 || el_types::struct_enum(proj!.ft));
   proj_vec = proj != null && el_types::base(proj!.ft) is TyVector;
   if proj == null {
     // (A plain struct's element is the slot itself, read through no field; a type variable's
@@ -1192,7 +1192,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     el_ir::v_set(ev, el::cl(e, "OpNewRecord", [ir::NdVar { n: rv }, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])),
     // A record element is copied into the new slot (`OpCopyRecord`), a scalar written there.
     if record || proj_rec {
-      place = if proj_rec && struct_ref(e, proj!.ft) >= 0 { el::def(e, struct_ref(e, proj!.ft)).known_type } else if proj_rec { element_place_type(e, proj!.ft) } else if psd >= 0 { el::def(e, psd).known_type } else { element_place_type(e, elm) };
+      place = if proj_rec && el_types::struct_ref(e, proj!.ft) >= 0 { el::def(e, el_types::struct_ref(e, proj!.ft)).known_type } else if proj_rec { element_place_type(e, proj!.ft) } else if psd >= 0 { el::def(e, psd).known_type } else { element_place_type(e, elm) };
       el::cl(e, "OpCopyRecord", [ir::NdVar { n: fv }, el::cl(e, "OpGetField", [w, ir::NdInt { n: 0 }, ir::NdInt { n: place }]), ir::NdInt { n: place }])
     } else if proj_vec {
       ivt = el_schema::content_type(e, el_types::base(vt_inner));
@@ -1326,13 +1326,13 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               ptr_opt = ft is TyOptional && el_types::is_pointer(el::def(e, pd).attributes[a]!.typedef[0] ?? ir::TyVoid);
               // (…and one held out of line, `next: Ch?` in `Ch`, as the child's view: its null is
               // the child number 0, no tag — `@FR-L-OutOfLine`.)
-              child_opt = !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, pd, a);
-              nwrap = if !ptr_opt && !child_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
+              child_opt = !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, pd, a);
+              nwrap = if !ptr_opt && !child_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, el_types::struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
               if nwrap < 0 && el_types::is_nullable_wrapper(e, ft) {
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
               }
-              nfirst = e.first_pass && !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
-              rec_view = ptr_opt || child_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft));
+              nfirst = e.first_pass && !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0;
+              rec_view = ptr_opt || child_opt || (ft is TyReference && el_types::struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft));
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
@@ -1625,17 +1625,17 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 // `ref(Doc)["m"]?`, as a `reference<Doc>` does — `@FR-H-RefHome`, loft#2612.)
                 ptr_opt = ft is TyOptional && el_types::is_pointer(ft);
                 // (One held out of line is the child's view, with no tag: `@FR-L-OutOfLine`.)
-                child_opt = !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, vd, fa);
+                child_opt = !ptr_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, vd, fa);
                 // (A nullable record field `p: Pt?` is a tagged `__nullable<Pt>` slot: bound through
                 // its tag, `ref(Pt)["w"]?` — the payload where present, else the null sentinel.)
-                nwrap = if !ptr_opt && !child_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
+                nwrap = if !ptr_opt && !child_opt && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, el_types::struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
                 // (On the second pass the field's type IS the wrapper.)
                 if nwrap < 0 && el_types::is_nullable_wrapper(e, ft) {
                   nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
                 }
                 // (The wrapper is made late on the first pass: the field is admitted there, read raw.)
-                nfirst = e.first_pass && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
-                opt_ref = ft is TyOptional && match el_types::base(ft) { TyReference { n: orn, dep: ordp } => !ordp.contains(el_types::MARKER) && orn >= 0, _ => false } && struct_ref(e, el_types::base(ft)) >= 0;
+                nfirst = e.first_pass && ft is TyOptional && el_types::struct_ref(e, el_types::base(ft)) >= 0;
+                opt_ref = ft is TyOptional && match el_types::base(ft) { TyReference { n: orn, dep: ordp } => !ordp.contains(el_types::MARKER) && orn >= 0, _ => false } && el_types::struct_ref(e, el_types::base(ft)) >= 0;
                 ptr_ref = match el_types::base(ft) {
                   TyReference { n: prn, dep: prdp } => prdp.contains(el_types::MARKER) && prn >= 0,
                   TyEnum { n: prn, is_ref: pris, dep: prdp } => pris && prdp.contains(el_types::MARKER) && prn >= 0,
@@ -1648,7 +1648,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   sroot_p = el_ex_match::match_borrow_source(e, vars, subj);
                   inner_p = el_types::with_deps(el_types::base(ft), if sroot_p >= 0 { [sroot_p] } else { [] });
                   ft = if ft is TyOptional { ir::TyOptional { inner: inner_p } } else { inner_p };
-                } else if ft is TyVector || opt_vec || (ft is TyReference && struct_ref(e, ft) >= 0) || opt_ref || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft)) {
+                } else if ft is TyVector || opt_vec || (ft is TyReference && el_types::struct_ref(e, ft) >= 0) || opt_ref || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !el_types::is_nullable_wrapper(e, ft)) {
                   // `@FR-P-Cap-View`: the capture borrows the subject's source variable — a place's
                   // root where the subject is read in place (`match_borrow_source`).
                   sroot = el_ex_match::match_borrow_source(e, vars, subj);
@@ -2070,7 +2070,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   if el_types::is_nullable_wrapper(e, x.tp) != el_types::is_nullable_wrapper(e, expected) {
     slot_tp = if el_types::is_nullable_wrapper(e, x.tp) { x.tp } else { expected };
     rec_tp = if el_types::is_nullable_wrapper(e, x.tp) { expected } else { x.tp };
-    if struct_ref(e, el_types::base(rec_tp)) == el_types::nullable_payload(e, el_types::struct_enum_def(slot_tp)) {
+    if el_types::struct_ref(e, el_types::base(rec_tp)) == el_types::nullable_payload(e, el_types::struct_enum_def(slot_tp)) {
       return x;
     }
   }
@@ -2419,7 +2419,7 @@ pub fn condition(e: el::El, vars: el_vars::Vars, c: Ex, place: text, at: integer
     return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
   // A struct enum is present by its own null test (`coalesce_not_null`'s enum arm).
-  if el_convert::struct_enum(b) {
+  if el_types::struct_enum(b) {
     absent = el_ex_null::enum_null_test(e, vars, c.code, b);
     return if absent == null { null } else { ex(el::cl(e, "OpNot", [if e.first_pass { absent! } else { el_ex_report::silence_tag_test(e, absent!) }]), ir::TyBoolean) };
   }

@@ -427,3 +427,10 @@ fn result(sig: const Signature, ret: ir::TypeT, ret_name: text) -> text {
   }
   "the loft declaration returns `{ret_name}` but the C signature returns `{c.spelling()}`"
 }
+
+// The number of parameters a `#c` signature lists, null where it does not parse as one.
+pub fn c_param_count(sig: text) -> integer? {
+  why = "";
+  s = parse("", sig, host(), why);
+  if s == null { null } else { len(s.params) }
+}

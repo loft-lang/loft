@@ -13,7 +13,6 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_convert;
 use el_trace;
 use el_ex_return;
 use el_ex_copy;
@@ -48,7 +47,7 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   if len(bl.operators) == 0 || rb < 0 {
     return null;
   }
-  td = struct_ref(e, el_types::base(result));
+  td = el_types::struct_ref(e, el_types::base(result));
   if td < 0 {
     td = el_types::struct_enum_def(el_types::base(result));
   }
@@ -67,7 +66,7 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   // below: 1990's `if i == 99 { S { a: 5 } } else { e }` under `-> S?`.)
   // (A record's the same where an arm yields null; one with no null arm keeps the road below.)
   if_arms = el_ir::unspan(el_ir::last(bl.operators));
-  arms: ir::Node? = if el_expressions::branch_yields_null(e, if_arms) || (result is TyOptional && (el_convert::struct_enum(el_types::base(result)) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc" || ncb[0].name == "match" || ncb[0].name == "scalar_match", _ => false })) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
+  arms: ir::Node? = if el_expressions::branch_yields_null(e, if_arms) || (result is TyOptional && (el_types::struct_enum(el_types::base(result)) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc" || ncb[0].name == "match" || ncb[0].name == "scalar_match", _ => false })) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
   if arms == null && !mixed {
     is_match_blk = match if_arms { NdBlock { block: mbb } => mbb[0].name == "match" || mbb[0].name == "scalar_match", _ => false };
     if is_match_blk {
@@ -112,7 +111,7 @@ pub fn materialize_whole_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb
   if len(bl.operators) == 0 || rb < 0 {
     return null;
   }
-  td = struct_ref(e, el_types::base(result));
+  td = el_types::struct_ref(e, el_types::base(result));
   if td < 0 {
     td = el_types::struct_enum_def(el_types::base(result));
   }
@@ -199,7 +198,7 @@ pub fn materialize_join_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb:
   // (Every borrow a local of the body: a join that also hands back a parameter is answered
   // through the parameters' own route.)
   local_view = len(el_types::deps(jt)) > 0 && len([for jd in el_types::deps(jt) if jd >= len(vars.vars) || vars.vars[jd].argument { jd }]) == 0;
-  td = struct_ref(e, el_types::base(result));
+  td = el_types::struct_ref(e, el_types::base(result));
   if td < 0 {
     td = el_types::struct_enum_def(el_types::base(result));
   }
@@ -254,7 +253,7 @@ pub fn materialize_match_value(e: el::El, vars: el_vars::Vars, tail: ir::Node, r
     return null;
   }
   // (A struct enum is copied at its own record type, as a struct is.)
-  td = struct_ref(e, el_types::base(result));
+  td = el_types::struct_ref(e, el_types::base(result));
   if td < 0 {
     td = el_types::struct_enum_def(el_types::base(result));
   }
@@ -269,9 +268,9 @@ pub fn materialize_match_value(e: el::El, vars: el_vars::Vars, tail: ir::Node, r
   if arms == null {
     return null;
   }
-  if (el_convert::struct_enum(el_types::base(result)) || struct_ref(e, el_types::base(result)) >= 0) && !el_ex_return::match_subject_is_local(vars, tail) {
+  if (el_types::struct_enum(el_types::base(result)) || el_types::struct_ref(e, el_types::base(result)) >= 0) && !el_ex_return::match_subject_is_local(vars, tail) {
     for vmd2 in el_types::deps(mb.result[0] ?? ir::TyVoid) {
-      if vmd2 >= 0 && vmd2 < len(vars.vars) && !vars.vars[vmd2].argument && (el_convert::struct_enum(el_types::base(result)) || el_ex_copy::views_an_argument(vars, vmd2)) {
+      if vmd2 >= 0 && vmd2 < len(vars.vars) && !vars.vars[vmd2].argument && (el_types::struct_enum(el_types::base(result)) || el_ex_copy::views_an_argument(vars, vmd2)) {
         el_trace::retpromo(e, vars, vmd2, "Bind");
       }
     }
@@ -308,15 +307,15 @@ fn copied_by_leaf(e: el::El, vars: el_vars::Vars, ab: ir::Block) -> boolean {
   }
   last = el_ir::unspan(el_ir::last(ab.operators));
   match last {
-    NdVar => el_convert::struct_enum(bound),
-    NdBlock { block } => block[0].name == "block" && (el_ex_copy::branch_has_nullable_leaf(e, vars, last) || (el_convert::struct_enum(bound) && el_ir::unspan(el_ex_copy::arm_tail(last)) is NdVar)),
+    NdVar => el_types::struct_enum(bound),
+    NdBlock { block } => block[0].name == "block" && (el_ex_copy::branch_has_nullable_leaf(e, vars, last) || (el_types::struct_enum(bound) && el_ir::unspan(el_ex_copy::arm_tail(last)) is NdVar)),
     _ => false
   }
 }
 
 // Is what the slice arm `ab` binds first an element of a dense enum?
 fn dense_enum_bound(vars: el_vars::Vars, ab: ir::Block) -> boolean {
-  match el_ir::unspan(ab.operators[0]!) { NdSet { var } => el_convert::struct_enum(el_vars::tp(vars, var)), _ => false }
+  match el_ir::unspan(ab.operators[0]!) { NdSet { var } => el_types::struct_enum(el_vars::tp(vars, var)), _ => false }
 }
 
 fn has_null_arm(n: ir::Node) -> boolean {
@@ -404,7 +403,7 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
       av = match el_ir::unspan(el_ir::last(ab.operators)) { NdVar { n: an } => an, _ => -1 };
       // (A DENSE element binding of a slice arm is null-checked the same way — Rust keeps the
       // check — its block then answering the buffer: `{#slice_binding … }: S["__retbuf"]`.)
-      dense_bind = av >= 0 && !(el_vars::tp(vars, av) is TyOptional) && ab.name == "slice_binding" && struct_ref(e, el_types::base(el_vars::tp(vars, av))) >= 0;
+      dense_bind = av >= 0 && !(el_vars::tp(vars, av) is TyOptional) && ab.name == "slice_binding" && el_types::struct_ref(e, el_types::base(el_vars::tp(vars, av))) >= 0;
       if dense_bind || (av >= 0 && el_vars::tp(vars, av) is TyOptional && ab.name == "slice_binding") {
         vars.mat_binding = true;
       }
@@ -480,7 +479,7 @@ fn cursor_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
 // value that takes no cursor's item, or a result that is no record.  The result borrows the
 // buffer, on either pass.
 pub fn cursor_value_copied(e: el::El, vars: el_vars::Vars, n: ir::Node, result: ir::TypeT) -> ir::Node? {
-  td = struct_ref(e, el_types::base(result));
+  td = el_types::struct_ref(e, el_types::base(result));
   // (`__retbuf`, or what an earlier exit renamed it onto.)
   rb = el_ex_return::return_buffer(e, vars);
   rba = if rb >= 0 { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb)) } else { -1 };

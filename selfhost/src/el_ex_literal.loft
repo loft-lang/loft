@@ -47,6 +47,7 @@ use el_ex_name;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_captures;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).
@@ -974,7 +975,7 @@ pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::Ty
       mt_b = el_types::base(mt_el);
       if mt_b is TyText {
         m_val = el::cl(e, "OpConvTextFromNull", []);
-      } else if (mt_b is TyEnum) && !el_convert::struct_enum(mt_b) {
+      } else if (mt_b is TyEnum) && !el_types::struct_enum(mt_b) {
         pen_e = match mt_b { TyEnum { n: pen_n } => pen_n, _ => -1 };
         if pen_e >= 0 {
           m_val = ir::NdEnum { ord: 0, tp: el::def(e, pen_e).known_type };
@@ -999,7 +1000,7 @@ pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::Ty
     // eight-byte `OpSetInt` spilled over the members packed behind it.)
     narrow = match el_types::base(mt_el) { TyInteger { spec: ns } => el_types::narrow_width(ns) > 0 || ns.forced_size == 4, _ => false };
     // (A generator handle member is its 12-byte `DbRef`, `OpSetDbRef` through the field write.)
-    if struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_types::base(mt_el) is TyIterator || el_types::keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
+    if el_types::struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_types::base(mt_el) is TyIterator || el_types::keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_types::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
       ls += [el_ex_object::set_field(e, td, m#index, at, m_val)];
     } else {
       ls += [el::cl(e, el_ex_object::tuple_set_op(mt_el), [at, ir::NdInt { n: fs[m#index]!.position }, m_val])];
@@ -1079,7 +1080,7 @@ fn absent_items(e: el::El, vars: el_vars::Vars, slot: ir::TypeT, elm: integer, i
     if el_types::is_nullable_wrapper(e, tp) || (e.first_pass && el_types::is_unknown(tp)) {
       continue;
     }
-    if !(tp is TyNull) && struct_ref(e, el_types::base(tp)) != pay {
+    if !(tp is TyNull) && el_types::struct_ref(e, el_types::base(tp)) != pay {
       el::diag_error(e, -1, "No common type {el_type_text::source_type_name(e, tp)} for vector {el_type_text::source_type_name(e, slot)}");
       return false;
     }
@@ -1307,7 +1308,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       } else {
         xs += [ex(ir::NdNull, nested_item_type(e, vars, it, nested_want))];
       }
-    } else if struct_ref(e, if el_types::is_unknown(elem_decl) { held_elem } else { elem_decl }) >= 0 {
+    } else if el_types::struct_ref(e, if el_types::is_unknown(elem_decl) { held_elem } else { elem_decl }) >= 0 {
       // A record item is read INTO its element (`parse_item`): a local it starts with borrows
       // nothing there (`parse_var`'s `into` arm).
       keep_into = vars.item_into;
@@ -1403,9 +1404,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         tsyn = el_types::struct_enum_def(slot_n);
         recs = [];
         rec_at = [for _ in xs { -1 }];
-      } else if el_schema::link_word_row(e, slot_n) >= 0 || el_types::element_is_link_word(e, struct_ref(e, el_types::base(slot_n))) {
+      } else if el_schema::link_word_row(e, slot_n) >= 0 || el_types::element_is_link_word(e, el_types::struct_ref(e, el_types::base(slot_n))) {
         // (A record on a size cycle is set out of line, each item where its element is made.)
-        lwd = struct_ref(e, el_types::base(slot_n));
+        lwd = el_types::struct_ref(e, el_types::base(slot_n));
         xs = [for _ in items { ex(ir::NdInsert { items: [] }, slot_n) }];
         recs = [];
         rec_at = [for _ in xs { -1 }];
@@ -1689,7 +1690,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     // `@FR-N-Store`: a `null` beside records is the absent record, and a non-null element is asked.
     // (An element of a type variable is no record yet: the instance says what its null is.)
-    if x.tp is TyNull && !(in_t is TyOptional) && el_types::type_var(e, in_t) < 0 && (in_t is TyReference || el_convert::struct_enum(in_t)) {
+    if x.tp is TyNull && !(in_t is TyOptional) && el_types::type_var(e, in_t) < 0 && (in_t is TyReference || el_types::struct_enum(in_t)) {
       _ = el_convert::n_store_violation(e, x.tp, in_t, "element {raw_x#index} of this vector literal", e.at);
       conv += [ex(if e.first_pass { x.code } else { el::cl(e, "OpNullRefSentinel", []) }, in_t)];
       continue;
@@ -1825,7 +1826,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         conv += [x];
         continue;
       }
-      if struct_ref(e, in_t) >= 0 || el_convert::struct_enum(in_t) {
+      if el_types::struct_ref(e, in_t) >= 0 || el_types::struct_enum(in_t) {
         cx = el::cl(e, "OpNullRefSentinel", []);
       }
     }
@@ -1888,7 +1889,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // a `__ref_p2_N` (its answer then copied into the new element).  A record part that is a call
   // reading the destination is staged whether or not the call may write it (loft#2335).
   scalar_elem = el_types::plain_scalar(el_types::base(in_t)) || el_types::base(in_t) is TyText;
-  record_elem = struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || el_types::base(in_t) is TyVector;
+  record_elem = el_types::struct_ref(e, el_types::base(in_t)) >= 0 || el_types::struct_enum(el_types::base(in_t)) || el_types::base(in_t) is TyVector;
   own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (len(recs) == 0 && (el_types::base(el_vars::tp(vars, v)) is TyRefVar))) && (may_read_vec_place(e, vars, v, xs, recs) || el_ex_assign_link::reads_answered_place(e, vars, v, n));
   // `literal_part_may_write_destination` (`@FR-E-Asgn-Compound`): a part that may WRITE the
   // destination makes the literal a value of its own, appended after it is built.
@@ -2041,7 +2042,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // `literal_walk`, on this pass as on the second), a plain enum's among them (`[Hue.Blue]`
   // handed to a generic's `vector<U>` binds `U` to `Hue`, as Rust's `parse_vector` types it),
   // and a tuple's (`[(1, "a")]` handed to `vector<T>` binds `T` to `(integer, text)`).
-  if rows == null && e.first_pass && (struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || el_types::holds_generator(e, in_t, []) || el_ex_base::has_nullable_vec_elem(in_t) || (value && (el_types::base(in_t) is TyVector || el_ex_for::walkable_scalar(in_t) || el_types::base(in_t) is TyEnum || el_types::base(in_t) is TyTuple))) {
+  if rows == null && e.first_pass && (el_types::struct_ref(e, el_types::base(in_t)) >= 0 || el_types::struct_enum(el_types::base(in_t)) || el_types::holds_generator(e, in_t, []) || el_ex_base::has_nullable_vec_elem(in_t) || (value && (el_types::base(in_t) is TyVector || el_ex_for::walkable_scalar(in_t) || el_types::base(in_t) is TyEnum || el_types::base(in_t) is TyTuple))) {
     rcodes: vector<ir::Node> = [];
     for x in xs {
       rcodes += [x.code];
@@ -2201,7 +2202,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         size = 4;
       }
     }
-    if size == -2 && (len(recs) > 0 || struct_ref(e, in_t) >= 0 || in_t is TyTuple) {
+    if size == -2 && (len(recs) > 0 || el_types::struct_ref(e, in_t) >= 0 || in_t is TyTuple) {
       size = if !e.first_pass && el_ex_substitute::linked_record(e, in_t) { 4 } else { record_size(e, in_t) };
     }
     // A vector element is the four-byte handle of its own vector (or link word).
@@ -2237,7 +2238,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       el::refuse(e, "a vector literal mixing struct literals and other items");
       return refused_build();
     }
-    if mixed && mixed_enum < 0 && (struct_ref(e, in_t) != rd || len(rec_at) != len(xs)) {
+    if mixed && mixed_enum < 0 && (el_types::struct_ref(e, in_t) != rd || len(rec_at) != len(xs)) {
       el::refuse(e, "a vector literal mixing struct literals and other items");
       return refused_build();
     }
@@ -2623,7 +2624,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     at = ir::NdVar { n: elm };
     for x in xs {
       // A collection takes non-capturing fns only (@C116).
-      if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, x.code) {
+      if !e.first_pass && el_captures::fn_ref_source_captures(e, vars, x.code) {
         it_tok = if x#index < len(items) { el_syntax_text::node_start(e, items[x#index]!) } else { e.at };
         el::diag_error(e, it_tok, el_ex_object::CAPTURING_IN_COLLECTION);
         continue;
@@ -2663,8 +2664,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     xs = [];
   }
-  if len(recs) == 0 && len(xs) > 0 && push == "" && struct_ref(e, in_t) >= 0 {
-    rd = struct_ref(e, in_t);
+  if len(recs) == 0 && len(xs) > 0 && push == "" && el_types::struct_ref(e, in_t) >= 0 {
+    rd = el_types::struct_ref(e, in_t);
     if hinted {
       el_vars::set_var_type(vars, elm, ir::TyReference { n: rd, dep: [v] });
     }
@@ -3068,7 +3069,7 @@ pub fn empty_literal_to(e: el::El, vars: el_vars::Vars, t: ir::TypeT, borrows: v
   if e.first_pass && lit >= 0 {
     lnm = el_types::elem_name(e, inner);
     ltok = match e.p.nodes[lit] { SVecLit { at } => at, _ => -1 };
-    if lnm != "" && ltok >= 0 && el_schema::wants_vector_def(e, lnm, inner) && (struct_ref(e, el_types::base(inner)) >= 0 || el_types::base(inner) is TyEnum) {
+    if lnm != "" && ltok >= 0 && el_schema::wants_vector_def(e, lnm, inner) && (el_types::struct_ref(e, el_types::base(inner)) >= 0 || el_types::base(inner) is TyEnum) {
       el_schema::make_vector_def(e, inner, lnm, el::pos_at(e, closing_bracket(e, ltok)), true);
     }
   }

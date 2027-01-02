@@ -17,9 +17,9 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use el_ex_object;
 use el_type_text;
 use el_expr;
+use el_closure_slots;
 
 pub fn record_deferred_lambda_fields(e: el::El) {
   // (Built file by file, the fields are settled once every file is read, `el_field_fills`.)
@@ -46,7 +46,7 @@ pub fn record_deferred_lambda_fields(e: el::El) {
     if prev < 0 || prev == el::NONE {
       e.b.data.definitions[df.stub].attributes[fa].assigned_lambda_d_nr = df.lambda;
     } else if prev != df.lambda {
-      el_ex_object::unite_closure_records(e, prev, df.lambda);
+      el_closure_slots::unite_closure_records(e, prev, df.lambda);
     }
   }
   e.deferred_lambda_fields = kept;
@@ -941,7 +941,7 @@ pub fn names_captured_record(e: el::El, vars: el_vars::Vars, n: integer) -> bool
       for c in e.captures {
         if c.name == name {
           t = el_types::base(el_types::peel_link(c.tp));
-          return t is TyReference || el_convert::struct_enum(t);
+          return t is TyReference || el_types::struct_enum(t);
         }
       }
       false

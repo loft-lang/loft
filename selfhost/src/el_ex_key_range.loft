@@ -35,7 +35,7 @@ fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRa
         return null;
       }
       rv = match e.p.nodes[be!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
-      rd = if rv < 0 || (el_types::unlink(el_vars::tp(vars, rv)) is TyOptional) { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
+      rd = if rv < 0 || (el_types::unlink(el_vars::tp(vars, rv)) is TyOptional) { -1 } else { el_types::struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
       fa = if rd < 0 { -1 } else { el_types::attr_nr(el::def(e, rd), fname) };
       if fa < 0 || len(el::def(e, rd).attributes[fa]!.typedef) == 0 {
         return null;
@@ -167,7 +167,7 @@ fn declared_answer(e: el::El, n: integer) -> ir::TypeT {
       if call || be == null {
         return ir::TyVoid;
       }
-      sd = struct_ref(e, declared_answer(e, be!));
+      sd = el_types::struct_ref(e, declared_answer(e, be!));
       fa = if sd < 0 { -1 } else { el_types::attr_nr(el::def(e, sd), name) };
       if fa < 0 { ir::TyVoid } else { el::def(e, sd).attributes[fa]!.typedef[0] ?? ir::TyVoid }
     },
@@ -223,7 +223,7 @@ fn field_path_type(e: el::El, vars: el_vars::Vars, n: integer) -> ir::TypeT {
       if v < 0 { ir::TyVoid } else { el_vars::tp(vars, v) }
     },
     SMember { e: be, name: fname, call: _ } => {
-      d = if be == null { -1 } else { struct_ref(e, el_types::base(field_path_type(e, vars, be!))) };
+      d = if be == null { -1 } else { el_types::struct_ref(e, el_types::base(field_path_type(e, vars, be!))) };
       a = if d < 0 { -1 } else { el_types::attr_nr(el::def(e, d), fname) };
       if a < 0 { ir::TyVoid } else { el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid }
     },

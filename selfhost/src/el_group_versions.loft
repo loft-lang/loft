@@ -487,7 +487,7 @@ fn read_as_version(e: el::El, d: integer, written: integer, name: text, handed: 
 
 fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vector<Handed>, home: integer, call: ir::Position) -> integer {
   open = match e.p.nodes[node] { SFn { body } => match e.p.nodes[body!] { SBlock { at: bat } => bat, _ => 0 }, _ => 0 };
-  args: vector<el_definitions::Argument> = [];
+  args: vector<el_types::Argument> = [];
   links: vector<integer> = [];
   several: vector<el::LinkParameter> = [];
   for a in el::def(e, d).attributes {
@@ -502,13 +502,13 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
       }
     }
     if at_h < 0 {
-      args += [el_definitions::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
+      args += [el_types::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
       continue;
     }
     held = "__of_{label}";
-    args += [el_definitions::Argument { name: held, typedef: ir::TyReference { n: handed[at_h]!.def, dep: [] }, constant: false, name_made: true }];
+    args += [el_types::Argument { name: held, typedef: ir::TyReference { n: handed[at_h]!.def, dep: [] }, constant: false, name_made: true }];
     if handed[at_h]!.several {
-      args += [el_definitions::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
+      args += [el_types::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
       several += [el::LinkParameter { link: label, record: held, field: handed[at_h]!.field }];
       continue;
     }

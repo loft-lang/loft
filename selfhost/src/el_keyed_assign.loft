@@ -281,7 +281,7 @@ pub fn keyed_join_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
 }
 
 pub fn keyed_link_write(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, copy: ir::Node) -> ir::Node {
-  d = struct_ref(e, vb);
+  d = el_types::struct_ref(e, vb);
   if d < 0 {
     return copy;
   }

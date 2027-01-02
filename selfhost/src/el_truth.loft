@@ -92,7 +92,7 @@ pub fn asks_presence(have: ir::TypeT, want: ir::TypeT) -> boolean {
 // Is a list, a keyed collection or a record stored where a `boolean` is declared?
 fn held_as_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
   hb = el_types::base(el_types::peel_link(have));
-  el_types::base(want) is TyBoolean && (hb is TyVector || el_types::keyed_kind(hb) || hb is TyReference || el_convert::struct_enum(hb))
+  el_types::base(want) is TyBoolean && (hb is TyVector || el_types::keyed_kind(hb) || hb is TyReference || el_types::struct_enum(hb))
 }
 
 // A list, a keyed collection or a record a function answers for its `boolean` result: whether it is
@@ -117,7 +117,7 @@ pub fn presence(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::TypeT)
   if el_types::keyed_kind(hb) {
     return el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [code])]);
   }
-  if el_convert::struct_enum(hb) {
+  if el_types::struct_enum(hb) {
     absent = el_ex_null::enum_null_test(e, vars, code, hb);
     return if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
   }

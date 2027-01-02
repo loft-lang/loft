@@ -139,13 +139,13 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   }
   record = match bound { TyReference { n } => (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE) && el_types::type_var(e, bound) < 0 && !el::def(e, n).name.starts_with("__"), _ => false };
   // A nullable binding is carried for a plain scalar (`integer?`), text, record, enum, vector or tuple.
-  nullable_ok = match bound { TyOptional { inner } => el_ex_generic::scalar_type(inner) || inner is TyText || struct_ref(e, inner) >= 0 || el_types::struct_enum_def(inner) >= 0 || match inner { TyEnum { n: _, is_ref: _ } => true, TyVector { inner: _ } => true, TyTuple { elems: _ } => true, _ => false }, _ => false };
+  nullable_ok = match bound { TyOptional { inner } => el_ex_generic::scalar_type(inner) || inner is TyText || el_types::struct_ref(e, inner) >= 0 || el_types::struct_enum_def(inner) >= 0 || match inner { TyEnum { n: _, is_ref: _ } => true, TyVector { inner: _ } => true, TyTuple { elems: _ } => true, _ => false }, _ => false };
   // A plain enum is a byte, a scalar like any other; a struct enum is the record its variants
   // share, bound as a record is.
   plain_enum = match bound { TyEnum { n: _, is_ref } => !is_ref, _ => false };
   struct_enum = match bound { TyEnum { n: _, is_ref } => is_ref, _ => false };
   // A vector of plain scalars, texts, structs, struct-enums, tuples, function refs or nested vectors is bound as the collection it is.
-  scalar_vec = match bound { TyVector { inner: vi } => el_ex_generic::scalar_type(vi) || vi is TyText || struct_ref(e, vi) >= 0 || el_types::struct_enum_def(vi) >= 0 || vi is TyVector || vi is TyTuple || vi is TyFunction, _ => false };
+  scalar_vec = match bound { TyVector { inner: vi } => el_ex_generic::scalar_type(vi) || vi is TyText || el_types::struct_ref(e, vi) >= 0 || el_types::struct_enum_def(vi) >= 0 || vi is TyVector || vi is TyTuple || vi is TyFunction, _ => false };
   // A tuple of carried members is bound as the value it is.
   scalar_tuple = match bound { TyTuple { elems: te } => len(te) > 0 && len([for m in te if bound_refused(e, m) != "" { m }]) == 0, _ => false };
   // A keyed collection is bound as the collection it is (`@FR-G-Sat-Eq`: `==` compares its
@@ -1869,7 +1869,7 @@ fn has_open_tv_block(n: ir::Node) -> boolean {
 pub fn tv_lowered(e: el::El, bound: ir::TypeT) -> boolean {
   b = el_types::base(bound);
   rn = match b { TyReference { n } => n, _ => -1 };
-  el_ex_generic::scalar_type(b) || b is TyText || b is TyTuple || b is TyEnum || b is TyVector || b is TyIterator || b is TyFunction || el_types::keyed_kind(b) || (rn >= 0 && rn < len(e.b.data.definitions) && (struct_ref(e, b) >= 0 || el::def(e, rn).def_type == el::DT_ENUM_VALUE))
+  el_ex_generic::scalar_type(b) || b is TyText || b is TyTuple || b is TyEnum || b is TyVector || b is TyIterator || b is TyFunction || el_types::keyed_kind(b) || (rn >= 0 && rn < len(e.b.data.definitions) && (el_types::struct_ref(e, b) >= 0 || el::def(e, rn).def_type == el::DT_ENUM_VALUE))
 }
 
 // A deferred `x?` default at the bound type `b`, `construct_default` of it (`@FR-N-Default`).
@@ -2261,7 +2261,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         saved_fp_s = e.first_pass;
         e.source = sel_home;
         e.first_pass = false;
-        sel_set0 = if sel_src >= 0 { el_dispatch::source_set(e, sel_src, sel_name) } else { el::source_nr(e, sel_home, sel_name) };
+        sel_set0 = if sel_src >= 0 { el_types::source_set(e, sel_src, sel_name) } else { el::source_nr(e, sel_home, sel_name) };
         sel_set = if sel_set0 >= 0 && el::def(e, sel_set0).def_type == el::DT_DYNAMIC { sel_set0 } else { -1 };
         sel_pos = if ctx_d >= 0 { ir::Position { ..el::def(e, ctx_d).position } } else { ir::Position { file: e.file, line: 1, pos: 1 } };
         sel_d = if sel_set >= 0 || len(el_ex_substitute::visible_iface_defaults(e, sel_src, sel_name)) > 0 {
@@ -2465,7 +2465,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
         tnl = if tb0 is TyFunction {
           ir::NdNull
-        } else if el_types::is_collection(tb0) || ((tb0 is TyReference) && el_types::type_var(e, tb0) < 0) || el_convert::struct_enum(tb0) {
+        } else if el_types::is_collection(tb0) || ((tb0 is TyReference) && el_types::type_var(e, tb0) < 0) || el_types::struct_enum(tb0) {
           el::cl(e, "OpNullRefSentinel", [])
         } else {
           el_convert::null_of(e, el_types::without_deps(tb0))

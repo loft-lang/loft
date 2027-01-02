@@ -27,7 +27,6 @@ use el_length;
 use el_dispatch;
 use own;
 use el_ex_assign;
-use el_ex_object;
 use el_closure_flow;
 use el_given_closure;
 use el_ex_member;
@@ -53,6 +52,7 @@ use el_ex_closure;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_captures;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
@@ -931,7 +931,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     // `convert`'s tagged arm (`@FR-L-Null-Tag`): a `__nullable<S>` slot handed to an
     // `S?` parameter is read through its tag, so absence arrives as the reference null.
-    if el_types::is_nullable_wrapper(e, at) && pt is TyOptional && struct_ref(e, el_types::base(pt)) == el_types::nullable_payload(e, el_types::struct_enum_def(at)) {
+    if el_types::is_nullable_wrapper(e, at) && pt is TyOptional && el_types::struct_ref(e, el_types::base(pt)) == el_types::nullable_payload(e, el_types::struct_enum_def(at)) {
       if e.first_pass {
         conv += [arg];
         continue;
@@ -1111,7 +1111,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         }
         // (An operator of the standard library's own is asked by the one that wraps it.)
         if !el::is_operator(def) { el_diag::report_const_argument(e, vars, d, gk, def.attributes[gk]!, given[gk]!, arg_tok); }
-        if el_ex_object::fn_ref_source_captures(e, vars, conv[gk]!) {
+        if el_captures::fn_ref_source_captures(e, vars, conv[gk]!) {
           e.closure_args += [el::ClosureArgSite { callee: d, arg: gk, pos: el::start_pos_at(e, arg_tok) }];
         }
       }
