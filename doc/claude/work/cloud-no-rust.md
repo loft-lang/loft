@@ -25,6 +25,10 @@ half), and `selfhost/tests/called_parsed_once_test.loft` on built tools.  `lang_
 Two more came out of the same corpus jobs, and nobody has them: `selfhost/tests/called_layouts_test.loft`, where the call
 `lost_write_offers_place_return_fix_on_value_accessor` says something else than was recorded (the recorded text may be the old one), and
 `selfhost/tests/called_whole_test.loft`, the test that the store records can speak.  `store_records_test.loft` only ran out of its time.
+Four more in the corpus jobs on `integration-ready` compare with a recorded text: `called_test`, `called_libraries_test`,
+`called_compiled_test` and `called_placed_test` (its case `a_function_no_backend_carries_is_refused_by_its_name`: a refused build stops
+now and says so).  For each, hold both halves beside the rule, and record the text again only where both say the right thing.
+`run_stores_test` runs out of its time there: see what it repeats.
 
 **Then the tree of files, and row 45 of `PORT_WORK.md`.**
 
