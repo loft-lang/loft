@@ -293,7 +293,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
       }
       return null;
     }
-    el::refuse(e, "a range over this type: {type_kind(l.tp)}");
+    el::refuse(e, "a range over this type: {el_types::type_kind(l.tp)}");
     return null;
   }
   // `parse_in_range_body`: a bound that folds to a constant is the constant; any other is held
@@ -878,7 +878,7 @@ pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node
   el_ex_if::refuse_negated_captures(e, vars, filter!);
   t = el_ex_pattern::condition(e, vars, c, "the filter of a loop", el_ex_null::node_start(e, filter!));
   if t == null {
-    el::refuse(e, "a `for` filter that is not a boolean: {type_kind(c.tp)}");
+    el::refuse(e, "a `for` filter that is not a boolean: {el_types::type_kind(c.tp)}");
     return null;
   }
   el_ir::v_if(t!.code, ir::NdNull, ir::NdContinue { n: 0 })

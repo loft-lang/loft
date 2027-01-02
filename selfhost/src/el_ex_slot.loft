@@ -111,7 +111,7 @@ fn nullable_slot_write_of(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref
 // a field that reads the record it replaces is built apart (`el_ex_place_type::variant_field_reads`,
 // `@FR-E-Asgn`), so the slot copied is never one the literal has cleared.
 pub fn copies_slot(e: el::El, x: Ex, syn: integer) -> boolean {
-  is_nullable_wrapper(e, x.tp) && el_types::struct_enum_def(x.tp) == syn
+  el_types::is_nullable_wrapper(e, x.tp) && el_types::struct_enum_def(x.tp) == syn
 }
 
 // `@FR-L-Null-Which` — does `val` hold `S?` as the slot `__nullable<S>` stores it, tag first?
@@ -237,7 +237,7 @@ pub fn nullable_item_write(e: el::El, vars: el_vars::Vars, syn: integer, to: ir:
     return [];
   }
   given = el_types::peel_link(x.tp);
-  if is_nullable_wrapper(e, given) && el_types::struct_enum_def(el_types::base(given)) == syn {
+  if el_types::is_nullable_wrapper(e, given) && el_types::struct_enum_def(el_types::base(given)) == syn {
     return if e.first_pass { [] } else { [el::cl(e, "OpCopyRecord", [x.code, to, ir::NdInt { n: el::def(e, syn).known_type + 16384 }])] };
   }
   if struct_ref(e, el_types::base(given)) != el_ex_into::nullable_payload(e, syn) {
@@ -380,7 +380,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
   // (A view of a keyed member over a `vector<S?>` group's records — its loop variable, its
   // element — is typed as the `__nullable<S>` record itself; its slot is the same tagged one,
   // `@FR-Col-Group`, `@FR-L-Null-Tag`.)
-  syn = match x.tp { TyEnum { n, is_ref } => if is_ref && is_nullable_wrapper(e, x.tp) { n } else { -1 }, TyReference { n } => if is_nullable_wrapper(e, x.tp) { n } else { -1 }, _ => -1 };
+  syn = match x.tp { TyEnum { n, is_ref } => if is_ref && el_types::is_nullable_wrapper(e, x.tp) { n } else { -1 }, TyReference { n } => if el_types::is_nullable_wrapper(e, x.tp) { n } else { -1 }, _ => -1 };
   if syn < 0 {
     return ex(enum_slot_read(e, x.code, x.tp, vars), x.tp);
   }
@@ -436,7 +436,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
 
 // Is a value typed `at` a tagged `__nullable<S>` slot meeting a dense `S`?
 pub fn tagged_for_dense(e: el::El, at: ir::TypeT, to: ir::TypeT) -> boolean {
-  is_nullable_wrapper(e, at) && match to { TyReference { n } => n >= 0 && n == el_ex_into::nullable_payload(e, el_types::struct_enum_def(at)), _ => false }
+  el_types::is_nullable_wrapper(e, at) && match to { TyReference { n } => n >= 0 && n == el_ex_into::nullable_payload(e, el_types::struct_enum_def(at)), _ => false }
 }
 
 // `convert`'s tagged source (`@FR-L-Null-Which`, `@FR-N-Store`): a tagged slot stored where a
@@ -559,7 +559,7 @@ pub fn enum_slot_clear(e: el::El, slot: ir::Node) -> ir::Node {
 // the null sentinel where the slot's first word is zero: `if OpGetInt4(r, pos) == 0 nullref else
 // OpGetField(r, pos, E)`.  On the second pass, for a slot off a place a test may read twice.
 pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::Vars? = null) -> ir::Node {
-  if e.first_pass || !(tp is TyOptional) || el_types::struct_enum_def(el_types::base(tp)) < 0 || is_nullable_wrapper(e, tp) {
+  if e.first_pass || !(tp is TyOptional) || el_types::struct_enum_def(el_types::base(tp)) < 0 || el_types::is_nullable_wrapper(e, tp) {
     return code;
   }
   if vars != null && el_ex_link::call_returns_enum_slot(e, vars, code) {

@@ -1439,6 +1439,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A closure written again into a struct's field lets go of what the old one held.**  In `for i in 0..3 { h.f = fn() { p.n + i };
+p = P { n: i }; }` every `P` that the replaced closures had captured stayed in memory, and two such writes one after the
+other freed the value twice and stopped the program.  The `drop` of a captured struct ran twice where a later closure took
+the place of the one that held it, in a local as well as in a field (loft#3736).
+
 **A list of functions takes every operation a list has.**  `f.insert(0, g)` put another function of the list in the new
 place, `f.reverse()` mixed up the items or stopped the program, and a slice, `f[0] = f[2]!`, `f[0] = if c { g } else { h }`
 and `[for … { g }]` stopped it too or did not compile.  They now move and write whole items, in a generic function too.

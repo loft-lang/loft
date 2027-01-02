@@ -3031,7 +3031,7 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
       }
       // An argument typed `Unknown` is one already refused where it was read.
       if !e.first_pass && !el_types::is_unknown(t) {
-        el::refuse(e, "a call of an overload set with an argument of this type: {el_ex_base::type_kind(t)}");
+        el::refuse(e, "a call of an overload set with an argument of this type: {el_types::type_kind(t)}");
       }
       return -1;
     }

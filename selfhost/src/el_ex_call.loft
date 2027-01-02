@@ -75,7 +75,7 @@ use el_ex_closure;
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
 fn record_enum(e: el::El, t: ir::TypeT) -> boolean {
-  match el_types::base(t) { TyEnum { n: _, is_ref } => is_ref && !is_nullable_wrapper(e, t), _ => false }
+  match el_types::base(t) { TyEnum { n: _, is_ref } => is_ref && !el_types::is_nullable_wrapper(e, t), _ => false }
 }
 
 pub fn plain_kind(t: ir::TypeT) -> boolean {
@@ -937,7 +937,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // hold the handle's null, so absence arrives as the reference null.  Read through
     // `enum_slot_read`, which names a holder that is no place: `f(mk(i).code)` calls `mk` once
     // (`@FR-E-Once`).  An `E` parameter takes the slot as it lies, and its body reads the word.
-    if !e.first_pass && at is TyOptional && pt is TyOptional && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) {
+    if !e.first_pass && at is TyOptional && pt is TyOptional && el_types::struct_enum_def(el_types::base(at)) >= 0 && !el_types::is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) {
       sr = el_ex_slot::enum_slot_read(e, arg, at, vars);
       if sr != arg {
         if !(pt is TyOptional) {
@@ -949,7 +949,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     // `convert`'s tagged arm (`@FR-L-Null-Tag`): a `__nullable<S>` slot handed to an
     // `S?` parameter is read through its tag, so absence arrives as the reference null.
-    if is_nullable_wrapper(e, at) && pt is TyOptional && struct_ref(e, el_types::base(pt)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(at)) {
+    if el_types::is_nullable_wrapper(e, at) && pt is TyOptional && struct_ref(e, el_types::base(pt)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(at)) {
       if e.first_pass {
         conv += [arg];
         continue;
@@ -1109,7 +1109,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{el_convert::present_list_cure(e, at, pt)}{hidden_function(e, vars, arg)}");
         return null;
       }
-      refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
+      refuse_known(e, at, "an argument converted to its parameter: {el_types::type_kind(at)} to {el_types::type_kind(pt)}");
       return null;
     }
   }
@@ -1337,7 +1337,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     return ex(ir::NdCall { def_nr: d, args: list }, ret);
   }
   if !scalar(el_types::base(ret)) && !(ret is TyIterator) && !plain_fn && !plain_tuple {
-    el::refuse(e, "a call returning a heap value: {type_kind(el_types::base(ret))}");
+    el::refuse(e, "a call returning a heap value: {el_types::type_kind(el_types::base(ret))}");
     return null;
   }
   ex(el_ex_generic::wrap_cursor_keep_count(e, def, ret, ir::NdCall { def_nr: d, args: list }), ret)
@@ -1374,7 +1374,7 @@ pub fn vector_buffer_call(e: el::El, vars: el_vars::Vars, d: integer, list: vect
   // The element's `vector<…>` definition may be made later on pass 1; the buffer is minted
   // there all the same, as `add_defaults` mints it, so its number is pass 1's.
   if !(el_types::base(ret) is TyVector) || (!e.first_pass && (nm == "" || el::def_nr(e, "vector<{nm}>") < 0)) {
-    el::refuse(e, "a call delivering into a vector buffer of this type: {type_kind(ret)}");
+    el::refuse(e, "a call delivering into a vector buffer of this type: {el_types::type_kind(ret)}");
     return null;
   }
   buf = el_vars::work_ref(vars, ir::TyVector { inner: inner, dep: [] });
