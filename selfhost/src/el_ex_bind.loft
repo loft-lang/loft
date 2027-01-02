@@ -35,6 +35,7 @@ use el_expr::*;
 use el_field_places;
 use el_layout_ask;
 use el_ir_ask;
+use el_tuple_copy;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
 // field read off a record local that owns its store.
@@ -487,85 +488,6 @@ pub fn linked_tuple_record_member(e: el::El, vars: el_vars::Vars, target: intege
   }
 }
 
-// `Parser::is_struct_returning_call`: a call of a loft function with a body (`n_…`), or a struct
-// literal's block — what allocates a store of its own.  (`answers_caller_buffer` is a collection
-// return handed a caller buffer: no keyed result has one.)
-pub fn struct_returning_call(e: el::El, n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "n_") && !el_ir::is_null(el::body(e, def_nr).code[0] ?? ir::NdNull),
-    NdBlock { block } => block[0].name == "Object",
-    _ => false
-  }
-}
-
-// `Parser::join_arms`: the terminal value of every arm an `if` chain can answer — a block's is
-// its last operator's; an `ncc` block's are its tail `if`'s, its subject's holder read as the
-// subject's assignment — a `??` is a join too (loft#1157), and its holder, owned by nobody else,
-// is never an arm the bracket would protect.
-pub fn join_arms(e: el::El, n: ir::Node, out: vector<ir::Node>) {
-  match el_ir::unspan(n) {
-    NdIf { cond: _, t, f } => {
-      join_arms(e, t, out);
-      join_arms(e, f, out);
-    },
-    NdBlock { block } => {
-      bl = block[0];
-      if len(bl.operators) == 0 {
-        return;
-      }
-      if bl.name == "ncc" {
-        sv = -1;
-        sval = ir::NdNull;
-        for op in bl.operators {
-          match el_ir::unspan(op) {
-            NdSet { var: hv, inner: hval } => {
-              if sv < 0 && !(el_ir::unspan(hval) is NdNull) {
-                sv = hv;
-                sval = hval;
-              }
-            },
-            _ => {}
-          }
-        }
-        raw: vector<ir::Node> = [];
-        join_arms(e, bl.operators[-1]!, raw);
-        for a in raw {
-          if sv >= 0 && el_ir::unspan(a) == ir::NdVar { n: sv } {
-            out += [sval];
-          } else {
-            out += [a];
-          }
-        }
-        return;
-      }
-      // `f()!` handed on (`hand_over_discharged`) is `f()`: its temp owns nothing, so naming it
-      // protected the store of the argument `f` answered (loft#3252).
-      dv = own::discharged_value(n);
-      if dv != null {
-        out += [dv!];
-        return;
-      }
-      join_arms(e, bl.operators[-1]!, out);
-    },
-    _ => { out += [n]; }
-  }
-}
-
-// `bound_to_a_value_in`: the variables a value sets to something other than `null` inside it.
-pub fn bound_to_a_value_in(n: ir::Node, out: vector<integer>) {
-  match n {
-    NdSet { var: bv, inner: bi } => {
-      if !(el_ir::unspan(bi) is NdNull) && !out.contains(bv) {
-        out += [bv];
-      }
-    },
-    _ => {}
-  }
-  for c in el_ir::children(n) {
-    bound_to_a_value_in(c, out);
-  }
-}
-
 // `Parser::change_var_type`'s mint: a local bound for the first time to a vector registers
 // `vector<T>` where the bind's statement ends (a no-op where a literal made it already).
 pub fn first_vector_bind(e: el::El, vars: el_vars::Vars, v: integer, t: ir::TypeT, at: integer) {
@@ -740,7 +662,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
       }
       ktmp = el_vars::create_unique(vars, "_vcopy_rhs", ir::TyVector { inner: elm, dep: [] });
       el_vars::set_defined(vars, ktmp);
-      kstage = el_ex_literal::literal_store(e, vars, ktmp, krows!) + [el::cl(e, kop, [ir::NdVar { n: ktmp }, x.code, ir::NdInt { n: rec }])];
+      kstage = el_tuple_copy::literal_store(e, vars, ktmp, krows!) + [el::cl(e, kop, [ir::NdVar { n: ktmp }, x.code, ir::NdInt { n: rec }])];
       ksrc = ir::NdVar { n: ktmp };
     }
     return ex(ir::NdInsert { items: kstage + [el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, kop, [ir::NdVar { n: v }, ksrc, ir::NdInt { n: rec }])] }, ir::TyVoid);
@@ -771,7 +693,7 @@ pub fn vec_copy_ops(e: el::El, vars: el_vars::Vars, v: integer, src: ir::Node, e
   if el_ir::reads_var(src, v) {
     tmp = el_vars::create_unique(vars, "_vcopy_rhs", ir::TyVector { inner: elm, dep: [] });
     el_vars::set_defined(vars, tmp);
-    pre = el_ex_literal::literal_store(e, vars, tmp, r) + [el::cl(e, copy_op, [ir::NdVar { n: tmp }, src, ir::NdInt { n: rec }])];
+    pre = el_tuple_copy::literal_store(e, vars, tmp, r) + [el::cl(e, copy_op, [ir::NdVar { n: tmp }, src, ir::NdInt { n: rec }])];
     src_val = ir::NdVar { n: tmp };
   }
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });

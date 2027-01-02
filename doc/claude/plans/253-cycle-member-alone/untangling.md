@@ -48,7 +48,8 @@ The others are free once the join that this page comes with is merged.
 
 Counted by `probes/call_circles.py` (`--list` names every function, `--cuts` the order below).  370 functions in 59
 of the 89 files call around through another file.  The other 30 files hold none of them: moves alone can take those
-out.  Below 59 files the group only goes by handing functions down.
+out.  A file that holds only one or two of them leaves as well once those go up to their caller.  What moves cannot
+take apart is the 370 functions themselves: about 46,600 of the group's 143,700 lines.
 
 The large circle is 352 functions in 54 files.  They answer these questions:
 

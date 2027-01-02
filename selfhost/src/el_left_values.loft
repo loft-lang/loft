@@ -18,12 +18,12 @@
 use ir;
 use syntax::*;
 use el;
-use el_ir;
 use el_types;
 use el_vars;
 use el_length;
 use el_ex_assign;
 use el_ex_into;
+use el_ir;
 
 // The name an own value is held under: what tells its bind from the statement it came out of.
 const HELD = "value";
@@ -47,43 +47,6 @@ const ANYWHERE = 63;
 pub struct Ahead {
   pub steps: vector<ir::Node>,
   pub write: integer
-}
-
-// The assignment `n` with its value made first, where its right side can leave the statement; null
-// for every other node.  A name bound here for the first time holds nothing yet, and a number, a
-// `fn` or a file is written once it is there.
-pub fn value_first(e: el::El, vars: el_vars::Vars, n: integer) -> Ahead? {
-  if e.first_pass {
-    return null;
-  }
-  match e.p.nodes[n] {
-    SAssign { at, fixed, op, target, e: rhs } => {
-      if rhs == null || (op != "=" && op != "+=") || makes_value(e, target) || !holds_a_value(e, vars, target) {
-        return null;
-      }
-      // (A slot that holds `S?` in place gives and takes the `S?` a program names.)
-      place_tp = el_ex_assign::append_place(e, vars, target).tp;
-      value_tp = el_ex_into::slot_value_type(e, place_tp);
-      held = held_type(op, value_tp);
-      in_slot = e.p.nodes[target] is STupleGet || (place_tp is TyEnum && value_tp is TyOptional);
-      if held is TyVoid || exits(e, rhs!, false, [], 0) & touched_by(op, held, in_slot) == 0 {
-        return null;
-      }
-      past = el::past_node(e, rhs!) - 1;
-      steps: vector<ir::Node> = [];
-      place = lift_indices(e, vars, target, rhs!, steps);
-      v = el_vars::create_unique(vars, HELD, held);
-      el_vars::set_defined(vars, v);
-      vars.annotated += [v];
-      e.p.nodes += [SName { at: past, name: el_vars::name_of(vars, v), member: "", made: true }];
-      name = len(e.p.nodes) - 1;
-      e.p.nodes += [SAssign { at: at, fixed: false, op: "=", target: name, e: rhs! }];
-      steps += [el_ex_assign::expression(e, vars, len(e.p.nodes) - 1).code];
-      e.p.nodes += [SAssign { at: at, fixed: fixed, op: op, target: place, e: name }];
-      Ahead { steps: steps, write: len(e.p.nodes) - 1 }
-    },
-    _ => null
-  }
 }
 
 // Is this the bind that makes such a value?
@@ -219,51 +182,6 @@ fn hands(e: el::El, n: integer, name: text) -> boolean {
   false
 }
 
-// `@FR-E-Left` — the place reads its indices before the value is made: each one the value may
-// change is read into a name of its own, in source order.  Answers the place that takes them.
-fn lift_indices(e: el::El, vars: el_vars::Vars, n: integer, rhs: integer, steps: vector<ir::Node>) -> integer {
-  match e.p.nodes[n] {
-    SMember { at, e: inner, name, args, call } => if !call && inner != null {
-      held = lift_indices(e, vars, inner!, rhs, steps);
-      if held != inner! {
-        e.p.nodes += [SMember { at: at, e: held, name: name, args: args, call: false }];
-        return len(e.p.nodes) - 1;
-      }
-    },
-    STupleGet { at, e: inner, index } => if inner != null {
-      held = lift_indices(e, vars, inner!, rhs, steps);
-      if held != inner! {
-        e.p.nodes += [STupleGet { at: at, e: held, index: index }];
-        return len(e.p.nodes) - 1;
-      }
-    },
-    SIndex { at, e: inner, keys, range, inclusive, hi, limit, spatial } => if inner != null && !range {
-      held = lift_indices(e, vars, inner!, rhs, steps);
-      own_keys: vector<integer> = [];
-      moved = held != inner!;
-      for k in keys {
-        if stays_put(e, vars, k, rhs) {
-          own_keys += [k];
-          continue;
-        }
-        x = el_ex_assign::expression(e, vars, k);
-        t = el_vars::create_unique(vars, "_index", el_types::without_deps(x.tp));
-        el_vars::set_defined(vars, t);
-        steps += [el_ir::v_set(t, x.code)];
-        e.p.nodes += [SName { at: el::past_node(e, k) - 1, name: el_vars::name_of(vars, t), member: "", made: true }];
-        own_keys += [len(e.p.nodes) - 1];
-        moved = true;
-      }
-      if moved {
-        e.p.nodes += [SIndex { at: at, e: held, keys: own_keys, range: range, inclusive: inclusive, hi: hi, limit: limit, spatial: spatial }];
-        return len(e.p.nodes) - 1;
-      }
-    },
-    _ => {}
-  }
-  n
-}
-
 // Does the index `k` read the same after the value is made as before it: a literal, or a local that
 // neither the value nor a closure writes?
 fn stays_put(e: el::El, vars: el_vars::Vars, k: integer, rhs: integer) -> boolean {
@@ -310,4 +228,86 @@ fn names(e: el::El, n: integer, name: text) -> boolean {
     }
   }
   false
+}
+
+// `@FR-E-Left` — the place reads its indices before the value is made: each one the value may
+// change is read into a name of its own, in source order.  Answers the place that takes them.
+pub fn lift_indices(e: el::El, vars: el_vars::Vars, n: integer, rhs: integer, steps: vector<ir::Node>) -> integer {
+  match e.p.nodes[n] {
+    SMember { at, e: inner, name, args, call } => if !call && inner != null {
+      held = lift_indices(e, vars, inner!, rhs, steps);
+      if held != inner! {
+        e.p.nodes += [SMember { at: at, e: held, name: name, args: args, call: false }];
+        return len(e.p.nodes) - 1;
+      }
+    },
+    STupleGet { at, e: inner, index } => if inner != null {
+      held = lift_indices(e, vars, inner!, rhs, steps);
+      if held != inner! {
+        e.p.nodes += [STupleGet { at: at, e: held, index: index }];
+        return len(e.p.nodes) - 1;
+      }
+    },
+    SIndex { at, e: inner, keys, range, inclusive, hi, limit, spatial } => if inner != null && !range {
+      held = lift_indices(e, vars, inner!, rhs, steps);
+      own_keys: vector<integer> = [];
+      moved = held != inner!;
+      for k in keys {
+        if stays_put(e, vars, k, rhs) {
+          own_keys += [k];
+          continue;
+        }
+        x = el_ex_assign::expression(e, vars, k);
+        t = el_vars::create_unique(vars, "_index", el_types::without_deps(x.tp));
+        el_vars::set_defined(vars, t);
+        steps += [el_ir::v_set(t, x.code)];
+        e.p.nodes += [SName { at: el::past_node(e, k) - 1, name: el_vars::name_of(vars, t), member: "", made: true }];
+        own_keys += [len(e.p.nodes) - 1];
+        moved = true;
+      }
+      if moved {
+        e.p.nodes += [SIndex { at: at, e: held, keys: own_keys, range: range, inclusive: inclusive, hi: hi, limit: limit, spatial: spatial }];
+        return len(e.p.nodes) - 1;
+      }
+    },
+    _ => {}
+  }
+  n
+}
+
+// The assignment `n` with its value made first, where its right side can leave the statement; null
+// for every other node.  A name bound here for the first time holds nothing yet, and a number, a
+// `fn` or a file is written once it is there.
+pub fn value_first(e: el::El, vars: el_vars::Vars, n: integer) -> Ahead? {
+  if e.first_pass {
+    return null;
+  }
+  match e.p.nodes[n] {
+    SAssign { at, fixed, op, target, e: rhs } => {
+      if rhs == null || (op != "=" && op != "+=") || makes_value(e, target) || !holds_a_value(e, vars, target) {
+        return null;
+      }
+      // (A slot that holds `S?` in place gives and takes the `S?` a program names.)
+      place_tp = el_ex_assign::append_place(e, vars, target).tp;
+      value_tp = el_ex_into::slot_value_type(e, place_tp);
+      held = held_type(op, value_tp);
+      in_slot = e.p.nodes[target] is STupleGet || (place_tp is TyEnum && value_tp is TyOptional);
+      if held is TyVoid || exits(e, rhs!, false, [], 0) & touched_by(op, held, in_slot) == 0 {
+        return null;
+      }
+      past = el::past_node(e, rhs!) - 1;
+      steps: vector<ir::Node> = [];
+      place = lift_indices(e, vars, target, rhs!, steps);
+      v = el_vars::create_unique(vars, HELD, held);
+      el_vars::set_defined(vars, v);
+      vars.annotated += [v];
+      e.p.nodes += [SName { at: past, name: el_vars::name_of(vars, v), member: "", made: true }];
+      name = len(e.p.nodes) - 1;
+      e.p.nodes += [SAssign { at: at, fixed: false, op: "=", target: name, e: rhs! }];
+      steps += [el_ex_assign::expression(e, vars, len(e.p.nodes) - 1).code];
+      e.p.nodes += [SAssign { at: at, fixed: fixed, op: op, target: place, e: name }];
+      Ahead { steps: steps, write: len(e.p.nodes) - 1 }
+    },
+    _ => null
+  }
 }

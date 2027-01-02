@@ -8,10 +8,10 @@ use el;
 use el_ir;
 use el_types;
 use el_vars;
-use el_ex_assign;
-use el_ex_tuple;
 use binds;
 use scope_par_writes;
+use el_ex_assign;
+use el_ex_tuple;
 use el_expr;
 
 fn is_mutating_op(nm: text) -> boolean {

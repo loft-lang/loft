@@ -54,6 +54,12 @@ use el_closure_slots;
 use el_captures;
 use el_field_places;
 use el_ir_ask;
+use el_ex_operator;
+use el_field_read;
+use el_group_ask;
+use el_syntax_text;
+use el_field_write;
+use el_tuple_copy;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -522,7 +528,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // plain scalar is copied as the scalar is — `closure_attr_type` reads `peel_link`.)
         match ct {
           TyRefVar { inner: rvi } => {
-            if record_type(e, rvi) || el_types::base(rvi) is TyVector || el_types::base(rvi) is TyFunction || el_types::plain_scalar(el_types::base(rvi)) || el_convert::plain_enum(el_types::base(rvi)) || el_types::base(rvi) is TyText {
+            if record_type(e, rvi) || el_types::base(rvi) is TyVector || el_types::base(rvi) is TyFunction || el_types::plain_scalar(el_types::base(rvi)) || el_types::plain_enum(el_types::base(rvi)) || el_types::base(rvi) is TyText {
               ct = rvi;
             }
           },
@@ -643,7 +649,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         heap = record_type(e, ct) || el_types::struct_enum(el_types::base(ct)) || el_types::base(ct) is TyVector || el_types::keyed_kind(el_types::base(ct));
         // (A generator's handle is held in the record as it is, as Rust's `closure_attr_type` keeps it.)
-        scalar_cap = el_types::plain_scalar(el_types::base(ct)) || el_convert::plain_enum(el_types::base(ct)) || el_types::base(ct) is TyText || el_types::base(ct) is TyIterator;
+        scalar_cap = el_types::plain_scalar(el_types::base(ct)) || el_types::plain_enum(el_types::base(ct)) || el_types::base(ct) is TyText || el_types::base(ct) is TyIterator;
         fn_cap = el_types::base(ct) is TyFunction;
         tuple_cap = match ct {
           TyTuple { elems: _ } => !written.contains(c) && tuple_cap_elem(e, ct),
@@ -804,7 +810,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
               mct = mcap.tp;
             }
           }
-          mscalar = el_types::plain_scalar(el_types::base(mct)) || el_convert::plain_enum(el_types::base(mct)) || el_types::base(mct) is TyText;
+          mscalar = el_types::plain_scalar(el_types::base(mct)) || el_types::plain_enum(el_types::base(mct)) || el_types::base(mct) is TyText;
           // (A hand-off to a `&` parameter is a write the name walk does not see.)
           if !written.contains(mc) && mcv >= 0 && !vars.vars[mcv].argument && mscalar && (el_vars::tp(vars, mcv) is TyRefVar) {
             refuse_link_write(e, at, mc);
@@ -1333,9 +1339,9 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
     // `@FR-L-CapRef`: the slot of a link to a member of a group holds the record its path named.
     // Beside it stands the link itself, where the function binds it more than once.
-    itself = "{cslot}{el_link_records::LINK_SLOT}";
+    itself = "{cslot}{el_field_places::LINK_SLOT}";
     if el_types::attr_nr(el::def(e, rd), itself) >= 0 && (cv >= 0 || relayed) {
-      from_link = if cv >= 0 { ir::NdVar { n: cv } } else { el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: el_field_places::field_position(e, e.closure_rec, "{oslot}{el_link_records::LINK_SLOT}") }]) };
+      from_link = if cv >= 0 { ir::NdVar { n: cv } } else { el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: el_field_places::field_position(e, e.closure_rec, "{oslot}{el_field_places::LINK_SLOT}") }]) };
       ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: el_field_places::field_position(e, rd, itself) }, from_link])];
     }
     if cv >= 0 && c.link.held >= 0 {
@@ -1386,8 +1392,8 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
         ops += [el::cl(e, "OpCopyRecord", [el::cl(e, "OpGetField", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }, ir::NdInt { n: iek }]), el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: el_field_places::field_position(e, rd, cslot) }, ir::NdInt { n: iek }]), ir::NdInt { n: iek }])];
         continue;
       }
-      outer_rd = if oa >= 0 { field_get(e, e.closure_rec, oa, ir::NdVar { n: e.closure_var }) } else { null };
-      rd_node2 = field_get(e, rd, a, ir::NdVar { n: w });
+      outer_rd = if oa >= 0 { el_field_read::field_get(e, e.closure_rec, oa, ir::NdVar { n: e.closure_var }) } else { null };
+      rd_node2 = el_field_read::field_get(e, rd, a, ir::NdVar { n: w });
       wr2 = if rd_node2 == null || outer_rd == null { null } else if el_types::base(c.tp) is TyText { el::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: el_field_places::field_position(e, rd, cslot) }, outer_rd!]) } else { el_ex_place_type::place_write(e, rd_node2!, outer_rd!) };
       if wr2 == null {
         el::refuse(e, "a lambda capture written into its closure record");
@@ -1437,7 +1443,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
       ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: el_field_places::field_position(e, rd, cslot) }, ir::NdVar { n: cv }])];
       continue;
     }
-    rd_node = field_get(e, rd, a, ir::NdVar { n: w });
+    rd_node = el_field_read::field_get(e, rd, a, ir::NdVar { n: w });
     // `@FR-L-CapScalar` — a link to a text field or element is read through its place.
     held = if el_ex_vector::store_text_link(vars, cv) { el_ex_vector::store_link_read(e, cv) } else { ir::NdVar { n: cv } };
     // A text field of the fresh record is set, not replaced (`OpSetText`).
@@ -1488,7 +1494,7 @@ pub fn capture_record_at(e: el::El, n: ir::Node) -> integer {
         return -1;
       }
       // (The slot of a captured link holds the record its list is a field of.)
-      held = el_link_records::captured_record(e, n);
+      held = el_group_ask::captured_record(e, n);
       if held != null {
         return match held! { TyReference { n: hn } => if el::def(e, hn).def_type == el::DT_STRUCT { hn } else { -1 }, _ => -1 };
       }
@@ -1704,7 +1710,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
     }
     x = read_for_capture(e, vars, rhs, cap_tp);
     velm = match cap_base { TyVector { inner: vei } => vei, _ => ir::TyVoid };
-    vrec = el_ex_vector::append_row(e, velm);
+    vrec = el_ex_base::append_row(e, velm);
     if vrec >= 0 {
       el_vars::in_use(vars, e.closure_var, true);
       place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: el_field_places::field_position(e, e.closure_rec, cslot) }]);
@@ -1784,7 +1790,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
   val = x.code;
   vt = x.tp;
   if op != "=" {
-    r = call_op(e, vars, op[..-1], [cur.code, x.code], [cur.tp, x.tp], spelled: op);
+    r = el_ex_operator::call_op(e, vars, op[..-1], [cur.code, x.code], [cur.tp, x.tp], spelled: op);
     if el_types::is_unknown(r.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -1797,7 +1803,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
     return ex(ir::NdNull, ir::TyVoid);
   }
   el_vars::in_use(vars, e.closure_var, true);
-  ex(el_ex_object::set_field(e, e.closure_rec, a, ir::NdVar { n: e.closure_var }, conv!), ir::TyVoid)
+  ex(el_field_write::set_field(e, e.closure_rec, a, ir::NdVar { n: e.closure_var }, conv!), ir::TyVoid)
 }
 
 // A capture pass 1 could not type (`count = len(w.items)`, `w`'s struct declared below): the
@@ -1946,7 +1952,7 @@ pub fn add_field_exit_slots(e: el::El) {
         TyReference { n, dep } => if len(dep) > 0 { n } else { -1 },
         _ => -1
       };
-      if at.hidden || at.name.starts_with("__") || at.name.ends_with("__own") || at.name.ends_with("#exit") || at.name.ends_with("__clos") || at.name.ends_with(el_link_records::LINK_SLOT) || held < 0 {
+      if at.hidden || at.name.starts_with("__") || at.name.ends_with("__own") || at.name.ends_with("#exit") || at.name.ends_with("__clos") || at.name.ends_with(el_field_places::LINK_SLOT) || held < 0 {
         continue;
       }
       if ir::def_label(el::def(e, held)).starts_with("__cell_") || el::def(e, held).name == "__fn_record" {
@@ -2355,20 +2361,6 @@ fn root_name(e: el::El, n: integer) -> text {
     SIndex { e: ie } => if ie == null { "" } else { root_name(e, ie!) },
     _ => ""
   }
-}
-
-// Does the syntax at `n` name `name` anywhere?
-pub fn mentions_name(e: el::El, n: integer, name: text) -> boolean {
-  match e.p.nodes[n] {
-    SName { name: nm, member } => if member == "" && nm == name { return true; },
-    _ => {}
-  }
-  for c in el_length::children(e, n) {
-    if mentions_name(e, c, name) {
-      return true;
-    }
-  }
-  false
 }
 
 // `views_of`: does `code` read a local whose borrows name `v` (a view of it)?
@@ -2805,7 +2797,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
           _ => {}
         }
         if (el_ir_ask::is_scalar(wb0) || wb0 is TyText) && !(ht0 is TyNull) {
-          if !el_types::is_equal(e, ht0, w) && stored(e, vars, ex(ir::NdVar { n: 0 }, ht0), w) == null {
+          if !el_types::is_equal(e, ht0, w) && el_ex_operator::stored(e, vars, ex(ir::NdVar { n: 0 }, ht0), w) == null {
             e.nstore_what = prev_tw;
             return null;
           }
@@ -2844,7 +2836,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     } else if ht is TyNull {
       if !(w is TyOptional) && !e.first_pass { _ = el_convert::nstore_null_report(e, w, e.nstore_what, e.at); }
       el_expr::null_of(e, el_types::without_deps(el_types::base(w)))
-    } else { stored(e, vars, ex(src, ht), w) };
+    } else { el_ex_operator::stored(e, vars, ex(src, ht), w) };
     e.nstore_what = prev_tw;
     if c == null {
       return null;
@@ -2853,7 +2845,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     // copy a hand-written `(t.0, …)` gets (`tuple_member_owned_copy`).
     ct = w;
     if held >= 0 && nested_sub == null && !(ht is TyNull) {
-      oc = el_ex_tuple::member_owned_copy(e, vars, held, c!, el_types::with_deps(w, [held]));
+      oc = el_tuple_copy::member_owned_copy(e, vars, held, c!, el_types::with_deps(w, [held]));
       if oc == null {
         return null;
       }
@@ -2898,9 +2890,9 @@ fn answers_field_of(e: el::El, n: integer, c: text) -> boolean {
     SMember { e: re, call } => !call && re != null && match e.p.nodes[re!] { SName { name: rn, member: rm } => rn == c && rm == "", _ => false },
     // (A branch, a match or a block that mentions the capture at all is taken as one: its arms'
     // answers are delivered by the accumulator, and what they borrow is not reproduced.)
-    SIf { then: _ } => mentions_name(e, n, c),
-    SBlock { stmts: _ } => mentions_name(e, n, c),
-    SMatch { arms: _ } => mentions_name(e, n, c),
+    SIf { then: _ } => el_syntax_text::mentions_name(e, n, c),
+    SBlock { stmts: _ } => el_syntax_text::mentions_name(e, n, c),
+    SMatch { arms: _ } => el_syntax_text::mentions_name(e, n, c),
     _ => false
   }
 }

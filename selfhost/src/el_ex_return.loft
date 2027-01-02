@@ -24,19 +24,14 @@ use el_expressions;
 use el_materialize;
 use el_ex_assign;
 use el_ex_closure;
-use el_ex_place;
 use el_ex_place_literal;
 use el_ex_call;
-use el_ex_literal;
-use el_ex_vector;
 use el_ex_copy;
 use el_ex_deliver;
 use el_ex_deliver_lambda;
 use el_ex_deliver_syntax;
 use el_ex_deliver_arms;
-use el_ex_link;
 use el_ex_null;
-use el_ex_if;
 use el_ex_bind;
 use el_ex_tuple;
 use el_ex_tail_view;
@@ -49,6 +44,12 @@ use el_syntax_text;
 use el_expr::*;
 use el_ir_ask;
 use el_tret;
+use el_ex_operator;
+use el_field_read;
+use el_return_buffer;
+use el_deliver_ask;
+use el_ex_text_return;
+use el_def_place_return;
 
 // Is `t` a tuple of functions and scalars (`(fn() -> integer, integer)`)?  It is answered on the
 // stack, as a tuple of scalars is.
@@ -93,7 +94,7 @@ fn convert_scalar_tuple_return(e: el::El, vars: el_vars::Vars, code: ir::Node, s
         mc = if hm is TyNull {
           if el_types::type_var(e, wm) >= 0 { el_ir::v_block([ir::NdNull], wfull, "tvnull") } else { el_expr::null_of(e, wm) }
         } else {
-          stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional || el_types::type_var(e, wm) >= 0) { wfull } else { wm })
+          el_ex_operator::stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional || el_types::type_var(e, wm) >= 0) { wfull } else { wm })
         };
         if mc == null {
           refuse_known(e, hm, "a `return` tuple member its declared type converts: {el_types::type_kind(hm)} to {el_types::type_kind(wm)}");
@@ -189,7 +190,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         },
         _ => {}
       }
-      ex(el_ex_literal::empty_literal_to(e, vars, vt), vt)
+      ex(el_ex_base::empty_literal_to(e, vars, vt), vt)
     } else {
       el_ex_assign::expression(e, vars, x!)
     };
@@ -238,9 +239,9 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       if !e.first_pass && el_ir::unspan(v.code) is NdIf && !picks_from_local(e, vars, v.code) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-    } else if (v.tp is TyOptional) && !(result is TyOptional && el_ex_link::enum_slot_form(e, result, el::def(e, e.context).returned_ref, el::def(e, e.context).returned_const)) && !el_types::is_nullable_wrapper(e, v.tp) && !el_types::is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
+    } else if (v.tp is TyOptional) && !(result is TyOptional && el_field_read::enum_slot_form(e, result, el::def(e, e.context).returned_ref, el::def(e, e.context).returned_const)) && !el_types::is_nullable_wrapper(e, v.tp) && !el_types::is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
       // (An `E?` member under an `E?` result too: absent where its slot is empty, `@FR-L-Null-Which`.)
-      slot_read = el_ex_slot::enum_slot_read(e, v.code, v.tp, vars);
+      slot_read = el_field_read::enum_slot_read(e, v.code, v.tp, vars);
       whole = slot_read == v.code;
       v = ex(slot_read, v.tp);
       if !whole && (result is TyOptional) && !el::def(e, e.context).returned_ref && el_ir::unspan(slot_read) is NdIf && !picks_from_local(e, vars, slot_read) {
@@ -273,24 +274,24 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if !e.first_pass && el_types::base(v.tp) is TyFunction && el_types::base(result) is TyFunction && !el_types::fn_stands_for(el_types::base(v.tp), el_types::base(result)) {
-      el::diag_error(e, el_syntax_text::node_start(e, x!), "expected {el_type_text::source_type_name(e, result)}, got {el_type_text::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
+      el::diag_error(e, el_syntax_text::node_start(e, x!), "expected {el_type_text::source_type_name(e, result)}, got {el_type_text::source_type_name(e, v.tp)} on return{el_type_text::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // `validate_convert("return", …)`: a plain scalar or text the result does not take.
     if !e.first_pass && el_ex_call::plain_kind(el_types::base(v.tp)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_types::plain_scalar(el_types::base(result)) && el_types::plain_scalar(el_types::base(v.tp))) && ((el_types::base(v.tp) is TyText) != (el_types::base(result) is TyText)) && !el_convert::asks_flag(v.tp, result) {
-      el::diag_error(e, el_syntax_text::node_start(e, x!), "expected {el_type_text::source_type_name(e, result)}, got {el_type_text::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
+      el::diag_error(e, el_syntax_text::node_start(e, x!), "expected {el_type_text::source_type_name(e, result)}, got {el_type_text::source_type_name(e, v.tp)} on return{el_type_text::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // @FR-B-RefType-Return — a `-> &T` function's `return` hands back the place itself.
     if el::def(e, e.context).returned_ref {
-      prep = el_ex_link::prepare_place_return_expr(e, vars, v.code, v.tp, result);
+      prep = el_def_place_return::prepare_place_return_expr(e, vars, v.code, v.tp, result);
       if prep != null {
         return ex(ir::NdReturn { inner: prep!.code }, ir::TyNever);
       }
       if v.tp is TyNull {
         return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
       }
-      if el_types::is_nullable_wrapper(e, result) || el_ex_link::enum_slot_form(e, result, true, el::def(e, e.context).returned_const) {
+      if el_types::is_nullable_wrapper(e, result) || el_field_read::enum_slot_form(e, result, true, el::def(e, e.context).returned_const) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       rc = el_convert::convert_store(e, vars, v.code, v.tp, result);
@@ -326,7 +327,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       }
       prev_rf = e.nstore_at;
       e.nstore_at = el_ex_null::value_start(e, x!);
-      rt = stored(e, vars, v, result);
+      rt = el_ex_operator::stored(e, vars, v, result);
       e.nstore_at = prev_rf;
       return ex(ir::NdReturn { inner: rt ?? v.code }, ir::TyNever);
     }
@@ -335,7 +336,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     // else in the body.
     renamed = match el_ir::unspan(v.code) { NdVar { n } => el_ir_ask::hidden_param(e, vars, n), _ => false };
     // (A branch with a call arm binds the buffer alone: its parameter arms are copied in below.)
-    call_branch = el_types::base(result) is TyVector && branch_value(el_ir::unspan(v.code)) && len(el_ex_deliver_arms::arm_call_refs(e, vars, v.code)) > 0;
+    call_branch = el_types::base(result) is TyVector && el_deliver_ask::branch_value(el_ir::unspan(v.code)) && len(el_ex_deliver_arms::arm_call_refs(e, vars, v.code)) > 0;
     if el_types::base(result) is TyVector && !call_branch {
       merge_vector_params(e, vars, v);
     }
@@ -349,7 +350,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
         el_ex_base::name_buffer_ahead(e);
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-      obuf = vector_buffer(e, vars);
+      obuf = el_return_buffer::vector_buffer(e, vars);
       oba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
       if oba < 0 && obuf >= 0 {
         oba = el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, obuf));
@@ -370,9 +371,9 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
             ocall = rename_var(ocall, oref, obuf);
             el_vars::unregister_work_ref(vars, oref);
           }
-          return ex(ir::NdReturn { inner: el_ir::respan(v.code, buffer_chain(e, ocall, obuf, el::def(e, e.context).returned[0] ?? result)) }, ir::TyNever);
+          return ex(ir::NdReturn { inner: el_ir::respan(v.code, el_return_buffer::buffer_chain(e, ocall, obuf, el::def(e, e.context).returned[0] ?? result)) }, ir::TyNever);
         }
-        orow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: ori } => ori, _ => ir::TyVoid });
+        orow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner: ori } => ori, _ => ir::TyVoid });
         if oref >= 0 && orow >= 0 {
           el_trace::retpromo(e, vars, oref, "Bind");
           ob_nd = ir::NdVar { n: obuf };
@@ -387,10 +388,10 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     }
     // (`return <branch>` with a call arm: `Bind` on the call's own work ref, which the buffer takes
     // the place of on the second pass, every other arm copied in, `deliver_mid_vector_returns`.)
-    if el_types::base(result) is TyVector && branch_value(el_ir::unspan(v.code)) && el::def(e, e.context).def_type != el::DT_GENERIC && (len(el_ex_deliver_arms::arm_call_refs(e, vars, v.code)) > 0 || (result is TyOptional && !e.first_pass && !literals_wait(e, vars, v.code))) {
-      cbuf = vector_buffer(e, vars);
+    if el_types::base(result) is TyVector && el_deliver_ask::branch_value(el_ir::unspan(v.code)) && el::def(e, e.context).def_type != el::DT_GENERIC && (len(el_ex_deliver_arms::arm_call_refs(e, vars, v.code)) > 0 || (result is TyOptional && !e.first_pass && !literals_wait(e, vars, v.code))) {
+      cbuf = el_return_buffer::vector_buffer(e, vars);
       cba = if cbuf >= 0 { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, cbuf)) } else { -1 };
-      crow = if e.first_pass { 0 } else { el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: cri } => cri, _ => ir::TyVoid }) };
+      crow = if e.first_pass { 0 } else { el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner: cri } => cri, _ => ir::TyVoid }) };
       if cba >= 0 && crow >= 0 {
         // (A `vector<T>?` branch with no call arm has nothing to bind: each arm is copied in.)
         for first_ref in el_ex_deliver_arms::arm_call_refs(e, vars, v.code) {
@@ -423,9 +424,9 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     // element of it — is copied into the buffer where it is returned (`Parser::parse_return`), an
     // absent one staying absent: the caller's own vector is never handed back (`@FR-F-Ret`).
     if result is TyOptional && el_types::base(result) is TyVector && !e.first_pass && el::def(e, e.context).def_type != el::DT_GENERIC && views_a_parameter(e, vars, v.code) {
-      wbuf = vector_buffer(e, vars);
+      wbuf = el_return_buffer::vector_buffer(e, vars);
       wba = if wbuf >= 0 { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, wbuf)) } else { -1 };
-      wrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: wri } => wri, _ => ir::TyVoid });
+      wrow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner: wri } => wri, _ => ir::TyVoid });
       if wba >= 0 && wrow >= 0 {
         wret = el::def(e, e.context).returned[0] ?? result;
         e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(wret)), [wba]) }];
@@ -442,7 +443,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       match el_ir::unspan(v.code) {
         NdVar { n: rlv } => {
           olr = el_vars::var(vars, "__ref_1", el_vars::Made);
-          olrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: oli } => oli, _ => ir::TyVoid });
+          olrow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner: oli } => oli, _ => ir::TyVoid });
           if !vars.vars[rlv].argument && el_types::base(el_vars::tp(vars, rlv)) is TyVector && olr >= 0 && vars.vars[olr].argument && !el_types::deps(el_vars::tp(vars, rlv)).contains(olr) && olrow >= 0 {
             olb = ir::NdVar { n: olr };
             return ex(ir::NdInsert { items: copy_view_into(e, olb, v.code, olrow) + [ir::NdReturn { inner: olb }] }, ir::TyNever);
@@ -467,7 +468,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
               }
               return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
             }
-            lvbf = vector_buffer(e, vars);
+            lvbf = el_return_buffer::vector_buffer(e, vars);
             lvba = if lvbf >= 0 { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, lvbf)) } else { -1 };
             if lvba >= 0 {
               lvpr = el::def(e, e.context).returned[0] ?? result;
@@ -475,7 +476,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
                 e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: el_types::with_deps(el_types::base(lvpr), el_types::deps(lvpr) + [lvba]) }];
               }
             }
-            lvrw = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: lvi } => lvi, _ => ir::TyVoid });
+            lvrw = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner: lvi } => lvi, _ => ir::TyVoid });
             if lvbf >= 0 && lvrw >= 0 {
               lvb = ir::NdVar { n: lvbf };
               return ex(ir::NdInsert { items: copy_view_into(e, lvb, v.code, lvrw) + [ir::NdReturn { inner: lvb }] }, ir::TyNever);
@@ -496,7 +497,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
             // (…and on the second, where it is copied into the buffer, the result names the
             // buffer in the parameter's place.)
             // (The buffer's attribute by its variable's name: renamed onto a local, it is that.)
-            obf = vector_buffer(e, vars);
+            obf = el_return_buffer::vector_buffer(e, vars);
             oba = if obf >= 0 { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, obf)) } else { -1 };
             if oba >= 0 {
               opr2 = el::def(e, e.context).returned[0] ?? result;
@@ -509,7 +510,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
               }
               e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: el_types::with_deps(el_types::base(opr2), ods) }];
             }
-            orw = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+            orw = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
             if obf >= 0 && orw >= 0 {
               ob = ir::NdVar { n: obf };
               return ex(ir::NdInsert { items: copy_view_into(e, ob, v.code, orw) + [ir::NdReturn { inner: ob }] }, ir::TyNever);
@@ -526,7 +527,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
           of_held = of_root >= 0 && !(v.tp is TyOptional) && (starts_with(el_vars::label(vars, of_root), "__ref_") || el_ex_base::in_a_work_ref(vars, el_vars::tp(vars, of_root)));
           // (A dense part of a local, or of a call's answer, is copied in where it stands, as under
           // a dense result: the `?` is the result's, not the value's.)
-          of_call = len(ofa) > 0 && match el_ir::unspan(ofa[0]!) { NdCall { def_nr: ofcd, args: ofca } => ofcd >= 0 && (binds::loft_named(el::def(e, ofcd).name) || (el::def(e, ofcd).name == "OpGetField" && len(ofca) > 0 && arm_projects_call(e, ofa[0]!))), _ => false };
+          of_call = len(ofa) > 0 && match el_ir::unspan(ofa[0]!) { NdCall { def_nr: ofcd, args: ofca } => ofcd >= 0 && (binds::loft_named(el::def(e, ofcd).name) || (el::def(e, ofcd).name == "OpGetField" && len(ofca) > 0 && el_ir_ask::arm_projects_call(e, ofa[0]!))), _ => false };
           of_part = ofn == "OpGetField" && !(v.tp is TyOptional) && !of_held && (of_call || of_root >= 0 || (ofroot >= 0 && !vars.vars[ofroot].argument));
           // (…and what is read through a local, `for p in ps { return p.xs; }`: the local may be the
           // record's only owner, and its release follows the copy.)
@@ -550,8 +551,8 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
               }
               return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
             }
-            ofbuf = vector_buffer(e, vars);
-            ofrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+            ofbuf = el_return_buffer::vector_buffer(e, vars);
+            ofrow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
             if ofbuf >= 0 && ofrow >= 0 {
               ofba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
               if ofba < 0 {
@@ -587,7 +588,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
             }
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
-          ce_buf = vector_buffer(e, vars);
+          ce_buf = el_return_buffer::vector_buffer(e, vars);
           ce_whole = el_ex_deliver::whole_copy_into(e, v.code, ce_buf, result);
           if ce_whole != null {
             return ex(ir::NdReturn { inner: ce_whole! }, ir::TyNever);
@@ -599,8 +600,8 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     // (A fresh literal from a `vector<T>?` function is returned as it is too: a trailing one is
     // the tail the delivery renames the buffer onto, as the dense result's.)
     if result is TyOptional && el_types::base(result) is TyVector && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension) && (e.first_pass || match el_ir::unspan(v.code) { NdBlock { block: ob } => literal_backing_store(ob[0]) >= 0, _ => false }) {
-      rbuf_opt = if e.first_pass { -1 } else { vector_buffer(e, vars) };
-      rrow_opt = if e.first_pass { -1 } else { el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: olri } => olri, _ => ir::TyVoid }) };
+      rbuf_opt = if e.first_pass { -1 } else { el_return_buffer::vector_buffer(e, vars) };
+      rrow_opt = if e.first_pass { -1 } else { el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner: olri } => olri, _ => ir::TyVoid }) };
       if rbuf_opt >= 0 && rrow_opt >= 0 && (el_vars::label(vars, rbuf_opt) != "__retbuf" || len(vars.start_ret_deps) > 0) {
         oba_lit = el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, rbuf_opt));
         if oba_lit >= 0 {
@@ -638,7 +639,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
         }
       }
     }
-    if el_types::base(result) is TyVector && !(result is TyOptional) && (e.first_pass || vector_buffer(e, vars) >= 0 || renamed || el::def(e, e.context).def_type == el::DT_GENERIC) {
+    if el_types::base(result) is TyVector && !(result is TyOptional) && (e.first_pass || el_return_buffer::vector_buffer(e, vars) >= 0 || renamed || el::def(e, e.context).def_type == el::DT_GENERIC) {
       // `return q ?? [literal]` over a nullable vector parameter (`parse_return`'s `clear +
       // append + Return(buf)` over the `??`'s whole branch): the first pass merges the parameter
       // into the result, the second borrows the buffer alone.
@@ -653,8 +654,8 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
           e.b.data.definitions[rd].returned = [rn1];
           return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
         }
-        qbuf = vector_buffer(e, vars);
-        qrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+        qbuf = el_return_buffer::vector_buffer(e, vars);
+        qrow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
         if qbuf >= 0 && rba >= 0 && qrow >= 0 && el_vars::label(vars, qbuf) == "__retbuf" {
           rn2 = el_types::with_deps(rret, [rba]);
           e.b.data.definitions[rd].returned = [rn2];
@@ -685,8 +686,8 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
           }
           return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
         }
-        qbuf2 = vector_buffer(e, vars);
-        qrow2 = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+        qbuf2 = el_return_buffer::vector_buffer(e, vars);
+        qrow2 = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
         if qbuf2 >= 0 && qrow2 >= 0 {
           qba2 = if rba2 >= 0 { rba2 } else { el_types::attr_nr(el::def(e, rd2), el_vars::name_of(vars, qbuf2)) };
           if qba2 >= 0 {
@@ -765,8 +766,8 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
             // the buffer where it is returned (`parse_return`'s `clear + append + Return(buf)`).
             // A result that borrows nothing yet is renamed onto the tail literal instead, at the
             // end (`rename_onto`), and its `return` copies nothing.
-            rbuf = if e.first_pass { -1 } else { vector_buffer(e, vars) };
-            rrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+            rbuf = if e.first_pass { -1 } else { el_return_buffer::vector_buffer(e, vars) };
+            rrow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
             rdef = el::def(e, e.context);
             // (A lambda's buffer is made late and never renamed: every literal is copied into it.)
             // (…where an earlier exit named the buffer, or this is no last statement: the last one is
@@ -789,7 +790,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
           // `parse_return`: the buffer renamed `__ref_1` (an argument) takes any vector local
           // not already backed by it — copied in, `clear + append + Return(__ref_1)`.
           lr1 = el_vars::var(vars, "__ref_1", el_vars::Made);
-          lrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+          lrow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
           if !e.first_pass && !vars.vars[n].argument && el_types::base(el_vars::tp(vars, n)) is TyVector && lr1 >= 0 && vars.vars[lr1].argument && !el_types::deps(el_vars::tp(vars, n)).contains(lr1) && lrow >= 0 {
             lb = ir::NdVar { n: lr1 };
             return ex(ir::NdInsert { items: copy_view_into(e, lb, v.code, lrow) + [ir::NdReturn { inner: lb }] }, ir::TyNever);
@@ -803,8 +804,8 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
           }
           // A vector parameter is copied into the buffer where it is returned (`parse_return`'s
           // `clear + append + Return(buf)`).
-          buf = vector_buffer(e, vars);
-          row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+          buf = el_return_buffer::vector_buffer(e, vars);
+          row = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
           if vars.vars[n].argument && !el_ir_ask::hidden_param(e, vars, n) && stands_for_a_list(e, vars, n) && buf >= 0 && row >= 0 {
             // (`set_delivered_vector_return`: the result borrows the buffer alone from here on.)
             dba = el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, buf));
@@ -830,7 +831,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
           // parameter's field is: the caller gets its own store.)
           fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => binds::loft_named(el::def(e, rcd0).name), _ => el_ex_base::held_discharge(rfa[0]!) || held_root >= 0 };
           // (`return wrapg().inner.es`: a list of the record copied out of the call's answer, an `inline ref copy`.)
-          fcopied = rfn == "OpGetField" && len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdBlock { block: ircb } => ircb[0].name == "inline ref copy", NdCall { def_nr: ird } => e.first_pass && el::def(e, ird).name == "OpGetField" && arm_projects_call(e, rfa[0]!), _ => false };
+          fcopied = rfn == "OpGetField" && len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdBlock { block: ircb } => ircb[0].name == "inline ref copy", NdCall { def_nr: ird } => e.first_pass && el::def(e, ird).name == "OpGetField" && el_ir_ask::arm_projects_call(e, rfa[0]!), _ => false };
           if (rfn == "OpGetField" && ((froot >= 0 && !el_ir_ask::hidden_param(e, vars, froot)) || fcall_root || fcopied)) || rfn == "OpConstRef" {
             if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
               if e.first_pass && (fcall_root || fcopied) && !e.owed_buffer.contains(e.context) {
@@ -838,8 +839,8 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
               }
               return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
             }
-            fbuf = vector_buffer(e, vars);
-            frow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+            fbuf = el_return_buffer::vector_buffer(e, vars);
+            frow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
             if fbuf >= 0 && frow >= 0 {
               fba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
               if fba < 0 {
@@ -869,8 +870,8 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
               }
               return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
             }
-            tbuf = vector_buffer(e, vars);
-            trow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+            tbuf = el_return_buffer::vector_buffer(e, vars);
+            trow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
             if tbuf >= 0 && trow >= 0 {
               tba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
               if tba < 0 {
@@ -1036,9 +1037,9 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     // (A captured list, or a place in one, belongs to the frame that built the closure: it is
     // copied into the buffer, as a tail reading it is, `@FR-F-Ret`.  So is a member of a call's
     // answer, `return mk(k).ys`, whose record this frame frees, and what a block answers.)
-    if el_types::base(result) is TyVector && (from_block || el_ex_deliver_exit::closure_rooted(e, v.code) || (result is TyOptional && el_ex_slot::slot_call_def(e, v.code) >= 0)) {
-      cbuf = vector_buffer(e, vars);
-      crow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+    if el_types::base(result) is TyVector && (from_block || el_deliver_ask::closure_rooted(e, v.code) || (result is TyOptional && el_ir_ask::slot_call_def(e, v.code) >= 0)) {
+      cbuf = el_return_buffer::vector_buffer(e, vars);
+      crow = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
       if cbuf >= 0 && crow >= 0 {
         cba_blk = el_types::attr_nr(el::def(e, e.context), "__retbuf");
         if cba_blk < 0 {
@@ -1071,7 +1072,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     }
     prev_from = e.nstore_at;
     e.nstore_at = el_ex_null::value_start(e, x!);
-    rc = stored(e, vars, v, result);
+    rc = el_ex_operator::stored(e, vars, v, result);
     e.nstore_at = prev_from;
     if rc == null {
       // (A named tuple whose member changes representation is read member by member, as a declared
@@ -1080,7 +1081,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     }
     if rc == null {
       if !e.first_pass && el_types::plain_scalar(el_types::base(v.tp)) && el_types::plain_scalar(el_types::base(result)) {
-        el::diag_error(e, el_syntax_text::node_start(e, x!), "expected {el_type_text::source_type_name(e, result)}, got {el_type_text::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
+        el::diag_error(e, el_syntax_text::node_start(e, x!), "expected {el_type_text::source_type_name(e, result)}, got {el_type_text::source_type_name(e, v.tp)} on return{el_type_text::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       refuse_known(e, v.tp, "a `return` value its declared type converts: {el_types::type_kind(v.tp)} to {el_types::type_kind(result)}");
@@ -1105,42 +1106,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
 // (`if c { mk(n).inner } else { … }`)?
 pub fn branch_projects_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdIf { cond: _, t, f } => arm_projects_call(e, t) || arm_projects_call(e, f),
-    _ => false
-  }
-}
-
-pub fn arm_projects_call(e: el::El, n: ir::Node) -> boolean {
-  a = el_ir::unspan(n);
-  // A block answers its last statement.
-  for _ in 0..10000 {
-    match a {
-      NdBlock { block } => {
-        if len(block[0].operators) == 0 {
-          return false;
-        }
-        a = el_ir::unspan(block[0].operators[-1]!);
-      },
-      _ => break
-    }
-  }
-  match a {
-    NdIf { cond: _, t, f } => {
-      either = arm_projects_call(e, t) || arm_projects_call(e, f);
-      either
-    },
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      if (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef") && len(args) > 0 {
-        r = el_ir::unspan(args[0]!);
-        #ends "r descends into its first argument each round; the IR is a finite tree"
-        while r is NdCall && match r { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet") || el::def(e, rd).name == "OpVectorRef", _ => false } {
-          r = match r { NdCall { args: ra } => el_ir::unspan(ra[0] ?? ir::NdNull), _ => ir::NdNull };
-        }
-        return match r { NdCall { def_nr: cd } => binds::loft_named(el::def(e, cd).name), _ => false };
-      }
-      false
-    },
+    NdIf { cond: _, t, f } => el_ir_ask::arm_projects_call(e, t) || el_ir_ask::arm_projects_call(e, f),
     _ => false
   }
 }
@@ -1186,7 +1152,7 @@ fn literals_wait(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   if e.first_pass || !(el_ir::unspan(n) is NdIf) || len(vars.start_ret_deps) > 0 || !el_ex_copy::literal_arms(n) || starts_with(el::def(e, e.context).name, "n___lambda") {
     return false;
   }
-  buf = vector_buffer(e, vars);
+  buf = el_return_buffer::vector_buffer(e, vars);
   buf >= 0 && el_vars::label(vars, buf) == "__retbuf"
 }
 
@@ -1240,7 +1206,7 @@ fn merge_vector_params(e: el::El, vars: el_vars::Vars, v: Ex) {
     }
     attrs += [a];
   }
-  if len(attrs) == 0 || len(el_ex_deliver::hidden_ref_args(e, vars, v.code)) > 0 {
+  if len(attrs) == 0 || len(el_deliver_ask::hidden_ref_args(e, vars, v.code)) > 0 {
     return;
   }
   for a in attrs {
@@ -1358,7 +1324,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
   }
   // A template delivers nothing: each instance does (`promote_monomorph_record_return`).
-  if template_body(e) {
+  if el_return_buffer::template_body(e) {
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
   d = e.context;
@@ -1394,7 +1360,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // A branch borrows every parameter one of its arms answers, from the first pass on
   // (`MergeAttr`): the body's own type, taken when the second pass begins, names them.
-  if branch_value(x) && el::def(e, d).def_type != el::DT_GENERIC {
+  if el_deliver_ask::branch_value(x) && el::def(e, d).def_type != el::DT_GENERIC {
     for bp in el_ex_deliver_arms::arm_params(x, []) {
       bpa = if vars.vars[bp]!.argument && !el_ir_ask::hidden_param(e, vars, bp) { el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, bp)) } else { -1 };
       if bpa >= 0 {
@@ -1433,15 +1399,15 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // An owned `??` at a `return` (`return palt(p) ?? p;`): pass 1 renames `__retbuf` onto `__ncc_N`,
   // and pass 2 returns the `#ncc` block as it stands (`MergeAttr` on `__ncc_N`).
-  if e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && (x is NdNull) && len(el_types::deps(v.tp)) == 1 {
+  if e.first_pass && unrenamed && !el_return_buffer::buffer_bound(e) && (x is NdNull) && len(el_types::deps(v.tp)) == 1 {
     ncc_d0 = el_types::deps(v.tp)[0]!;
-    if ncc_d0 >= 0 && ncc_d0 < len(vars.vars) && !vars.vars[ncc_d0].argument && starts_with(el_vars::label(vars, ncc_d0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, ncc_d0))) == 0 && !el_ex_if::made_in_loop(e, vars, ncc_d0) {
+    if ncc_d0 >= 0 && ncc_d0 < len(vars.vars) && !vars.vars[ncc_d0].argument && starts_with(el_vars::label(vars, ncc_d0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, ncc_d0))) == 0 && !el_ir_ask::made_in_loop(e, vars, ncc_d0) {
       rename_onto_at_return(e, vars, rb, ncc_d0);
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
   }
-  if !e.first_pass && is_ncc && !unrenamed && len(el_types::deps(v.tp)) == 1 && el_types::deps(v.tp)[0]! == return_buffer(e, vars) {
-    ncc_ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, return_buffer(e, vars)));
+  if !e.first_pass && is_ncc && !unrenamed && len(el_types::deps(v.tp)) == 1 && el_types::deps(v.tp)[0]! == el_return_buffer::return_buffer(e, vars) {
+    ncc_ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, el_return_buffer::return_buffer(e, vars)));
     if ncc_ba >= 0 {
       ncc_ret = el::def(e, d).returned[0];
       if !el_types::deps(ncc_ret).contains(ncc_ba) {
@@ -1482,7 +1448,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     // `declared_in_loop`: a local made inside an open loop (numbered after its variable) is no
     // candidate; one from before the loop is, wherever the `return` stands.
     NdVar { n } => {
-      if !el_ex_if::made_in_loop(e, vars, n) {
+      if !el_ir_ask::made_in_loop(e, vars, n) {
         w = n;
       }
     },
@@ -1490,7 +1456,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       if block[0].name == "ncr" && len(block[0].operators) > 0 {
         match el_ir::unspan(el_ir::last(block[0].operators)) {
           NdVar { n } => {
-            if !starts_with(el_vars::label(vars, n), "_") && !el_ex_if::made_in_loop(e, vars, n) {
+            if !starts_with(el_vars::label(vars, n), "_") && !el_ir_ask::made_in_loop(e, vars, n) {
               w = n;
             }
           },
@@ -1534,7 +1500,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
           // on the second.)
           xl = vdeps[0]!;
           xa = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, xl));
-          if e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && !vars.vars[xl].argument && el_expressions::rename_candidate(e, vars, v.code, ir::NdVar { n: xl }) == xl {
+          if e.first_pass && unrenamed && !el_return_buffer::buffer_bound(e) && !vars.vars[xl].argument && el_ex_text_return::rename_candidate(e, vars, v.code, ir::NdVar { n: xl }) == xl {
             w = xl;
             own_view = true;
           } else if !e.first_pass && xa >= 0 && el::def(e, d).attributes[xa].hidden {
@@ -1556,7 +1522,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if !w_shape_ok && chain {
     return ex(ir::NdReturn { inner: x }, ir::TyNever);
   }
-  if w >= 0 && w_shape_ok && e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && (own_view || el_expressions::rename_candidate(e, vars, v.code, x) == w) {
+  if w >= 0 && w_shape_ok && e.first_pass && unrenamed && !el_return_buffer::buffer_bound(e) && (own_view || el_ex_text_return::rename_candidate(e, vars, v.code, x) == w) {
     rename_onto_at_return(e, vars, rb, w);
   }
   // (The argument-view call answering in its own buffer is handed back as it stands: the
@@ -1574,7 +1540,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // (A slice `match`'s arms answer elements they bound — views of the subject — so the buffer is
   // not renamed onto them: each is copied in, `materialize_match_value` below.)
   vmatch = match el_ir::unspan(x) { NdBlock { block: vmb } => vmb[0].name == "vector_match", _ => false };
-  if w < 0 && e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && branch_value(x) && owned_arms(e, vars, x) && first_arm_ref(vars, x) >= 0 && !vmatch && !(el_types::struct_enum_def(result) >= 0 && starts_with(el_vars::label(vars, first_arm_ref(vars, x)), "__ref_")) {
+  if w < 0 && e.first_pass && unrenamed && !el_return_buffer::buffer_bound(e) && el_deliver_ask::branch_value(x) && owned_arms(e, vars, x) && first_arm_ref(vars, x) >= 0 && !vmatch && !(el_types::struct_enum_def(result) >= 0 && starts_with(el_vars::label(vars, first_arm_ref(vars, x)), "__ref_")) {
     // (An arm answering a local names it before any call's work ref: `ref_return` is asked about
     // the locals the branch borrows, and about its calls only where there are none.)
     arm_local = if el_types::struct_enum_def(result) >= 0 { -1 } else { first_arm_local(vars, x) };
@@ -1582,7 +1548,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // (A struct enum keeps `__retbuf`: the exit's work ref is minted and substituted out, on
   // both passes — `wrong_shape_for_buffer`.)
-  if vmatch && rb >= 0 && match_subject_is_local(vars, el_ir::unspan(x)) {
+  if vmatch && rb >= 0 && el_deliver_ask::match_subject_is_local(vars, el_ir::unspan(x)) {
     enum_exit_work_ref(e, vars, result);
   }
   if vmatch && !e.first_pass && rb >= 0 {
@@ -1611,7 +1577,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep + [a])];
     }
     if chain {
-      return ex(ir::NdReturn { inner: buffer_chain(e, x, w, el::def(e, d).returned[0] ?? result) }, ir::TyNever);
+      return ex(ir::NdReturn { inner: el_return_buffer::buffer_chain(e, x, w, el::def(e, d).returned[0] ?? result) }, ir::TyNever);
     }
     return ex(ir::NdReturn { inner: x }, ir::TyNever);
   }
@@ -1619,7 +1585,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
 // on the first pass, where Rust decides the rename:
   // Rust's rename admits more locals (one bound from an `if`, 2194's `m12`), so which of
   // `Rename` and `Bind` it takes is not decided here yet.
-  if e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && !chain && w >= 0 && !el_vars::was_built(vars, w) && !el_vars::was_adopted(vars, w) && !vars.vars[w].argument && !el_ex_copy::views_local(vars, w) && el_length::bound_from_if(e, vars.body, el_vars::name_of(vars, w)) {
+  if e.first_pass && unrenamed && !el_return_buffer::buffer_bound(e) && !chain && w >= 0 && !el_vars::was_built(vars, w) && !el_vars::was_adopted(vars, w) && !vars.vars[w].argument && !el_ex_copy::views_local(vars, w) && el_length::bound_from_if(e, vars.body, el_vars::name_of(vars, w)) {
     // (A local that views a parameter is no buffer either, `classify_ret_promotion`'s `views_argument`.)
     if el::unresolved_bind(e, w) || el_ex_copy::views_an_argument(vars, w) {
       ra = el_types::attr_nr(el::def(e, d), "__retbuf");
@@ -1719,7 +1685,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // `RetPromotion::Bind`: no rename took this value (an earlier exit renamed or bound the buffer,
   // or the local cannot be the buffer), so it is delivered into the buffer — a call by handing
   // it the buffer in place of its own work ref, a named local by a copy.
-  buf = return_buffer(e, vars);
+  buf = el_return_buffer::return_buffer(e, vars);
   if buf >= 0 && w >= 0 && w != buf {
     bound = bind_into_buffer(e, vars, x, w, buf, chain);
     if bound != null {
@@ -1730,7 +1696,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // shape the buffer can be renamed onto, so each arm is copied into the buffer once it is chosen
   // (`RetPromotion::Bind`, `materialize_view_arms`).  The first pass only binds the buffer: its
   // arms are not all built yet.
-  if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) >= 0 && first_arm_local(vars, x) >= 0 {
+  if el_deliver_ask::branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) >= 0 && first_arm_local(vars, x) >= 0 {
     lends = answers_a_param(e, vars, x);
     copied = if e.first_pass { if lends || owned_arms(e, vars, x) { v.code } else { null } } else { enum_arms_into(e, vars, v.code, buf, result) };
     // (Beside an arm that hands back a parameter: that arm is copied as it stands, and the
@@ -1755,7 +1721,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // `RetPromotion::Bind` of a branch: the buffer kept its own name (a callee not read yet), so the
   // first call among the arms is handed the buffer in place of its own work ref.
-  if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) < 0 && first_arm_local(vars, x) < 0 && !answers_a_param(e, vars, x) {
+  if el_deliver_ask::branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) < 0 && first_arm_local(vars, x) < 0 && !answers_a_param(e, vars, x) {
     // (A literal arm hands nothing over here: it is built into the buffer once every exit is
     // judged, `literal_exits_into_buffer`.)
     call_refs = el_ex_deliver_arms::arm_call_refs(e, vars, x);
@@ -1772,7 +1738,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // `RetPromotion::Bind` of a branch: the buffer kept its own name (a callee not read yet), so the
   // first call among the arms is handed the buffer in place of its own work ref.
-  if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) < 0 && first_arm_local(vars, x) < 0 && !answers_a_param(e, vars, x) {
+  if el_deliver_ask::branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) < 0 && first_arm_local(vars, x) < 0 && !answers_a_param(e, vars, x) {
     // (A literal arm hands nothing over here: it is built into the buffer once every exit is
     // judged, `literal_exits_into_buffer`.)
     call_refs = el_ex_deliver_arms::arm_call_refs(e, vars, x);
@@ -1790,7 +1756,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // A branch whose every arm answers a record local of the body, or a call's fresh record in
   // that call's own work ref, is handed back as it is; the first pass renamed the buffer onto
   // the first arm's local or work ref.
-  if branch_value(x) && owned_arms(e, vars, x) {
+  if el_deliver_ask::branch_value(x) && owned_arms(e, vars, x) {
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
   // `@FR-F-Ret`, `exit_arms`: a branch whose every arm answers a visible by-value parameter of
@@ -1798,7 +1764,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // handed up as it stands, each parameter merged into the result's borrows as a lone `return s`
   // is; its literal arms are built into the buffer once every exit is judged
   // (`literal_exits_into_buffer`).
-  if branch_value(x) && !(e.ret_site_unsettled && rb >= 0) {
+  if el_deliver_ask::branch_value(x) && !(e.ret_site_unsettled && rb >= 0) {
     pas: vector<integer> = [];
     // (An arm that is a call keeps its answer in that call's own work ref, released at the exit
     // where another arm was taken.)
@@ -1883,15 +1849,6 @@ fn picks_from_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
-// An `if`, or a `match` (a block whose tail is its `if` chain).
-pub fn branch_value(x: ir::Node) -> boolean {
-  match x {
-    NdIf { cond: _ } => true,
-    NdBlock { block } => block[0].name.ends_with("match") && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) is NdIf,
-    _ => false
-  }
-}
-
 // Does every arm of `n` (a block's tail, both arms of an `if`) end in a record local of the
 // body, or in a call handed a hidden work ref of its own?
 pub fn owned_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
@@ -1964,7 +1921,7 @@ fn enum_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, resu
       b = enum_arms_into(e, vars, f, rb, result);
       if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } }
     },
-    NdVar { n: av } => if vars.vars[av].argument { null } else { copy_into_buffer(e, vars, n, av, rb, result) },
+    NdVar { n: av } => if vars.vars[av].argument { null } else { el_deliver_ask::copy_into_buffer(e, vars, n, av, rb, result) },
     NdBlock { block } => {
       bl = block[0];
       if len(bl.operators) == 0 {
@@ -1978,7 +1935,7 @@ fn enum_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, resu
           if own.name != "join-arm-owner" || len(own.operators) != 2 || held < 0 {
             return null;
           }
-          copy = copy_into_buffer(e, vars, ir::NdVar { n: held }, held, rb, result);
+          copy = el_deliver_ask::copy_into_buffer(e, vars, ir::NdVar { n: held }, held, rb, result);
           if copy == null {
             return null;
           }
@@ -2069,8 +2026,8 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // A record local made inside an open loop is no rename candidate (`declared_in_loop`): it is
   // copied into the buffer (`materialize_return_into`), behind its null test.
   // The buffer is bound by it (`RetPromotion::Bind`): no later exit renames it.
-  in_loop = lv >= 0 && (len(vars.active_loops) > 0 || vars.whiles > 0) && el_ex_if::made_in_loop(e, vars, lv) && !el_ex_copy::views_local(vars, lv);
-  lbuf = return_buffer(e, vars);
+  in_loop = lv >= 0 && (len(vars.active_loops) > 0 || vars.whiles > 0) && el_ir_ask::made_in_loop(e, vars, lv) && !el_ex_copy::views_local(vars, lv);
+  lbuf = el_return_buffer::return_buffer(e, vars);
   if in_loop && lbuf >= 0 && e.first_pass {
     el_trace::retpromo(e, vars, lv, "Bind");
     ba0 = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, lbuf));
@@ -2082,7 +2039,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   }
   if in_loop && lbuf >= 0 && !e.first_pass {
     el_trace::retpromo(e, vars, lv, "Bind");
-    lcopy = copy_into_buffer(e, vars, x, lv, lbuf, result);
+    lcopy = el_deliver_ask::copy_into_buffer(e, vars, x, lv, lbuf, result);
     if lcopy != null {
       return ex(ir::NdReturn { inner: lcopy! }, ir::TyNever);
     }
@@ -2097,7 +2054,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     // `ew` and `lv != evb` copies into `evb`.
     if el_types::struct_enum(el_types::base(result)) {
       ew = el_vars::work_ref(vars, ir::TyReference { n: el_ir_ask::heap_def(el_types::base(result)), dep: [] });
-      evb = return_buffer(e, vars);
+      evb = el_return_buffer::return_buffer(e, vars);
       if e.first_pass {
         el_trace::retpromo(e, vars, ew, "Bind");
         el_vars::unregister_work_ref(vars, ew);
@@ -2109,14 +2066,14 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       if lv == evb {
-        ecopy0 = copy_into_buffer(e, vars, x, lv, ew, result);
+        ecopy0 = el_deliver_ask::copy_into_buffer(e, vars, x, lv, ew, result);
         if ecopy0 != null {
           return ex(ir::NdReturn { inner: ecopy0! }, ir::TyNever);
         }
       }
       el_trace::retpromo(e, vars, ew, "Bind");
       el_vars::unregister_work_ref(vars, ew);
-      ecopy = if evb >= 0 { copy_into_buffer(e, vars, x, lv, evb, result) } else { null };
+      ecopy = if evb >= 0 { el_deliver_ask::copy_into_buffer(e, vars, x, lv, evb, result) } else { null };
       if ecopy == null {
         el::refuse(e, "a returned view of a local, answered as a struct enum");
         return null;
@@ -2127,7 +2084,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     // that is not renamed onto the buffer is substituted out.)
     mw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
     if e.first_pass {
-      if unrenamed && !el_expressions::buffer_bound(e) {
+      if unrenamed && !el_return_buffer::buffer_bound(e) {
         rename_onto_at_return(e, vars, rb, mw);
       } else {
         el_trace::retpromo(e, vars, mw, "Bind");
@@ -2135,9 +2092,9 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       }
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
-    vb = return_buffer(e, vars);
+    vb = el_return_buffer::return_buffer(e, vars);
     if lv == vb {
-      vcopy0 = copy_into_buffer(e, vars, x, lv, mw, result);
+      vcopy0 = el_deliver_ask::copy_into_buffer(e, vars, x, lv, mw, result);
       if vcopy0 != null {
         return ex(ir::NdReturn { inner: vcopy0! }, ir::TyNever);
       }
@@ -2147,7 +2104,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       el_vars::unregister_work_ref(vars, mw);
     }
     if vb >= 0 && !unrenamed {
-      vcopy = copy_into_buffer(e, vars, x, lv, vb, result);
+      vcopy = el_deliver_ask::copy_into_buffer(e, vars, x, lv, vb, result);
       if vcopy != null {
         return ex(ir::NdReturn { inner: vcopy! }, ir::TyNever);
       }
@@ -2161,7 +2118,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // copied out the same way, whatever its holder is.)
   dbref_src = match x { NdCall { def_nr: xdr } => el::def(e, xdr).name == "OpGetDbRef", _ => false };
   // (…or the `inline_container` a call was lifted into for its subscript, `cells(3)[i]`.)
-  lroot = el_ex_tail_view::read_root(e, x);
+  lroot = el_ex_copy::read_root(e, x);
   lifted_src = match lroot { NdBlock { block: lrb } => lrb[0].name == "inline_container" || lrb[0].name == "inline ref copy", _ => false };
   tuple_proj_src = (x is NdTupleGet) || match x { NdBlock { block: tpb } => tpb[0].name == "tuple_tmp", _ => false };
   // (…or what a call through a fn-ref PARAMETER answered, `return f(4)`: `record_return`'s
@@ -2173,11 +2130,11 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // read as it stands, its temporary lifted by the scope pass.  A field or an element read
   // straight off an answer, `f(o).inner`, is a projection whose root call is bound and the copy
   // tested, loft#2006; one off a discharged answer, `f(o)!.inner`, has no such root.)
-  part_src = !(el_ex_copy::record_read(e, x) && el_ex_assign::call_rooted(e, vars, x)) && el_ex_tail_view::views_a_temporary(e, vars, x);
+  part_src = !(el_ex_copy::record_read(e, x) && el_return_buffer::call_rooted(e, vars, x)) && el_ex_tail_view::views_a_temporary(e, vars, x);
   // (…or a member read behind a `!`, `v.items[i]!.at`: the `!` holds its subject in a local of this
   // frame, `_ncr_N`, which the read projects into whatever the subject itself was read out of.)
   held_src = x is NdCall && el_ex_tail_view::under_ncr(e, x) && el_ex_tail_view::projects_into_local(e, vars, x, false, false);
-  if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && el_ir_ask::heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || held_src || fnref_src || native_src || part_src) {
+  if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && el_ir_ask::heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_return_buffer::call_rooted(e, vars, x)) || dbref_src || lifted_src || held_src || fnref_src || native_src || part_src) {
     src = x;
     pre: vector<ir::Node> = [];
     // (`bind_return_source`: an answer the slot's `fn(…) -> S?` says may be nothing is read once
@@ -2205,14 +2162,14 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     }
     // (`bind_return_source` runs on the second pass alone: `_ret_root_N` is minted there.)
     if proot < 0 && !e.first_pass && !dbref_src && !lifted_src && !held_src && !fnref_src && !native_src && !part_src {
-      root_call = el_ir::unspan(el_ex_assign::projection_root(e, x) ?? ir::NdNull);
+      root_call = el_ir::unspan(el_ir_ask::projection_root(e, x) ?? ir::NdNull);
       rr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(el_types::base(match root_call { NdCall { def_nr } => el::def(e, def_nr).returned[0] ?? ir::TyVoid, _ => ir::TyVoid })));
       pre = [el_ir::v_set(rr, root_call)];
-      src = el_ex_assign::replace_projection_root(e, x, ir::NdVar { n: rr });
+      src = el_ir_ask::replace_projection_root(e, x, ir::NdVar { n: rr });
     }
     // A local's view whose addressing has an effect (`w[next(c)].a`) is read ONCE into a
     // `__ret_src_N`, which both the null test and the copy read (`bind_return_source`).
-    if proot >= 0 && !e.first_pass && !fnref_src && !held_src && el_ex_place::addressing_has_effects(e, x) {
+    if proot >= 0 && !e.first_pass && !fnref_src && !held_src && el_ir_ask::addressing_has_effects(e, x) {
       rs = el_vars::create_unique(vars, "_ret_src", v.tp);
       pre = [el_ir::v_set(rs, x)];
       src = ir::NdVar { n: rs };
@@ -2220,7 +2177,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     pw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
     if e.first_pass {
       // (A struct enum's buffer is bound, never renamed: `wrong_shape_for_buffer`.)
-      if unrenamed && !el_expressions::buffer_bound(e) && !el_types::struct_enum(el_types::base(result)) {
+      if unrenamed && !el_return_buffer::buffer_bound(e) && !el_types::struct_enum(el_types::base(result)) {
         rename_onto_at_return(e, vars, rb, pw);
       } else {
         el_vars::unregister_work_ref(vars, pw);
@@ -2237,7 +2194,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     // An exit the first pass could not type (a field of a loop's element) is delivered on the
     // second alone: the rename happens here, and a struct enum's buffer — which no work ref
     // can be — joins the result's borrows.
-    if unrenamed && !el_expressions::buffer_bound(e) {
+    if unrenamed && !el_return_buffer::buffer_bound(e) {
       if el_types::struct_enum(el_types::base(result)) {
         lba = el_types::attr_nr(el::def(e, d), "__retbuf");
         lret = el::def(e, d).returned[0];
@@ -2249,7 +2206,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
         unrenamed = false;
       }
     }
-    mb = return_buffer(e, vars);
+    mb = el_return_buffer::return_buffer(e, vars);
     if pw != mb {
       el_vars::unregister_work_ref(vars, pw);
     }
@@ -2273,7 +2230,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // buffer renamed onto it (a struct enum's is bound instead), each arm copied on the second.
   // (A `τ?` struct enum's join too, its buffer bound: `return if c { g[0] } else { null }`.)
   // (So is a slot read off a source held first, `return v[0]!.out`: its block ends in the pick.)
-  jbranch = x is NdIf || match x { NdBlock { block: jsb } => jsb[0].name == "nullable_slot_read" || jsb[0].name == "enum_slot_read_named", _ => false } || (branch_value(x) && !(match x { NdBlock { block: jvmb } => jvmb[0].name == "vector_match", _ => false }));
+  jbranch = x is NdIf || match x { NdBlock { block: jsb } => jsb[0].name == "nullable_slot_read" || jsb[0].name == "enum_slot_read_named", _ => false } || (el_deliver_ask::branch_value(x) && !(match x { NdBlock { block: jvmb } => jvmb[0].name == "vector_match", _ => false }));
   if jbranch && (el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0)) && el::def(e, d).def_type != el::DT_GENERIC && (el_ex_tail_view::bind_leaves(e, vars, x) > 0 || member_leaves(e, vars, x) > 0 || (len(el_types::deps(v.tp)) > 0 && el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)))) {
     jenum = el_types::struct_enum(el_types::base(result));
     jtd = el_ir_ask::heap_def(el_types::base(result));
@@ -2282,7 +2239,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     // (A `τ?` result asks the arms themselves: one reading into a local mints it too.)
     jdeep = el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)) || (result is TyOptional && el_ex_tail_view::projects_into_local(e, vars, x, false, true));
     jw = if jdeep { el_vars::work_ref(vars, if jenum { ir::TyReference { n: jtd, dep: [] } } else { el_types::without_deps(el_types::base(result)) }) } else { -1 };
-    if jdeep && unrenamed && !el_expressions::buffer_bound(e) && !jenum {
+    if jdeep && unrenamed && !el_return_buffer::buffer_bound(e) && !jenum {
       rename_onto_at_return(e, vars, rb, jw);
     } else {
       if e.first_pass && jw >= 0 {
@@ -2297,7 +2254,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     if e.first_pass {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
-    jb = return_buffer(e, vars);
+    jb = el_return_buffer::return_buffer(e, vars);
     if jw >= 0 && jw != jb {
       el_vars::unregister_work_ref(vars, jw);
     }
@@ -2332,14 +2289,14 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       nw = -1;
       if deep {
         nw = el_vars::work_ref(vars, if nenum { ir::TyReference { n: ntd, dep: [] } } else { el_types::without_deps(el_types::base(result)) });
-        if unrenamed && !el_expressions::buffer_bound(e) && !nenum {
+        if unrenamed && !el_return_buffer::buffer_bound(e) && !nenum {
           rename_onto_at_return(e, vars, rb, nw);
         } else {
           if e.first_pass {
             el_trace::retpromo(e, vars, nw, "Bind");
             el_vars::unregister_work_ref(vars, nw);
           }
-          nb0 = return_buffer(e, vars);
+          nb0 = el_return_buffer::return_buffer(e, vars);
           bba0 = if nb0 >= 0 { el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, nb0)) } else { el_types::attr_nr(el::def(e, d), "__retbuf") };
           bret0 = el::def(e, d).returned[0];
           if bba0 >= 0 && !el_types::deps(bret0).contains(bba0) {
@@ -2356,7 +2313,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       if e.first_pass {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-      nbuf = return_buffer(e, vars);
+      nbuf = el_return_buffer::return_buffer(e, vars);
       if nw >= 0 && nw != nbuf {
         el_trace::retpromo(e, vars, nw, "Bind");
         el_vars::unregister_work_ref(vars, nw);
@@ -2439,27 +2396,6 @@ pub fn all_hoistable(e: el::El, l: vector<ir::Node>) -> boolean {
   true
 }
 
-// `chain_site_set_shape`: a call that delivers into buffer `w`, made to answer it —
-// `{ w = call; w }`.
-// A `τ?` result keeps the declared type, borrows and all (`chain_site_set_shape`'s `other`
-// arm); a record or a vector borrows `w`.
-// A callee whose return borrows a visible parameter (`fn id(p: S) -> S { p }`, `S["p"]`) delivers
-// nothing on that path: the value that comes back is the argument's store, so the chain's `Set`
-// would alias `w` to it and the free of the lifted argument after the chain would release what
-// `w` names (`@FR-F-Ret`).  Left as the bare call, the site binds it as any other call result.
-pub fn buffer_chain(e: el::El, call: ir::Node, w: integer, result: ir::TypeT) -> ir::Node {
-  match el_ir::unspan(call) {
-    NdCall { def_nr } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) && own::returns_borrowed_view(el::def(e, def_nr)) {
-      return call;
-    },
-    _ => {}
-  }
-  // (`chain_site_set_shape`: a record or a vector result is typed as borrowing `w`; any other —
-  // a `τ?`, a struct enum's `Type::Enum` — is the declared result as it stands.)
-  own = if result is TyReference || result is TyVector { el_types::with_deps(el_types::without_deps(result), [w]) } else { result };
-  el_ir::v_block([el_ir::v_set(w, call), ir::NdVar { n: w }], own, "one_buffer_chain")
-}
-
 // `RetPromotion::Bind` of a body whose tail is a call that takes a hidden record buffer: the
 // call is handed `buf` in place of its own work ref and answers it.  Null for any other tail.
 pub fn bind_tail_call(e: el::El, vars: el_vars::Vars, code: ir::Node, buf: integer) -> ir::Node? {
@@ -2507,7 +2443,7 @@ pub fn bind_tail_call(e: el::El, vars: el_vars::Vars, code: ir::Node, buf: integ
 pub fn unsettled_call_answer(e: el::El, vars: el_vars::Vars, x: ir::Node, tp: ir::TypeT, result: ir::TypeT, may_alias: boolean = false) -> ir::Node? {
   named = el_vars::var(vars, "__retbuf", el_vars::Made);
   // (An earlier `return` of a call renames the buffer onto that call's work ref.)
-  rb = if el_types::attr_nr(el::def(e, e.context), "__retbuf") >= 0 { named } else { return_buffer(e, vars) };
+  rb = if el_types::attr_nr(el::def(e, e.context), "__retbuf") >= 0 { named } else { el_return_buffer::return_buffer(e, vars) };
   ba = if rb >= 0 { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb)) } else { -1 };
   if !e.ret_site_unsettled || rb < 0 || ba < 0 {
     return null;
@@ -2555,7 +2491,7 @@ pub fn unsettled_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir
     return null;
   }
   last = el_ir::last(bl.operators);
-  ubuf = return_buffer(e, vars);
+  ubuf = el_return_buffer::return_buffer(e, vars);
   filled = ubuf >= 0 && el_vars::label(vars, ubuf) != "__retbuf" && len([for uop in bl.operators if el_ir::sets_var(uop, ubuf) { 1 }]) > 0;
   answer = unsettled_call_answer(e, vars, el_ir::unspan(last), vars.tail_tp[0] ?? ir::TyVoid, result, may_alias: filled);
   if answer == null {
@@ -2571,7 +2507,7 @@ pub fn unsettled_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir
 // borrows the parameters the call's answer borrows, the buffer left as it is.  Null when the
 // answer borrows anything but this function's visible parameters.
 pub fn merge_view_call(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node? {
-  if e.ret_site_unsettled && return_buffer(e, vars) >= 0 {
+  if e.ret_site_unsettled && el_return_buffer::return_buffer(e, vars) >= 0 {
     return null;
   }
   bl = match code { NdBlock { block } => block[0], _ => return null };
@@ -2748,21 +2684,6 @@ pub fn view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
-// Is the body being read a generic template's, whose result is handed up in the store it was built
-// in (`generic_promote_ok`)?  Such a body promotes nothing onto its buffer: which local may be the
-// buffer depends on what an instance puts for the variables.  A tuple's record is delivered as in
-// any function, and a lambda written in a template has its exits delivered in each instance.
-pub fn template_body(e: el::El) -> boolean {
-  if e.context < 0 {
-    return false;
-  }
-  d = el::def(e, e.context);
-  d.def_type == el::DT_GENERIC && !starts_with(ir::def_label(d), "n___lambda_") && match el_types::base(d.returned[0] ?? ir::TyVoid) {
-    TyReference { n, dep: _ } => !(n >= 0 && starts_with(el::def(e, n).name, "__tuple<")),
-    _ => true
-  }
-}
-
 // Is `x` a member read off a tuple literal (`return (f(), b).1;`)?  Where another member runs its
 // value is the block `{ f(); b }` (`@FR-T-Cons`), delivered as a written one is.
 fn member_of_a_run(e: el::El, x: integer) -> boolean {
@@ -2809,25 +2730,11 @@ fn returned_of_a_block(e: el::El, vars: el_vars::Vars, x: integer, v: Ex, result
   null
 }
 
-// `Parser::return_buffer`: the variable of the function's hidden record return buffer, by
-// whatever name a rename gave it, or -1.
-pub fn return_buffer(e: el::El, vars: el_vars::Vars) -> integer {
-  if template_body(e) {
-    return -1;
-  }
-  for a in el::def(e, e.context).attributes {
-    if a.hidden && !a.work_buffer && el_ir_ask::heap_def(a.typedef[0]) >= 0 {
-      return el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
-    }
-  }
-  -1
-}
-
 // `return` of a value whose every way through can be written into the function's buffer: each is,
 // and the result borrows the buffer alone.  Null where the function has none.
 fn arms_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> Ex? {
-  buf = vector_buffer(e, vars);
-  row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  buf = el_return_buffer::vector_buffer(e, vars);
+  row = el_ex_base::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
   if buf < 0 || row < 0 {
     return null;
   }
@@ -2841,20 +2748,6 @@ fn arms_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::
     e.b.data.definitions[e.context].returned = [if was is TyOptional { ir::TyOptional { inner: now } } else { now }];
   }
   return ex(ir::NdReturn { inner: el_ex_deliver_arms::deliver_arms(e, vars, code, buf, row) }, ir::TyNever);
-}
-
-// The hidden vector buffer a function returns through — `__retbuf`, or the local the first pass
-// renamed it onto — or -1.
-pub fn vector_buffer(e: el::El, vars: el_vars::Vars) -> integer {
-  if template_body(e) {
-    return -1;
-  }
-  for a in el::def(e, e.context).attributes {
-    if a.hidden && !a.work_buffer && el_types::base(a.typedef[0]) is TyVector {
-      return el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
-    }
-  }
-  -1
 }
 
 // `RetPromotion::Bind` into the return buffer `buf`, for a value `x` that names `w`: a call's
@@ -2875,12 +2768,12 @@ pub fn bind_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, w: integer,
   el_trace::retpromo(e, vars, w, "Bind");
   if call {
     el_vars::unregister_work_ref(vars, w);
-    return buffer_chain(e, rename_var(x, w, buf), buf, ret);
+    return el_return_buffer::buffer_chain(e, rename_var(x, w, buf), buf, ret);
   }
   if e.first_pass {
     return x;
   }
-  copy_into_buffer(e, vars, x, w, buf, ret)
+  el_deliver_ask::copy_into_buffer(e, vars, x, w, buf, ret)
 }
 
 // `LOFT_NO_LENT_ANSWER_COPY=1` copies a record a call lends, as before loft#3185.
@@ -2924,7 +2817,7 @@ pub fn lift_borrowing_call(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir
   }
   tmp = el_vars::create_unique(vars, "__arm_call", ir::TyReference { n: td, dep: [] });
   w = el_vars::work_ref_p2(vars, ir::TyReference { n: td, dep: [] });
-  copy = copy_into_buffer(e, vars, ir::NdVar { n: tmp }, tmp, w, ir::TyReference { n: td, dep: [] });
+  copy = el_deliver_ask::copy_into_buffer(e, vars, ir::NdVar { n: tmp }, tmp, w, ir::TyReference { n: td, dep: [] });
   if copy == null {
     return null;
   }
@@ -2941,7 +2834,7 @@ fn call_into_buffer(e: el::El, vars: el_vars::Vars, v: Ex, buf: integer, result:
   }
   src = el_vars::create_unique(vars, "_ret_src", v.tp);
   el_vars::set_defined(vars, src);
-  copy = copy_into_buffer(e, vars, ir::NdVar { n: src }, src, buf, result);
+  copy = el_deliver_ask::copy_into_buffer(e, vars, ir::NdVar { n: src }, src, buf, result);
   if copy == null {
     return null;
   }
@@ -2950,27 +2843,6 @@ fn call_into_buffer(e: el::El, vars: el_vars::Vars, v: Ex, buf: integer, result:
     borrow_attrs(e, [ba]);
   }
   el_ir::v_block([el_ir::v_set(src, x), copy!], el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), "return_source")
-}
-
-// `materialize_return_into` for a record local `v`: `{ buf = null; OpDatabase(buf, tp);
-// OpCopyRecord(x, buf, tp); buf }`, behind a null test where the local may be absent.
-pub fn copy_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, v: integer, buf: integer, ret: ir::TypeT, may_alias: boolean = false) -> ir::Node? {
-  td = el_ir_ask::heap_def(ret);
-  if td < 0 {
-    return null;
-  }
-  kt = ir::NdInt { n: el::def(e, td).known_type };
-  b = ir::NdVar { n: buf };
-  owned = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [buf]);
-  copy = el_ir::v_block([el_ir::v_set(buf, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [x, b, kt]), b], owned, "materialized_view_return");
-  // loft#2673.
-  if may_alias && (el_ir::unspan(x) is NdVar) {
-    copy = el_ir::v_if(el::cl(e, "OpDistinctStore", [ir::NdVar { n: v }, b]), copy, b);
-  }
-  if v != vars.copy_present && el_ex_copy::record_may_be_absent(e, vars, v, []) {
-    copy = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpNullRefSentinel", []), copy);
-  }
-  copy
 }
 
 // `ref_return` at an exit answering a view for a STRUCT ENUM result: the enum keeps `__retbuf`
@@ -2988,39 +2860,6 @@ pub fn enum_exit_work_ref(e: el::El, vars: el_vars::Vars, result: ir::TypeT) {
     cret = el::def(e, e.context).returned[0] ?? result;
     if !el_types::deps(cret).contains(rba) {
       e.b.data.definitions[e.context].returned = [el_types::with_deps(cret, el_types::deps(cret) + [rba])];
-    }
-  }
-}
-
-// Is the vector a `vector_match` walks a LOCAL of this function (its length read, `OpLengthVector
-// (v)`)?  A parameter's elements are the caller's: its view is renamed onto, no exit work ref.
-pub fn match_subject_is_local(vars: el_vars::Vars, n: ir::Node) -> boolean {
-  sv = match_subject_var(n);
-  sv >= 0 && sv < len(vars.vars) && !vars.vars[sv].argument
-}
-
-fn match_subject_var(n: ir::Node) -> integer {
-  match n {
-    NdCall { args } => {
-      for a in args {
-        match el_ir::unspan(a) { NdVar { n: av } => { return av; }, _ => {} }
-      }
-      for a in args {
-        r = match_subject_var(a);
-        if r >= 0 {
-          return r;
-        }
-      }
-      -1
-    },
-    _ => {
-      for c in el_ir::children(n) {
-        r = match_subject_var(c);
-        if r >= 0 {
-          return r;
-        }
-      }
-      -1
     }
   }
 }

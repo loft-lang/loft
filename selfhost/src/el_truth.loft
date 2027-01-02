@@ -20,6 +20,7 @@ use el_ex_binary;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_field_read;
 
 // Refuse `code`, of type `tp`, where the program reads it as a `boolean` and its type has no `?`.
 // `place` names the reader (`` `if` ``, "parameter 1 of `show`").  True when refused.
@@ -117,7 +118,7 @@ pub fn presence(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::TypeT)
     return el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [code])]);
   }
   if el_types::struct_enum(hb) {
-    absent = el_ex_null::enum_null_test(e, vars, code, hb);
+    absent = el_field_read::enum_null_test(e, vars, code, hb);
     return if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
   }
   el_ex_binary::present_check(e, vars, code, hb, hb is TyReference, hb is TyVector)

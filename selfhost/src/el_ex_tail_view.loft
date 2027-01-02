@@ -16,18 +16,15 @@ use el_schema;
 use el_length;
 use el_trace;
 use own;
-use el_ex_assign;
-use el_ex_return;
 use el_ex_copy;
 use el_ex_deliver_syntax;
-use el_ex_null;
-use el_retpromo;
-use el_ex_text_return;
-use el_expressions;
-use el_ex_slot;
 use scope_closure_copy;
 use el_syntax_text;
 use el_ir_ask;
+use el_field_read;
+use el_return_buffer;
+
+pub struct BlockBinds { falls: boolean }
 
 // The body's last statement as it stands (its span kept), `NdNull` for none.
 pub fn raw_tail(code: ir::Node) -> ir::Node {
@@ -60,8 +57,8 @@ pub fn projects_into_local(e: el::El, vars: el_vars::Vars, n: ir::Node, every_ar
       // the record delivery copies into the buffer as it stands.)
       if nm == "OpGetRecord" && len(args) > 0 {
         // (…a call, or the `inline_container` the call was lifted into when its field was read.)
-        kr = read_root(e, args[0]!);
-        return el_ex_assign::call_rooted(e, vars, args[0]!) || match kr { NdBlock { block: krb } => krb[0].name == "inline_container", _ => false };
+        kr = el_ex_copy::read_root(e, args[0]!);
+        return el_return_buffer::call_rooted(e, vars, args[0]!) || match kr { NdBlock { block: krb } => krb[0].name == "inline_container", _ => false };
       }
       if (nm != "OpGetField" && nm != "OpGetVector" && nm != "OpVectorRef") || len(args) == 0 {
         return views_a_temporary(e, vars, n);
@@ -137,16 +134,7 @@ pub fn views_a_temporary(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean
 
 // `Data::loft_defined`: a function with a loft body, one whose body is not read yet too.
 fn with_loft_body(e: el::El, d: integer) -> boolean {
-  el_ex_null::loft_defined(el::def(e, d), el::body(e, d)) || e.bodied_ahead.contains(d)
-}
-
-// `bind_return_source`'s `root_of`: what a read path reads out of, behind every `OpGet…`.
-pub fn read_root(e: el::El, n: ir::Node) -> ir::Node {
-  x = el_ir::unspan(n);
-  match x {
-    NdCall { def_nr, args } => if el_ex_copy::record_read(e, x) { read_root(e, args[0]!) } else { x },
-    _ => x
-  }
+  el_ir_ask::loft_defined(el::def(e, d), el::body(e, d)) || e.bodied_ahead.contains(d)
 }
 
 // The leaves of a join tail the copy leg takes: the number that read into a local or an inline
@@ -192,7 +180,7 @@ pub fn bind_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
 pub fn bind_value(e: el::El, vars: el_vars::Vars, value: ir::Node, result: ir::TypeT) -> ir::Node? {
   d = e.context;
   td = el_ir_ask::heap_def(el_types::base(result));
-  buf = el_ex_return::return_buffer(e, vars);
+  buf = el_return_buffer::return_buffer(e, vars);
   if td < 0 || buf < 0 {
     return null;
   }
@@ -213,7 +201,7 @@ pub fn bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::Typ
   bl = match code { NdBlock { block } => block[0], _ => return null };
   d = e.context;
   td = el_ir_ask::heap_def(el_types::base(result));
-  buf = el_ex_return::return_buffer(e, vars);
+  buf = el_return_buffer::return_buffer(e, vars);
   if td < 0 || buf < 0 || len(bl.operators) == 0 {
     return null;
   }
@@ -315,7 +303,7 @@ pub fn ls_can_be_record_buffer(e: el::El, vars: el_vars::Vars, ls: vector<intege
     if v < 0 || v >= len(vars.vars) || el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v)) >= 0 {
       continue;
     }
-    if el_types::is_collection(el_vars::tp(vars, v)) || (len(env_variable("LOFT_NO_RET_CONTAINER_COPY")) == 0 && el_retpromo::work_ref_of_another_record(e, vars, v, ret)) {
+    if el_types::is_collection(el_vars::tp(vars, v)) || (len(env_variable("LOFT_NO_RET_CONTAINER_COPY")) == 0 && el_return_buffer::work_ref_of_another_record(e, vars, v, ret)) {
       return false;
     }
   }
@@ -418,17 +406,6 @@ pub fn call_bind_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node, tp: ir::Ty
   }
   variant = el_types::struct_enum_def(el_types::base(result)) >= 0 && el_types::base(el_vars::tp(vars, m)) is TyReference;
   el_ex_copy::views_an_argument(vars, m) || variant
-}
-
-// `Parser::return_tail_is_join`: an `if` at the tail, through blocks.
-pub fn tail_is_join(n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdReturn { inner } => tail_is_join(inner),
-    NdBlock { block } => len(block[0].operators) > 0 && tail_is_join(el_ir::last(block[0].operators)),
-    NdInsert { items } => len(items) > 0 && tail_is_join(items[-1]!),
-    NdIf { cond: _ } => true,
-    _ => false
-  }
 }
 
 // `Parser::keyed_local_field_copy_out` (loft#2562, `@FR-F-Ret`): a returned keyed collection
@@ -717,7 +694,7 @@ fn binds_unnamed_part(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer) -
 fn reads_unnamed_part(e: el::El, vars: el_vars::Vars, value: ir::Node, before: vector<ir::Node>) -> boolean {
   match el_ir::unspan(value) {
     NdIf { cond: _, t, f } => reads_unnamed_part(e, vars, t, before) || reads_unnamed_part(e, vars, f, before),
-    NdBlock { block } => len(block[0].operators) > 0 && (reads_unnamed_part(e, vars, el_ir::last(block[0].operators), block[0].operators) || reads_unnamed_part(e, vars, first_pass_subject(block[0]!), [])),
+    NdBlock { block } => len(block[0].operators) > 0 && (reads_unnamed_part(e, vars, el_ir::last(block[0].operators), block[0].operators) || reads_unnamed_part(e, vars, el_ir_ask::first_pass_subject(block[0]!), [])),
     NdInsert { items } => len(items) > 0 && reads_unnamed_part(e, vars, items[-1]!, items),
     // The element a discharge holds (`_ncr_1`).
     NdVar { n: held } => {
@@ -750,15 +727,6 @@ fn reads_unnamed_part(e: el::El, vars: el_vars::Vars, value: ir::Node, before: v
     },
     _ => false
   }
-}
-
-// The subject of a `!` read of a record on the first pass, which writes `{#ncr <subject>; _ncr_1 }`
-// and binds the holder on the second (`el_ex_null::postfix`); `NdNull` for any other block.
-pub fn first_pass_subject(bl: ir::Block) -> ir::Node {
-  if bl.name != "ncr" || len(bl.operators) != 2 || !(el_ir::unspan(bl.operators[1]!) is NdVar) || (el_ir::unspan(bl.operators[0]!) is NdSet) {
-    return ir::NdNull;
-  }
-  bl.operators[0]!
 }
 
 // Is a read's operand, behind the blocks it is the tail of, the first pass's form of a `!` read
@@ -844,14 +812,14 @@ pub fn view_tail_of_answer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
     el_trace::retpromo(e, vars, w, "Bind");
   }
   if e.first_pass {
-    if unrenamed && !el_expressions::buffer_bound(e) && !enum_result {
+    if unrenamed && !el_return_buffer::buffer_bound(e) && !enum_result {
       rename_onto(e, vars, rb, w);
     } else {
       if !enum_result {
         el_trace::retpromo(e, vars, w, "Bind");
       }
       el_vars::unregister_work_ref(vars, w);
-      ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, el_ex_return::return_buffer(e, vars)));
+      ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, el_return_buffer::return_buffer(e, vars)));
       ret = el::def(e, d).returned[0];
       if ba >= 0 && !el_types::deps(ret).contains(ba) {
         e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -863,18 +831,18 @@ pub fn view_tail_of_answer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   // through a held slot on this pass alone (`if k == 0 { h.a } else { h.b }`) — takes the
   // rename now: `ref_return` runs on whichever pass picks `MaterializeView`, and `@PLN85
   // D-own-2` then prunes the parameters the copy no longer borrows.
-  late = unrenamed && !el_expressions::buffer_bound(e) && !enum_result;
+  late = unrenamed && !el_return_buffer::buffer_bound(e) && !enum_result;
   if late {
     rename_onto(e, vars, rb, w);
   }
-  buf = el_ex_return::return_buffer(e, vars);
+  buf = el_return_buffer::return_buffer(e, vars);
   if buf < 0 {
     return null;
   }
   // (`@FR-O-Buffer`, `tail_reads_buffer`: a source that reads the buffer — `wrap(done)`, where an
   // earlier `return done` renamed the buffer onto `done` — would see it re-minted before the copy
   // reads it.  The work ref keeps its own store and is handed back, `SkipJoinArm`.)
-  if w != buf && el_retpromo::delivered_leaf_reads(e, value, buf) {
+  if w != buf && el_return_buffer::delivered_leaf_reads(e, value, buf) {
     wowned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [w]);
     wcopied = el_ex_copy::copy_arms(e, vars, value, w, td, wowned);
     if wcopied != null {
@@ -911,7 +879,7 @@ pub fn view_tail_of_answer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
     return code;
   }
   if late {
-    el_ex_text_return::prune_copied_tail_params(e, bl.operators);
+    el_return_buffer::prune_copied_tail_params(e, bl.operators);
   }
   bl.operators[-1] = if through_return { el_ir::respan(last, ir::NdReturn { inner: copied! }) } else { copied! };
   ir::NdBlock { block: [bl] }
@@ -921,7 +889,7 @@ pub fn view_tail_of_answer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
 // on the second pass for `read_through_enum_slot`; -1 where the slot is read off a place a
 // test may read twice, or the call answers no record.
 fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: boolean) -> integer {
-  el_ex_slot::enum_slot_name(e, vars, value, wanted)
+  el_field_read::enum_slot_name(e, vars, value, wanted)
 }
 
 // Is the place this read chain starts at an `ncr` block (a `!` read)?
@@ -936,7 +904,7 @@ pub fn under_ncr(e: el::El, n: ir::Node) -> boolean {
 // The variable a `??` tail's default arm answers (`if present(x) { x } else { d }`), or -1.
 pub fn coalesce_default_var(tail: ir::Node) -> integer {
   match el_ir::unspan(tail) {
-    NdIf { cond: _, t: _, f } => match el_ir::unspan(el_expressions::join_leaf(f)) { NdVar { n: dv } => dv, _ => -1 },
+    NdIf { cond: _, t: _, f } => match el_ir::unspan(el_return_buffer::join_leaf(f)) { NdVar { n: dv } => dv, _ => -1 },
     _ => -1
   }
 }
@@ -988,7 +956,7 @@ pub fn work_buffer_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node) -> 
     }
     match v.type_def[0] {
       TyVector { inner, dep } => {
-        if len(dep) == 1 && el_ir_ask::is_scalar(inner) && starts_with(el_vars::label(vars, dep[0]), "__vdb_") && el_ex_text_return::work_buffer_admits(e, code, v#index, dep[0]) {
+        if len(dep) == 1 && el_ir_ask::is_scalar(inner) && starts_with(el_vars::label(vars, dep[0]), "__vdb_") && el_return_buffer::work_buffer_admits(e, code, v#index, dep[0]) {
           return true;
         }
       },
@@ -1027,14 +995,130 @@ pub fn lends_on_a_circle(e: el::El, vars: el_vars::Vars, ls: vector<integer>, n:
 // of a shape not carried.
 pub fn own_on_a_circle(e: el::El, vars: el_vars::Vars, value: ir::Node, result: ir::TypeT) -> ir::Node? {
   td = el_ir_ask::heap_def(el_types::base(result));
-  buf = el_ex_return::return_buffer(e, vars);
+  buf = el_return_buffer::return_buffer(e, vars);
   if td < 0 || buf < 0 {
     return null;
   }
   w = el_vars::work_ref(vars, if el_types::struct_enum_def(result) >= 0 { ir::TyReference { n: td, dep: [] } } else { el_types::without_deps(el_types::base(result)) });
-  into = if w != buf && el_retpromo::delivered_leaf_reads(e, value, buf) { w } else { buf };
+  into = if w != buf && el_return_buffer::delivered_leaf_reads(e, value, buf) { w } else { buf };
   if w != into {
     el_vars::unregister_work_ref(vars, w);
   }
   el_ex_copy::copy_arms(e, vars, value, into, td, el_types::with_deps(el_types::without_deps(el_types::base(result)), [into]))
+}
+
+// `@FR-O-Witness` with `@FR-O-Buffer` (`Parser::unrename_mixed_mid_return_locals`): at the end of
+// a body's first pass, a local renamed onto the buffer at a `return` and bound from a store it
+// does not own — a `??`, or a view its dep list names (`x = v[i]!`, loft#2965) — gives the
+// buffer its name back, the variable table its flags back, and pass 2 never renames it.
+// `LOFT_NO_MIXED_MID_RETURN_UNRENAME=1` keeps the rename.
+pub fn unrename_mixed_mid_returns(e: el::El, vars: el_vars::Vars, d: integer, body: integer, code: ir::Node) {
+  mine = [for r in e.mid_renames if r.fn_nr == d { r }];
+  e.mid_renames = [for r in e.mid_renames if r.fn_nr != d { r }];
+  if env_variable("LOFT_NO_MIXED_MID_RETURN_UNRENAME") != null {
+    return;
+  }
+  for r in mine {
+    views_another = false;
+    for dv in el_types::deps(el_vars::tp(vars, r.local)) {
+      if dv != r.local {
+        views_another = true;
+      }
+    }
+    if views_another || syn_binds_from_coalesce(e, body, el_vars::name_of(vars, r.local)) || el_ex_copy::nullable_record_views_a_temp(e, vars, code, r.local) || bound_to_unnamed_part(e, vars, code, r.local) {
+      el_ex_base::take_back_rename(e, vars, r);
+    } else if dies_in_an_inner_block(code, r.local) {
+      // Whether such a local's type runs a hook is known once every declaration is read
+      // (`unrename_block_locals`).
+      e.mid_renames += [r];
+    }
+  }
+}
+
+// Whether `n` binds `v` outside any block of its own, and into `found` whether a block in `n` that
+// binds it can fall through.
+pub fn binds_here(n: ir::Node, v: integer, found: BlockBinds) -> boolean {
+  u = el_ir::unspan(n);
+  inner = match u {
+    NdBlock { block } => block,
+    NdLoop { block } => block,
+    _ => []
+  };
+  if len(inner) > 0 {
+    bl = inner[0]!;
+    if (u is NdBlock) && (bl.name == "one_buffer_chain" || bl.name == "materialized_view_return") {
+      return false;
+    }
+    home = false;
+    for op in bl.operators {
+      if binds_here(op, v, found) {
+        home = true;
+      }
+    }
+    if home && !((bl.result[0] ?? ir::TyVoid) is TyNever) {
+      found.falls = true;
+    }
+    return false;
+  }
+  match u {
+    NdReturn => { return false; },
+    NdSet { var } => if var == v { return true; },
+    _ => {}
+  }
+  home = false;
+  for c in el_ir::children(u) {
+    if binds_here(c, v, found) {
+      home = true;
+    }
+  }
+  home
+}
+
+// Is `v` a local of blocks inside `code` alone, one of which can end without leaving the function?
+// A local's block is the one that binds it (`@FR-B-Scope`); a block that always returns hands it out
+// on every path.  `v` is already the return buffer here, so a delivery's own writes to it (a
+// `return`'s value, a tail's copy) are the buffer's and say nothing about the local.
+pub fn dies_in_an_inner_block(code: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(code) {
+    NdBlock { block } => {
+      found = BlockBinds { falls: false };
+      outer = false;
+      for op in block[0].operators {
+        if binds_here(op, v, found) {
+          outer = true;
+        }
+      }
+      found.falls && !outer
+    },
+    _ => false
+  }
+}
+
+// Does the syntax under `n` bind `name` from a `??` whose subject a temp holds — Rust's `Set` of
+// an `ncc` block (`binds_from_coalesce`)?  A `??` over anything but a local holds its subject in
+// a `__ncc_N` first (`el_ex_bind::runs_a_call`); a lambda's body is a function of its own.
+pub fn syn_binds_from_coalesce(e: el::El, n: integer, name: text) -> boolean {
+  if n < 0 || e.p.nodes[n] is SLambda {
+    return false;
+  }
+  av = match e.p.nodes[n] {
+    SAssign { op, target, e: ae } => if op == "=" && ae != null && (match e.p.nodes[target] { SName { name: tn, member } => tn == name && member == "", _ => false }) { ae! } else { -1 },
+    SLet { name: ln, e: le } => if ln == name && le != null { le! } else { -1 },
+    _ => -1
+  };
+  while av >= 0 && e.p.nodes[av] is SParen {
+    av = match e.p.nodes[av] { SParen { e: pe } => pe ?? -1, _ => -1 };
+  }
+  if av >= 0 {
+    match e.p.nodes[av] {
+      SBin { op: bop, l: bl } => { if bop == "??" && !(e.p.nodes[bl] is SName) { return true; } },
+      _ => {}
+    }
+  }
+  for c in el_length::children(e, n) {
+    if syn_binds_from_coalesce(e, c, name) {
+      return true;
+    }
+  }
+  false
 }

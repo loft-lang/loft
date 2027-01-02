@@ -19,7 +19,6 @@ use el_types;
 use el_variant_answers;
 use ir_pass_tree;
 use el_schema;
-use el_convert;
 use gen_facts;
 use el_par;
 use el_dispatch;
@@ -39,7 +38,6 @@ use el_ex_link;
 use el_ex_format;
 use el_diag;
 use el_ex_for;
-use el_ex_vector;
 use el_ex_name;
 use el_ex_walk;
 use el_ex_call;
@@ -51,13 +49,14 @@ use el_ex_instance_rewrite;
 use param_walk;
 use el_ex_substitute;
 use el_ex_slot;
-use el_place_write;
 use el_ex_report;
 use el_type_text;
 use el_expr::*;
 use el_ir_ask;
 use el_overloads;
 use el_tret;
+use el_ex_place;
+use el_field_read;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -262,13 +261,13 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
       if el_types::is_unknown(other) || other == b0 {
         continue;
       }
-      expected = el_ex_generic::substitute_many(e, vis_tps[pi2]!, bound_vars, bound_tps);
+      expected = el_ex_substitute::substitute_many(e, vis_tps[pi2]!, bound_vars, bound_tps);
       if expected is TyRefVar {
         ein = el_types::unlink(expected);
         if el_dispatch::atom_identity(e, el_types::without_deps(el_types::base(el_types::peel_link(types[pi2]!)))) == el_dispatch::atom_identity(e, el_types::without_deps(el_types::base(ein))) {
           continue;
         }
-      } else if el_ex_call::takes(e, expected, types[pi2]!) || el_convert::converts(e, types[pi2]!, expected) {
+      } else if el_ex_call::takes(e, expected, types[pi2]!) || el_types::converts(e, types[pi2]!, expected) {
         continue;
       }
       spelled = el_overloads::type_var_spelling(el::def(e, tv2).name);
@@ -430,12 +429,12 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     return signature_instance(e, g, fb, nm);
   }
   if !e.first_pass {
-    shapes: vector<ir::TypeT> = [for sa in tmpl.attributes { el_ex_generic::substitute_many(e, sa.typedef[0] ?? ir::TyVoid, fb.vars, fb.types) }];
-    shapes += [el_ex_generic::substitute_many(e, tmpl.returned[0] ?? ir::TyVoid, fb.vars, fb.types)];
+    shapes: vector<ir::TypeT> = [for sa in tmpl.attributes { el_ex_substitute::substitute_many(e, sa.typedef[0] ?? ir::TyVoid, fb.vars, fb.types) }];
+    shapes += [el_ex_substitute::substitute_many(e, tmpl.returned[0] ?? ir::TyVoid, fb.vars, fb.types)];
     for sv in tmpl_body.variables.variables {
-      shapes += [el_ex_generic::substitute_many(e, sv.type_def[0] ?? ir::TyVoid, fb.vars, fb.types)];
+      shapes += [el_ex_substitute::substitute_many(e, sv.type_def[0] ?? ir::TyVoid, fb.vars, fb.types)];
     }
-    if !el_dispatch::check_instance_shapes(e, shapes, el::past_call(e, e.at)) {
+    if !el_schema::check_instance_shapes(e, shapes, el::past_call(e, e.at)) {
       return signature_instance(e, g, fb, nm);
     }
   }
@@ -642,7 +641,7 @@ fn mint_nested_of_refused(e: el::El, g: integer, h: integer, bound: ir::TypeT, c
   f0 = ir::Function { name: tv.name, file: tv.file, variables: [], names: [], inline_refs: [] };
   for v in tv.variables {
     c = v;
-    c.type_def = [el_ex_generic::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound)];
+    c.type_def = [el_ex_substitute::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound)];
     f0.variables += [c];
   }
   code0 = el_ex_substitute::substitute_code(e, el::body(e, g).code[0] ?? ir::NdNull, h, bound);
@@ -797,7 +796,7 @@ fn binding_rows(e: el::El, g: integer, hs: vector<integer>, bounds: vector<ir::T
     known = el::def(e, hv).known_type != el::NO_TYPE && (el_ex_instance_rewrite::writes_carried(e, bound) || (bound is TyReference && el_types::type_var(e, bound) >= 0));
     if known && !associated && !(el_types::base(bound) is TyVector || el_types::keyed_kind(el_types::base(bound))) {
       // (`S?` asks the row of `S`: its list is made where one is written.)
-      ar = el_ex_vector::append_row(e, el_types::without_deps(bound));
+      ar = el_ex_base::append_row(e, el_types::without_deps(bound));
       if ar >= 0 && ar != el::NO_TYPE {
         _ = el_schema::vector_type(e, ar);
       }
@@ -824,7 +823,7 @@ fn variable_rows(e: el::El, vars: vector<ir::Variable>, hs: vector<integer>, bou
     }
     if over {
       asked_row(e, t);
-      asked_row(e, el_types::base(el_ex_generic::substitute_many(e, t, hs, bounds)));
+      asked_row(e, el_types::base(el_ex_substitute::substitute_many(e, t, hs, bounds)));
     }
   }
 }
@@ -908,7 +907,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     _ => if el_types::keyed_kind(el_types::base(bound)) && !(el_types::base(bound) is TyVector) {
       el_schema::keyed_type(e, el_types::without_deps(el_types::base(bound)))
     } else {
-      el_ex_vector::append_row(e, el_types::base(bound))
+      el_ex_base::append_row(e, el_types::base(bound))
     }
   };
   // (An instance over a `vector<T>` signature parameter at a narrow integer width has that
@@ -956,7 +955,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     // (A tuple's record over more than one variable, `(T, U)`, is its final record at once, as the
     // wrapper below is: a half-bound one is no type of the program and has no row.)
     whole = len(left_hs) > 1 && open_tuple_record(e, v.type_def[0] ?? ir::TyVoid);
-    t = el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, v.type_def[0] ?? ir::TyVoid, if whole { left_hs } else { [h] }, if whole { left_bounds } else { [bound] }));
+    t = el_ex_generic::wrapper_element_plain(e, el_ex_substitute::substitute_many(e, v.type_def[0] ?? ir::TyVoid, if whole { left_hs } else { [h] }, if whole { left_bounds } else { [bound] }));
     if len(orig_deps) > 0 && len(el_types::deps(t)) == 0 && (el_types::base(t) is TyReference || el_types::base(t) is TyVector || match el_types::base(t) { TyEnum { is_ref } => is_ref, _ => false }) {
       t = el_types::with_deps(t, orig_deps);
     }
@@ -1272,7 +1271,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       }
       rows_before = len(e.b.types);
       ur = el_schema::content_type(e, ut);
-      uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_ex_generic::substitute_many(e, ut, left_hs, left_bounds)));
+      uf = el_schema::content_type(e, el_ex_generic::wrapper_element_plain(e, el_ex_substitute::substitute_many(e, ut, left_hs, left_bounds)));
       // (A record met here first is placed at once: the instance of a generic this body calls is
       // filled next, and writes its members at their positions.)
       for fk in rows_before..len(e.b.types) {
@@ -1813,7 +1812,7 @@ pub fn resolve_content_eq(e: el::El, vars: el_vars::Vars, n: ir::Node, stale: in
           tx = el_compare::tuple_compare(e, vars, "==", [a2[0]!, a2[1]!], [bound, bound]);
           if tx != null && tx!.tp is TyBoolean { tx!.code } else { ir::NdNull }
         } else {
-          x = call_op(e, vars, "==", [a2[0]!, a2[1]!], [bound, bound]);
+          x = el_ex_operator::call_op(e, vars, "==", [a2[0]!, a2[1]!], [bound, bound]);
           if x.tp is TyBoolean && !(x.code is NdNull) { x.code } else { ir::NdNull }
         };
         if !(eq is NdNull) {
@@ -2213,7 +2212,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         tb_w = match el_ir::unspan(ops[0]!) { NdVar { n: tbw } => tbw, _ => -1 };
         tb_open = match el_types::base(bl.result[0] ?? ir::TyVoid) { TyReference { n: tbo } => tbo, _ => -1 };
         if tb_w >= 0 && tb_open >= 0 {
-          tb_rec = el_ex_name::close_open_def(e, tb_open, h, bound);
+          tb_rec = el_schema::close_open_def(e, tb_open, h, bound);
           saved_fp_tb = e.first_pass;
           e.first_pass = false;
           tb_out = el_ex_tuple::rewrite_tail_tuple_with_w(e, vars, ops[1]!, tb_w, tb_rec);
@@ -2222,8 +2221,8 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
       }
       if bl.name == "tvselect" && len(ops) >= 3 {
-        sel_src = match el_ir::unspan(ops[0]!) { NdInt { n: ssn } => el_dispatch::file_of_member(e, ssn, -1), _ => -1 };
-        sel_home = match el_ir::unspan(ops[1]!) { NdInt { n: shn } => el_dispatch::file_of_member(e, shn, e.source), _ => e.source };
+        sel_src = match el_ir::unspan(ops[0]!) { NdInt { n: ssn } => el_overloads::file_of_member(e, ssn, -1), _ => -1 };
+        sel_home = match el_ir::unspan(ops[1]!) { NdInt { n: shn } => el_overloads::file_of_member(e, shn, e.source), _ => e.source };
         sel_name = match el_ir::unspan(ops[2]!) { NdText { s: snm } => snm, _ => "" };
         sel_list: vector<ir::Node> = [];
         sel_tps: vector<ir::TypeT> = [];
@@ -2236,7 +2235,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
               satp = sab[0].result[0] ?? ir::TyVoid;
               for sh_i in rhs_s {
                 if sh_i >= 0 {
-                  satp = el_ex_generic::substitute_var(satp, sh_i, rbs_s[sh_i#index] ?? bound);
+                  satp = el_ex_substitute::substitute_var(satp, sh_i, rbs_s[sh_i#index] ?? bound);
                 }
               }
               sel_list += [sab[0].operators[0] ?? ir::NdNull];
@@ -2250,7 +2249,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         exp_ret = bl.result[0] ?? ir::TyVoid;
         for sh_r in rhs_s {
           if sh_r >= 0 {
-            exp_ret = el_ex_generic::substitute_var(exp_ret, sh_r, rbs_s[sh_r#index] ?? bound);
+            exp_ret = el_ex_substitute::substitute_var(exp_ret, sh_r, rbs_s[sh_r#index] ?? bound);
           }
         }
         if el_types::any_names_type_var(e, sel_tps) {
@@ -2269,7 +2268,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         sel_d = if sel_set >= 0 || len(el_ex_substitute::visible_iface_defaults(e, sel_src, sel_name)) > 0 {
           el_dispatch::select(e, sel_set, sel_name, sel_tps, sel_pos, only: sel_src, arg_vals: sel_list, names: sel_names)
         } else {
-          el_ex_member::find_fn(e, sel_name, if len(sel_tps) > 0 { el_ex_member::routed_receiver(sel_tps[0]!, sel_tps) } else { ir::TyVoid }, sel_src)
+          el_overloads::find_fn(e, sel_name, if len(sel_tps) > 0 { el_ex_member::routed_receiver(sel_tps[0]!, sel_tps) } else { ir::TyVoid }, sel_src)
         };
         got_call = if sel_d >= 0 { el_ex_call::call_args(e, vars, sel_d, sel_list, sel_tps) } else { null };
         e.source = saved_src_s;
@@ -2321,7 +2320,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         tes_out = if appended {
           el_ex_object::tuple_field_set(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
         } else {
-          el_place_write::tuple_place_write(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
+          el_ex_place::tuple_place_write(e, vars, te_elems, ops[0]!, te_base, ops[1]!, ir::TyTuple { elems: te_elems }, "tuple_elem_set")
         };
         e.first_pass = saved_fp_te;
         if tes_out != null {
@@ -2329,7 +2328,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
       }
       if bl.name == "tvreduce" && len(ops) == 3 {
-        r_tps = match el_types::base(bl.result[0] ?? ir::TyVoid) { TyTuple { elems: rte } => [for rt0 in rte { el_ex_generic::substitute_var(rt0, h, bound) }], _ => [] };
+        r_tps = match el_types::base(bl.result[0] ?? ir::TyVoid) { TyTuple { elems: rte } => [for rt0 in rte { el_ex_substitute::substitute_var(rt0, h, bound) }], _ => [] };
         if len(r_tps) == 3 && !el_types::any_names_type_var(e, r_tps) {
           return el_ex_loop::lower_tv_reduce(e, vars, ops, r_tps);
         }
@@ -2392,7 +2391,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       if bl.name == "tvelemread" && len(ops) == 1 {
         rhs_er = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
         rbs_er = if len(abounds) > 0 { abounds } else { [bound] };
-        er_tp = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_er, rbs_er);
+        er_tp = el_ex_substitute::substitute_many(e, bl.result[0] ?? bound, rhs_er, rbs_er);
         if el_types::names_type_var(e, er_tp) {
           bl.result = [er_tp];
           bl.operators = ops;
@@ -2407,7 +2406,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         } else if el_types::struct_enum_def(er_slot) >= 0 {
           er_kt = el::def(e, el_types::struct_enum_def(er_slot)).known_type;
           er_place = if el_ir_ask::calls(e, el_ir::unspan(ops[0]!), "OpGetField") { ops[0]! } else { el::cl(e, "OpGetField", [ops[0]!, ir::NdInt { n: 0 }, ir::NdInt { n: er_kt }]) };
-          er_out = el_ex_slot::enum_slot_read(e, er_place, er_tp, vars);
+          er_out = el_field_read::enum_slot_read(e, er_place, er_tp, vars);
         }
         e.first_pass = saved_fp_er;
         return er_out;
@@ -2437,7 +2436,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       if !is_tv_bound && (bl.name == "tvnull" || bl.name == "tvnullvalue") {
         rhs_n = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
         rbs_n = if len(abounds) > 0 { abounds } else { [bound] };
-        tpt = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_n, rbs_n);
+        tpt = el_ex_substitute::substitute_many(e, bl.result[0] ?? bound, rhs_n, rbs_n);
         if el_types::names_type_var(e, tpt) {
           bl.result = [tpt];
           bl.operators = ops;
@@ -2482,7 +2481,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       if !is_tv_bound && bl.name == "tvnullcheck" && len(ops) == 1 {
         rhs_nc = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
         rbs_nc = if len(abounds) > 0 { abounds } else { [bound] };
-        tnc0 = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_nc, rbs_nc);
+        tnc0 = el_ex_substitute::substitute_many(e, bl.result[0] ?? bound, rhs_nc, rbs_nc);
         if el_types::names_type_var(e, tnc0) {
           bl.result = [tnc0];
           bl.operators = ops;
@@ -2501,7 +2500,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       if !is_tv_bound && (bl.name == "tvnulleq" || bl.name == "tvnullne") && len(ops) == 1 {
         rhs_ne = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
         rbs_ne = if len(abounds) > 0 { abounds } else { [bound] };
-        nt = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_ne, rbs_ne);
+        nt = el_ex_substitute::substitute_many(e, bl.result[0] ?? bound, rhs_ne, rbs_ne);
         if !el_types::names_type_var(e, nt) {
           nt_peeled = match nt { TyRefVar { inner: nti } => nti, _ => nt };
           bare_ref = match nt_peeled { TyReference { n: ntd } => if !starts_with(el::def(e, ntd).name, "__tuple<") && !e.value_structs.contains(ntd) { ntd } else { -1 }, _ => -1 };
@@ -2519,7 +2518,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       if !is_tv_bound && bl.name == "tvdefault" {
         rhs_df = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
         rbs_df = if len(abounds) > 0 { abounds } else { [bound] };
-        tdf0 = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_df, rbs_df);
+        tdf0 = el_ex_substitute::substitute_many(e, bl.result[0] ?? bound, rhs_df, rbs_df);
         if el_types::names_type_var(e, tdf0) {
           bl.result = [tdf0];
           bl.operators = ops;
@@ -2603,7 +2602,7 @@ fn defer_fnref_buffers(e: el::El, vars: el_vars::Vars, n: ir::Node, made: vector
 
 // The order form a bound stub stands for (`t_<N><T>_OpLt` → `<`), or "".
 pub fn order_form(name: text) -> text {
-  r = el_ex_substitute::key_rest(name);
+  r = el_overloads::key_rest(name);
   if r == "OpLt" { "<" } else if r == "OpLe" { "<=" } else if r == "OpGt" { ">" } else if r == "OpGe" { ">=" } else { "" }
 }
 
@@ -2731,16 +2730,6 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
   }
 }
 
-pub fn collect_sets(n: ir::Node, out: vector<BoundSet>) {
-  match n {
-    NdSet { var, inner } => { out += [BoundSet { v: var, rhs: inner }]; },
-    _ => {}
-  }
-  for c in el_ir::children(n) {
-    collect_sets(c, out);
-  }
-}
-
 pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>, w: &param_walk::ParamWalk) {
   match el_ir::unspan(n) {
     NdCall { def_nr: callee, args } => if callee >= 0 && callee < len(e.b.data.definitions) {
@@ -2769,8 +2758,8 @@ pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>, w: &par
 // `every_return_leaf_views_one_of`: every return leaf of the body views one of `xs` — a positive
 // proof read off the rules for each leaf, the tail, each `return` and each branch arm (loft#1484).
 pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector<integer>, whole: boolean) -> boolean {
-  sets: vector<BoundSet> = [];
-  collect_sets(code, sets);
+  sets: vector<el_ir_ask::BoundSet> = [];
+  el_ir_ask::collect_sets(code, sets);
   rebound: vector<integer> = [];
   pw = param_walk::new(param_walk::REBINDS_OWNED);
   collect_amp_rebound(e, code, rebound, pw);

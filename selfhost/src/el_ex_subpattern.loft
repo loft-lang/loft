@@ -12,7 +12,6 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_convert;
 use el_ex_assign;
 use el_ex_match;
 use el_ex_pattern;
@@ -175,7 +174,7 @@ pub fn sub_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, 
     return nested_sequences(e, vars, pn, read, ft, src);
   }
   sd = payload_enum(e, ft);
-  plain = sd < 0 && !el_types::is_nullable_wrapper(e, ft) && el_convert::plain_enum(el_types::base(ft));
+  plain = sd < 0 && !el_types::is_nullable_wrapper(e, ft) && el_types::plain_enum(el_types::base(ft));
   rd = if sd < 0 && !plain { record_def(e, ft) } else { -1 };
   if sd >= 0 || plain || rd >= 0 {
     members = grouped(e, pn);

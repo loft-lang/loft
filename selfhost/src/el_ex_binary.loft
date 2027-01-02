@@ -22,11 +22,9 @@ use el_ex_assign;
 use el_ex_place_literal;
 use el_ex_null;
 use el_ex_operator;
-use el_ex_if;
 use el_ex_format;
 use el_ex_literal;
 use el_ex_vector;
-use el_ex_name;
 use binds;
 use el_ex_into;
 use el_ex_proof;
@@ -40,6 +38,8 @@ use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_ir_ask;
+use el_field_read;
+use el_deliver_ask;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
@@ -351,7 +351,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if !record && !vec && !txt && !senum && !el_types::plain_scalar(b) && !(b is TyTuple) && !(b is TyFunction) && !el_convert::plain_enum(b) {
+  if !record && !vec && !txt && !senum && !el_types::plain_scalar(b) && !(b is TyTuple) && !(b is TyFunction) && !el_types::plain_enum(b) {
     el::refuse(e, "a `??` that returns, breaks or continues, over this type: {el_type_text::display_type_name(e, b)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -379,7 +379,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
   }
   check = present_check(e, vars, subject, b, record, vec);
   if senum {
-    absent = el_ex_null::enum_null_test(e, vars, subject, b);
+    absent = el_field_read::enum_null_test(e, vars, subject, b);
     check = if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
   }
   if boxed >= 0 {
@@ -466,7 +466,7 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
   if b is TyFunction {
     return el::cl(e, "OpConvBoolFromInt", [subject]);
   }
-  if el_convert::plain_enum(b) {
+  if el_types::plain_enum(b) {
     return el::cl(e, "OpConvBoolFromEnum", [subject]);
   }
   el_convert::convert_admitting(e, vars, subject, b, ir::TyBoolean)
@@ -567,7 +567,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   // (A struct enum's `E?` slot likewise, before the default is read: a holder it names is minted
   // first.)
-  x.code = el_ex_slot::enum_slot_read(e, x.code, x.tp, vars);
+  x.code = el_field_read::enum_slot_read(e, x.code, x.tp, vars);
   if e.p.nodes[r] is SJump {
     // (A struct-enum local read first into a bind's destination borrows nothing either, as a
     // plain struct's above.)
@@ -629,7 +629,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   // `build_null_coalesce_default` reads the default against the subject's type: an untyped
   // `[]` is the subject's empty vector, built there.
-  if el_ex_literal::is_empty_literal(d.code) && el_types::base(x.tp) is TyVector {
+  if el_ex_base::is_empty_literal(d.code) && el_types::base(x.tp) is TyVector {
     vt = el_types::without_deps(el_types::base(x.tp));
     // `parse_vector` reads the `[]` against the subject's element: a vector type the program has
     // not made yet is made there, at the `]` (`vector_def`).
@@ -645,7 +645,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     // there, in source order.
     // (Rust's first pass reads the `[]` — its `_vec_N` minted — before it holds the subject in
     // `__ncc_N`: the literal's buffer is minted here on the first pass too, its code unused.)
-    lit = el_ex_literal::empty_literal_to(e, vars, vt, borrows: []);
+    lit = el_ex_base::empty_literal_to(e, vars, vt, borrows: []);
     d = ex(if e.first_pass && !el_ex_call::fresh_native_call(e, x.code) { ir::NdNull } else { lit }, match el_ir::unspan(lit) { NdBlock { block: lb } => lb[0].result[0] ?? vt, _ => vt });
     // (`build_null_coalesce_default_inner` decides the literal's flags on the first pass too, on
     // that pass's subject type — the flags are cumulative: a subject that borrows nothing yet
@@ -656,7 +656,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   // A keyed subject's `[]` is that collection, empty, in a `__kvb_N` of its own (`parse_vector`'s
   // keyed arm against the subject's type): nulled at the head, given its store.
-  if el_ex_literal::is_empty_literal(d.code) && el_types::keyed_kind(el_types::base(x.tp)) && !(el_types::base(x.tp) is TyVector) {
+  if el_ex_base::is_empty_literal(d.code) && el_types::keyed_kind(el_types::base(x.tp)) && !(el_types::base(x.tp) is TyVector) {
     kct = el_types::without_deps(el_types::base(x.tp));
     kvb = el_vars::create_unique(vars, "_kvb", kct);
     // (`parse_vector`'s keyed arm mints the literal's element too, on both passes.)
@@ -669,7 +669,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
       d = ex(el_ir::v_block([el_ir::v_set(kvb, ir::NdNull), el::cl(e, "OpDatabase", [kw, ir::NdInt { n: el_schema::keyed_type(e, kct) }]), kw], kct, "Vector"), kct);
     }
   }
-  if el_ex_literal::is_empty_literal(d.code) {
+  if el_ex_base::is_empty_literal(d.code) {
     el::refuse(e, "a `??` with an empty vector literal as its default");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -678,7 +678,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // pass takes every void default that way.
   // (A labelled `i#break` is an ordinary default on both passes: only the bare words are jumps.)
   labelled = match e.p.nodes[r] { SPostfix { op: lop } => lop == "#break" || lop == "#continue", _ => false };
-  if (d.tp is TyVoid || d.tp is TyNever) && ((e.first_pass && !labelled) || el_ex_if::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
+  if (d.tp is TyVoid || d.tp is TyNever) && ((e.first_pass && !labelled) || el_ir_ask::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
     // (A struct-enum local read first into a bind's destination borrows nothing, as at a jump.)
     if strip_into && x.code is NdVar && el_types::struct_enum(el_types::base(x.tp)) {
       x.tp = el_types::with_deps(x.tp, []);
@@ -978,7 +978,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // bind's destination: then no call arm is homed.)
     rxv = match el_ir::unspan(x.code) { NdVar { n: rx } => rx, _ => -1 };
     rjt = el_types::with_deps(res_base, [rxv]);
-    rdc = if !e.first_pass && rxv >= 0 && !vars.coalesce_is_bind { el_ex_if::own_join_arm(e, vars, d.code, rjt) } else { d.code };
+    rdc = if !e.first_pass && rxv >= 0 && !vars.coalesce_is_bind { el_deliver_ask::own_join_arm(e, vars, d.code, rjt) } else { d.code };
     return ex(el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [x.code]), x.code, rdc), if dtp is TyOptional { ir::TyOptional { inner: res_base } } else { res_base });
   }
   // (A variant subject's holder is the second pass's alone: Rust's first pass mints none — for
@@ -1064,7 +1064,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     if e.first_pass {
       return ex(ir::NdNull, ect);
     }
-    t = el_ex_null::enum_null_test(e, vars, x.code, lhs);
+    t = el_field_read::enum_null_test(e, vars, x.code, lhs);
     if t == null {
       el::refuse(e, "a `??` on a struct enum this port has no null test for");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1123,7 +1123,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // The tag test and the read both name the slot, so a slot whose index runs code
     // (`v[step(c)] ?? d`) is computed once into a view of the root first (`@FR-E-Once`, P5-D6).
     spre: vector<ir::Node> = [];
-    if !was_read && !dbref_slot && (x.tp is TyOptional || computed_index_below(e, slot)) && !el_ex_name::repeatable_place(e, el_ir::unspan(slot)) {
+    if !was_read && !dbref_slot && (x.tp is TyOptional || computed_index_below(e, slot)) && !el_field_read::repeatable_place(e, el_ir::unspan(slot)) {
       sw = el_vars::work_ref(vars, pt);
       el_vars::set_skip_free(vars, sw, "enum_slot_once");
       el_vars::mark_inline(vars, sw, "enum_slot_once");
@@ -1144,7 +1144,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     absent = el_ir::v_if(el::cl(e, "OpRefIsNull", [hv]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [hv, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
     // The join VIEWS the slot's root, so a call default gets its home in this frame
     // (`join-arm-owner`, the call's own buffer reused: `materialise_owned_call`), a bind's too.
-    pdc = el_ex_if::own_join_arm(e, vars, d.code, pt);
+    pdc = el_deliver_ask::own_join_arm(e, vars, d.code, pt);
     return ex(el_ir::v_block(spre + [el_ir::v_set(ph, el_ex_report::silence_guarded(e, read)), el_ir::v_if(el::cl(e, "OpNot", [absent]), hv, pdc)], pt, "ncc"), pt);
   }
   owned = owned_subject(e, vars, x.code);
@@ -1164,14 +1164,14 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   }
   el_vars::set_var_type(vars, held, lent_tp);
   h = ir::NdVar { n: held };
-  t = el_ex_null::enum_null_test(e, vars, h, lhs);
+  t = el_field_read::enum_null_test(e, vars, h, lhs);
   if t == null {
     el::refuse(e, "a `??` on a struct enum this port has no null test for");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // (A held call's record that views nothing leaves the join no borrow, and a call default no
   // owner to be given; one that views an argument makes the join that view.)
-  pdc = if owned && len(el_types::deps(lent_tp)) == 0 { d.code } else { el_ex_if::own_join_arm(e, vars, d.code, if owned { lhs } else { rt }) };
+  pdc = if owned && len(el_types::deps(lent_tp)) == 0 { d.code } else { el_deliver_ask::own_join_arm(e, vars, d.code, if owned { lhs } else { rt }) };
   if owned {
     el_vars::set_owned_join(vars, held, default_is_owned(e, vars, pdc));
   }

@@ -16,16 +16,18 @@ use el_convert;
 use el_dispatch;
 use el_ex_call;
 use el_compare;
-use el_ex_into;
 use el_ex_null;
 use el_ex_tuple;
-use el_ex_substitute;
 use el_ex_slot;
 use el_ex_report;
 use el_type_text;
 use el_expr::*;
 use el_ir_ask;
 use el_overloads;
+use diagnostics;
+use el_fraction;
+use el_walk;
+use el_field_read;
 
 // `handle_operator` (Plan-07 1.B.1): on the second pass the fault-prone arithmetic — `+ - * / %`
 // and the shifts — is wrapped in the operator's position, where the lexer stood with the operator
@@ -217,12 +219,12 @@ pub fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a:
   pre: vector<ir::Node> = [];
   ac = a.code;
   bc = b.code;
-  if el_ex_into::any_user_call(e, [a.code]) {
+  if el_ir_ask::any_user_call(e, [a.code]) {
     ha = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: el_types::deps(a.tp) });
     pre += [el_ir::v_set(ha, a.code)];
     ac = ir::NdVar { n: ha };
   }
-  if el_ex_into::any_user_call(e, [b.code]) {
+  if el_ir_ask::any_user_call(e, [b.code]) {
     hb = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: el_types::deps(b.tp) });
     pre += [el_ir::v_set(hb, b.code)];
     bc = ir::NdVar { n: hb };
@@ -233,8 +235,8 @@ pub fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a:
     if el_types::base(ft) is TyRoutine {
       continue;
     }
-    fa = field_get(e, ad, at#index, ac);
-    fb = field_get(e, ad, at#index, bc);
+    fa = el_field_read::field_get(e, ad, at#index, ac);
+    fb = el_field_read::field_get(e, ad, at#index, bc);
     if fa == null || fb == null {
       return null;
     }
@@ -281,7 +283,7 @@ pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector
         } else if et is TyReference {
           m = el::cl(e, "OpConvBoolFromRef", [get]);
         } else if el_types::struct_enum_def(et) >= 0 {
-          ent = el_ex_null::enum_null_test(e, vars, get, et);
+          ent = el_field_read::enum_null_test(e, vars, get, et);
           m = if ent == null { null } else { el::cl(e, "OpNot", [ent!]) };
         } else if et is TyBoolean {
           m = el::cl(e, "OpNeBool", [get, el::cl(e, "OpConvBoolFromNull", [])]);
@@ -327,7 +329,7 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
   acc: ir::Node? = null;
   for k in rev(0..len(attrs)) {
     et = el_types::base(attrs[k]!.typedef[0] ?? ir::TyVoid);
-    get = field_get(e, td, k, ir::NdVar { n: tv });
+    get = el_field_read::field_get(e, td, k, ir::NdVar { n: tv });
     if get == null {
       return null;
     }
@@ -350,7 +352,7 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
         } else if et is TyReference {
           el::cl(e, "OpConvBoolFromRef", [get!])
         } else if el_types::struct_enum_def(et) >= 0 {
-          ent = el_ex_null::enum_null_test(e, vars, get!, et);
+          ent = el_field_read::enum_null_test(e, vars, get!, et);
           if ent == null { null } else { el::cl(e, "OpNot", [ent!]) }
         } else if et is TyBoolean {
           el::cl(e, "OpNeBool", [get!, el::cl(e, "OpConvBoolFromNull", [])])
@@ -554,7 +556,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
       is_null = el::cl(e, "OpVectorIsNull", [v.code]);
       return ex(if op == "==" { is_null } else { el::cl(e, "OpNot", [is_null]) }, ir::TyBoolean);
     }
-    enum_test = el_ex_null::enum_null_test(e, vars, v.code, vb);
+    enum_test = el_field_read::enum_null_test(e, vars, v.code, vb);
     if enum_test != null {
       return ex(if op == "==" { enum_test! } else { el::cl(e, "OpNot", [enum_test!]) }, ir::TyBoolean);
     }
@@ -843,7 +845,7 @@ pub fn three_way_compare(e: el::El, vars: el_vars::Vars, a: Ex, b: Ex) -> Ex {
   }
   tv = el_types::type_var(e, el_types::base(a.tp));
   if tv >= 0 {
-    stub = el::def_nr(e, el_ex_substitute::bound_stub_name(el::def(e, tv).name, el::op_key("compare"), 2));
+    stub = el::def_nr(e, el_overloads::bound_stub_name(el::def(e, tv).name, el::op_key("compare"), 2));
     if stub >= 0 {
       r = el_ex_call::call_args(e, vars, stub, [a.code, b.code], [a.tp, b.tp]);
       if r != null {
@@ -935,4 +937,352 @@ pub fn has_operator_method(e: el::El, d: integer) -> boolean {
   eqd = el::def_nr(e, "t_{len(nm)}{nm}_OpEq");
   ned = el::def_nr(e, "t_{len(nm)}{nm}_OpNe");
   (eqd >= 0 && el::def(e, eqd).operator_form) || (ned >= 0 && el::def(e, ned).operator_form)
+}
+
+pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node? {
+  if el_types::is_unknown(el_types::base(x.tp)) || el_types::is_unknown(el_types::base(to)) {
+    return if e.first_pass { x.code } else { null };
+  }
+  if x.tp is TyNever {
+    return x.code;
+  }
+  el_convert::convert_store(e, vars, x.code, x.tp, to)
+}
+
+pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>, types: vector<ir::TypeT>, spelled: text = "") -> Ex {
+  // An untyped operand is a callee the first pass has not met, or — on the second pass — a
+  // construct already refused by name, which this refusal would only count again.
+  for t in types {
+    if el_types::is_unknown(t) {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+  }
+  // `@FR-C-Never`: an operand that never arrives (a local bound to a diverging value, read in the
+  // statements after it that no run reaches) makes the operation never arrive either.
+  for t in types {
+    if t is TyNever {
+      return ex(ir::NdNull, ir::TyNever);
+    }
+  }
+  // I8.1: an operand of a type variable takes its bound's stub, `t_<LEN><holder>#g<arity>_Op…`
+  // (`Data::bound_stub_name`), never a builtin; the first pass types it as the variable.  The
+  // stub is keyed by this use's arity, so a bound declaring unary `-` offers no binary one
+  // (`@FR-G-Sat`: satisfaction is per signature).
+  for t in types {
+    tv = el_types::generic_holder(e, t);
+    if tv >= 0 {
+      if e.first_pass {
+        return ex(list[0] ?? ir::NdNull, ir::TyReference { n: tv, dep: [] });
+      }
+      hn = el::def(e, tv).name;
+      stub = el::def_nr(e, el_overloads::bound_stub_name(hn, "Op{rename(op)}", len(list)));
+      if stub >= 0 && e.context >= 0 && has_bound_for_method(e, "Op{rename(op)}", tv, len(list)) {
+        r = call_nr(e, vars, stub, list, types);
+        if r != null {
+          return r!;
+        }
+      }
+      // `!=` derives from the bound's `==`: `!(a == b)`, its exact complement with each operand
+      // read once (`@FR-E-Eq`).
+      eq = el::def_nr(e, el_overloads::bound_stub_name(hn, "OpEq", 2));
+      if op == "!=" && e.context >= 0 && eq >= 0 && has_bound_for_method(e, "OpEq", tv, 2) {
+        r = call_nr(e, vars, eq, list, types);
+        if r != null {
+          return ex(el::cl(e, "OpNot", [r!.code]), ir::TyBoolean);
+        }
+      }
+      // loft#1151 — `<=` derives from the bound's `<`, the operands swapped: `!(b < a)`.
+      lt = el::def_nr(e, el_overloads::bound_stub_name(hn, "OpLt", 2));
+      if op == "<=" && e.context >= 0 && len(list) == 2 && lt >= 0 && has_bound_for_method(e, "OpLt", tv, 2) {
+        r = call_nr(e, vars, lt, [list[1]!, list[0]!], [types[1]!, types[0]!]);
+        if r != null {
+          return ex(el::cl(e, "OpNot", [r!.code]), ir::TyBoolean);
+        }
+      }
+      token = if spelled == "" { op } else { spelled };
+      bound = if len([for u in types if el_types::generic_holder(e, u) != tv { 1 }]) == 0 { bound_for_operator(token, len(types)) } else { "" };
+      who = hn[0..hn.find("#") ?? len(hn)];
+      cure = if bound == "" { "requires a concrete type" } else { "needs the bound `{bound}`; add it to the bounds of {who}" };
+      el::diag_error(e, -1, "generic type {who}: operator '{token}' {cure}");
+      return ex(ir::NdNull, ir::TyNever);
+    }
+  }
+  // `@FR-E-Eq`: a record compares with a value of its own type.  Two record types have no `==`, and the
+  // candidates below would answer whether both name one address, or are both there (loft#3454).
+  unlike = (op == "==" || op == "!=") && len(types) == 2 && different_records(e, types[0]!, types[1]!);
+  for c in if unlike { [] } else { el::possible(e, "Op{rename(op)}") } {
+    r = call_nr(e, vars, c, list, types);
+    if r != null {
+      // Two different enum types do not compare: both are integers in the same range, so the
+      // integer operator that matched them would answer for values that are never equal
+      // (`@FR-E-Eq`, `Parser::call_op`).
+      if len(types) == 2 && different_enums(types[0]!, types[1]!) {
+        break;
+      }
+      return r!;
+    }
+  }
+  // (No candidate on the first pass, an operand still holding a stub anywhere — `Unknown?`, a
+  // record declared below behind a `?`: undecidable until the second pass, which answers, so a
+  // program gets the diagnostics it would with the item declared above (`@FR-F-Order`).)
+  if e.first_pass && len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  written = if spelled == "" { op } else { spelled };
+  // `@FR-Op-Back` — a form on the program's own type is a call of its `operator` definition
+  // wherever that is written, and the first pass has not met the ones written further down;
+  // `@FR-Op-Def` checks a definition on the second pass.  So such a use is judged on the second
+  // pass, which knows every definition (`Parser::call_op_as`).  Either side counts, so one such
+  // use hides no other error of the file.
+  // The standard library compares by conversions it declares further down.
+  if e.first_pass && (e.default || len([for t in types if programs_own_type(e, t) >= 0 { 1 }]) > 0) {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  // An operand poisoned by a reported error: the error named the cause, and this would name a
+  // second one that is not there.
+  if len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 && diagnostics::error_count(e.diags) > 0 {
+    return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+  }
+  // `parse_operators`' nullable vector arm: `a + b` over a `vector<T>?` has no defined result
+  // for a null operand, so it is refused with the discharge that works.
+  if written == "+" && len(types) == 2 && (types[0]! is TyOptional) && el_types::base(types[0]!) is TyVector {
+    el::diag_error(e, -1, "cannot concatenate a nullable `{el_type_text::source_type_name(e, types[0]!)}` — discharge the `?` first (`(a ?? []) + (b ?? [])`), since a null operand has no defined result for a vector");
+    return ex(ir::NdNull, types[0]!);
+  }
+  if len(types) == 2 || len(types) == 1 {
+    // `a > b` and `a >= b` are resolved as `b < a` and `b <= a`: the refusal names the
+    // operands in the order the author wrote them.
+    wt = if (written == ">" || written == ">=") && op != written && len(types) == 2 { [types[1]!, types[0]!] } else { types };
+    if unmarked_method(e, written, wt) {
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+    }
+    cure = operator_cure(e, written, wt);
+    on = if len(wt) == 2 { "'{el_type_text::source_type_name(e, wt[0]!)}' and '{el_type_text::source_type_name(e, wt[1]!)}'" } else { "'{el_type_text::source_type_name(e, wt[0]!)}'" };
+    el::diag_error(e, -1, "No matching operator '{written}' on {on}{cure}");
+    return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+  }
+  kinds = "";
+  for t in types {
+    kinds += if t#index > 0 { ", {el_types::type_kind(t)}" } else { el_types::type_kind(t) };
+  }
+  el::refuse(e, "an operator with no builtin candidate: {op} on {kinds}");
+  ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+// `Parser::call_nr` for an operator candidate (`process_call_args` without a report): each
+// argument taken as it is where its type is the parameter's, else converted as an operator's
+// argument is (`convert_admitting`); null when one does not fit.  `OpEqBool` / `OpNeBool` are not
+// candidates for two values of which not both are booleans (nor a boolean and an integer), and
+// `OpEqInt` / `OpNeInt` not for an enum beside an integer.
+pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
+  def = el::def(e, d);
+  has_retbuf = len(def.attributes) == len(list) + 1 && def.attributes[-1]!.hidden && def.attributes[-1]!.name_made && def.attributes[-1]!.name == "__retbuf";
+  if len(def.attributes) != len(list) && !has_retbuf {
+    return null;
+  }
+  if len(types) >= 2 {
+    a0 = el_types::base(types[0]);
+    b0 = el_types::base(types[1] ?? ir::TyVoid);
+    if def.name == "OpEqBool" || def.name == "OpNeBool" {
+      both_bool = a0 is TyBoolean && b0 is TyBoolean;
+      bool_int = (a0 is TyBoolean && b0 is TyInteger) || (a0 is TyInteger && b0 is TyBoolean);
+      if comparable_value(a0) && comparable_value(b0) && !both_bool && !bool_int {
+        return null;
+      }
+      // `@FR-E-Truthy`: a record against a value is no truthiness position either.
+      if (is_record(a0) && comparable_value(b0)) || (comparable_value(a0) && is_record(b0)) {
+        return null;
+      }
+    }
+    if (def.name == "OpEqInt" || def.name == "OpNeInt") && ((a0 is TyEnum && b0 is TyInteger) || (a0 is TyInteger && b0 is TyEnum)) {
+      return null;
+    }
+  }
+  args: vector<ir::Node> = [];
+  for a in def.attributes {
+    if a.hidden {
+      continue;
+    }
+    pt = a.typedef[0];
+    at = types[a#index] ?? ir::TyUnknown { n: 0 };
+    arg = list[a#index] ?? ir::NdNull;
+    if el_types::is_same(pt, at) {
+      args += [arg];
+      continue;
+    }
+    // `@FR-Op-EnumNum` — two values of one plain enum meet through their variant numbers.
+    asked = e.enum_number_asked;
+    if el_ex_call::one_plain_enum(types) {
+      e.enum_number_asked = true;
+    }
+    character_asked = e.character_number_asked;
+    if def.source == el::STD_SOURCE && starts_with(def.name, "Op") {
+      e.character_number_asked = true;
+    }
+    e.trying_operator = true;
+    c = el_convert::convert_admitting(e, vars, arg, at, pt);
+    e.enum_number_asked = asked;
+    e.character_number_asked = character_asked;
+    if c == null {
+      el_fraction::tried(e, false);
+      return null;
+    }
+    args += [c!];
+  }
+  el_fraction::tried(e, true);
+  if has_retbuf {
+    buf = el_vars::work_ref(vars, el_types::without_deps(def.attributes[-1]!.typedef[0] ?? ir::TyVoid));
+    el_vars::mark_caller_hidden_buf(vars, buf, "add_defaults");
+    el_walk::note_unread_call(e, d, buf);
+    args += [ir::NdVar { n: buf }];
+    ret0 = def.returned[0] ?? ir::TyVoid;
+    rbase = el_types::without_deps(el_types::base(ret0));
+    return ex(ir::NdCall { def_nr: d, args: args }, if ret0 is TyOptional { ir::TyOptional { inner: rbase } } else { rbase });
+  }
+  ex(ir::NdCall { def_nr: d, args: args }, def.returned[0])
+}
+
+// `Parser::bound_for_operator`: the stdlib interface whose bound gives a type variable `op` at
+// `arity` operands, for a refusal to name (`@FR-G-Gen`); empty for an operator no bound gives.
+pub fn bound_for_operator(op: text, arity: integer) -> text {
+  if arity == 1 {
+    return if op == "-" { "Numeric" } else { "" };
+  }
+  match op {
+    "==" | "!=" => "Equatable",
+    "<" | "<=" | ">" | ">=" | "<=>" => "Ordered",
+    "+" => "Addable",
+    "-" => "Subtractable",
+    "*" => "Numeric",
+    _ => ""
+  }
+}
+
+pub fn different_records(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
+  da = record_def(e, a);
+  db = record_def(e, b);
+  da >= 0 && db >= 0 && da != db
+}
+
+// Are `a` and `b` enums of two different types?
+pub fn different_enums(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  match el_types::base(a) {
+    TyEnum { n: na } => match el_types::base(b) { TyEnum { n: nb } => na != nb, _ => false },
+    _ => false
+  }
+}
+
+// `@FR-Op-Mark`: the type has a method of the operator's name, written without `operator`.
+pub fn unmarked_method(e: el::El, spelled: text, types: vector<ir::TypeT>) -> boolean {
+  if len(types) != 2 || programs_own_type(e, types[0]!) < 0 {
+    return false;
+  }
+  form = operator_form_of(spelled, 2);
+  recv = el_types::base(el_types::unlink(types[0]!));
+  m = if form == "" { -1 } else { el_overloads::find_fn(e, form, recv) };
+  if m < 0 || el::def(e, m).operator_form {
+    return false;
+  }
+  takes = [for a in el::def(e, m).attributes if !a.hidden { a.typedef[0] ?? ir::TyVoid }];
+  if len(takes) != 2 {
+    return false;
+  }
+  t = el_type_text::source_type_name(e, recv);
+  given = el_types::base(types[1]!);
+  answers = if el_types::is_equal(e, el_types::base(el_types::unlink(takes[1]!)), given) { el_type_text::source_type_name(e, el::def(e, m).returned[0] ?? ir::TyVoid) } else { "…" };
+  el::diag_error(e, -1, "`{t}` has a method `{form}`, but `{spelled}` reaches only one written with `operator`: declare it `operator {form}(self: {t}, other: {el_type_text::source_type_name(e, given)}) -> {answers}`");
+  true
+}
+
+// `Parser::operator_cure` (@C132): what a program writes to give its own type the operator
+// `spelled`; empty when the left operand is not a program's type.
+pub fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
+  // `@FR-Op-EnumNum` — a plain enum beside a number (or alone under `-`) asks for its variant
+  // number, which is `as integer`.
+  en = [for t in types if el_types::plain_enum(el_types::peel_link(t)) { t }];
+  nums = [for t in types if el_types::plain_enum(el_types::peel_link(t)) || el_types::peel_link(t) is TyInteger || el_types::peel_link(t) is TyFloat || el_types::peel_link(t) is TySingle { t }];
+  if len(en) > 0 && len(nums) == len(types) && (len(types) == 1 || len(en) < len(types)) {
+    return el_type_text::enum_number_cure(e, en[0]!, ir::TyInteger { spec: wide_spec() });
+  }
+  if len(types) == 0 || programs_own_type(e, types[0]!) < 0 {
+    return "";
+  }
+  form = operator_form_of(spelled, len(types));
+  order = form == "compare" && spelled != "<=>";
+  t = cure_spelling(e, types[0]!, order);
+  u = if len(types) > 1 { cure_spelling(e, types[1]!, order) } else { t };
+  // `@FR-Op-Home` — a type another package declares takes operators only there: the cure is
+  // never a definition this program writes; one the package keeps private is named.
+  ld = match el_types::base(el_types::unlink(types[0]!)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+  home = if ld >= 0 { el::def(e, el::method_family(e, ld)).source } else { e.source };
+  if home != e.source {
+    lib = el::source_label(e, home);
+    hf = if spelled == "<=>" { "" } else { operator_form_of(spelled, len(types)) };
+    hn = el::def(e, el::method_family(e, ld)).name;
+    if hf != "" && el::source_nr(e, home, "t_{len(hn)}{hn}_{el::op_key(hf)}") >= 0 {
+      return "; `{lib}`'s `operator {hf}` on `{t}` is not `pub`";
+    }
+    return "; only `{lib}`, which declares `{t}`, can define it";
+  }
+  if form == "compare" && spelled != "<=>" {
+    return "; declare `operator compare(self: {t}, other: {u}) -> Ordering`";
+  }
+  if form == "negate" {
+    return "; declare `operator negate(self: {t}) -> …`";
+  }
+  if form != "" && form != "compare" {
+    return "; declare `operator {form}(self: {t}, other: {u}) -> …`";
+  }
+  // The reserved forms (@PLN182 Q10): a type will define these, and cannot yet.
+  if (len(types) == 2 && (spelled == "**" || spelled == "&" || spelled == "|" || spelled == "^" || spelled == "<<" || spelled == ">>")) || (len(types) == 1 && spelled == "~") {
+    return "; `{t}` cannot define '{spelled}' yet — call a named method";
+  }
+  ""
+}
+
+// The form an operator spelled `spelled` on `n` operands backs (`@FR-Op-Back`); empty for none.
+pub fn operator_form_of(spelled: text, n: integer) -> text {
+  if n == 1 {
+    return if spelled == "-" { "negate" } else { "" };
+  }
+  if n != 2 {
+    return "";
+  }
+  match spelled {
+    "<" => "compare", "<=" => "compare", ">" => "compare", ">=" => "compare", "<=>" => "compare",
+    "+" => "plus", "+=" => "plus",
+    "-" => "minus", "-=" => "minus",
+    "*" => "times", "*=" => "times",
+    "/" => "divided_by", "/=" => "divided_by",
+    "%" => "remainder", "%=" => "remainder",
+    _ => ""
+  }
+}
+
+// One operand as `operator_cure` names it (`@FR-Op-Order`, `@FR-Op-Left`): an order is the
+// type's, so an order form's cure names a variant's enum; any other form's names the operand as
+// written, a variant's own definition being one a program can write.
+pub fn cure_spelling(e: el::El, t: ir::TypeT, order: boolean) -> text {
+  b = el_types::base(el_types::unlink(t));
+  pe = if order { el_types::variant_parent(e, b) } else { -1 };
+  el_type_text::source_type_name(e, if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else { b })
+}
+
+// `Parser::call_op_as`, the builtin-operator path: the first `Op<name>…` candidate whose
+// parameters take these arguments.
+// `spelled` (`Parser::call_op_as`): the operator as the program wrote it, which a refusal names —
+// `+=` for a compound step that resolves `+`; empty for `op` itself.
+// The struct, or the enum with fields, a value of type `t` is a record of; -1 for any other type.
+pub fn record_def(e: el::El, t: ir::TypeT) -> integer {
+  held = el_types::base(el_types::peel_link(t));
+  match held {
+    TyEnum { n, is_ref } => if is_ref && !starts_with(el::def(e, n).name, "__nullable<") { n } else { -1 },
+    TyReference { n } => {
+      if n < 0 { return -1; }
+      d = el::def(e, n);
+      if d.def_type == el::DT_ENUM_VALUE { return d.parent; }
+      if d.def_type == el::DT_STRUCT && !starts_with(d.name, "__tuple<") && el_types::generic_holder(e, held) < 0 { n } else { -1 }
+    },
+    _ => -1
+  }
 }
