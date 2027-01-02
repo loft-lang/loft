@@ -322,6 +322,7 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
             let own = OwnBuilds {
                 handed,
                 took: super::pass_handover::taken_by(&code, vars, data),
+                owns: super::displaced_owner::released_with_record(data, vars, &code, database),
             };
             patch_statement_lists(&mut code, &mut |list| {
                 ops.patch(list, data, vars, database, &plain, &own);
@@ -350,6 +351,8 @@ struct OwnBuilds {
     handed: HashSet<u16>,
     /// loft#2961 — what each record local took from the frame (`pass_handover::taken_by`).
     took: HashMap<u16, Vec<(u16, u16)>>,
+    /// loft#3736 — the owner slots that end with each record (`displaced_owner`).
+    owns: HashMap<u16, Vec<(i32, Type)>>,
 }
 
 impl ReleaseOps {
@@ -515,13 +518,15 @@ impl ReleaseOps {
                     && matches!(vars.tp(w).base(), Type::Reference(x, _) if *x == r)
             })
             .fold(cascade, |rest, w| {
+                let emptied = super::pass_handover::give_back(
+                    v_set(w, Value::Call(self.null_ref, Vec::new())),
+                    own.took.get(&w),
+                    data,
+                );
+                let ends = own.owns.get(&w).map_or(&[][..], Vec::as_slice);
                 v_if(
                     Value::Call(self.eq_ref, vec![Value::Var(t), Value::Var(w)]),
-                    super::pass_handover::give_back(
-                        v_set(w, Value::Call(self.null_ref, Vec::new())),
-                        own.took.get(&w),
-                        data,
-                    ),
+                    super::displaced_owner::end_slots(t, ends, emptied, data),
                     rest,
                 )
             })

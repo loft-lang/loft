@@ -297,7 +297,16 @@ fn plan(
     let mut builds = Vec::new();
     find(code, &At::default(), &mut 0, &mut 0, data, &mut builds);
     let parts = parts_of_nameless(code, data, database);
-    if parts.is_empty() && builds.iter().all(|b| b.at.loops.is_empty()) {
+    // loft#3736 — a write of the field may displace the closure with the local naming the value on
+    // one path and another value on another: who ends the value is a fact of the run.
+    // The same holds where two closures in fields read one value that the local then leaves.
+    let displaced = super::displaced_owner::displaced_while_named(data, vars, code);
+    let unsettled = |b: &Build, x: u16| {
+        let pair = (b.record, x);
+        displaced.mixed.contains(&pair) || b.field && displaced.outlived.contains(&pair)
+    };
+    let none = displaced.mixed.is_empty() && displaced.outlived.is_empty();
+    if parts.is_empty() && none && builds.iter().all(|b| b.at.loops.is_empty()) {
         return plan;
     }
     let confined = pass_confined_records(data, vars, code);
@@ -405,6 +414,13 @@ fn plan(
             plan.unread.insert(b.node, left_out.clone());
         }
         for &(_, x) in &b.captures {
+            if unsettled(b, x)
+                && !vars.is_argument(x)
+                && refused(code, b, x, &builds, vars, data).is_none()
+            {
+                plan.copies.entry(b.node).or_default().push(x);
+                continue;
+            }
             let part = nameless(x).is_some();
             let twin = twin(x);
             let beside = beside(x);

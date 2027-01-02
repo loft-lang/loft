@@ -605,7 +605,15 @@ fn after_loops_of(
 /// The capture slots a BUILD statement writes: a fn-ref local's build
 /// (`g = { OpDatabase(W); OpSetDbRef(W, off, c); …; FnRef }`) or a fn field's
 /// (`fn_ref_field_set`), each `(slot, captured local)`.
-fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)> {
+///
+/// A slot of a field's record with an owner slot beside it is left out: the store goes with the
+/// displaced record (`displaced_owner`), except for the pairs `named`.
+fn slots_written_by(
+    op: &Value,
+    facts: &Rebound,
+    named: &HashSet<(u16, u16)>,
+    data: &Data,
+) -> Vec<(Slot, u16)> {
     let mut out = Vec::new();
     match op.unspan() {
         Value::Set(_, rhs) if matches!(rhs.unspan(), Value::Block(b) if b.name == "fn_ref_with_closure") =>
@@ -615,6 +623,12 @@ fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)
         build @ Value::Block(b) => {
             if matches!(b.name, "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE) {
                 written_by_build(build, facts, data, &mut out);
+                if !crate::keys::displaced_owner_release_off() {
+                    out.retain(|(s, c)| {
+                        let pair = (s.record, *c);
+                        !facts.owners.contains_key(&pair) || named.contains(&pair)
+                    });
+                }
             }
         }
         value => {
@@ -699,8 +713,9 @@ fn written_by_build(build: &Value, facts: &Rebound, data: &Data, out: &mut Vec<(
 /// record's slot for it.  Placed before the build statement, where the record local still
 /// names the previous run's record.
 fn release_on_rebuild(code: &mut Value, facts: &Rebound, vars: &Function, data: &Data) {
+    let named = super::displaced_owner::displaced_while_named(data, vars, code).named;
     insert_in_loops(code, false, &mut |op| {
-        let written = slots_written_by(op, facts, data);
+        let written = slots_written_by(op, facts, &named, data);
         // Of two records that share a store and are both rebuilt here, the last one asked
         // releases it.
         (0..written.len())
