@@ -2274,7 +2274,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // `@FR-M-Fixed` — carry `&` link edges past function body storage so `check_match_guards`
   // sees every name of a matched place (`@FR-M-Absent` tracks absent-subject matches on `El`).
   if !e.first_pass && e.context >= 0 {
-    for le in vars.link_edges {
+    for le in vars.linked.edges {
       e.fn_link_edges += [el::FnLinkEdge { def_nr: e.context, link: le.link, target: le.target }];
     }
   }

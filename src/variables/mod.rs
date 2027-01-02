@@ -816,6 +816,8 @@ pub struct Function {
     /// `Variable::amp_linked_by` keeps one per target: the names that may be one place are
     /// the connected component of these pairs ([`Function::same_place_names`]).
     amp_link_edges: Vec<(u16, u16)>,
+    /// Links typed `E?` for their index, which may be past the end, at a place declared `E`.
+    dense_links: Vec<u16>,
     /// loft#1466 — the locals whose borrow list pass 2 has already rebuilt.
     ///
     /// A CALL RESULT's deps are the CALLEE's answer and pass 1 has not read the callee's body,
@@ -1343,6 +1345,7 @@ impl Function {
             capture_builds: None,
             adopter_released: std::collections::HashSet::new(),
             amp_link_edges: Vec::new(),
+            dense_links: Vec::new(),
             pass2_rebuilt: std::collections::HashSet::new(),
             untyped_binds: std::collections::HashSet::new(),
             pass1_untyped_bind: std::collections::HashSet::new(),
@@ -1783,6 +1786,7 @@ impl Function {
         // stored, and a guard that wrote `c` through `l` was not refused (P7's f02).
         self.amp_link_edges.clear();
         self.amp_link_edges.clone_from(&other.amp_link_edges);
+        self.dense_links.clone_from(&other.dense_links);
     }
 
     /// The highest `N` among this table's `<prefix><N>` names — the number a work counter must
@@ -1806,6 +1810,7 @@ impl Function {
             capture_builds: None,
             adopter_released: std::collections::HashSet::new(),
             amp_link_edges: other.amp_link_edges.clone(),
+            dense_links: other.dense_links.clone(),
             pass2_rebuilt: std::collections::HashSet::new(),
             untyped_binds: std::collections::HashSet::new(),
             pass1_untyped_bind: std::collections::HashSet::new(),
@@ -6124,6 +6129,19 @@ impl Function {
 
     pub fn set_amp_link(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].amp_link = true;
+    }
+
+    /// Record that the link `var_nr`, typed `E?`, names a place declared `E`: its index may be
+    /// past the end, and the element it names holds no null.
+    pub fn set_dense_link(&mut self, var_nr: u16) {
+        if !self.dense_links.contains(&var_nr) {
+            self.dense_links.push(var_nr);
+        }
+    }
+
+    #[must_use]
+    pub fn is_dense_link(&self, var_nr: u16) -> bool {
+        self.dense_links.contains(&var_nr)
     }
 
     /// Record that work-ref `var_nr` carries a place handed to a `&` parameter

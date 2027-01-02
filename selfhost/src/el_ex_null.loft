@@ -1539,6 +1539,30 @@ pub fn halts_before(e: el::El, vars: el_vars::Vars, present: Ex, done: ir::Node)
   ir::NdInsert { items: parts[..bound] + [halt] + parts[bound..] }
 }
 
+// `handle_default_fallback` for a store in a dense record or struct-enum place (@C163): `x`, or the
+// default of the place's type `b` where it is absent.
+pub fn or_default(e: el::El, vars: el_vars::Vars, x: Ex, b: ir::TypeT) -> Ex {
+  sen = el_types::struct_enum_def(b);
+  if sen >= 0 {
+    sdv = el_default::default_variant(e, sen);
+    first = if sdv < 0 { -1 } else { el::variant_of(e, sen, el::def(e, sen).attributes[sdv]!.name) };
+    if first < 0 {
+      return x;
+    }
+    sx = ex(el_field_read::enum_slot_read(e, x.code, x.tp, vars), x.tp);
+    return el_ex_binary::enum_coalesce(e, vars, sx, el_ex_name::unit_variant(e, vars, sen, first));
+  }
+  rd = match b { TyReference { n } => n, _ => -1 };
+  if rd > 0 && el::def(e, rd).def_type == el::DT_ENUM_VALUE {
+    uv = el_ex_name::unit_variant(e, vars, el::def(e, rd).parent, rd);
+    return coalesce_with(e, vars, x, ex(uv.code, b));
+  }
+  if rd < 0 {
+    return x;
+  }
+  coalesce_with(e, vars, x, el_ex_object::object_fresh(e, vars, rd, [], ir::TyReference { n: rd, dep: [] }))
+}
+
 // The postfix discharges of a nullable scalar (`handle_default_fallback`, `handle_present`):
 // `x?` is `x ?? <the type's default>` — the default of the SUBJECT's type (`@FR-N-Default`,
 // @PLN116), not of the type the chain the `?` continues is read against

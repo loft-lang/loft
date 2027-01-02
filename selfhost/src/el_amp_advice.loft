@@ -460,7 +460,7 @@ pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks
   lbinds: vector<integer> = [];
   lwhole: vector<integer> = [];
   collect_amp_link_binds(e, own_vts, alinks, aconts, body, lbinds, lwhole);
-  for le in vars.link_edges {
+  for le in vars.linked.edges {
     lbinds += [le.link, le.target];
   }
   // (The function a debugger makes of an edit links every local the edit names, written or not.)

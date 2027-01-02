@@ -34,6 +34,7 @@ use el_ex_place;
 use el_ex_place_literal;
 use el_ex_place_compound;
 use el_ex_declare;
+use el_ex_place_type;
 use el_ex_place_write;
 use el_ex_object;
 use el_ex_member;
@@ -3026,6 +3027,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if !e.first_pass && op == "=" && !amp_rhs && el_head_cells::var_head_cell(vars, v) > 0 {
     return write_head_cell_local(e, vars, v, rhs!, at);
   }
+  if amp_rhs && e.first_pass && op == "=" {
+    inner = match e.p.nodes[rhs!] { SUnary { e: linked } => linked ?? -1, _ => -1 };
+    target = if inner < 0 { -1 } else { match e.p.nodes[inner] { SName { name: ln, member: lm, made: lmade } => if lm == "" { el_vars::var(vars, ln, el_vars::node_kind(lmade)) } else { -1 }, _ => -1 } };
+    el_vars::note_link_bind(vars, v, target);
+  }
   amp_place_rhs = el_head_cells::assign_amp_place_rhs(e, vars, rhs!);
   if amp_rhs && op == "=" {
     _ = el_binder_refusal::refuse_bind_of_binder(e, vars, rhs!);
@@ -3278,6 +3284,19 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(ir::NdNull, ir::TyVoid);
     }
     rec_tp = if is_senum { ir::TyEnum { n: link_rd, is_ref: true, dep: [v] } } else { ir::TyReference { n: link_rd, dep: [v] } };
+    into = el_ex_assign_link::written_into(vars, v, link_inner);
+    if into {
+      x = el_ex_assign_link::dense_link_value(e, vars, v, link_inner, x);
+    } else {
+      el_ex_assign_link::ask_linked_local(e, vars, v, link_inner, x);
+    }
+    view = el_ir::unspan(x.code);
+    bare_var = match view { NdVar { n: rv } => rv != v, _ => false };
+    is_place = if e.first_pass && (view is NdNull) { el_ex_assign_link::amp_rhs_syntax_is_place(e, vars, v, rhs!) } else { bare_var || el_ex_assign_link::amp_rhs_is_place(e, view) };
+    if into && !e.first_pass && is_place && !vars.vars[v].argument {
+      // (The work ref the first pass minted for the copy, before it knew the link for what it is.)
+      el_vars::set_skip_free(vars, el_vars::work_ref(vars, el_types::without_deps(rec_tp)), "assign_refvar_reference");
+    }
     // C18 step 4, `@C185`, `@FR-F-ParamRef`: a whole write `p = val` through a `&R` / `&R?` /
     // `&E` / `&E?` parameter copies INTO the linked record instead of swapping the parameter's
     // handle, and so does a choice through any link (loft#3013).
@@ -3285,9 +3304,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if placed != null {
       return ex(placed!, ir::TyVoid);
     }
-    view = el_ir::unspan(x.code);
-    bare_var = match view { NdVar { n: rv } => rv != v, _ => false };
-    is_place = if e.first_pass && (view is NdNull) { el_ex_assign_link::amp_rhs_syntax_is_place(e, vars, v, rhs!) } else { bare_var || el_ex_assign_link::amp_rhs_is_place(e, view) };
     // A call that may answer an argument hands back a store the caller's binding names already.
     lent_call = !e.first_pass && (link_inner is TyOptional) && el_ex_assign_link::lent_call(e, x.code);
     if !is_place && !lent_call {
@@ -3879,6 +3895,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       vars.amp_places += [v];
       el_vars::set_amp_link(vars, v);
     }
+  }
+  if amp_place_rhs && !e.first_pass && v >= 0 && x.tp is TyOptional && el_ex_place_type::is_dense_element(e, vars, x.code) && !vars.linked.dense.contains(v) {
+    vars.linked.dense += [v];
   }
   if amp_rhs && op == "=" { el_rebind::note_spelled_link(vars, v); }
   if amp_place_rhs && !e.first_pass && v >= 0 && el_ir_ask::calls(e, el_ir::unspan(x.code), "OpGetRecord") && !vars.keyed_links.contains(v) {

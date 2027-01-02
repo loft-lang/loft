@@ -310,6 +310,19 @@ pub struct PendingLoopWrite {
 // `Function::amp_link_edges`' pair: `link` was bound `&target`.
 pub struct LinkEdge { pub link: integer, pub target: integer }
 
+// What the `&` binds of the function said of their locals.
+pub struct Linked {
+  // `Function::amp_link_edges` (`record_amp_link`): each (link, target) pair a `&` bind of a
+  // local recorded, this pass.
+  pub edges: vector<LinkEdge> = [],
+  // The links the first pass saw bound to a link or a `&` parameter: a write may stand before
+  // that bind, in a loop.
+  pub to_links: vector<integer> = [],
+  // `Function::dense_links`: typed `E?` for an index that may be past the end, at a place
+  // declared `E`.
+  pub dense: vector<integer> = []
+}
+
 // The values a fn local may have been assigned: the fn locals named, in how many assignments,
 // whether one is a lambda that captures nothing, and whether one is a closure with no name.
 pub struct FnSources {
@@ -590,9 +603,7 @@ pub struct Vars {
   // the fall-through of `if x != null { return … }`) — what `@FR-F-ParamNoAssign` reads as a
   // default being filled.
   pub absent: vector<integer> = [],
-  // `Function::amp_link_edges` (`record_amp_link`): each (link, target) pair a `&` bind of a
-  // local made — the names `same_place_names` joins.
-  pub link_edges: vector<LinkEdge> = [],
+  pub linked: Linked = Linked {},
   // What a list literal reads ahead of its first element.
   pub staging: Staging = Staging {},
   // Projections a condition proved present in the arm being read (`narrowed_non_null_exprs`),
@@ -2219,7 +2230,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.sign_vals = [];
   v.present = [];
   v.absent = [];
-  v.link_edges = [];
+  v.linked.edges = [];
   v.bounded = [];
   v.ranges.counters = [];
   v.vec_links = [];
@@ -2515,17 +2526,48 @@ pub fn record_amp_link(v: Vars, link: integer, target: integer) {
   if link < 0 || target < 0 || link == target {
     return;
   }
-  for ed in v.link_edges {
+  for ed in v.linked.edges {
     if ed.link == link && ed.target == target {
       return;
     }
   }
-  v.link_edges += [LinkEdge { link: link, target: target }];
+  v.linked.edges += [LinkEdge { link: link, target: target }];
+}
+
+// `Function::linked_names`: the names `nr` was linked to (`nr = &a`), each bind's.
+pub fn linked_names(v: Vars, nr: integer) -> vector<integer> {
+  [for ed in v.linked.edges if ed.link == nr { ed.target }]
+}
+
+// `Function::links_a_link` (`@FR-B-Ref-Alias`): may the place the link `nr` names be one that
+// another link, or a `&` parameter, names (`q = &p`)?  That place is not this frame's to replace:
+// the record in it belongs to whoever holds the place.
+pub fn links_a_link(v: Vars, nr: integer) -> boolean {
+  if v.linked.to_links.contains(nr) {
+    return true;
+  }
+  for t in linked_names(v, nr) {
+    if names_a_link(v, t) {
+      return true;
+    }
+  }
+  false
+}
+
+fn names_a_link(v: Vars, nr: integer) -> boolean {
+  nr >= 0 && nr < len(v.vars) && (v.vars[nr].amp_link || el_types::base(tp(v, nr)) is TyRefVar)
+}
+
+// The first pass's note of a bind `link = &target`, for `links_a_link`.
+pub fn note_link_bind(v: Vars, link: integer, target: integer) {
+  if link >= 0 && link != target && names_a_link(v, target) && !v.linked.to_links.contains(link) {
+    v.linked.to_links += [link];
+  }
 }
 
 // Is `nr` a local bound `&t`, `t` a local here (`record_amp_link`)?
 pub fn links_a_local(v: Vars, nr: integer) -> boolean {
-  for ed in v.link_edges {
+  for ed in v.linked.edges {
     if ed.link == nr {
       return true;
     }
@@ -2547,7 +2589,7 @@ pub fn place_key(t: ir::TypeT) -> text {
 // `Function::link_edges`: each `&` bind as the link and the name it was bound through.  A heap link
 // says its target by the deps of its type.
 fn bind_edges(v: Vars) -> vector<LinkEdge> {
-  edges = [for ed in v.link_edges { LinkEdge { link: ed.link, target: ed.target } }];
+  edges = [for ed in v.linked.edges { LinkEdge { link: ed.link, target: ed.target } }];
   for x in v.vars {
     l = x#index;
     if x.amp_link || x.amp_container_link {

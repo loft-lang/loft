@@ -7895,6 +7895,9 @@ use a separate collection or add after the loop"
             && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
         {
             self.vars.set_amp_link(var_nr);
+            if !self.first_pass && s_type.is_optional() && self.element_is_dense(code) {
+                self.vars.set_dense_link(var_nr);
+            }
             // `@FR-Col-Assign` — a link to an element of a keyed collection: its place sits
             // under the key it was looked up by.
             if matches!(code.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpGetRecord")

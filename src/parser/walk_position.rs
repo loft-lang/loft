@@ -2381,6 +2381,16 @@ impl Parser {
         (at != usize::MAX).then(|| crate::data::capture_type(&self.data, *rec, at))
     }
 
+    /// `@FR-N-Store` — is `node` an element of a list whose elements hold no null, whatever the
+    /// index answers?  (An `E?` element is read through the holder it is kept in, a field.)
+    pub(crate) fn element_is_dense(&self, node: &Value) -> bool {
+        let place = self.replace_place_of(node);
+        place
+            .filter(|p| matches!(p.steps.last(), Some(PlaceStep::Element)))
+            .and_then(|p| self.place_types(&p))
+            .is_some_and(|ts| !ts.is_empty() && !ts.iter().any(Type::is_optional))
+    }
+
     /// The declared types the place `p` may have, read off its root variable and its steps:
     /// more than one where a field is read from a struct-enum value whose variant the place
     /// does not name — every variant with a field at that offset counts.  `None` where a step

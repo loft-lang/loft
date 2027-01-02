@@ -3303,7 +3303,7 @@ fn replaced_names_read(e: el::El, vars: el_vars::Vars, parts: vector<ir::Node>) 
     return [];
   }
   names: vector<integer> = [target];
-  for ed in vars.link_edges {
+  for ed in vars.linked.edges {
     if ed.target == target && !names.contains(ed.link) {
       names += [ed.link];
     }

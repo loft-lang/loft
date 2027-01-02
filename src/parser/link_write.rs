@@ -122,8 +122,14 @@ impl Parser {
                     && !self.data.is_nullable_wrapper(inner)
                     && self.written_into(v)
             }
+            // (An `E?` place holds the null in its tag; a link by an index that may be past the
+            // end is typed `E?` whatever the place is declared.)
             place @ (Type::Reference(..) | Type::Enum(_, true, _)) => {
-                self.vars.is_amp_link(v) && !self.data.is_nullable_wrapper(place)
+                self.vars.is_amp_link(v)
+                    && !self.data.is_nullable_wrapper(place)
+                    && (!self.vars.tp(v).is_optional()
+                        || self.vars.is_dense_link(v)
+                        || matches!(place, Type::Reference(..)))
             }
             _ => false,
         }

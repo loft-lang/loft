@@ -20,6 +20,9 @@ use el_ex_place_record;
 use el_ex_place_literal;
 use el_ex_place_compound;
 use el_ex_object;
+use el_ex_null;
+use el_diag;
+use el_type_text;
 use el_keyed_assign;
 use el_ex_link;
 use el_ex_tuple;
@@ -183,6 +186,7 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
     if el_types::base(wx.tp) is TyTuple && starts_with(el::def(e, ar_rd).name, "__tuple<") {
       return el_ex_tuple::write_tuple_link(e, vars, v, ar_rd, wx, rhs);
     }
+    wx = dense_link_value(e, vars, v, vt, wx);
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -225,7 +229,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     return ex(el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), ir::TyVoid);
   }
   el_ex_place_literal::unqualify_literal(e, rhs);
-  x = el_ex_assign::expression(e, vars, rhs);
+  x = dense_link_value(e, vars, v, vt, el_ex_assign::expression(e, vars, rhs));
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -695,6 +699,67 @@ fn copied_value(e: el::El, op: ir::Node) -> ir::Node? {
   }
 }
 
+// `Parser::written_into` (@C185, `@FR-F-ParamRef`): is a whole write to the `&` variable `v` made
+// into the record it names?  For a parameter it is, and for a local link to one or to another link
+// (`el_vars::links_a_link`), whose record is not this frame's to replace.
+pub fn written_into(vars: el_vars::Vars, v: integer, link_inner: ir::TypeT) -> boolean {
+  vars.vars[v].argument || (!(link_inner is TyOptional) && el_vars::links_a_link(vars, v))
+}
+
+// Does a place of type `slot` take a present value of type `tp`: its own type, or a variant of its
+// enum (`Parser::slot_takes_base`)?
+fn place_takes(e: el::El, slot: ir::TypeT, tp: ir::TypeT) -> boolean {
+  sb = el_types::without_deps(el_types::base(slot));
+  vb = el_types::without_deps(el_types::base(tp));
+  el_types::is_equal(e, sb, vb) || (el_types::struct_enum_def(sb) >= 0 && el_types::variant_parent(e, vb) == el_types::struct_enum_def(sb))
+}
+
+// `@FR-N-Store`, @C163: the value `x`, which may be absent, as a whole write through the link `v`
+// stores it in the DENSE place `v` names.  That place has no null to hold: it takes the default of
+// its type, as `x?` gives it, and the store is reported; a type without a default refuses it.
+// Any other value, and any other link, is answered as it is.
+pub fn dense_link_value(e: el::El, vars: el_vars::Vars, v: integer, slot: ir::TypeT, x: Ex) -> Ex {
+  if !(x.tp is TyOptional) || el_types::is_nullable_wrapper(e, el_types::base(slot)) || !place_takes(e, slot, x.tp) {
+    return x;
+  }
+  if slot is TyOptional && el_types::struct_enum_def(el_types::base(slot)) >= 0 && !vars.linked.dense.contains(v) {
+    return x;
+  }
+  if e.first_pass {
+    return ex(x.code, el_types::base(x.tp));
+  }
+  b = el_types::base(slot);
+  spelled = el_type_text::source_type_name(e, b);
+  reason = el_diag::has_default_err(e, b);
+  if reason != "" {
+    el::diag_error(e, e.at, "a nullable value is stored into a `{spelled}` slot, which has no null and no default ({reason}) — discharge it with `?? <value>` or `!`, or declare the field `{spelled}?`");
+    return ex(x.code, el_types::base(x.tp));
+  }
+  report_link_store(e, vars, v, b, x, "when it is null the slot takes `{spelled}`'s default, as `?` gives it");
+  el_ex_null::or_default(e, vars, x, b)
+}
+
+// The store of `x`, which may be absent, in the place of type `b` that the link `v` names.
+fn report_link_store(e: el::El, vars: el_vars::Vars, v: integer, b: ir::TypeT, x: Ex, consequence: text) {
+  what = "the place that `{el_vars::written_name_of(vars, v)}` names";
+  cure = el_convert::null_cure(e, vars, x.code, what, el_type_text::source_type_name(e, el_types::base(x.tp)), false);
+  _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), b, what, e.at, past: vars.past, consequence: consequence, cure_for: cure);
+}
+
+// A link to a local of a written type writes that local (`l = &b; l = absent`), which holds the
+// null from there on: the store is asked as one to the local is (`@FR-N-Decl`).
+pub fn ask_linked_local(e: el::El, vars: el_vars::Vars, v: integer, link_inner: ir::TypeT, x: Ex) {
+  if e.first_pass || !(x.tp is TyOptional) || link_inner is TyOptional || vars.vars[v].argument || !place_takes(e, link_inner, x.tp) {
+    return;
+  }
+  for t in el_vars::linked_names(vars, v) {
+    if vars.annotated.contains(t) {
+      report_link_store(e, vars, v, el_types::base(link_inner), x, "it becomes null there");
+      return;
+    }
+  }
+}
+
 // `Parser::write_into_link`: the whole write of `x` through the `&` variable `v` (its type
 // `link_inner` inside the link) where it is made INTO the place `v` names, or null where the
 // value becomes the place's record as it is.
@@ -716,9 +781,11 @@ pub fn write_through(e: el::El, vars: el_vars::Vars, v: integer, link_inner: ir:
     return null;
   }
   absent = x.tp is TyOptional;
-  whole = vars.vars[v].argument && !(nullable && absent);
+  whole = written_into(vars, v, link_inner) && !(nullable && absent);
   if e.first_pass {
-    return if whole { ir::NdNull } else { null };
+    // (A local link's write still mints the work ref a copy is held in: the first pass may read
+    // the write before the bind that links it to a link.)
+    return if whole && vars.vars[v].argument { ir::NdNull } else { null };
   }
   // (A place read behind its tag is a choice in form only: it is copied whole.)
   by_arm = nullable && el_ex_place_record::ends_in_value(x.code) && !amp_rhs_is_place(e, x.code) && env_variable("LOFT_NO_LINK_CHOICE_INTO") == null;
