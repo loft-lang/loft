@@ -3003,6 +3003,7 @@ pub fn between_passes(e: el::El) {
   el_ex_base::unrename_block_locals(e);
   reserve_late_return_buffers(e);
   el_late_borrows::settle_list_returns(e);
+  el_late_borrows::settle_circle_returns(e);
   el_def_types::mark_const_operands(e);
 }
 

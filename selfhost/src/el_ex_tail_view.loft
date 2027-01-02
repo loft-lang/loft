@@ -28,6 +28,7 @@ use el_ex_text_return;
 use el_expressions;
 use el_ex_slot;
 use el_ex_tuple;
+use scope_closure_copy;
 
 // The body's last statement as it stands (its span kept), `NdNull` for none.
 pub fn raw_tail(code: ir::Node) -> ir::Node {
@@ -1015,4 +1016,45 @@ pub fn work_buffer_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node) -> 
     }
   }
   false
+}
+
+// Is every value `n` may yield the answer of a function on a circle of calls?
+fn only_partners_answer(e: el::El, n: ir::Node) -> boolean {
+  out: vector<ir::Node> = [];
+  scope_closure_copy::arms(match el_ir::unspan(n) { NdReturn { inner } => inner, _ => n }, out);
+  len([for a in out if !(match el_ir::unspan(a) { NdCall { def_nr } => e.answering_circles.contains(def_nr), _ => false }) { 1 }]) == 0
+}
+
+// `Parser::lends_on_a_circle`: does this exit of a function on a circle of calls answer a place of a
+// parameter?  `ls` are its borrows.  A call of a partner does not: the partner answers its own.
+pub fn lends_on_a_circle(e: el::El, vars: el_vars::Vars, ls: vector<integer>, n: ir::Node) -> boolean {
+  if !e.answering_circles.contains(e.context) || only_partners_answer(e, n) {
+    return false;
+  }
+  for v in ls {
+    if v < 0 || v >= len(vars.vars) {
+      continue;
+    }
+    if el_ex_copy::views_an_argument(vars, v) || (vars.vars[v].argument && !hidden_param(e, vars, v)) {
+      return true;
+    }
+  }
+  false
+}
+
+// The record `value` shows, copied into the buffer of a function on a circle of calls, arm by arm; into
+// a work ref handed back in its place where the source reads the buffer.  Null where the copy is
+// of a shape not carried.
+pub fn own_on_a_circle(e: el::El, vars: el_vars::Vars, value: ir::Node, result: ir::TypeT) -> ir::Node? {
+  td = heap_def(el_types::base(result));
+  buf = el_ex_return::return_buffer(e, vars);
+  if td < 0 || buf < 0 {
+    return null;
+  }
+  w = el_vars::work_ref(vars, if el_types::struct_enum_def(result) >= 0 { ir::TyReference { n: td, dep: [] } } else { el_types::without_deps(el_types::base(result)) });
+  into = if w != buf && el_retpromo::delivered_leaf_reads(e, value, buf) { w } else { buf };
+  if w != into {
+    el_vars::unregister_work_ref(vars, w);
+  }
+  el_ex_copy::copy_arms(e, vars, value, into, td, el_types::with_deps(el_types::without_deps(el_types::base(result)), [into]))
 }
