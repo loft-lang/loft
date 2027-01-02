@@ -1143,7 +1143,7 @@ fn check_copies(units: vector<text>) -> text {
   ""
 }
 
-fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text, lib_dirs: vector<text>) {
+fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text, lib_dirs: vector<text>, own: text) {
   used_sources: vector<integer> = [];
   for bu in st.bare_uses {
     if bu.into_source == el::MAIN_SOURCE && bu.lib_source != 0 && bu.lib_source != el::MAIN_SOURCE && !used_sources.contains(bu.lib_source) {
@@ -1164,6 +1164,11 @@ fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text, li
     }
   }
   _ = file("{state}/main.uses").write(lines);
+  // The program's own file as this build read it (`own_file_moved`).
+  src = file(own).content();
+  if src != null {
+    _ = file("{header_file("{state}/hdr", MAIN)}.keys").write("@source {src!.size()} {per_file::content_hash(src!)}\n");
+  }
 }
 
 // The whole path of the file a unit's mark names: beside the program's file, or from where the
@@ -1261,7 +1266,7 @@ fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: te
     err_out = copy_err;
     return "";
   }
-  record_program_uses(b, st, state, lib_dirs);
+  record_program_uses(b, st, state, lib_dirs, abs_file);
   for lb in known_libs(state, hdr_dir, abs_file) {
     if lb.keys.valid && !lb.keys.bodied && !exists(unit_file(units_dir, lb.path)) {
       _ = store_unit(units_dir, lb.path, NO_CODE);
