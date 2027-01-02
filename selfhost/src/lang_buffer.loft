@@ -8,7 +8,6 @@
 use diagnostics;
 use doc_page;
 use el;
-use el_ex_base;
 use el_ex_substitute;
 use el_types;
 use ir;
@@ -17,6 +16,7 @@ use lang_names;
 use lil_api_surface;
 use script;
 use syntax::*;
+use el_type_text;
 
 // ── Lines and words ──
 
@@ -143,7 +143,7 @@ pub fn read_as(e: el::El, seen: const vector<lang_names::Seen>, lines: const vec
     for o in seen {
       if lang_names::same(o, s!) {
         name = lines[o.line - 1]!.char_slice(o.col - 1, o.col - 1 + o.size);
-        return Card { name: name, signature: "{name}: {el_ex_base::display_type_name(e, v.type_def[0] ?? ir::TyVoid)}", doc: [], place: "", line: o.line, col: o.col };
+        return Card { name: name, signature: "{name}: {el_type_text::display_type_name(e, v.type_def[0] ?? ir::TyVoid)}", doc: [], place: "", line: o.line, col: o.col };
       }
     }
     return null;
@@ -152,7 +152,7 @@ pub fn read_as(e: el::El, seen: const vector<lang_names::Seen>, lines: const vec
   a = of.attributes[s!.nr]!;
   Card {
     name: a.name,
-    signature: "{of.name}.{a.name}: {el_ex_base::display_type_name(e, a.typedef[0] ?? ir::TyVoid)}",
+    signature: "{of.name}.{a.name}: {el_type_text::display_type_name(e, a.typedef[0] ?? ir::TyVoid)}",
     doc: [],
     place: if is_open(e, s!.def_nr) { "" } else if of.source == el::STD_SOURCE { "{std}/{of.position.file}" } else { of.position.file },
     line: of.position.line,
@@ -260,7 +260,7 @@ fn names_offered(e: el::El, typed: text, line: integer) -> vector<Offer> {
   f = function_at(e, line);
   if f >= 0 {
     for v in el::body(e, f).variables.variables {
-      if shown(v) { offer(all, typed, 0, v.name, 6, el_ex_base::display_type_name(e, v.type_def[0] ?? ir::TyVoid)); }
+      if shown(v) { offer(all, typed, 0, v.name, 6, el_type_text::display_type_name(e, v.type_def[0] ?? ir::TyVoid)); }
     }
   }
   for x in e.b.data.definitions {
@@ -328,7 +328,7 @@ fn members_offered(e: el::El, of: text, line: integer) -> vector<Offer> {
     return out;
   }
   for a in el::def(e, d).attributes {
-    if !a.hidden && a.name != "enum" && !(a.typedef[0] is TyRoutine) { add(out, a.name, 5, el_ex_base::display_type_name(e, a.typedef[0] ?? ir::TyVoid)); }
+    if !a.hidden && a.name != "enum" && !(a.typedef[0] is TyRoutine) { add(out, a.name, 5, el_type_text::display_type_name(e, a.typedef[0] ?? ir::TyVoid)); }
   }
   out
 }
@@ -372,7 +372,7 @@ pub fn hints(e: el::El, seen: const vector<lang_names::Seen>, lines: const vecto
     v = el::body(e, s.def_nr).variables.variables[s.nr]!;
     t = v.type_def[0] ?? ir::TyVoid;
     if v.argument || s.declares || !lang_names::assigns(lines[s.line - 1] ?? "", s) || el_types::is_unknown(t) || t is TyNever || t is TyNull || t is TyVoid { continue; }
-    name = el_ex_base::display_type_name(e, t);
+    name = el_type_text::display_type_name(e, t);
     if name != "" { out += [Hint { line: s.line, col: s.col + s.size, label: ": {name}" }]; }
   }
   out

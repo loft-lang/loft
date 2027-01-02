@@ -19,7 +19,6 @@ use scope_closure_keep;
 use ir_pass_tree;
 use scope_drops;
 use scope_scan_set;
-use own;
 use store_records_unbuilt;
 use scope_state;
 

@@ -13,7 +13,6 @@ use ir;
 use scope_fn;
 use lower;
 use ir_pass_tree;
-use ir_buffer_guards;
 use binds;
 
 struct Facts {

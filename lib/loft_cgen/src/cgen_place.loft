@@ -1,0 +1,178 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// A `&` parameter of a plain value, handed over between files (`@FR-B-Ref-Uniform`, `@F21`).
+// A part of the C generator in loft, `@I68`.
+//
+// Such a parameter is a C pointer to the caller's variable, and a field or an element is no
+// such address: its store may move while the callee runs.  A function handed one is written a
+// second time, with a store place for that parameter (`_pl`).  Within a file each call asks for
+// the form it needs.  A file built apart does not see the callee's body, so between files there
+// is ONE such form: every `&` parameter of a plain value is a store place.  The file the
+// function stands in writes it, whether or not a call is known there.  A caller that hands a
+// variable beside a field puts that variable in a record of its own for the call (`spill`), and
+// releases that record itself, always.
+
+use cgen_names;
+use cgen_seen;
+use cgen_types;
+use cgen_units;
+use ir;
+use cgen_cx::*;
+use cgen_w::*;
+
+// The C statements around a call that hands variables over as store places.
+pub struct Spill {
+  pub before: vector<text>,
+  pub after: vector<text>,
+  // Why there is none, "" for a spill that stands.
+  pub why: text,
+}
+
+// One variable of a call to hand over as a store place: its address (`&v1_x`, or a link the
+// caller holds), its C shape, and the C variable the place goes to.
+pub struct Spilled {
+  pub address: text,
+  pub tp: ir::TypeT,
+  pub shape: text,
+  pub place: text,
+}
+
+// `NarrowSlot::of_type`'s link ops: `get,set,min` for a narrow integer place of type `t`
+// (`NarrowIntKind::get_op`/`set_op`, the `min` its ops take), "" for the wide `integer`.
+pub fn narrow_link_ops(t: ir::TypeT) -> text {
+  nullable = t is TyOptional;
+  spec = match cgen_types::base(t) {
+    TyInteger { spec } => spec,
+    _ => return "",
+  };
+  codes = spec.max - spec.min + 1 + if nullable { 1 } else { 0 };
+  width = if spec.forced_size > 0 { spec.forced_size } else if codes <= 256 { 1 } else if codes <= 65536 { 2 } else { 8 };
+  if width >= 8 {
+    return "";
+  }
+  unsigned_wide = spec.min >= 0 && spec.max > 2147483647;
+  ops = if width == 1 {
+    if nullable { "OpGetByteNullable,OpSetByteNullable" } else { "OpGetByte,OpSetByte" }
+  } else if width == 2 {
+    if nullable { "OpGetShort,OpSetShort" } else { "OpGetShortFull,OpSetShortRaw" }
+  } else if width == 4 {
+    if unsigned_wide && nullable { "OpGetInt4Raw,OpSetInt4Raw" } else if unsigned_wide { "OpGetInt4Full,OpSetInt4Raw" } else { "OpGetInt4,OpSetInt4" }
+  } else {
+    "OpGetInt,OpSetInt"
+  };
+  // `takes_min`: the byte and short kinds; `usable_min` drops the bottom code of a signed
+  // range that fills its fixed width when the kind reserves one for null.
+  min = 0;
+  if width <= 2 {
+    reserves = nullable && ((spec.forced_size == 1 && spec.max - spec.min + 1 == 256) || (spec.forced_size == 2 && spec.max - spec.min + 1 == 65536));
+    min = if reserves && spec.min < 0 { spec.min + 1 } else { spec.min };
+  }
+  "{ops},{min}"
+}
+
+// The C functions that read and write a place of type `tp`, `get,set,min`, the `min` empty where
+// they take none: what `cgen_fn::link_access` reads and writes a link through.  "" for a type
+// of no such place.
+fn place_ops(tp: ir::TypeT, shape: text) -> text {
+  nw = narrow_link_ops(tp);
+  if nw != "" {
+    parts = nw.split(',');
+    get = parts[0]!;
+    min = parts[2]!;
+    return if get == "OpGetByte" { "loft_get_byte,loft_set_byte_v,{min}" }
+      else if get == "OpGetByteNullable" { "loft_get_byte_nullable,loft_set_byte_nullable,{min}" }
+      else if get == "OpGetShort" { "loft_get_short,loft_set_short,{min}" }
+      else if get == "OpGetShortRaw" || get == "OpGetShortFull" { "loft_get_short_raw,loft_set_short_raw,{min}" }
+      else if get == "OpGetInt4" && shape == "int32" { "loft_get_int4_32,loft_set_int4_32," }
+      else if get == "OpGetInt4" { "loft_get_int4,loft_set_int4," }
+      else if get == "OpGetInt4Raw" { "loft_get_int4_raw,loft_set_int4_raw," }
+      else if get == "OpGetInt4Full" { "loft_get_int4_full,loft_set_int4_raw," }
+      else { "" };
+  }
+  match cgen_types::base(tp) {
+    TyInteger { spec: _ } => "loft_get_int,loft_set_int,",
+    TyCharacter => "loft_get_char,loft_set_char,",
+    TySingle => "loft_get_single,loft_set_single,",
+    TyFloat => "loft_get_float,loft_set_float,",
+    TyBoolean => "loft_get_bool,loft_set_byte,",
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "loft_get_enum,loft_set_byte," },
+    _ => "",
+  }
+}
+
+// The parameters that are store places in the form of `d` its file writes for the others, as a
+// mask, or 0 for no such form.  A `&text` place has an instance of its own (`@st`).
+pub fn form(x: Cx, d: integer) -> integer {
+  attrs = x.b.data.definitions[d]!.attributes;
+  if !x.split_units || !x.per_file || len(attrs) > 63 {
+    return 0;
+  }
+  file = cgen_seen::split_file(x, d);
+  if file == null || file! == cgen_units::SPLIT_COPY {
+    return 0;
+  }
+  mask = 0;
+  for a in attrs {
+    link = match cgen_types::base(a.typedef[0] ?? ir::TyVoid) {
+      TyRefVar { inner } => place_ops(inner, "int") != "",
+      _ => false,
+    };
+    if link {
+      mask = mask | (1 << a#index);
+    }
+  }
+  mask
+}
+
+// The twin of `d` with the store places `places`.
+pub fn twin(d: integer, places: integer) -> cgen_names::Twin {
+  t = cgen_names::plain(d);
+  t.places = places;
+  t
+}
+
+// Is `t` the form other files call?
+pub fn is_form(x: Cx, t: cgen_names::Twin) -> boolean {
+  t.places != 0 && t.places == form(x, t.d) && cgen_names::same_twin(t, twin(t.d, t.places))
+}
+
+// The parameter of `d` its answer is a link to, where it answers one; -1 for none.
+pub fn answered(x: Cx, d: integer) -> integer {
+  def = x.b.data.definitions[d]!;
+  if !def.returned_ref {
+    return -1;
+  }
+  at = cgen_types::returned_ref_param_of(def);
+  if at < 0 { 0 } else { at }
+}
+
+// What stands around a call that hands `vars` over as store places: a record of the call's own
+// (`rec`), each variable written to its slot before it and read back after it.  Two links to
+// one variable share a slot, as they share the variable.
+pub fn spill(rec: text, vars: vector<Spilled>) -> Spill {
+  before = ["{rec} = loft_ref_null(cx);", "loft_database(cx, &{rec}, {8 * len(vars)});"];
+  after: vector<text> = [];
+  for v in vars {
+    i = v#index;
+    ops = place_ops(v.tp, v.shape).split(',');
+    if len(ops) < 3 {
+      return Spill { before: [], after: [], why: "a variable of no place kind" };
+    }
+    at = "loft_field(cx, {rec}, {8 * i})";
+    for k in 0..i {
+      o = vars[i - 1 - k]!;
+      if v.address == o.address {
+        at = o.place;
+      } else if v.shape == o.shape && !(v.address.starts_with("&") && o.address.starts_with("&")) {
+        at = "{v.address} == {o.address} ? {o.place} : {at}";
+      }
+    }
+    min = if ops[2]! == "" { "" } else { ", {c_long(ops[2]! as integer ?? 0)}" };
+    before += ["{v.place} = {at};", "{ops[1]!}(cx, {v.place}, 0{min}, *({v.address}));"];
+    after += ["*({v.address}) = {ops[0]!}(cx, {v.place}, 0{min});"];
+  }
+  after += ["loft_free_ref(cx, {rec});"];
+  Spill { before: before, after: after, why: "" }
+}

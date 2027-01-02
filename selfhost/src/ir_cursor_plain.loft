@@ -15,7 +15,6 @@
 
 use ir;
 use scope_fn;
-use lower;
 use ir_pass_tree;
 
 KEEPS_REMOVE = 8;

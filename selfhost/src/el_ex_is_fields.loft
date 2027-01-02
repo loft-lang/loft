@@ -29,7 +29,7 @@ pub fn field_tests(e: el::El, vars: el_vars::Vars, vd: integer, tests: vector<in
           el::error_past(e, at, "duplicate field binding '{name}' in is-capture");
         }
         seen += [name];
-        fa = attr_nr(el::def(e, vd), name);
+        fa = el_types::attr_nr(el::def(e, vd), name);
         if fa < 1 {
           if !e.first_pass {
             el::error_past(e, at, "variant {el::def(e, vd).name} has no field '{name}'");

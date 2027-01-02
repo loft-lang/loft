@@ -29,3 +29,4 @@ registered	@PLN102	The port files a coded diagnostic in its diagnostics collecto
 registered	@PLN131	The port attaches the unescaped-brace edit fix to format-unescaped-brace in its syntax diagnostics pass.	lib/loft_syntax/src/lex_syntax_diag.loft
 registered	loft#1003	The port attaches the unescaped-brace edit fix to format-unescaped-brace in its syntax diagnostics pass.	lib/loft_syntax/src/lex_syntax_diag.loft
 registered	@PLN251	A token's part in a mention set (`Lexer::mention_of`) is read off the syntax tree by the header sweep's `note_mentions`, which sits in the definitions file.	selfhost/src/el_definitions.loft
+port	selfhost/src/el_syntax_text.loft

@@ -23,14 +23,12 @@ use el_ex_place_type;
 use el_ex_vector;
 use el_ex_loop;
 use el_ex_walk;
-use el_ex_store;
 use el_head_cells;
-use el_convert;
-use el_ex_name;
 use el_ex_null;
-use el_ex_object;
 use el_ex_frame_release;
 use diagnostics;
+use el_type_text;
+use el_expr::*;
 
 pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
 pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";
@@ -509,7 +507,7 @@ pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
   ri = len(rev_fields) - 1;
   while ri >= 0 {
     fnm = rev_fields[ri]!;
-    ai = attr_nr(el::def(e, node), fnm);
+    ai = el_types::attr_nr(el::def(e, node), fnm);
     if ai < 0 {
       return false;
     }
@@ -548,14 +546,14 @@ fn emit_cursor_remove_op(e: el::El, vars: el_vars::Vars, var: text, cursor: inte
         return ex(el::cl(e, "OpCursorRemove", [ir::NdVar { n: cursor }]), ir::TyVoid);
       }
       if !e.first_pass {
-        tp_nm = el_convert::source_type_name(e, ctp);
+        tp_nm = el_type_text::source_type_name(e, ctp);
         el::diag_error(e, at, "`{var}#remove` removes from the collection the cursor walks, and `{tp_nm}` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>`");
       }
       return ex(ir::NdNull, ir::TyVoid);
     },
     _ => {
       if !e.first_pass {
-        tp_nm = el_convert::source_type_name(e, ctp);
+        tp_nm = el_type_text::source_type_name(e, ctp);
         el::diag_error(e, at, "`{var}#remove` requires a cursor over a mutable collection, not `{tp_nm}`");
       }
       return ex(ir::NdNull, ir::TyVoid);

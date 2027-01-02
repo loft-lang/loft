@@ -1,0 +1,25 @@
+struct Node { v: integer, w: integer, kids: vector<integer> }
+fn today(n: Node, k: integer) -> Node { if k != 7 { return n; } Node { v: k, w: 1, kids: [] } }
+fn room(n: Node, k: integer, r: &Node?, keep: boolean) -> boolean {
+  if k != 7 { if keep { r = n; } return keep; }
+  r = Node { v: k, w: 1, kids: [] };
+  true
+}
+fn main() {
+  n = Node { v: 3, w: 4, kids: [1, 2, 3] };
+  s = 0; m = 1000000;
+  a = ticks();
+  for i in 0..m { s += today(n, i % 5).v; }
+  b = ticks();
+  for i in 0..m { r: Node? = null; s += if room(n, i % 5, r, false) { r!.v } else { n.v }; }
+  c = ticks();
+  for i in 0..m { x = today(n, i % 5); s += x.w; }
+  d = ticks();
+  for i in 0..m { r: Node? = null; if room(n, i % 5, r, true) { s += r!.w; } }
+  e = ticks();
+  for i in 0..m { s += today(n, 7).v; }
+  f = ticks();
+  for i in 0..m { r: Node? = null; s += if room(n, 7, r, false) { r!.v } else { n.v }; }
+  g = ticks();
+  println("ns per call: reads, parameter: today {(b - a) / 1000} room {(c - b) / 1000}; keeps, parameter: today {(d - c) / 1000} room {(e - d) / 1000}; reads, new: today {(f - e) / 1000} room {(g - f) / 1000}  {s}");
+}

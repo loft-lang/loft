@@ -8,7 +8,6 @@
 // dependency/lifetime tracker (@I60).
 
 use ir;
-use binds;
 use scope_fn;
 use scope_get_free_vars;
 use ir_pass_tree;

@@ -19,7 +19,6 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_ex_copy;
-use el_ex_null;
 use el_ex_if;
 use el_ex_deliver_arms;
 use el_trace;
@@ -32,6 +31,7 @@ use el_ex_closure;
 use el_ex_tail_view;
 use el_ex_text_return;
 use el_ex_into;
+use el_syntax_text;
 
 // `RetSite`: where the candidate's value leaves the function.
 pub const BLOCK_TAIL = 0;
@@ -66,7 +66,7 @@ pub fn body_end(e: el::El, body: integer) -> integer {
     SBlock { end: rbe } => { return rbe; },
     _ => {}
   }
-  el_trace::literal_end(e, el_ex_null::node_start(e, body), e.p.nodes[body] is SStructLit)
+  el_trace::literal_end(e, el_syntax_text::node_start(e, body), e.p.nodes[body] is SStructLit)
 }
 
 // `inferred`: a short lambda's first pass, whose result is read off its body — Rust's `ref_return`
@@ -593,6 +593,9 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
       return says("SkipJoinArm", -1);
     }
   }
+  if record_ret && buf_attr >= 0 && buf_var >= 0 && buf_var != v && !returns_own_field && el_ex_copy::refers_into_its_own_store(e, vars, v, ctx.ret) {
+    return says("SkipJoinArm", -1);
+  }
   // A lambda's too, reserved or grown: a call hands in one buffer, so a second local of the tail
   // (`if c { x } else { y }`) is copied into the first one's, never grown beside it.
   if heap_return(el_types::base(ctx.ret)) && buf_attr >= 0 && buf_var != v {
@@ -1022,7 +1025,7 @@ pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: int
     }
     av = assigns(e, x, name, ["="]);
     // (A record literal is built in the local's own record: it binds nothing.)
-    if av >= 0 && !(e.p.nodes[el_ex_base::unparen(e, av)] is SStructLit) {
+    if av >= 0 && !(e.p.nodes[el_syntax_text::unparen(e, av)] is SStructLit) {
       if at >= 0 {
         return false;
       }
@@ -1063,7 +1066,7 @@ pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: int
 fn syn_assigns_name(e: el::El, n: integer, name: text) -> boolean {
   match e.p.nodes[n] {
     SAssign { op, target, e: av } => {
-      built = op == "=" && av != null && e.p.nodes[el_ex_base::unparen(e, av!)] is SStructLit;
+      built = op == "=" && av != null && e.p.nodes[el_syntax_text::unparen(e, av!)] is SStructLit;
       if !built && e.p.nodes[target] is SName && root_target(e, target) == name { return true; }
     },
     SLet { name: ln } => { if ln == name { return true; } },
@@ -1300,7 +1303,7 @@ fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, en
     // A lambda's first pass has no buffer (`materialize_view_return`'s buffer-less road): only
     // the leaves that own nothing are copied, `materialize_view_arms`; the work ref they land in
     // is no attribute yet, and the ladder grows it (`Grow`).
-    lambda_p1 = e.first_pass && !ctx.is_plain_fn && el_vars::var(vars, "__retbuf", el_vars::Made) < 0 && el_ex_base::attr_nr(el::def(e, e.context), "__retbuf") < 0;
+    lambda_p1 = e.first_pass && !ctx.is_plain_fn && el_vars::var(vars, "__retbuf", el_vars::Made) < 0 && el_types::attr_nr(el::def(e, e.context), "__retbuf") < 0;
     for mr in (if lambda_p1 { ir_view_arms(e, vars, ctx.tail_ir, []) } else { materialize_routes(e, vars, ctx) }) {
       eprintln("state {pass1} {pos.line}:{pos.pos} route materialize_return_into={mr}");
     }

@@ -4,7 +4,6 @@
 // Run-image setup for execution: the stored bytecode is read directly without rewriting, while
 // this module resolves each image native to the runner's native table and locates `main`.
 use ir;
-use load;
 use lower;
 
 // The runner's own native number for each native of the image, by the index `OpStaticCall`

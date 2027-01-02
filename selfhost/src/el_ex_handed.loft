@@ -19,6 +19,7 @@ use el_ex_instance;
 use el_ex_instance_rewrite;
 use el_ex_record_answers;
 use el_ex_tuple;
+use el_expr::*;
 
 // What one instance's rewrite works with: `backings` are the stores it made, `declared` the names it
 // has met a bind of.

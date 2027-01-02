@@ -12,7 +12,6 @@
 use ir;
 use type_hooks;
 use scope_inline_returns;
-use opt_names;
 use ir_pass_tree;
 use own;
 use binds;

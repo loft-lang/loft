@@ -45,6 +45,10 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A record that refers into another record the function made is refused where only one of them is returned.**  In
+`a = made(1); b = Bag { doc: a.doc }; if c { return a; } b` the `doc` of `a` ends with `a`, and the caller read `null`
+from `b.doc`, in silence.  Give `b` a document of its own, `Bag { doc: Doc { n: a.doc.n } }` (loft#3687).
+
 **A sandboxed script reads a field that holds a function only where you marked it.**  Which function `b.act` is, is known
 as the program runs, so its effects cannot be judged.  Mark the field (`act: fn(integer) ui#read`) and grant the mark, or
 hand the function to the script as a parameter.
@@ -1450,6 +1454,21 @@ of the loop late (loft#3347).
 p = P { n: i }; }` every `P` that the replaced closures had captured stayed in memory, and two such writes one after the
 other freed the value twice and stopped the program.  The `drop` of a captured struct ran twice where a later closure took
 the place of the one that held it, in a local as well as in a field (loft#3736).
+
+**A generic takes the tuple a function answers as it is written.**  `[1, 2].map(z)`, with `fn z(k: integer) -> (R?, integer)`,
+was refused with a message that named one type twice, and so was `z` given to a generic of your own.  And `f: fn(T) -> (A, B)`
+takes a function whose tuple holds a text or a record again; "cannot tell what A and B is" was the answer to both (#3712).
+
+**A list that is replaced through a block or an arm releases its old items at once.**  After `v = { w }`, or
+`v = if c { make() } else { w }`, the `drop` of the old items ran at the end of the function; it runs at the
+statement, as after `v = w` (loft#3734).
+
+**A link into an item that a null test proved can be written again.**  `if v[i] != null { t = &v[i].name; t = "w"; }` was
+refused with "cannot change type from &text? to &text" (loft#3651).
+
+**A function can return a record early and another one at the end, when each refers to something of its own.**  With
+`struct Bag { doc: reference<Doc> }`, the function `a = made(1); b = made(2); if c { return a; } b` was refused, where
+`if c { a } else { b }` was not (loft#3687).
 
 **A list of functions takes every operation a list has.**  `f.insert(0, g)` put another function of the list in the new
 place, `f.reverse()` mixed up the items or stopped the program, and a slice, `f[0] = f[2]!`, `f[0] = if c { g } else { h }`

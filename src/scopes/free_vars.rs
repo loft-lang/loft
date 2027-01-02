@@ -957,6 +957,24 @@ impl Scopes<'_> {
                 for i in ahead.into_iter().rev() {
                     ls.remove(i);
                 }
+            } else if let Value::Var(x) = expr.unspan()
+                && crate::keys::left_local_handed_up()
+                && !function.is_argument(*x)
+                && super::insert_free::left_to_the_return(
+                    *x,
+                    &ls.iter().collect::<Vec<_>>(),
+                    self.d_nr,
+                    function,
+                    data,
+                )
+            {
+                // `@FR-F-Ret`, `@FR-H-FreeAll` — a local no free of this exit releases is handed
+                // up itself, as an arm hands one up (`insert_free`): bound as a plain name it is
+                // copied, and the store the sweep left to the return has no owner.
+                result.push(v_set(
+                    tmp,
+                    Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(*x)]),
+                ));
             } else {
                 result.extend(self.bind_return_temp(tmp, expr, function, data));
             }

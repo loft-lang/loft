@@ -388,15 +388,23 @@ fn owner_slots_in(b: ir::Bundle, set_dbref: integer, f: ir::Function, n0: ir::No
 // The pairs whose store stays with the frame at the build (`named`): the struct stays in the frame,
 // and a write of its field may displace the closure with the local still naming the store.  Where the
 // local may also be given another value first (`handed_late`), the witness hands the store to the
-// closure there (`hand_over_at_rebind`).
+// closure there (`hand_over_at_rebind`).  A record that closures of several functions share may have
+// no owner slot for it: its store goes at the build.
 pub fn kept_by_the_frame(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Displaced {
   found = displaced_while_named(b, f, code);
-  named = [for a in found.named if !scope_fn::has(found.mixed, a) || scope_fn::has(found.handed_late, a) { a }];
+  named = [for a in found.named if !scope_fn::has(found.mixed, a) || (scope_fn::has(found.handed_late, a) && owns_beside(b, f, record_of(f, a / 65536), a % 65536)) { a }];
   if len(named) > 0 {
     gone = scope_staying_closures::carried_out(b, f, code);
     named = [for a in named if !scope_fn::has(gone, a / 65536) { a }];
   }
   Displaced { named: named, mixed: [], outlived: [], handed_late: [for a in named if scope_fn::has(found.handed_late, a) { a }] }
+}
+
+// Does record `r` have an owner slot beside its slot for local `c`?  One of the same name may be
+// another function's, where the record holds closures of both.
+fn owns_beside(b: ir::Bundle, f: ir::Function, r: integer, c: integer) -> boolean {
+  slot = if r < 0 { -1 } else { scope_capture_life::local_slot(b, f, r, c, "") };
+  slot >= 0 && scope_capture_life::attr(b, r, "{b.data.definitions[r]!.attributes[slot]!.name}__own") >= 0
 }
 
 // `emptied`, with the release of the owner slots of record local `w` ahead of it, read through the

@@ -17,7 +17,6 @@ use el_trace;
 use el_ex_assign;
 use el_group;
 use el_group_several;
-use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_call;
@@ -25,8 +24,10 @@ use el_ex_tuple;
 use el_ex_object::(CLEAR_KEYED_VIEW);
 use el_ex_frame_release;
 use el_ex_substitute;
-use el_ex_null;
 use el_ex_pattern;
+use el_type_text;
+use el_syntax_text;
+use el_expr::*;
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other
@@ -131,7 +132,7 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
   init_bare = el_types::without_deps(el_types::unrewritten(init_tp));
   if is_empty_lit || el_types::is_unknown(init_bare) {
     if !el_types::is_unknown(acc) && !el_types::is_collection(el_types::base(acc)) {
-      el::diag_error(e, at, "reduce: the initial value gives no type, and the fold accumulates `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
+      el::diag_error(e, at, "reduce: the initial value gives no type, and the fold accumulates `{el_type_text::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
       return null;
     }
     return init_code;
@@ -157,7 +158,7 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
     if !el_types::is_equal(e, init_bare, acc) && !(el_types::base(acc) is TyEnum && el_ex_call::takes(e, acc, init_bare)) {
       c = el_convert::convert(e, vars, out_init, init_bare, acc, false);
       if c == null {
-        el::diag_error(e, at, "reduce: the initial value is `{el_convert::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
+        el::diag_error(e, at, "reduce: the initial value is `{el_type_text::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_type_text::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
         return null;
       }
       out_init = c!;
@@ -165,11 +166,11 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
   }
   elem_bare = el_types::without_deps(elem_tp);
   if !el_types::is_unknown(elem_param) && !el_types::is_equal(e, elem_bare, elem_param) && !el_ex_call::takes(e, elem_param, elem_bare) {
-    el::diag_error(e, at, "reduce: the elements are `{el_convert::source_type_name(e, elem_tp)}`, but the fold's element parameter takes `{el_convert::source_type_name(e, elem_param)}`; the fold is `fn(accumulator, element) -> accumulator`");
+    el::diag_error(e, at, "reduce: the elements are `{el_type_text::source_type_name(e, elem_tp)}`, but the fold's element parameter takes `{el_type_text::source_type_name(e, elem_param)}`; the fold is `fn(accumulator, element) -> accumulator`");
     return null;
   }
   if !el_types::is_unknown(acc) && !el_types::is_unknown(ret_bare) && !el_types::is_equal(e, ret_bare, acc) && !el_ex_call::takes(e, acc, ret_bare) && !unboxes_stored_tuple(e, ret_bare, acc) {
-    el::diag_error(e, at, "reduce: the fold answers `{el_convert::source_type_name(e, ret_bare)}`, but its accumulator parameter takes `{el_convert::source_type_name(e, acc)}` — it answers what it accumulates; the fold is `fn(accumulator, element) -> accumulator`");
+    el::diag_error(e, at, "reduce: the fold answers `{el_type_text::source_type_name(e, ret_bare)}`, but its accumulator parameter takes `{el_type_text::source_type_name(e, acc)}` — it answers what it accumulates; the fold is `fn(accumulator, element) -> accumulator`");
     return null;
   }
   out_init
@@ -198,11 +199,11 @@ pub fn par_fold_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, typ
     }
   };
   if !is_plain_int_tp(elem_tp) {
-    el::diag_error(e, -1, "par_fold (V1): items element type must be integer; got {el_convert::source_type_name(e, elem_tp)}");
+    el::diag_error(e, -1, "par_fold (V1): items element type must be integer; got {el_type_text::source_type_name(e, elem_tp)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if !is_plain_int_tp(types[1]!) {
-    el::diag_error(e, -1, "par_fold (V1): init must be integer; got {el_convert::source_type_name(e, types[1]!)}");
+    el::diag_error(e, -1, "par_fold (V1): init must be integer; got {el_type_text::source_type_name(e, types[1]!)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if (types[2]! is TyOptional) || !(el_types::base(types[2]!) is TyFunction) {
@@ -227,7 +228,7 @@ pub fn par_fold_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, typ
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if !is_plain_int_tp(types[3]!) {
-    el::diag_error(e, -1, "par_fold: threads must be integer; got {el_convert::source_type_name(e, types[3]!)}");
+    el::diag_error(e, -1, "par_fold: threads must be integer; got {el_type_text::source_type_name(e, types[3]!)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if el::def_nr(e, "n_parallel_fold") < 0 {
@@ -415,7 +416,7 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (A condition of another kind is converted to a boolean, as `if` and `while` convert it.)
-    as_at = match e.p.nodes[args[0] ?? 0] { SArg { e: ae0 } => if ae0 != null { el_ex_null::node_start(e, ae0!) } else { at }, _ => at };
+    as_at = match e.p.nodes[args[0] ?? 0] { SArg { e: ae0 } => if ae0 != null { el_syntax_text::node_start(e, ae0!) } else { at }, _ => at };
     cc_as = if len(list) == 0 { null } else { el_ex_pattern::condition(e, vars, ex(list[0]!, types[0]!), "`assert`", as_at) };
     if len(list) == 0 || cc_as == null {
       el::refuse(e, "an assert whose condition is not a boolean");

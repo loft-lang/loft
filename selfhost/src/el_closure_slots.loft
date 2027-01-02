@@ -1,0 +1,132 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The record a function field keeps its closure in: made once for a field, and made wide enough for every
+// lambda the program puts there.  Part of the parser (`@I58`).
+
+use ir;
+use el;
+use el_types;
+use per_file;
+use scope_fn;
+
+// `Parser::fn_record_def` (loft#1869): the record type a captured function value's closure half
+// is typed with when the lambda it holds is a run-time fact; it owns nothing.
+pub fn fn_record_def(e: el::El, pos: ir::Position) -> integer {
+  d = el::made_nr(e, "__fn_record");
+  if d >= 0 {
+    return d;
+  }
+  d = el::add_made_def(e, "__fn_record", pos, el::DT_STRUCT);
+  e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
+  d
+}
+
+// `note_shared_vector`: closure record `rec`'s attribute `name` shares the captured vector
+// or keyed collection of type `t` (a `&vector<τ>` capture shares its pointee).
+pub fn note_shared_vector(e: el::El, rec: integer, name: text, t: ir::TypeT) {
+  vt = el_types::base(match t { TyRefVar { inner } => inner, _ => t });
+  if !(vt is TyVector) && !scope_fn::is_keyed(vt) {
+    return;
+  }
+  for sv in e.shared_vecs {
+    if sv.rec == rec && sv.name == name {
+      e.shared_vecs[sv#index] = el::SharedVec { rec: rec, name: name, tp: vt };
+      return;
+    }
+  }
+  e.shared_vecs += [el::SharedVec { rec: rec, name: name, tp: vt }];
+}
+
+// `@FR-L-CapOwn` (loft#2886): a slot belongs to ONE frame, the function whose body builds the
+// record — whether a capture is owned or borrowed is that frame's verdict, and the record's one
+// cascade reads it per slot.  So a name `into` already holds for another frame gets a slot of
+// its own, `f<frame>__<name>` (`capture_slot` finds it from the lambda's frame); lambdas of one
+// frame share the name's slot.  A name held as another type in the same frame gets
+// `<name>__<lambda>`.
+// `@FR-L-Fn` — a slot that goes with a capture (`<name>__clos`, the closure half of a captured
+// fn-ref; `<name>__own`, `<name>#exit`) is found beside it, by the capture's slot name and the
+// same ending, so it is named after that slot and never on its own.
+// `attrs` are the slots of record `from`, which is no record of this process (-1) where another file's closure
+// fills them (`el_field_fills`).  Answers where each lies in `into`.
+pub fn merge_closure_slots(e: el::El, into: integer, attrs: vector<ir::Attribute>, lambda: integer, frame: integer, from: integer) -> vector<per_file::FillSlot> {
+  placed: vector<per_file::FillSlot> = [];
+  // Each capture that took a slot of another name, beside that slot.
+  moved: vector<text> = [];
+  moved_to: vector<text> = [];
+  for fa in attrs {
+    beside = "";
+    for m in moved {
+      for end in ["__clos", "__own", "#exit", "#link"] {
+        if fa.name == "{m}{end}" {
+          beside = "{moved_to[m#index]!}{end}";
+        }
+      }
+    }
+    if beside != "" && el_types::attr_nr(el::def(e, into), beside) >= 0 {
+      placed += [per_file::FillSlot { own: fa.name, at: beside }];
+      continue;
+    }
+    at = el_types::attr_nr(el::def(e, into), fa.name);
+    slot = fa.name;
+    sf = el::slot_frame(e, into, fa.name);
+    other_frame = at >= 0 && frame >= 0 && sf >= 0 && sf != frame && env_variable("LOFT_NO_FRAME_CAPTURE_SLOTS") == null;
+    if beside != "" {
+      slot = beside;
+    } else if other_frame {
+      framed = "f{frame}__{fa.name}";
+      fat = el_types::attr_nr(el::def(e, into), framed);
+      moved += [fa.name];
+      if fat >= 0 && (el::def(e, into).attributes[fat]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
+        moved_to += [framed];
+        placed += [per_file::FillSlot { own: fa.name, at: framed }];
+        continue;
+      }
+      slot = if fat < 0 { framed } else { "{fa.name}__{lambda}" };
+      moved_to += [slot];
+    } else if at >= 0 {
+      if (el::def(e, into).attributes[at]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
+        placed += [per_file::FillSlot { own: fa.name, at: slot }];
+        continue;
+      }
+      slot = "{fa.name}__{lambda}";
+      moved += [fa.name];
+      moved_to += [slot];
+    }
+    placed += [per_file::FillSlot { own: fa.name, at: slot }];
+    e.union_slot_frames += [el::SlotFrame { rec: into, slot: slot, frame: frame }];
+    na = el::attribute(slot, fa.typedef[0] ?? ir::TyVoid);
+    na.value_const = fa.value_const;
+    e.b.data.definitions[into].attributes += [na];
+    #ends "the walk stops at the end of e.shared_vecs; an entry the body adds is named `slot`, never `fa.name`, so it matches nothing and adds no more"
+    for sv in e.shared_vecs {
+      if sv.rec == from && sv.name == fa.name {
+        note_shared_vector(e, into, slot, sv.tp);
+      }
+    }
+  }
+  placed
+}
+
+// `unite_field_closure_records` (loft#1874): lambda `b` takes the closure record lambda `a`
+// shares with any other lambda written into the same fn field, grown by `b`'s captures (by
+// name).  The first union gets a record of its own, `__closure_0u_<a's record>`, so neither
+// lambda's own record changes shape.  A name the two type differently wants a slot per lambda
+// (`capture_alias`) — not carried: refused by name.
+pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
+  ra = el::def(e, a).closure_record;
+  rb = el::def(e, b).closure_record;
+  if ra < 0 || rb < 0 || ra == el::NONE || rb == el::NONE || ra == rb {
+    return;
+  }
+  union = ra;
+  if !starts_with(ir::def_label(el::def(e, ra)), "__closure_0u_") {
+    unm = "__closure_0u_{el::def(e, ra).name}";
+    union = el::add_made_def(e, unm, ir::Position { ..el::def(e, ra).position }, el::DT_STRUCT);
+    e.b.data.definitions[union].returned = [ir::TyReference { n: union, dep: [] }];
+    _ = merge_closure_slots(e, union, el::def(e, ra).attributes, a, el::lambda_frame(e, a), ra);
+  }
+  _ = merge_closure_slots(e, union, el::def(e, rb).attributes, b, el::lambda_frame(e, b), rb);
+  e.b.data.definitions[a].closure_record = union;
+  e.b.data.definitions[b].closure_record = union;
+}

@@ -8,7 +8,7 @@
 use ir;
 use el;
 use el_types;
-use el_convert;
+use el_type_text;
 
 // Every key `type_of` queued this pass, judged and cleared.
 pub fn run_key_checks(e: el::El) {
@@ -49,11 +49,11 @@ fn check_key_is_text(e: el::El, at: integer, content: integer, field: text, want
   tp = ft!;
   is_text = el_types::base(tp) is TyText;
   if !want_text && tp is TyOptional {
-    el::diag_error(e, at, "a spatial index interleaves its axes into a Morton code, and the axis `{field}` is `{el_convert::source_type_name(e, tp)}` — an absent coordinate has no position on the curve; declare it `integer`, or key on the VALUE with `sorted` / `index`, which order an absent key before every present one");
+    el::diag_error(e, at, "a spatial index interleaves its axes into a Morton code, and the axis `{field}` is `{el_type_text::source_type_name(e, tp)}` — an absent coordinate has no position on the curve; declare it `integer`, or key on the VALUE with `sorted` / `index`, which order an absent key before every present one");
     return;
   }
   if !want_text && !is_text && !(el_types::base(tp) is TyInteger) {
-    el::diag_error(e, at, "a spatial index interleaves integer coordinates into a Morton code, and the axis `{field}` is `{el_convert::source_type_name(e, tp)}` — store the coordinate as an integer in a unit fine enough for it (millimetres, not metres), or key on the VALUE with `sorted` / `index`");
+    el::diag_error(e, at, "a spatial index interleaves integer coordinates into a Morton code, and the axis `{field}` is `{el_type_text::source_type_name(e, tp)}` — store the coordinate as an integer in a unit fine enough for it (millimetres, not metres), or key on the VALUE with `sorted` / `index`");
     return;
   }
   if is_text == want_text {
@@ -61,10 +61,10 @@ fn check_key_is_text(e: el::El, at: integer, content: integer, field: text, want
   }
   if want_text {
     if tp is TyTuple {
-      el::diag_error(e, at, "a trie keys on the BYTES of ONE text field, and `{field}` is {el_convert::source_type_name(e, tp)} — a tuple key needs `sorted<…>` / `index<…>` (ordered lexicographically, element by element) or `hash<…>` (exact lookup)");
+      el::diag_error(e, at, "a trie keys on the BYTES of ONE text field, and `{field}` is {el_type_text::source_type_name(e, tp)} — a tuple key needs `sorted<…>` / `index<…>` (ordered lexicographically, element by element) or `hash<…>` (exact lookup)");
       return;
     }
-    el::diag_error(e, at, "a trie keys on the BYTES of a text field, and `{field}` is {el_convert::source_type_name(e, tp)} — use `spatial<…>` for coordinates, or `sorted<…>` / `index<…>` to order on a number");
+    el::diag_error(e, at, "a trie keys on the BYTES of a text field, and `{field}` is {el_type_text::source_type_name(e, tp)} — use `spatial<…>` for coordinates, or `sorted<…>` / `index<…>` to order on a number");
   } else {
     el::diag_error(e, at, "a spatial index interleaves its axes into a Morton code, which needs numbers, and `{field}` is text — use `trie<{el::def(e, content).name}[{field}]>`, which keys on text and answers a prefix");
   }
@@ -105,7 +105,7 @@ fn key_type_name(e: el::El, tp: ir::TypeT) -> text {
     },
     _ => {}
   }
-  el_convert::source_type_name(e, tp)
+  el_type_text::source_type_name(e, tp)
 }
 
 // port: check_key_is_value — @FR-Col-Key: a key field of a `hash` / `sorted` /

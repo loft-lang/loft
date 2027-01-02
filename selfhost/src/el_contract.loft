@@ -11,18 +11,13 @@
 use ir;
 use el;
 use el_types;
-use el_ex_call;
 use el_ex_instance;
-use el_expressions;
 use own;
 use binds;
 use ir_wrapper;
 use opt_names;
-use el_ir;
-use el_ex_base;
 use el_buffer_exits;
 use param_walk;
-use el_ex_text_return;
 
 // One `[contract]` line per function from definition `from` on.
 pub fn report(e: el::El, from: integer) -> text {

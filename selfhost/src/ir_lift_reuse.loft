@@ -11,7 +11,6 @@
 use ir;
 use scope_fn;
 use own;
-use cgen_types;
 use opt_vr_layout;
 use ir_pass_tree;
 use ir_type_deps;

@@ -20,11 +20,10 @@ use el_schema;
 use el_group;
 use el_captured_slot;
 use el_definitions;
-use el_dispatch;
-use el_link_records;
 use lex;
 use per_file;
 use diagnostics;
+use el_type_text;
 
 // Parameter `at` of a call is handed the field `field` of a record of `def`; `record` reads that
 // record where the call stands.
@@ -351,7 +350,7 @@ fn point(e: el::El, vars: el_vars::Vars, n: ir::Node, links: const vector<Handed
 
 // `f(s.es, 2)`: what the function in variable `f` writes is not known where the call is.
 fn refuse_unknown(e: el::El, vars: el_vars::Vars, f: integer, l: const HandedLink, at: ir::Position) {
-  holder = el_dispatch::original_name(el::def(e, l.handed.def).name);
+  holder = el_type_text::original_name(el::def(e, l.handed.def).name);
   nm = el_vars::written_name_of(vars, f);
   el::diag_error_pos(e, at.file, at.line, at.pos, "`{l.handed.field}` of `{holder}` keeps its records together with another collection, and which function `{nm}` holds is not known here, so what it writes would miss that one — call the function by its name, or hand over the `{holder}`");
 }
@@ -364,7 +363,7 @@ fn version(e: el::El, d: integer, handed: const vector<Handed>, call: ir::Positi
   home = el::def(e, e.context).source;
   // `@` occurs in no other key, and every name decoder cuts at it: the version is the author's
   // function in every message, trace and profile.
-  name = "{el_dispatch::original_name(el::def(e, written).name)}@of";
+  name = "{el_type_text::original_name(el::def(e, written).name)}@of";
   if !el::def(e, d).name.starts_with("n_") {
     name += el::def(e, d).name.replace("@", ".");
   }
@@ -473,7 +472,7 @@ fn read_as_version(e: el::El, d: integer, written: integer, name: text, handed: 
   if node >= 0 {
     t = read_node(e, d, node, name, handed, home, call);
   } else {
-    said = el_dispatch::original_name(el::def(e, written).name);
+    said = el_type_text::original_name(el::def(e, written).name);
     el::diag_error_pos(e, call.file, call.line, call.pos, "`{said}` cannot be handed this collection: its text is not at hand");
   }
   _ = per_file::work_on(e.placed, keep_file);
@@ -488,7 +487,7 @@ fn read_as_version(e: el::El, d: integer, written: integer, name: text, handed: 
 
 fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vector<Handed>, home: integer, call: ir::Position) -> integer {
   open = match e.p.nodes[node] { SFn { body } => match e.p.nodes[body!] { SBlock { at: bat } => bat, _ => 0 }, _ => 0 };
-  args: vector<el_definitions::Argument> = [];
+  args: vector<el_types::Argument> = [];
   links: vector<integer> = [];
   several: vector<el::LinkParameter> = [];
   for a in el::def(e, d).attributes {
@@ -503,13 +502,13 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
       }
     }
     if at_h < 0 {
-      args += [el_definitions::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
+      args += [el_types::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
       continue;
     }
     held = "__of_{label}";
-    args += [el_definitions::Argument { name: held, typedef: ir::TyReference { n: handed[at_h]!.def, dep: [] }, constant: false, name_made: true }];
+    args += [el_types::Argument { name: held, typedef: ir::TyReference { n: handed[at_h]!.def, dep: [] }, constant: false, name_made: true }];
     if handed[at_h]!.several {
-      args += [el_definitions::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
+      args += [el_types::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
       several += [el::LinkParameter { link: label, record: held, field: handed[at_h]!.field }];
       continue;
     }
@@ -565,7 +564,7 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
       e.bound_vars = keep_bound;
       made = if key == "" { -1 } else { el::made_nr(e, key) };
       give_to_the_caller(e, from, home);
-      answer_for_call(e, el_dispatch::original_name(el::def(e, d).name), said, level, call);
+      answer_for_call(e, el_type_text::original_name(el::def(e, d).name), said, level, call);
       return made;
     },
     _ => {}
@@ -576,7 +575,7 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
 // The storage of the records declared from `from` on: the closures of a version.
 fn lay_out_new_records(e: el::El, from: integer) {
   for d in from..len(e.b.data.definitions) {
-    if el::def(e, d).def_type == el::DT_STRUCT && el::def(e, d).known_type == el_schema::NO_TYPE {
+    if el::def(e, d).def_type == el::DT_STRUCT && el::def(e, d).known_type == el::NO_TYPE {
       el_schema::lay_out_late(e, d);
     }
   }

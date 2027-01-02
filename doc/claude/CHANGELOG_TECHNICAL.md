@@ -30,11 +30,53 @@ are its own to release; what it had handed over at a rebind (`p__own`) was relea
 `src/scopes/displaced_owner.rs` walks the paths of a frame and says of each owner slot whether the local still names the
 value when the record is displaced.  Where it never does, the displaced record's owner slot is released with it; where the
 value is handed over at the rebind, the rebind does it.  A value that some paths still name is copied into the record
-(`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has no owner slot,
-so each of them owns its copy or none does.  A hook runs at the release of the last holder, ahead of the copy that a later
+(`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has owner slots for the
+first function's captures alone, so each of them owns its copy or none does.  A value that cannot be copied waits for the
+rebind only where its slot has an owner slot beside it, and goes to the record at the build elsewhere.  A hook runs at the release of the last holder, ahead of the copy that a later
 closure takes aside.  No comparison is emitted that was not there.  Still open: a value that cannot be copied (it is written,
 or has a hook) in a union record, or one whose closure is built on some paths only.  Switch:
 `LOFT_NO_DISPLACED_OWNER_RELEASE=1`.
+
+### An instance built twice ends as one built once
+
+`(G-Mono)`, `(B-Copy)`, the Rust half; the port has one routine for both.  A template that comes from the standard library's
+image is no body of this run, so its instances are filled again after pass 2 (`rebuild_stale_monomorphs`).  That path had
+its own list of last steps and lacked the newest, the copies of `own_handed_values`: `acc = init` in `reduce` at a tuple
+shared the caller's list on a warm start and copied it on a cold one.  Both paths end in `finish_instance` now.  A library
+compiled apart was right: its template's body is final.
+
+### A boxed tuple binds as the tuple that was written (loft#3712)
+
+`(G-Mono)`, `(L-Null-Tag)`, both halves.  A function answers a tuple with a heap member in its `__tuple<…>` record, where a member
+`S?` is the tagged slot `__nullable<S>`.  The unifier bound `U` to the members as stored, so the instance asked for a second record
+of the same tuple; it reads them through `Data::untagged_members` now, as a written tuple is read.  And a parameter's `(A, B)`,
+which stays a tuple where `A` is a variable, is paired with the members of such a record.
+
+### A bind that a block or an arm ends in is a statement of a list (loft#3734)
+
+`(H-Drop)`, both halves.  The parser sinks `v = { w }` and the arms of `v = if …` as one `Insert`, and the releases of a
+rebind are placed around the statements of a block, so none was placed for these.  `with_sunk_rebinds` splices such an
+`Insert` into the statements at the head of `convert`, and gives a `match` arm that is one a block of its own.  The null
+ahead of a sunk bind declares the local and is no rebind.  Switch: `LOFT_NO_SUNK_REBIND_RELEASE=1`.
+
+### An inferred link keeps its type when a guard proved the place (loft#3651)
+
+`(N-Guard)`, `(N-Decl)`, both halves.  A local link `&τ?` bound again to a `&τ` stays `&τ?`, as a value does.
+
+### A local answered beside an earlier return keeps its store (loft#3687)
+
+`(H-RefHome)`, `(F-Ret)`, both halves.  `classify` promoted the last local into the buffer that the earlier return had taken,
+and a reference in the copy then named the original.  Where the answer's type holds a stored reference and the local owns its
+record, it stays in its store (`refers_into_its_own_store`) and is handed up as an alias.  The walk over stored references
+builds what ends beside such a local in its store, or copies it there ahead of the free; an exit that answers one local does
+not conflict with an exit that answers another; and after a choice a holder may hold what either arm left it.  The alias at
+the exit has a switch: `LOFT_NO_LEFT_LOCAL_HANDED_UP=1`.
+
+### The store records read a comparison as a comparison, and a buffer left behind as released
+
+Two false reports, both halves.  A null written again to a list gives it an empty store, as the first one does, and a
+comparison (`OpDistinctStore`) puts nothing in it: its free skips no hook (`copied-lease`).  A return buffer that an exit's
+answer is not in holds nothing the caller reads, so a reference in it to a released store is no `use-after-end`.
 
 ### A list item that is a function is its four-byte number, for every writer (loft#3737)
 

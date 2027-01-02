@@ -7,8 +7,6 @@
 
 use ir;
 use own;
-use binds;
-use scope_fn;
 
 // ── Constants ──
 

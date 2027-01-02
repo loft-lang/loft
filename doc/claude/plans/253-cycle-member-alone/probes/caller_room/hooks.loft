@@ -1,0 +1,26 @@
+// (d): how often the hook runs, and for which value.  Every made or copied value ends once.
+struct Log { ids: vector<integer> }
+struct Res { id: integer, log: text }
+operator drop(self: Res) { println("  drop {self.id}"); }
+operator copy(self: Res) { println("  copy {self.id}"); }
+fn today(n: Res, k: integer) -> Res {
+  if k == 0 { return n; }
+  Res { id: n.id + k, log: "" }
+}
+fn room(n: Res, k: integer, r: &Res?, keep: boolean) -> boolean {
+  if k == 0 { if keep { r = n; } return keep; }
+  r = Res { id: n.id + k, log: "" };
+  true
+}
+fn read_today(k: integer) { n = Res { id: 1, log: "" }; println("  {today(n, k).id}"); }
+fn read_room(k: integer) { n = Res { id: 1, log: "" }; r: Res? = null; in_r = room(n, k, r, false); println("  {if in_r { r!.id } else { n.id }}"); }
+fn keep_today(k: integer) { n = Res { id: 1, log: "" }; a = today(n, k); a.id += 100; println("  {a.id} {n.id}"); }
+fn keep_room(k: integer) { n = Res { id: 1, log: "" }; r: Res? = null; room(n, k, r, true); r!.id += 100; println("  {r!.id} {n.id}"); }
+fn main() {
+  for k in [0, 4] {
+    println("read today {k}"); read_today(k);
+    println("read room {k}"); read_room(k);
+    println("keep today {k}"); keep_today(k);
+    println("keep room {k}"); keep_room(k);
+  }
+}

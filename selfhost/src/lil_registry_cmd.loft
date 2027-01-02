@@ -5,7 +5,6 @@
 // @I77, @PLN91 — the commands that install from the registry and look into it: `install`, `pin`,
 // `update`, `audit`, `search`, `info`, `list-installed`, `registry` and `bundle`.
 
-use process;
 use lil_integrity;
 use lil_release;
 use lil_lock;

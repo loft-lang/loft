@@ -1,4 +1,5 @@
 uncarried	0
+port	selfhost/src/el_arm_owner.loft
 port	selfhost/src/el_constant_place.loft
 port	selfhost/src/el_binder_refusal.loft
 port	lib/loft_syntax/src/syntax.loft
@@ -93,3 +94,4 @@ registered	loft#959	The port refuses a destructure whose arity does not match be
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#3370	The port reads the type of the rebuilt tuple in `converted_tuple_type`.	selfhost/src/el_ex_closure.loft
 registered	loft#3328	The port marks the null where it writes a captured list (`plain_capture_write`).	selfhost/src/el_ex_closure.loft
+port	selfhost/src/el_expr.loft

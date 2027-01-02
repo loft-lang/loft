@@ -11,10 +11,8 @@
 use ir;
 use el;
 use el_types;
-use el_convert;
-use el_definitions;
 use diagnostics;
-use el_dispatch;
+use el_type_text;
 
 // The table's names not built yet, and the form each will back.
 fn form_not_built(name: text) -> text {
@@ -71,7 +69,7 @@ fn named_def(t: ir::TypeT) -> integer {
 }
 
 // `@FR-Op-Def` — the whole check of one `operator` definition, `name` as written (@PLN182).
-pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: vector<el_definitions::Argument>, result: ir::TypeT) {
+pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: vector<el_types::Argument>, result: ir::TypeT) {
   if refuse_operator_name(e, at, name) {
     return;
   }
@@ -141,13 +139,13 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
   // `@FR-Op-Shape` — `self` is the operand itself, not a `&` link to it.
   linked = match el_types::base(first) { TyRefVar { inner } => inner, _ => ir::TyVoid };
   if named_def(linked) >= 0 {
-    plain = el_convert::source_type_name(e, linked);
+    plain = el_type_text::source_type_name(e, linked);
     el::diag_error(e, at, "`operator {name}` takes `self` as the operand itself, not a `&` link to it: write `self: {plain}` — `operator {name}(self: {plain}, …)`");
     return;
   }
   // `@FR-Op-Home` (@C206) — a built-in `self` where the other operand is a type of this source: only
   // this source can write the pair, and nothing is commuted.
-  pair_right = el_dispatch::builtin_left_operand(e, name, [for va in visible { va.typedef }]);
+  pair_right = builtin_left_operand(e, name, [for va in visible { va.typedef }]);
   if pair_right >= 0 {
     check_operator_shape(e, at, name, symbol, len(visible), result, pair_right);
     return;
@@ -186,7 +184,7 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
     what = if name == "compare" { "order" } else { "arithmetic" };
     // (`@FR-Op-Home`, @C206: the one built-in `self` a definition may take, named.)
     pair = if len(visible) == 2 && name != "negate" { if name == "plus" && el_types::base(first) is TyText { ", and a text's `+` appends any value" } else { "; a built-in `self` takes a definition only where the other operand is a struct or enum of this package" } } else { "" };
-    el::diag_error(e, at, "`operator {name}` defines `{symbol}` for a type of its own package, and `{el_convert::source_type_name(e, first)}` is not one; a built-in type already has its {what}{pair}");
+    el::diag_error(e, at, "`operator {name}` defines `{symbol}` for a type of its own package, and `{el_type_text::source_type_name(e, first)}` is not one; a built-in type already has its {what}{pair}");
     return;
   }
   if el::def(e, own).source != el::def(e, e.context).source {
@@ -236,7 +234,7 @@ fn check_operator_shape(e: el::El, at: integer, name: text, symbol: text, params
 // `@FR-Op-Shape` for the forms a single value reaches: `next(self) -> E?` drives `for e in x`,
 // and `to_text(self) -> text`, `to_text(self, spec: text) -> text` or `to_text(self, spec: text,
 // width: integer) -> text` drives `"{x}"` and `"{x:spec}"`.
-fn check_unary_operator_shape(e: el::El, at: integer, name: text, visible: vector<el_definitions::Argument>, result: ir::TypeT) {
+fn check_unary_operator_shape(e: el::El, at: integer, name: text, visible: vector<el_types::Argument>, result: ir::TypeT) {
   // `next` answers the item and null when the walk is done; a non-null `boolean` never ends a
   // `for` (a cursor's advance, which is a plain `fn next`).  A non-null `integer`, `text` or
   // record still ends it through its null sentinel, so it is not refused here (loft#1310).
@@ -294,7 +292,7 @@ pub fn snake_case(name: text) -> text {
 pub fn conversion_name(e: el::El, tp: ir::TypeT) -> text {
   b = el_types::base(tp);
   match b {
-    TyInteger { spec: _ } => if el_convert::source_type_name(e, b) == "integer" { "integer" } else { "" },
+    TyInteger { spec: _ } => if el_type_text::source_type_name(e, b) == "integer" { "integer" } else { "" },
     TyFloat => "float",
     TySingle => "single",
     TyText { dep: _ } => "text",
@@ -314,13 +312,13 @@ pub fn conversion_name(e: el::El, tp: ir::TypeT) -> text {
 
 // `@FR-Op-Conv` — `operator to_<name>(self: S) -> T` drives `x as T`: the suffix is `T`'s
 // conversion name, `self` is the only parameter, and S or T is a type of this source (@PLN182).
-fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: vector<el_definitions::Argument>, result: ir::TypeT) {
+fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: vector<el_types::Argument>, result: ir::TypeT) {
   visible = [for a in arguments if !a.name.starts_with("__") { a }];
   named = conversion_name(e, result);
-  rn = el_convert::source_type_name(e, result);
+  rn = el_type_text::source_type_name(e, result);
   // `@FR-Op-Conv` with `@FR-I-Narrow` (C26): a narrowed integer has no conversion of its own.
   if named == "" && el_types::base(result) is TyInteger {
-    sn = if len(visible) > 0 { el_convert::source_type_name(e, visible[0]!.typedef) } else { "S" };
+    sn = if len(visible) > 0 { el_type_text::source_type_name(e, visible[0]!.typedef) } else { "S" };
     el::diag_error(e, at, "`operator {name}` answers `{rn}`, a narrowed integer, which has no conversion of its own: declare `operator to_integer(self: {sn}) -> i64`, and `x as {rn}` converts through it, then narrows (`as {rn}?` gives the value or null)");
     return;
   }
@@ -341,7 +339,7 @@ fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: ve
   fd = named_def(first);
   rd = named_def(result);
   if !(fd >= 0 && el::def(e, fd).source == here) && !(rd >= 0 && el::def(e, rd).source == here) {
-    el::diag_error(e, at, "`operator {name}` converts `{el_convert::source_type_name(e, first)}` to `{rn}`, and neither is a type of this package: a conversion is defined with the type it converts from or into");
+    el::diag_error(e, at, "`operator {name}` converts `{el_type_text::source_type_name(e, first)}` to `{rn}`, and neither is a type of this package: a conversion is defined with the type it converts from or into");
   }
 }
 
@@ -398,7 +396,7 @@ fn retired_operator_cure(name: text, arity: integer) -> (text, text) {
 // function name is lower case, `Op…` included.  `fn OpDrop` / `fn OpCopy` on `self` is no hook
 // and is told the `operator` to write; a name written for an operator is told its `operator`.
 // The declaration starts at token `start`.
-pub fn refuse_op_named_function(e: el::El, start: integer, name: text, arguments: vector<el_definitions::Argument>) {
+pub fn refuse_op_named_function(e: el::El, start: integer, name: text, arguments: vector<el_types::Argument>) {
   visible = [for a in arguments if !(a.name_made && a.name.starts_with("__")) { a }];
   at = el::name_tok(e, start, name);
   on_self = len(visible) > 0 && visible[0].name == "self";
@@ -422,4 +420,40 @@ pub fn refuse_op_named_function(e: el::El, start: integer, name: text, arguments
   el::diag_error_coded(e, "retired-operator-function", at, "`fn {name}` {cure.0}, and a function's name is lower case: {cure.1}");
   conversion = name.starts_with("OpConv") || name.starts_with("OpCast");
   diagnostics::fix_last(e.diags, cure.1, "`{name}` was written to give the type its operator", if conversion { "type conversions · @F5" } else { "operators · @F37" });
+}
+
+// `Data::builtin_left_operand` (`@FR-Op-Home`, @C206): the right operand's type when an operator of
+// `form` on `params` (its visible parameters, `self` first) has a built-in `self` beside a struct
+// or enum of THIS source, so only that source can write the pair; -1 for any other definition.  A
+// struct declared below is still its stub on the first pass.  A text's `+` appends any value
+// (`@FR-F-Render`): no exception, and `@FR-Op-Home` refuses it.
+pub fn builtin_left_operand(e: el::El, form: text, params: vector<ir::TypeT>) -> integer {
+  if e.source == el::STD_SOURCE || len(params) != 2 {
+    return -1;
+  }
+  if form != "compare" && form != "plus" && form != "minus" && form != "times" && form != "divided_by" && form != "remainder" {
+    return -1;
+  }
+  builtin = match el_types::base(params[0]!) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText => form != "plus",
+    _ => false
+  };
+  if !builtin {
+    return -1;
+  }
+  d = match el_types::base(params[1]!) {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TyUnknown { n } => n,
+    _ => -1
+  };
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return -1;
+  }
+  if el::def(e, el::method_family(e, d)).source == e.source { d } else { -1 }
 }

@@ -1,0 +1,126 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// An expression as it is written: where it starts, the words between two tokens for a message that
+// quotes them, and whether two expressions are spelled alike.  `@I58`.
+
+use syntax::*;
+use el;
+
+// The first token of an expression: the leftmost node's own.
+pub fn node_start(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SStmt { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SArg { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SPostfix { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SMember { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    STupleGet { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SIndex { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SAs { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SCall { f } => if f == null { 0 } else { node_start(e, f!) },
+    SBin { l } => node_start(e, l),
+    SAssign { at, target: x } => {
+      sa = node_start(e, x);
+      if sa > 0 { sa } else { at }
+    },
+    SName { at } => at,
+    SInt { at } => at,
+    SParen { at } => at,
+    // (A value that begins at its own token: a literal, a prefix form.)
+    SString { at } => at,
+    SText { at } => at,
+    SBool { at } => at,
+    SNull { at } => at,
+    SFloat { at } => at,
+    SSingle { at } => at,
+    SChar { at } => at,
+    SLong { at } => at,
+    SVecLit { at } => at,
+    STupleLit { at } => at,
+    SStructLit { at } => at,
+    SUnary { at } => at,
+    SLambda { at } => at,
+    SIf { at } => at,
+    SMatch { at } => at,
+    SVarAttr { at } => at,
+    SRange { at, lo } => if lo == null { at } else { node_start(e, lo!) },
+    SIs { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SIterWrap { at } => at,
+    SRepeat { at } => at,
+    SComprehension { at } => at,
+    SSizeof { at } => at,
+    SIntrinsic { at } => at,
+    SVectorParse { at } => at,
+    SDollar { at } => at,
+    SWide { at } => at,
+    SDouble { at } => at,
+    _ => 0
+  }
+}
+
+// `Lexer::text_between`: the program's text from one token's start to another's, on one line,
+// trimmed; "a value" across lines.
+pub fn source_between(e: el::El, from: integer, to: integer) -> text {
+  l1 = e.p.line[from] ?? 0;
+  l2 = e.p.line[to] ?? 0;
+  c1 = e.p.col[from] ?? 0;
+  c2 = e.p.col[to] ?? 0;
+  if l1 != l2 || l1 < 1 || c1 < 1 || c2 < c1 || l1 > e.cur_lines_len() {
+    return "a value";
+  }
+  ln = e.cur_line_at(l1 - 1);
+  if c2 - 1 > len(ln) {
+    return "a value";
+  }
+  ln[c1 - 1..c2 - 1].trim()
+}
+
+// `n` without the parentheses around it.
+pub fn unparen(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SParen { e: pe } => if pe == null { n } else { unparen(e, pe!) },
+    _ => n
+  }
+}
+
+// The operand of `n` read first: `parse_operators`' first primary, through a binary chain's
+// left side, a member's receiver, an index's subject and a postfix's operand.
+pub fn leftmost(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SBin { l } => leftmost(e, l),
+    SMember { e: re } => if re == null { n } else { leftmost(e, re!) },
+    SIndex { e: ie } => if ie == null { n } else { leftmost(e, ie!) },
+    SPostfix { e: pe } => if pe == null { n } else { leftmost(e, pe!) },
+    SParen { e: pe } => if pe == null { n } else { leftmost(e, pe!) },
+    _ => n
+  }
+}
+
+// Do `a` and `b` spell one place: a name, a field of one, an element at a plain index?
+pub fn same_spelling(e: el::El, a: integer, b: integer) -> boolean {
+  x = unparen(e, a);
+  y = unparen(e, b);
+  match e.p.nodes[x] {
+    SName { name: xn, member: xm } => match e.p.nodes[y] { SName { name: yn, member: ym } => xn == yn && xm == ym, _ => false },
+    SInt { v: xv } => match e.p.nodes[y] { SInt { v: yv } => xv == yv, _ => false },
+    SMember { e: xe, name: xf, call: xc } => match e.p.nodes[y] {
+      SMember { e: ye, name: yf, call: yc } => !xc && !yc && xf == yf && xe != null && ye != null && same_spelling(e, xe!, ye!),
+      _ => false
+    },
+    SIndex { e: xe, keys: xk, range: xr } => match e.p.nodes[y] {
+      SIndex { e: ye, keys: yk, range: yr } => {
+        if xr || yr || xe == null || ye == null || len(xk) != len(yk) {
+          return false;
+        }
+        for k in xk {
+          if !same_spelling(e, k, yk[k#index]!) {
+            return false;
+          }
+        }
+        same_spelling(e, xe!, ye!)
+      },
+      _ => false
+    },
+    _ => false
+  }
+}

@@ -420,8 +420,11 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 record, a record holding a stored reference, a callee answering a local.  What a
                 function ANSWERS is judged as a write into the place it is answered to, by
                 whatever road the reference came into the answer: a call, a local, an arm of a
-                choice, a tuple's member, an optional.  A record that lies in the answer itself
-                goes with it, and lasts as long as the answer: a call's buffer until its next
+                choice, a tuple's member, an optional.  A local that is answered in the store it
+                has takes along what was built in that store, and the record of another local is
+                copied into it ahead of the free.  Two locals that are answered at different
+                exits are no two holders: one leaves and the other ends.  A record that lies in
+                the answer itself goes with it, and lasts as long as the answer: a call's buffer until its next
                 call, a variable that takes the answer over while each later assignment of it
                 is such a call again, of a function that builds its answer in the buffer it is
                 offered.  Any other assignment ends the record, so a second name
@@ -545,6 +548,8 @@ through calls: what it cannot see, no `deps` can.
   or a part of it refers into to a local of the whole body, where the copy, or the end of its block,
   would release it; where the copied value is a choice (`o.b = f() ?? g()`), the buffer of each arm
   lasts as long as the body.
+  `Walk::leaving_with` takes along what ends beside a local that is answered (`Walk::note_beside`), and
+  `refers_into_its_own_store` keeps such a local out of the shared buffer, in which a copy would name the original.
   `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted
   after the home and admits it to `evacuate`, as `Walk::holds_a_copy` does a home that is a copy,

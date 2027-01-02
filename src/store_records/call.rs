@@ -1793,7 +1793,8 @@ impl Run<'_> {
         let evaluated = evaluate();
         self.releasing = outer_releasing;
         let (mut s, vals) = evaluated?;
-        if !Self::reads_no_element(self.data.def(d).name(), args) {
+        // (Comparing two stores puts nothing in either.)
+        if d != self.ops.distinct && !Self::reads_no_element(self.data.def(d).name(), args) {
             for k in vals.iter().flat_map(|v| Self::stores_of(&v.pts)) {
                 let site = &self.sites[k.site as usize];
                 if site.backing || site.of_null {

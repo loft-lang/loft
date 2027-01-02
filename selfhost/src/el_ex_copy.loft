@@ -9,25 +9,14 @@ use el_ex_base::*;
 use binds;
 use ir;
 use syntax::*;
-use lex;
 use el;
 use el_ir;
-use fold;
 use el_vars;
 use el_types;
-use el_schema;
-use el_convert;
-use frame;
 use el_length;
-use el_par;
-use el_definitions;
-use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
-use el_ex_null;
-use el_ex_match;
-use el_ex_vector;
 use el_expressions;
 use el_ex_into;
 use ir_same_read;
@@ -553,7 +542,7 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
               } else {
                 for aid in 0..len(el::def(e, td).attributes) {
                   vattr = el::def(e, td).attributes[aid]!;
-                  if el_types::base(vattr.typedef[0] ?? ir::TyVoid) is TyVector && el_schema::field_position(e, el::def(e, td).known_type, vattr.name) == off {
+                  if el_types::base(vattr.typedef[0] ?? ir::TyVoid) is TyVector && el_types::field_position(e, el::def(e, td).known_type, vattr.name) == off {
                     vfg = el_ex_base::field_get(e, td, aid, ir::NdVar { n: buf });
                     if vfg != null {
                       cur = el::cl(e, "OpClearVector", [vfg!]);
@@ -1545,7 +1534,7 @@ pub fn returns_in(ops: vector<ir::Node>) -> integer {
 pub fn null_returns_in(e: el::El, ops: vector<ir::Node>) -> integer {
   r = 0;
   for op in ops {
-    if el_ir::unspan(op) is NdReturn && calls(e, peel_return(op), "OpNullRefSentinel") {
+    if el_ir::unspan(op) is NdReturn && calls(e, el_ir::peel_return(op), "OpNullRefSentinel") {
       r += 1;
     }
     r += null_returns_in(e, el_ir::children(op));
@@ -1558,7 +1547,7 @@ pub fn null_returns_in(e: el::El, ops: vector<ir::Node>) -> integer {
 pub fn forward_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
   r = 0;
   for op in ops {
-    if el_ir::unspan(op) is NdReturn && el_ex_base::answers_beside_buffer(e, vars, peel_return(op)) {
+    if el_ir::unspan(op) is NdReturn && el_ex_base::answers_beside_buffer(e, vars, el_ir::peel_return(op)) {
       r += 1;
     }
     r += forward_returns_in(e, vars, el_ir::children(op));
@@ -1800,4 +1789,18 @@ fn is_null_value(e: el::El, n: ir::Node) -> boolean {
     },
     _ => false
   }
+}
+
+// `@FR-H-RefHome`, `@FR-F-Ret` — does local `v`, whose own record a return of `ret` answers beside
+// an earlier one that took the buffer, hold a reference that may name a part of that record
+// (`a = made(1); b = made(2); if c { return a; } b`, a `Bag { doc: reference<Doc> }`)?  A copy in
+// the buffer would name the original, which ends here: `v` is handed back in the store it has.  A
+// view is copied, and the scope pass judges what it refers to.
+pub fn refers_into_its_own_store(e: el::El, vars: el_vars::Vars, v: integer, ret: ir::TypeT) -> boolean {
+  for d in el_types::deps(el_vars::tp(vars, v)) {
+    if d < 0 || d >= len(vars.vars) || vars.vars[d].argument || !el_vars::is_compiler_generated(vars, d) {
+      return false;
+    }
+  }
+  own::type_holds_stored_ref(e.b, ret)
 }

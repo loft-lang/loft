@@ -12,18 +12,16 @@
 
 use ir;
 use el;
-use el_ir;
 use el_vars;
 use el_types;
-use el_dispatch;
 use el_given_answers;
-use el_ex_object;
 use scope_fn;
 use scope_par_writes;
 use binds;
-use own;
 use diagnostics;
 use scope_closure_keeps;
+use el_type_text;
+use el_captures;
 
 // `Parser::record_closure_arguments` — each argument of the call to `callee` that
 // may carry a closure record (`fn_ref_source_captures`), with where it was written: argument
@@ -44,7 +42,7 @@ pub fn record_closure_arguments(e: el::El, vars: el_vars::Vars, callee: integer,
         e.carriers += [el::CarrierArg { function: e.context, value: cv, worker: "", param: "", callee: callee, arg: k, at: if cat >= 0 { el::start_pos_at(e, cat) } else { ir::Position { file: e.file, line: e.line, pos: 0 } } }];
       }
     }
-    if el_ex_object::fn_ref_source_captures(e, vars, a) || el_ex_object::tuple_captures(e, vars, a) {
+    if el_captures::fn_ref_source_captures(e, vars, a) || el_captures::tuple_captures(e, vars, a) {
       xt = arg_toks[k] ?? -1;
       at = if xt > 0 { xt } else { vars.call_at };
       written_at = if at >= 0 { el::start_pos_at(e, at) } else { ir::Position { file: e.file, line: e.line, pos: 0 } };
@@ -79,7 +77,7 @@ pub fn check_closure_keeps(e: el::El) {
     }
     def = el::def(e, c);
     def_body = el::body(e, c);
-    callee = el_dispatch::original_name(def.name);
+    callee = el_type_text::original_name(def.name);
     param = if arg < len(def_body.variables.variables) { def_body.variables.variables[arg]!.name } else { "" };
     at = ats[i]!;
     if scope_closure_keeps::yielded_has(ks, c, arg) {

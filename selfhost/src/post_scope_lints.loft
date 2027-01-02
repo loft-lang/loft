@@ -13,13 +13,11 @@ use syntax;
 use lex;
 use el;
 use el_own_files;
-use el_dispatch;
 use el_ir;
 use el_advice;
 use post_scope_double_move;
 use post_scope_linked_group;
 use el_types;
-use el_definitions;
 use el_standard;
 use binds;
 use type_hooks;
@@ -44,7 +42,7 @@ use scope_view_walk;
 use scope_fn;
 use vp_census;
 use c_signature;
-use el_ex_base;
+use el_type_text;
 
 struct VarMove {
   name: text,
@@ -1906,7 +1904,7 @@ fn place_return_fix(e: el::El, b: ir::Bundle, d: integer) {
   if d >= 0 {
     def = &b.data.definitions[d]!;
     nm = shown_name(def.name);
-    diagnostics::fix_last(e.diags, "declare `{nm}`'s return `-> &{el_ex_base::display_type_name(e, def.returned[0] ?? ir::TyVoid)}`", "every caller of `{nm}` means to reach the element: a plain bind of its result then views the element instead of copying it", "reference · @F21");
+    diagnostics::fix_last(e.diags, "declare `{nm}`'s return `-> &{el_type_text::display_type_name(e, def.returned[0] ?? ir::TyVoid)}`", "every caller of `{nm}` means to reach the element: a plain bind of its result then views the element instead of copying it", "reference · @F21");
   }
 }
 
@@ -2434,7 +2432,7 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
     }
     pos = def.position;
     // (A name with several forms is a set, its free forms under keys of their own.)
-    several = el_dispatch::source_set(e, def.source, succ) >= 0 || el_dispatch::source_set(e, el::STD_SOURCE, succ) >= 0;
+    several = el_types::source_set(e, def.source, succ) >= 0 || el_types::source_set(e, el::STD_SOURCE, succ) >= 0;
     if y < 0 && !several {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "superseded-unknown-successor", "`#superseded \"{succ}\"` on `{shown}`: no such successor `{succ}` — the steer would ship dangling", pos.file, pos.line, pos.pos);
       diagnostics::fix_last(e.diags, "name a successor that exists, in place of `{succ}`", "`{shown}` really is superseded — the successor is a bare symbol name, so a renamed or not-yet-written `{succ}` reads the same as a wrong one", "superseded · @F109");
@@ -2574,7 +2572,7 @@ fn c_binding_uncovered(def: ir::Definition, def_body: ir::Body) -> text {
     return "";
   }
   // A signature that did not parse was reported where it was written.
-  n = el_definitions::c_param_count(def.c_sig);
+  n = c_signature::c_param_count(def.c_sig);
   if n == null || n! <= MAX_C_ARITY {
     return "";
   }
@@ -2664,7 +2662,7 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
       }
       seen += [key];
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "view-written-back", "'{name}' is a view of the place it is written back into, and line {wb.written_at} wrote that place after '{name}' was bound — the write-back copies the new value onto itself, so the place keeps it.", def_file, line, 0);
-      shown_type = el_ex_base::display_type_name(e, scope_fn::tp(def_body.variables, wb.view));
+      shown_type = el_type_text::display_type_name(e, scope_fn::tp(def_body.variables, wb.view));
       cut = shown_type.find("<") ?? -1;
       diagnostics::fix_last(
         e.diags,

@@ -9,8 +9,6 @@
 // file that is current, and `leave` puts that one back.
 
 use el;
-use syntax;
-use lex;
 use diagnostics;
 
 // The file that was current when another was entered.
@@ -93,4 +91,38 @@ pub fn drop_mark(e: el::El, name: integer, fixed: boolean) {
       return;
     }
   }
+}
+
+// `Data::reached_from`: the libraries file `source` reaches — those it names in a `use`, and
+// those a library it reaches names in one.
+pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
+  seen: vector<integer> = [];
+  todo: vector<integer> = [source];
+  #ends "each source is pushed once, when it is first seen"
+  while len(todo) > 0 {
+    s = todo[len(todo) - 1]!;
+    todo = [for t in todo[0..len(todo) - 1] { t }];
+    for pi in e.applied_imports {
+      lib = pi.lib_source;
+      if pi.for_source == s && lib >= 0 && lib != el::STD_SOURCE && lib != pi.for_source && !seen.contains(lib) {
+        seen += [lib];
+        todo += [lib];
+      }
+    }
+    // A library placed from its header has no import of its own here: the header says its `use`s.
+    for b in e.placed_binds {
+      if b.source == s {
+        for path in b.uses {
+          canon = el::place(path);
+          for sf in e.source_files {
+            if sf.source != s && !seen.contains(sf.source) && el::place(sf.name) == canon {
+              seen += [sf.source];
+              todo += [sf.source];
+            }
+          }
+        }
+      }
+    }
+  }
+  seen
 }

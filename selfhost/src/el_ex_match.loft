@@ -9,22 +9,14 @@ use syntax::*;
 use lex;
 use el;
 use el_ir;
-use binds;
-use fold;
 use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use frame;
-use el_length;
-use el_par;
-use el_definitions;
-use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
 use el_ex_call;
-use el_ex_null;
 use el_ex_operator;
 use el_ex_if;
 use el_ex_return;
@@ -35,25 +27,22 @@ use el_ex_vector;
 use el_ex_copy;
 use el_ex_bind;
 use el_ex_link;
-use el_vp_census;
-use el_ex_closure;
-use el_ex_into;
 use el_ex_deliver_syntax;
 use el_ex_loop;
 use el_ex_tuple;
 use el_ex_proof;
 use el_ex_member;
-use el_diag;
 use el_ex_object;
 use el_ex_place_literal;
 use diagnostics;
-use scope_par_writes;
-use scope_par_safety;
 use el_ex_substitute;
 use el_ex_match_checks;
 use el_ex_cover;
 use el_ex_report;
 use el_ex_for;
+use el_type_text;
+use el_syntax_text;
+use el_expr::*;
 
 pub fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
   match t {
@@ -154,7 +143,7 @@ fn collect_plain_enum_cov(e: el::El, st: ir::TypeT, pn: integer, cov: &vector<te
   match e.p.nodes[pn] {
     PName { name, member, fields, braces } => {
       vnm = if member != "" { member } else { name };
-      if len(fields) == 0 && !braces && attr_nr(el::def(e, en), vnm) >= 0 && !cov.contains(vnm) {
+      if len(fields) == 0 && !braces && el_types::attr_nr(el::def(e, en), vnm) >= 0 && !cov.contains(vnm) {
         cov += [vnm];
       }
     },
@@ -640,10 +629,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // `@PLN25`: a `τ?` scalar subject matches as its base (`peel_link` starts at `base()`), its
   // null reaching the `_` arm.
   st = match st1 {
-    TyOptional { inner } => if el_convert::plain_scalar(inner) || inner is TyText || el_convert::plain_enum(inner) { inner } else { st1 },
+    TyOptional { inner } => if el_types::plain_scalar(inner) || inner is TyText || el_convert::plain_enum(inner) { inner } else { st1 },
     _ => st1
   };
-  scalar_subject = el_convert::plain_scalar(st) || st is TyText;
+  scalar_subject = el_types::plain_scalar(st) || st is TyText;
   enum_subject = el_convert::plain_enum(st);
   // (`subject_unresolved`: a subject pass 1 cannot type lowers to a placeholder.)
   if e.first_pass && el_types::is_unknown(st) {
@@ -664,7 +653,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   held_set: ir::Node? = null;
   // A plain struct is held the same way (`parse_match`'s `_match_subj_N` for any record subject
   // that is not a place), so a call is made once, not once per binding and test.
-  pd0 = struct_ref(e, el_types::base(st));
+  pd0 = el_types::struct_ref(e, el_types::base(st));
   plain_struct = !scalar_subject && !enum_subject && sd < 0 && pd0 >= 0 && el::def(e, pd0).def_type == el::DT_STRUCT;
   // (The arms over a subject this pass cannot type are asked by the next.)
   if !el_types::is_unknown(st) {
@@ -704,7 +693,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   if in_place {
     x = ex(el_ex_report::silence_all(e, place), x.tp);
   }
-  pd = struct_ref(e, el_types::base(st));
+  pd = el_types::struct_ref(e, el_types::base(st));
   if !scalar_subject && !enum_subject && sd < 0 && pd >= 0 && el::def(e, pd).def_type == el::DT_STRUCT {
     // A text answer bound to a local is written into it arm by arm (`text_branch_into`).
     sm = struct_match(e, vars, x, pd, arms, subject_nullable: subject_nullable, match_at: match_at);
@@ -963,7 +952,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         if guard != null {
           g = el_ex_assign::expression(e, vars, guard!);
           if !e.first_pass && !(g.tp is TyBoolean) && !el_types::is_unknown(g.tp) {
-            el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");
+            el::diag_error(e, el_syntax_text::node_start(e, guard!), "guard must be boolean, got {el_type_text::source_type_name(e, g.tp)}");
           }
           ug = g.code;
           el_ex_match_checks::record_guard(e, guard!, g.code);
@@ -1021,7 +1010,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         if was_unsettled && el_types::base(b.tp) is TyVoid && !el_ex_if::ends_in_halt(e, b.code) {
           unreported_void_arm = true;
           if void_arm_at < 0 {
-            void_arm_at = if body != null { el_ex_null::node_start(e, body!) } else { e.p.nodes[an].at };
+            void_arm_at = if body != null { el_syntax_text::node_start(e, body!) } else { e.p.nodes[an].at };
           }
         }
         // (An arm read against its siblings' struct enum answers in the enum — `block_result`
@@ -1091,7 +1080,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           tuple_joined = false;
         } else if tuple_open_join && tj_cand == null {
           if !e.first_pass {
-            el::diag_error(e, el_ex_null::node_start(e, body ?? node), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, b.tp)} on a match arm{el_convert::present_list_cure(e, b.tp, result)}");
+            el::diag_error(e, el_syntax_text::node_start(e, body ?? node), "expected {el_type_text::source_type_name(e, result)}, got {el_type_text::source_type_name(e, b.tp)} on a match arm{el_convert::present_list_cure(e, b.tp, result)}");
           }
         } else if tj_cand != null {
           result = tj_cand!;
@@ -1166,7 +1155,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           result = el_types::with_deps(result, vjoined);
         }
         // (A keyed collection as a record.)
-        if el_types::is_heap_record(el_types::base(result)) && el_types::is_heap_record(el_types::base(b.tp)) || keyed_kind(el_types::base(result)) && keyed_kind(el_types::base(b.tp)) {
+        if el_types::is_heap_record(el_types::base(result)) && el_types::is_heap_record(el_types::base(b.tp)) || el_types::keyed_kind(el_types::base(result)) && el_types::keyed_kind(el_types::base(b.tp)) {
           joined = el_types::deps(result);
           for x2 in outside_deps(e, b.code, el_types::deps(b.tp)) {
             if !joined.contains(x2) {
@@ -1238,7 +1227,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // and a struct enum's, `match k { 0 => g[0], _ => null }` answering `Ty?`.)
   // (Not the `__nullable<…>` carrier a nullable field is stored as: it is the optional already.)
   nullable_carrier = match el_types::base(result) { TyEnum { n: nce } => starts_with(el::def(e, nce).name, "__nullable<"), _ => false };
-  if null_arm && !enum_subject && sd < 0 && (el_types::base(result) is TyReference || el_types::base(result) is TyVector || (el_convert::struct_enum(el_types::base(result)) && !nullable_carrier)) && !(result is TyOptional) {
+  if null_arm && !enum_subject && sd < 0 && (el_types::base(result) is TyReference || el_types::base(result) is TyVector || (el_types::struct_enum(el_types::base(result)) && !nullable_carrier)) && !(result is TyOptional) {
     result = ir::TyOptional { inner: result };
   }
   is_nwrap_subj = sd >= 0 && starts_with(el::def(e, sd).name, "__nullable<");
@@ -1299,7 +1288,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     return ex(ir::NdNull, p1_res);
   }
   if !vars.stmt_construct && unreported_void_arm && !(el_types::base(result) is TyVoid || el_types::base(result) is TyNull || el_types::base(result) is TyNever || el_types::is_unknown(result)) {
-    el::diag_error(e, if void_arm_at >= 0 { void_arm_at } else { e.at }, "expected {el_convert::source_type_name(e, result)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
+    el::diag_error(e, if void_arm_at >= 0 { void_arm_at } else { e.at }, "expected {el_type_text::source_type_name(e, result)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
   }
   en_chk = if sd >= 0 { sd } else if enum_subject { match st { TyEnum { n: een } => een, _ => -1 } } else { -1 };
   if !any_wild && en_chk >= 0 && !starts_with(el::def(e, en_chk).name, "__nullable<") {
@@ -1328,7 +1317,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // `type_null_arms`: an arm that answers a written `null` answers the result's null.
   rbase = el_types::base(result);
   if !(rbase is TyVoid) && !(rbase is TyNull) {
-    nl = if el_convert::struct_enum(rbase) && !el_types::is_nullable_wrapper(e, rbase) { el::cl(e, "OpNullRefSentinel", []) } else { el_ex_if::arm_null(e, rbase) };
+    nl = if el_types::struct_enum(rbase) && !el_types::is_nullable_wrapper(e, rbase) { el::cl(e, "OpNullRefSentinel", []) } else { el_ex_if::arm_null(e, rbase) };
     hn = el_ex_if::halt_null(e, result);
     for a in out {
       if nl != null && el_ir::is_null(a.code) {
@@ -1412,7 +1401,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // arm are each read through their OWN tag, at the arm — the `null` arm the sentinel — and the
   // match is the POINTER `S?`, viewing the slot's owner; nothing is read after the join.
   if !e.first_pass && el_types::is_nullable_wrapper(e, result) && len([for a in out if a.tp is TyNull { 1 }]) > 0 {
-    npt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(result)), dep: el_types::deps(result) } };
+    npt = ir::TyOptional { inner: ir::TyReference { n: el_types::nullable_payload(e, el_types::struct_enum_def(result)), dep: el_types::deps(result) } };
     tl = el_ex_return::tag_leaves(e, vars, chain, result, npt);
     if tl != null {
       chain = tl!;
@@ -1423,11 +1412,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     // `dn1_widen_branch_null`: a non-null scalar result that a branch answers as null is `τ?`;
     // the block keeps the type the arms settled on.  A record, collection or enum result is
     // `τ?` where an arm is `null` or a value may meet no arm (`@FR-M-Total`).
-    if (null_arm || !ends_wild) && !(el_convert::plain_scalar(result) || result is TyText) && match_null_widens(e, result) {
+    if (null_arm || !ends_wild) && !(el_types::plain_scalar(result) || result is TyText) && match_null_widens(e, result) {
       result = ir::TyOptional { inner: result };
     }
     blk = el_ir::v_block([el_ir::v_set(v, x.code), chain], result, "scalar_match");
-    if (el_convert::plain_scalar(result) || result is TyText) && el_ex_pattern::branch_yields_null(e, chain) {
+    if (el_types::plain_scalar(result) || result is TyText) && el_ex_pattern::branch_yields_null(e, chain) {
       return ex(blk, ir::TyOptional { inner: result });
     }
     return own_match_arms(e, vars, ex(blk, result));
@@ -1653,7 +1642,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
             slot = shared_slot_of(shared, avn.name);
             if slot >= 0 {
               if own_v >= 0 && !e.first_pass && !el_ex_pattern::arm_capture_types_unify(e, el_vars::tp(vars, slot), el_vars::tp(vars, own_v)) {
-                el::diag_error(e, e.p.nodes[ap].at, "multi-pattern arm: capture '{avn.name}' is {el_convert::source_type_name(e, el_vars::tp(vars, own_v))} in this pattern but {el_convert::source_type_name(e, el_vars::tp(vars, slot))} in the first");
+                el::diag_error(e, e.p.nodes[ap].at, "multi-pattern arm: capture '{avn.name}' is {el_type_text::source_type_name(e, el_vars::tp(vars, own_v))} in this pattern but {el_type_text::source_type_name(e, el_vars::tp(vars, slot))} in the first");
               }
               if own_v >= 0 {
                 el_vars::in_use(vars, own_v, true);
@@ -1709,7 +1698,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         if guard != null {
           tgx = el_ex_assign::expression(e, vars, guard!);
           if !e.first_pass && !(tgx.tp is TyBoolean) && !el_types::is_unknown(tgx.tp) {
-            el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, tgx.tp)}");
+            el::diag_error(e, el_syntax_text::node_start(e, guard!), "guard must be boolean, got {el_type_text::source_type_name(e, tgx.tp)}");
           }
           tg = tgx.code;
           el_ex_match_checks::record_guard(e, guard!, tgx.code);
@@ -1908,8 +1897,8 @@ fn slot_beside_record(e: el::El, result: ir::TypeT, b: Ex) -> ir::TypeT? {
   }
   slot = if el_types::is_nullable_wrapper(e, result) { result } else { b.tp };
   ptr = if el_types::is_nullable_wrapper(e, result) { b.tp } else { result };
-  pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(slot));
-  if pay < 0 || struct_ref(e, el_types::base(ptr)) != pay {
+  pay = el_types::nullable_payload(e, el_types::struct_enum_def(slot));
+  if pay < 0 || el_types::struct_ref(e, el_types::base(ptr)) != pay {
     return null;
   }
   deps = el_types::deps(slot);
@@ -1927,7 +1916,7 @@ pub fn own_match_arms(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   if el_types::base(x.tp) is TyVector {
     return el_ex_if::own_vector_join(e, vars, x);
   }
-  if e.first_pass || !(el_types::is_heap_record(el_types::base(x.tp)) || keyed_kind(el_types::base(x.tp))) || len(el_types::deps(x.tp)) == 0 {
+  if e.first_pass || !(el_types::is_heap_record(el_types::base(x.tp)) || el_types::keyed_kind(el_types::base(x.tp))) || len(el_types::deps(x.tp)) == 0 {
     return x;
   }
   ex(el_ex_if::own_join_arm(e, vars, x.code, x.tp), x.tp)
@@ -2146,10 +2135,10 @@ fn cursor_defect(e: el::El, d_nr: integer) -> text {
       has_plain_vec = true;
     } else if opt_vec_name == "" && (el_types::base(at) is TyVector) {
       opt_vec_name = a.name;
-      opt_vec_tp = el_convert::source_type_name(e, at);
+      opt_vec_tp = el_type_text::source_type_name(e, at);
     }
     if a.name == "pos" && pos_tp == "" {
-      pos_tp = el_convert::source_type_name(e, at);
+      pos_tp = el_type_text::source_type_name(e, at);
     }
   }
   if !has_plain_vec {
@@ -2167,12 +2156,12 @@ fn cursor_defect(e: el::El, d_nr: integer) -> text {
 // `@FR-L-Null-Tag`: a `__nullable<S>` element is named `S?`, never an enum a pattern asks a variant of.
 fn slice_element_name(e: el::El, elm: ir::TypeT) -> text {
   if el_types::is_nullable_wrapper(e, elm) {
-    sd = el_ex_into::nullable_payload(e, el_types::struct_enum_def(elm));
+    sd = el_types::nullable_payload(e, el_types::struct_enum_def(elm));
     if sd >= 0 {
       return "{el::def(e, sd).name}?";
     }
   }
-  el_convert::source_type_name(e, elm)
+  el_type_text::source_type_name(e, elm)
 }
 
 #long "inherited"
@@ -2269,7 +2258,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         if guard != null {
           g = el_ex_assign::expression(e, vars, guard!);
           if !e.first_pass && !(g.tp is TyBoolean) && !el_types::is_unknown(g.tp) {
-            el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");
+            el::diag_error(e, el_syntax_text::node_start(e, guard!), "guard must be boolean, got {el_type_text::source_type_name(e, g.tp)}");
           }
           ug = g.code;
           el_ex_match_checks::record_guard(e, guard!, g.code);
@@ -2496,12 +2485,12 @@ fn arms_into_record(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, to: ir::
 pub fn join_int_arm(e: el::El, vars: el_vars::Vars, result: ir::TypeT, arm: Ex, body: integer) -> ir::TypeT {
   if !unsettled(result) && el_ex_if::misfits_named_width(result, arm.tp) {
     if !e.first_pass {
-      el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, arm.tp)} on a match arm{el_convert::enum_number_cure(e, arm.tp, result)}");
+      el::diag_error(e, el_syntax_text::node_start(e, body), "expected {el_type_text::source_type_name(e, result)}, got {el_type_text::source_type_name(e, arm.tp)} on a match arm{el_convert::enum_number_cure(e, arm.tp, result)}");
     }
     return result;
   }
   if !e.first_pass && !vars.stmt_construct && !unsettled(result) && el_ex_if::named_width(result) && arm.tp is TyVoid && !el_ex_if::ends_in_halt(e, arm.code) {
-    el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, result)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
+    el::diag_error(e, el_syntax_text::node_start(e, body), "expected {el_type_text::source_type_name(e, result)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
     return result;
   }
   if !unsettled(result) && el_ex_if::named_width(result) && arm.tp is TyCharacter {
@@ -2589,7 +2578,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   rec_enum = sen >= 0 && !(elem is TyOptional);
   // (`collect_iterator_subject` appends any element through the comprehension's
   // `append_element_ops`: a plain enum, a struct, a vector and a tuple too, loft#1737.)
-  s_struct = !(elem is TyOptional) && sen < 0 && struct_ref(e, el_types::base(elem)) >= 0;
+  s_struct = !(elem is TyOptional) && sen < 0 && el_types::struct_ref(e, el_types::base(elem)) >= 0;
   s_other = !(elem is TyOptional) && (match elem { TyEnum { n: _, is_ref: sre } => !sre, TyVector { inner: _ } => true, TyTuple { elems: _ } => true, _ => false });
   // `materialise_stream`'s `vector_db(elm_tp, buf)`: the buffer's vector type is named where the
   // match's body opens — past its `{` — on both passes for carried scalar/text streams and on the
@@ -2650,7 +2639,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     if rec_enum && md >= 0 {
       el_schema::fill_wrapper(e, md);
       svk = el_schema::vector_type(e, el::def(e, sen).known_type);
-      if el::def(e, md).known_type != el_schema::NO_TYPE && svk >= 0 {
+      if el::def(e, md).known_type != el::NO_TYPE && svk >= 0 {
         rows = el_ex_base::VecRows { main_def: md, main_known: el::def(e, md).known_type, vec_known: svk };
       }
     } else {
@@ -2672,7 +2661,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     put = if rec_enum {
       el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }])
     } else if s_struct {
-      srk = el::def(e, struct_ref(e, el_types::base(elem))).known_type;
+      srk = el::def(e, el_types::struct_ref(e, el_types::base(elem))).known_type;
       el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: srk }]), ir::NdInt { n: srk + 49152 }])
     } else if elem is TyVector {
       el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, ir::NdVar { n: elm }, ir::NdInt { n: el_ex_loop::element_vector_known(e, elem) + 32768 }])
@@ -2747,7 +2736,7 @@ fn literal_fits(e: el::El, item: integer, element: ir::TypeT) -> boolean {
     return true;
   }
   if !e.first_pass {
-    el::error_past(e, el::past_node(e, item), "a {kind} literal cannot match a {el_convert::source_type_name(e, element)} slice element");
+    el::error_past(e, el::past_node(e, item), "a {kind} literal cannot match a {el_type_text::source_type_name(e, element)} slice element");
   }
   false
 }
@@ -2757,7 +2746,7 @@ fn no_lexeme(e: el::El, item: integer, element: ir::TypeT) {
     return;
   }
   kind = literal_kind(e, item);
-  el::error_past(e, el::past_node(e, item), "{el_convert::source_type_name(e, element)} has no `#lexeme` field a {kind} literal can match — mark a field `#lexeme` or write the variant pattern");
+  el::error_past(e, el::past_node(e, item), "{el_type_text::source_type_name(e, element)} has no `#lexeme` field a {kind} literal can match — mark a field `#lexeme` or write the variant pattern");
 }
 
 // `@FR-P-Rest`: the first variable-length part takes every element the fixed ones leave.
@@ -2808,7 +2797,7 @@ fn names_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer)
         },
         _ => plain_name(e, cp ?? item)
       };
-      want = el_convert::source_type_name(e, element);
+      want = el_type_text::source_type_name(e, element);
       if said == "" || said == want {
         return;
       }
@@ -2957,7 +2946,7 @@ pub fn slice_element_view(vars: el_vars::Vars, bv: integer, t: ir::TypeT) {
   if bv < 0 || bv >= len(vars.vars) {
     return;
   }
-  if match el_types::base(t) { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => keyed_kind(el_types::base(t)) } {
+  if match el_types::base(t) { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => el_types::keyed_kind(el_types::base(t)) } {
     el_vars::set_skip_free(vars, bv, "mark_slice_element_view");
   }
 }
@@ -2973,16 +2962,16 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   sed = el_types::struct_enum_def(elm);
   // (A plain struct element is matched as a struct enum's is, bound as a view of its slot; a
   // linked one — held by id — is not carried.)
-  pstruct = el_ex_base::struct_ref(e, el_types::base(elm)) >= 0;
+  pstruct = el_types::struct_ref(e, el_types::base(elm)) >= 0;
   // (A narrow element is read with its width's getter at its range's start, `elem_read`:
   // `OpGetByte(OpGetVector(v, 1, i), 0, 0)`.)
   penum = el_convert::plain_enum(el_types::base(elm));
   tup_td = match elm { TyTuple { elems: vte } => el_types::tuple_def_of(e, vte), _ => -1 };
-  opt_ok = match elm { TyOptional { inner: voi } => (el_convert::plain_scalar(voi) || voi is TyText || voi is TyVector || el_convert::plain_enum(voi)) && elem_size(elm) > 0, _ => false };
+  opt_ok = match elm { TyOptional { inner: voi } => (el_types::plain_scalar(voi) || voi is TyText || voi is TyVector || el_convert::plain_enum(voi)) && elem_size(elm) > 0, _ => false };
   fwd_elem = e.first_pass && match el_types::base(elm) { TyUnknown { n: fun } => fun > 0, _ => false };
   // (A keyed collection has no positions: it is matched as a whole, its elements never read.)
   is_vec_subj = el_types::base(x.tp) is TyVector;
-  if is_vec_subj && !(el_convert::plain_scalar(elm) || elm is TyText || elm is TyFunction || sed >= 0 || pstruct || penum || (elm is TyVector) || tup_td >= 0 || opt_ok || fwd_elem) || (narrow && (e.first_pass && false)) {
+  if is_vec_subj && !(el_types::plain_scalar(elm) || elm is TyText || elm is TyFunction || sed >= 0 || pstruct || penum || (elm is TyVector) || tup_td >= 0 || opt_ok || fwd_elem) || (narrow && (e.first_pass && false)) {
     el::refuse(e, "a vector match over this element type: {el_types::type_kind(elm)}");
     return void;
   }
@@ -3104,7 +3093,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           if guard != null {
             agx = el_ex_assign::expression(e, vars, guard!);
             if !e.first_pass && !(agx.tp is TyBoolean) {
-              agx = el_ex_pattern::condition(e, vars, agx, "a guard", el_ex_null::node_start(e, guard!)) ?? agx;
+              agx = el_ex_pattern::condition(e, vars, agx, "a guard", el_syntax_text::node_start(e, guard!)) ?? agx;
             }
             ag = agx.code;
             el_ex_match_checks::record_guard(e, guard!, agx.code);
@@ -3249,7 +3238,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         if guard != null {
           g = el_ex_assign::expression(e, vars, guard!);
           if !e.first_pass && !(g.tp is TyBoolean) {
-            g = el_ex_pattern::condition(e, vars, g, "a guard", el_ex_null::node_start(e, guard!)) ?? g;
+            g = el_ex_pattern::condition(e, vars, g, "a guard", el_syntax_text::node_start(e, guard!)) ?? g;
           }
           el_ex_match_checks::record_guard(e, guard!, g.code);
           ug = g.code;
@@ -3429,7 +3418,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   }
   // A match answering a plain scalar, plain enum or text beside a `null` arm is nullable, the
   // `null` arm the type's own null (`type_null_arms`).
-  if (el_convert::plain_scalar(el_types::base(result)) || el_convert::plain_enum(el_types::base(result)) || (el_types::base(result) is TyText)) && has_null_arm {
+  if (el_types::plain_scalar(el_types::base(result)) || el_convert::plain_enum(el_types::base(result)) || (el_types::base(result) is TyText)) && has_null_arm {
     typed_null = if e.first_pass { ir::NdNull } else { el_convert::null_of(e, el_types::base(result)) };
     if e.first_pass || typed_null != null {
       if !(result is TyOptional) {
@@ -3519,7 +3508,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     chain = if ca.guard == null { ca.code } else { el_ir::v_if(ca.guard!, ca.code, chain) };
   }
   if len(vars.cursor) == 0 && el_types::is_nullable_wrapper(e, result) && has_null_arm {
-    npt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(result)), dep: el_types::deps(result) } };
+    npt = ir::TyOptional { inner: ir::TyReference { n: el_types::nullable_payload(e, el_types::struct_enum_def(result)), dep: el_types::deps(result) } };
     if e.first_pass {
       result = npt;
     } else {
@@ -3547,10 +3536,10 @@ fn buffer_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::Type
   }
   cap = el_ex_copy::match_tail_capture(vars, el_ir::v_block([out[0]!.code], ir::TyVoid, "vector_match"));
   d = e.context;
-  has_cap = cap >= 0 && vars.vars[cap].argument && attr_nr(el::def(e, d), el_vars::name_of(vars, cap)) >= 0;
+  has_cap = cap >= 0 && vars.vars[cap].argument && el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, cap)) >= 0;
   // (Where no arm's capture took the buffer, every arm is copied into the return buffer itself.)
   rb = el_vars::var(vars, "__retbuf", el_vars::Made);
-  buf = if has_cap { cap } else if rb >= 0 && vars.vars[rb].argument && attr_nr(el::def(e, d), "__retbuf") >= 0 { rb } else { -1 };
+  buf = if has_cap { cap } else if rb >= 0 && vars.vars[rb].argument && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 { rb } else { -1 };
   if buf < 0 {
     return null;
   }
@@ -3758,7 +3747,7 @@ pub fn subrule_group(e: el::El, el0: integer) -> integer {
 pub fn cursor_advance(e: el::El, cur: vector<integer>, new_pos: ir::Node) -> vector<ir::Node> {
   cd = cur[1]!;
   adv = el_ex_object::set_field(e, cd, cur[2]!, ir::NdVar { n: cur[0]! }, new_pos);
-  ff = attr_nr(el::def(e, cd), "farthest");
+  ff = el_types::attr_nr(el::def(e, cd), "farthest");
   if ff < 0 || el::def(e, cd).attributes[ff]!.constant || !((el::def(e, cd).attributes[ff]!.typedef[0] ?? ir::TyVoid) is TyInteger) {
     return [adv];
   }
@@ -3943,7 +3932,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
       sep_disc = -1;
       if gsep != null && quant != "?" {
         sn = match e.p.nodes[gsep!] { PName { name: spn, member: spm, fields: spf } => if spm == "" && len(spf) == 0 { spn } else { "" }, _ => "" };
-        sa = if sn == "" || sed < 0 { -1 } else { attr_nr(el::def(e, sed), sn) };
+        sa = if sn == "" || sed < 0 { -1 } else { el_types::attr_nr(el::def(e, sed), sn) };
         if sa < 0 {
           el::refuse(e, "a repetition separator other than a variant");
           return null;
@@ -3979,7 +3968,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
         rows: el_ex_base::VecRows? = null;
         el_schema::fill_wrapper(e, rmd);
         rvk = if rmd >= 0 && rsd >= 0 { el_schema::vector_type(e, el::def(e, rsd).known_type) } else { -1 };
-        if rmd >= 0 && rvd >= 0 && rvk >= 0 && el::def(e, rmd).known_type != el_schema::NO_TYPE {
+        if rmd >= 0 && rvd >= 0 && rvk >= 0 && el::def(e, rmd).known_type != el::NO_TYPE {
           rows = el_ex_base::VecRows { main_def: rmd, main_known: el::def(e, rmd).known_type, vec_known: rvk };
         } else {
           rows = el_ex_base::vector_rows(e, rt, el0, false);
@@ -4151,7 +4140,7 @@ fn slice_place_at(e: el::El, p: SlicePlace, pos: integer) -> ir::Node {
 // `name` bound to the element at `pos`: a record, a vector or a struct enum as a view of the
 // subject's own element, a tuple unboxed member by member (`@FR-T-Record`).  Null where refused.
 fn bind_slice_element(e: el::El, vars: el_vars::Vars, p: SlicePlace, name: text, pos: integer, before_pattern: boolean, names: vector<el_vars::VarName>) -> ir::Node? {
-  view = el_types::is_nullable_wrapper(e, p.elm) || el_types::struct_enum_def(p.elm) >= 0 || el_ex_base::struct_ref(e, el_types::base(p.elm)) >= 0 || (el_types::base(p.elm) is TyVector) || (e.first_pass && match el_types::base(p.elm) { TyUnknown { n } => n > 0, _ => false });
+  view = el_types::is_nullable_wrapper(e, p.elm) || el_types::struct_enum_def(p.elm) >= 0 || el_types::struct_ref(e, el_types::base(p.elm)) >= 0 || (el_types::base(p.elm) is TyVector) || (e.first_pass && match el_types::base(p.elm) { TyUnknown { n } => n > 0, _ => false });
   named_t = if view { el_types::with_deps(p.elm, [p.src]) } else { p.elm };
   bv = pattern_bind(vars, name, named_t, names);
   slice_element_view(vars, bv, named_t);
@@ -4186,7 +4175,7 @@ fn names_type(e: el::El, pn: integer, elm: ir::TypeT) -> boolean {
       if member != "" || braces || len(fields) > 0 {
         return false;
       }
-      sd = struct_ref(e, el_types::base(elm));
+      sd = el_types::struct_ref(e, el_types::base(elm));
       name == el_types::elem_name(e, elm) || (sd >= 0 && el::def(e, sd).name == name)
     },
     _ => false
@@ -4235,7 +4224,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   }
   sed = if el_types::is_nullable_wrapper(e, elm) { -1 } else { el_types::struct_enum_def(elm) };
   tvs_arm = type_var_elem_stride(e, elm);
-  slot = sed >= 0 || el_types::is_nullable_wrapper(e, elm) || el_ex_base::struct_ref(e, el_types::base(elm)) >= 0;
+  slot = sed >= 0 || el_types::is_nullable_wrapper(e, elm) || el_types::struct_ref(e, el_types::base(elm)) >= 0;
   es = if tvs_arm != null { tvs_arm! } else if slot || (elm is TyTuple) { el_ex_substitute::element_stride(e, elm) } else { elem_size(elm) };
   // How many fixed elements follow the rest: an element after it is read from the end.
   tail_total = 0;

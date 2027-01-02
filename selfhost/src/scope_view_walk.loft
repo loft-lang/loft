@@ -50,7 +50,6 @@ use scope_link_reaim;
 use scope_capture_keep;
 use scope_capture_writes;
 use scope_write_back;
-use opt_vr_leaves;
 use vp_census;
 use scope_call_writes;
 use scope_view_places;

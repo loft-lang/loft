@@ -593,7 +593,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         if el_types::base(bound) is TyTuple {
           stelems = [for sm in (match el_types::base(bound) { TyTuple { elems: se0 } => se0, _ => [] }) { el_types::without_deps(sm) }];
           std = el_types::tuple_def_of(e, stelems);
-          if std >= 0 && el::def(e, std).known_type == el_schema::NO_TYPE {
+          if std >= 0 && el::def(e, std).known_type == el::NO_TYPE {
             el_schema::lay_out_late(e, std);
           }
         }
@@ -718,12 +718,12 @@ pub fn linked_record(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::base(t) {
     TyReference { n } => {
       k = el::def(e, n).known_type;
-      k != el_schema::NO_TYPE && (e.b.types[k]!.linked)
+      k != el::NO_TYPE && (e.b.types[k]!.linked)
     },
     // (…and a struct enum's, `reference<Node>` over an enum.)
     TyEnum { n: en, is_ref: er } => {
       ek = el::def(e, en).known_type;
-      er && ek != el_schema::NO_TYPE && (e.b.types[ek]!.linked)
+      er && ek != el::NO_TYPE && (e.b.types[ek]!.linked)
     },
     _ => false
   }
@@ -762,29 +762,6 @@ pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
       true
     },
     _ => !type_mentions(t, h)
-  }
-}
-
-// Every `return x` inside `n` written into the buffer first.
-pub fn into_buffer(n: ir::Node, tv: integer) -> ir::Node {
-  match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: into_buffer(inner, tv) },
-    NdReturn { inner: _ } => ir::NdInsert { items: [el_ir::v_set(tv, peel_return(n)), ir::NdReturn { inner: ir::NdVar { n: tv } }] },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: into_buffer(t, tv), f: into_buffer(f, tv) },
-    NdBlock { block } => {
-      b = block[0];
-      b.operators = [for o in b.operators { into_buffer(o, tv) }];
-      ir::NdBlock { block: [b] }
-    },
-    NdLoop { block } => {
-      b = block[0];
-      b.operators = [for o in b.operators { into_buffer(o, tv) }];
-      ir::NdLoop { block: [b] }
-    },
-    NdInsert { items } => ir::NdInsert { items: [for o in items { into_buffer(o, tv) }] },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: into_buffer(create, tv), next: into_buffer(next, tv), init: into_buffer(init, tv) },
-    NdDrop { inner } => ir::NdDrop { inner: into_buffer(inner, tv) },
-    _ => n
   }
 }
 
@@ -1101,7 +1078,7 @@ fn view_lifetime_param(t: ir::TypeT) -> boolean {
     TyVector { inner: _ } => true,
     TyEnum { is_ref } => is_ref,
     TyUnknown { n: _ } => true,
-    _ => keyed_kind(b)
+    _ => el_types::keyed_kind(b)
   }
 }
 

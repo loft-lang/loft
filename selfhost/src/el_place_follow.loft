@@ -29,6 +29,7 @@ use el_walk_rec;
 use scope_fn;
 use scope_pure_reuse;
 use ir_keys;
+use el_field_places;
 
 // The callee's body is in a file built apart: such a program is built whole (`PlacedState::whole_only`).
 pub const OTHER_FILE = "a function of another file";
@@ -306,7 +307,7 @@ pub fn key_types(e: el::El, row: integer) -> vector<ir::TypeT> {
   }
   out: vector<ir::TypeT> = [];
   for nr in nrs {
-    at = el_ex_base::attr_nr(el::def(e, of), members[nr]?.name ?? "");
+    at = el_types::attr_nr(el::def(e, of), members[nr]?.name ?? "");
     if at < 0 {
       return none;
     }
@@ -621,7 +622,7 @@ fn meet(e: el::El, p: IndexedPlace, follow: el_walk_rec::FollowPlace, body: Foll
           n = here#index;
           wanted = level.keys[n]!;
           if known_key(here) && known_key(wanted) {
-            if !el_walk_places::nodes_equal_unspanned(here, wanted) {
+            if !el_ir::nodes_equal_unspanned(here, wanted) {
               return apart();
             }
             continue;
@@ -878,7 +879,7 @@ fn captures_known(e: el::El, d: integer, slots: vector<el_walk_places::ClosCapEn
         if !is_link(a.typedef[0] ?? ir::TyVoid) || a.name.ends_with("__own") || a.name.ends_with("#exit") {
           continue;
         }
-        at = el_ex_base::field_position(e, n, a.name);
+        at = el_field_places::field_position(e, n, a.name);
         if len([for s in slots if s.off == at { 1 }]) == 0 {
           return false;
         }
