@@ -2,7 +2,6 @@
 # scripts/switch_kinds.py says what the words mean and checks this list.
 # A third column says why an optimisation is not compared: only its off form is refused.
 # scripts/switch_texts.tsv lists the programs whose text differs with an optimisation that is.
-LOFT_NCR_MOVES_INTO_VIEW	fix
 LOFT_NO_A1B	fix
 LOFT_NO_ABSENT_FILL	fix
 LOFT_NO_ABSENT_FNREF	fix
@@ -1133,4 +1132,3 @@ LOFT_NO_WRITTEN_TUPLE_MEMBER	fix
 LOFT_NO_YIELD_FN_REFUSE	fix
 LOFT_NO_YIELD_LIST_BUFFER	fix
 LOFT_NO_ZERO_COUNT	optimisation
-LOFT_PLAIN_LITERAL_HOOKS_ONLY	fix
