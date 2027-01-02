@@ -39,6 +39,7 @@ use el_ex_null;
 use el_handover;
 use el_ex_return;
 use el_ex_match;
+use el_ex_if;
 use el_ex_literal;
 use el_fitted_functions;
 use el_head_cells;

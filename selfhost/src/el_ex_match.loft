@@ -27,6 +27,7 @@ use el_ex_call;
 use el_ex_null;
 use el_ex_operator;
 use el_ex_if;
+use el_ex_name;
 use el_ex_return;
 use el_ex_pattern;
 use el_ex_subpattern;
