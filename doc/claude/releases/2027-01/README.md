@@ -50,5 +50,5 @@ cured in it, never reached a release.
 | #3797, in one set with #3349 | `cloud-no-rust` |
 | The last form of #3736 | `fixer` |
 | The reds of the nightly | `tester` |
-| `A-reference-review` (16 chapters), `A-skills-review` (12 skills) | `laptop-superinstructions` |
+| `A-reference-review`: all 40 chapters read; `A-skills-review`: 12 skills read, those whose sources move again are read once more at the candidate | the merger |
 | `A-thirdparty`, `A-docs-lint`, `A-deviations`, `M-file-split`, the reports, the release text, the gate, the tag | the merger |
