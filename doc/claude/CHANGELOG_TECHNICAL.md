@@ -28,6 +28,15 @@ and carries the forms it refused by name.  A choice with one capturing arm is re
 not there (a file placed from its header) and a call through a function value leave the write unreported.
 `answering_call` finds the call behind a projection, a compound write's place and an `inline_container`.
 
+### A name keeps the call's buffer beside its first copy (loft#3793)
+
+`(O-Detach)`, `(G-Mono)`, both halves.  In an instance at a tuple, `acc = init; acc = f(acc, x)` holds a copy at the first
+bind and lies in the call's buffer after it.  `name_member_owners` gave each member the backing of that copy in place of the
+buffer, so the interpreter released the buffer ahead of the call that read it.  A member now keeps the owners it names and
+takes the backing beside them; it gives them up only where every tuple it can hold is a copy.  The store records read each
+member of a tuple that is handed to a call (`LOFT_RECORDS_NO_TUPLE_USE=1` reads the name alone), so they report such a
+release.  Switch: `LOFT_NO_KEPT_MEMBER_OWNERS=1`.
+
 ### One reading for the two ops that copy a record (loft#3779, loft#3787)
 
 `(H-Move)`, `(H-Copy-Refuse)`, `(H-Spent)`, both halves.  A field that holds the number of its record is written with
