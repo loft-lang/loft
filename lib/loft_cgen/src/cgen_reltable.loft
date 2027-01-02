@@ -221,15 +221,6 @@ fn tables_text(fr: text, alphabet: vector<Release>, store: vector<integer>) -> t
   out + "\n}};\n"
 }
 
-// `s` without its trailing blanks and line end.
-fn trim_end(s: text) -> text {
-  e = s.size();
-  while e > 0 && (s[e - 1..e] == "\n" || s[e - 1..e] == " " || s[e - 1..e] == "\t" || s[e - 1..e] == "\r") {
-    e -= 1;
-  }
-  s[0..e]
-}
-
 // `parts` — the text `@FR-R-CSplit` wrote for function `fr` (its frame struct `<fr>__frame`) — with
 // every run of `MIN_RUN` or more releases written as one `loft_release_run` call over tables placed
 // after the frame struct.  `parts` as it is when the pass is off, finds no run, or cannot place its
