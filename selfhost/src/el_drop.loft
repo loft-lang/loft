@@ -14,6 +14,7 @@
 // mirror for a type declaring `OpCopy` inside it (`@FR-H-Copy-Lease`, formal/heap.md): its own hook first, then
 // its members' in declaration order.
 use ir;
+use per_file;
 use el;
 use el_ir;
 use el_vars;
@@ -121,7 +122,7 @@ fn synth_cascades(e: el::El, h: Hook) {
             generators = true;
           }
         }
-        if el_types::holds_generator(e, d.returned[0] ?? ir::TyVoid, []) {
+        if el_types::holds_generator(e, d.returned[0] ?? ir::TyVoid, []) || per_file::stand_in_holds(d, "g") {
           generators = true;
         }
       }
@@ -436,6 +437,11 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
       continue;
     }
     fd = field_record(e, a.typedef[0] ?? ir::TyVoid, h);
+    // What another file's closure captured is released by the record's own release, which the process that
+    // reads every file writes.
+    if fd >= 0 && ir::def_label(el::def(e, fd)).starts_with(per_file::STAND_IN) {
+      continue;
+    }
     // A member of the record's own type, or of a type that reaches it, is out of line (an
     // inline one is a refused size cycle), so the cascade follows it like any other member
     // (`@FR-H-Drop`); `field_get` reads it through its child record (`@FR-L-OutOfLine`).
@@ -796,8 +802,10 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
         fbase = if ends_with(an, "__clos") { an[..size(an) - 6] } else { an[..size(an) - 5] };
         fba = el_ex_base::attr_nr(el::def(e, t), fbase);
         doff = el_schema::field_position(e, el::def(e, t).known_type, fbase);
-        if fba >= 0 && doff != el::NO_TYPE && any_closure_drop(e, h) {
-          ftp = el::def(e, t).attributes[fba]!.typedef[0] ?? ir::TyVoid;
+        ftp = if fba >= 0 { el::def(e, t).attributes[fba]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+        // (A function another file's closure captured is a plain number where that file is not read: the
+        // program's own file writes its release.)
+        if el_types::base(ftp) is TyFunction && doff != el::NO_TYPE && any_closure_drop(e, h) {
           hv = el_vars::add_variable(vars, "__held_fn", ftp, el_vars::Made);
           el_vars::set_skip_free(vars, hv, "push_closure_releases");
           release += [el_ir::v_set(hv, el_ir::v_block([el::cl(e, "OpGetInt4", [me, ir::NdInt { n: doff }]), slot], ftp, "fn_ref_field_read")), el::cl(e, "OpDropFnRef", [ir::NdVar { n: hv }])];

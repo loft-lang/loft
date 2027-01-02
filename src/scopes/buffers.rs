@@ -330,6 +330,17 @@ pub(super) fn reuse_record_buffers(
             continue;
         }
         if !ungated
+            && function.ref_evacuations().iter().any(|&[_, _, owner, _]| {
+                owner == av || fed_locals.get(&av).is_some_and(|vs| vs.contains(&owner))
+            })
+        {
+            // `@FR-H-RefHome` — a record copied out to the holder that names it is copied once
+            // in the life of its store: the next call's record in the same store would be taken
+            // for the one already copied.
+            decline(av, "its record is copied out to a holder");
+            continue;
+        }
+        if !ungated
             && fed_locals.get(&av).is_some_and(|vs| {
                 vs.iter()
                     .any(|&v| reassigned.contains(&v) && !function.rebind_keeps_displaced(v))

@@ -48,7 +48,7 @@ pub fn typedefs(x: Cx, names: text) -> text {
     if !d {
       continue;
     }
-    bytes = types::default_image(x.b.types, d#index);
+    bytes = cgen_tables::record_default(x.b, d#index);
     count = if len(bytes) > 0 { len(bytes) } else { 1 };
     list = if len(bytes) == 0 { "0" } else { [for v in bytes { "{v as integer}" }].join(", ") };
     dflts += ["static const uint8_t loft_dflt_{type_ident(x, d#index)}[{count}] = {{ {list} }};"];

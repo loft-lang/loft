@@ -538,6 +538,83 @@ its source.  A name in that IR is already settled in its own file, where the sam
 user's function of that name.  A private function or constant that a generic names is in the image too.  The image is
 loaded by who makes an instance and can be unloaded after it.
 
+### The order of a build
+
+> **"So the dependencies are relatively easy, verify your libraries first and fix them in dependency order"**
+>
+> **"We can do a quick pass over the programs to build the dependency tree. Without building any headers and IR. But that
+> result should be stable then."**
+
+(Owner.)  One road for every build, a first one, an edit and a header that is missing:
+
+1. **The tree.**  Each file is read by the lexer up to its first definition, since no `use` stands below one.  The pass
+   resolves every `use` to a path, notes the content hash of every file, and gives the order.  A library that is not there
+   and files that use each other (S11) are told here.
+2. **The libraries**, lowest first: each header that is missing, old or moved is made again from its own file.
+3. **The program's own file**, from headers only.
+
+Nothing later adds an edge or takes one away.  A job that finds a header missing, needs a file outside its branch or
+meets a source with another hash is a fault of the build, which stops and says so.  The same sources and flags give the
+same tree, whatever lies in the cache and however many jobs run.
+
+**A file is parsed once** for each state of its source, over the whole build.
+
+**A library that loads by itself** (`src/triggers.rs`) loads only in a file without any `use`.  That file's text is
+scanned for `lib::name`, method calls, type names and bare calls; the pass runs the same scan, and what it finds is an
+edge like a `use`.  The registry index decides there, so its state is an input of the tree, as the lock file is.
+
+**Still to find out:**
+
+- a bare call is no trigger where its name is defined by a file that is loaded already (`written_def`): is there a program
+  whose answer changes with the order of the files?
+- does anything beside a `use`, the manifest and the triggers make a file depend on another?
+- what does a first build cost when it takes this road, where today one front end reads every file?
+
+### The ways back to a library's source
+
+Each is a reason a used file is parsed (`Parser::place_at`, `place_file`, `reachable_headers`; `el_headers::try_place_library`
+and `unfit`). Once nothing falls back (step 5s), each gets what it needs from a header, or stops and says why.
+
+| When | What the header lacks |
+|---|---|
+| the program is under a `[sandbox]` policy | the answers of admission for the file's own functions ([below](#a-program-under-a-policy)) |
+| there is no header, or it is older than the file, or another loft wrote it | nothing: the driver first brings that header up to date, from that file alone. One that is still missing stops the build |
+| the library uses a file that this process parses | nothing: its own header is right, and it is parsed only because the other is not placed. With the other brought up to date first, every user reads headers |
+| a member of a circle of calls is built alone (`refuse_lone_cycles`) | facts that hold for the whole circle (§ Circles) |
+| a header names something the program does not find | nothing: a fault of the build, which stops with the name |
+
+To know whether a header is fresh, the source is read as bytes and hashed, and not parsed. **Not looked at yet:** the
+standard library, which has no header of this kind.
+
+### A program under a policy
+
+> **"Than the sandbox implemention is wrong too, it should read the IR too"**
+>
+> **"a library should provide all data for its users directly"**
+
+(Owner.)  Admission judges the functions a policy designates, on their IR.  The program's own job judges them all, a library's from
+the image beside its header.  What the parser records of such a function (below) is written there too, whatever the
+policy says, so a policy is no input of a library's job.  A library function that is not designated is not judged.  Read
+from the code, nothing built or run:
+
+| Question | Answer |
+|---|---|
+| can a function be designated from its header? | yes: `SandboxConfig::designation_for` asks its name and its file only |
+| can a loop without a proven bound be read off the IR? | not as it is: the parser notes it where it parses a designated function (`sandbox_unbounded_loops`), and so the writes and the function references. It has to note them for every function whose IR is kept |
+| a recursion over files? | only a circle of designated functions counts (`recursion_cycles`), and the build knows the circles between files |
+| what does admission ask of a library function that is called? | its gate, its library, whether it is native or a `#c` binding: facts of its definition |
+
+**What a definition does not say yet:**
+
+- **A function the compiler wrote** (a computed default, a release with a hook, the load of a store) is judged as part of
+  its caller, by what its body reaches (`referenced_defs`, `compiler_wrote`).  One that stands in a library's file needs
+  that answer in the header: the gates, native calls and aborts it reaches.
+- **A declared capability** (`capability <name>`) is a fact of a file, and no header names it.
+- **The size of the data** (`data_envelope_violations`) is one figure over all designated functions: each file's part
+  can be added up from the images.
+- **`capability_totality_violations`** follows every callee of a gated function to an abort.  It needs one yes or no per
+  function in the header: can it reach an abort.
+
 ## What it replaces of steps 6a, 6b, 7 and 8b
 
 Step 4a makes the names and the return classes of a lone unit those of its cut.  It takes away none of
@@ -661,6 +738,36 @@ After an edit a file whose header moved is built again before the files that use
 
 Until the compiler's own files are untangled, a group of files that use each other is built at once, as it is today.
 
+### A function field filled from another file
+
+`@FR-L-Escape`, `@FR-L-CapOwn` — a function field that a capturing closure is written into holds
+the closure's record beside it, so the layout of its type follows from the files that write
+closures.  Which files those are is a sum over the program, as the linked types are
+(`program_layouts`), and it travels the same way:
+
+- **The note.**  The header of a file says which of its closures it writes into which field
+  (`@fills`): the closure, the record it captured into, the function it stands in, the type and
+  the field.  The header of the type says nothing of it.
+- **The sum.**  `program.fills` holds a line per closure that goes into another file's field,
+  with the slots of its record.  A slot is a store, a captured function, a variable that closures
+  share, or a value of a size and an alignment; a mark says whether it holds a hook or a
+  generator.
+- **The layout.**  Where all closures of a field stand in the file that declares it, they share a
+  record as in any program.  As soon as another file writes one, the record is the program's: the
+  slots of every closure, by the name of its file and then as written.  A job gives a slot whose
+  file it does not read a stand-in type that lies there the same.
+- **The release.**  The record's release is a function of the link unit, and every other unit only
+  calls it.  Whether a slot is owned or borrowed is decided in the file whose closure captures it
+  (a slot belongs to one frame, so to one file), and that file's header says it.
+- **A new record starts as zeroes.**  A file knows where another's capture lies, not its null.
+- **When the sum moves.**  The layouts stored beside each header differ from the program's, and
+  the files that disagree are built again, as for a linked type.  The last closure taken away
+  takes the record away by the same route.  A captured value that gets a hook or loses it counts
+  as another layout, though no slot moves.
+
+Each unit then has the same text as in a fresh build, whatever the edits before it were.  Held by
+`tests/per_file_carried.rs`.
+
 ### The register: what is assumed on a circle
 
 Every place where a walk around a circle answered.  Each is looked at again for speed or for fewer refusals once the walks are gone.
@@ -681,6 +788,7 @@ A compile can log each assumption that decided something: the function, the fact
 | `dead_at`, `stored_pairs` | nothing is dead; every pair may be stored | a copy, or a refusal | `parameter-dead-after-the-circle`, `stored-in-a-parameter-by-the-circle` | to be read first |
 | `walk_effects`, `vector_writes`, `runs_unseen` | any effect; unseen code may run | a slower form | `function-value-on-the-circle` | none known |
 | `only_reads` (`@FR-E-Place`): may a `-> &T` call stand at every use of its place | it may change something, so it runs once, where it was written | the place is found again behind a move, by the positions the call hands out (`…@pl`) | `tests/per_file_carried.rs` | the sum of the changed fields does **not** replace it: it must also say that nothing outside the program is done |
+| what a form that was asked for does to its place (`program_asks`) | nothing is assumed: the bodies of the circle are read in rounds, each with what the round before found, until a round finds the same. All of them are at hand, as files in one circle of calls are built together | the rounds | `tests/per_file_asks.rs` | when a member of a circle is built alone, its answer is its own moves, and the build adds them up for the circle |
 | `c_refuses` | not refused; the callee's own compile refuses | none | none yet | none needed |
 
 **`forwards_foreign` is a convention, not an assumption.**  It says whether a function answers in the buffer it was handed or in

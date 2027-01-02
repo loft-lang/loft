@@ -5,6 +5,7 @@
 //! What happens when a value ends: its drop and copy hooks, the cascade that releases its members,
 //! and which types own a droppable or hold a generator.
 
+use super::Holds;
 use super::{
     Attribute, Data, DefType, Deps, RETIRED, STD_SOURCE, ScopedSpan, Type, Value, made_key,
 };
@@ -114,6 +115,17 @@ impl Data {
             && ["_OpDropAll", "_OpDropAllExcept", "_OpCopyAll"]
                 .iter()
                 .any(|m| def.name.ends_with(m))
+    }
+
+    /// Is `d_nr` the cascade of a record that closures of several files share
+    /// (`Definition::is_program_record`)?  What it releases is a fact of them all.
+    #[must_use]
+    pub fn is_cascade_of_program_record(&self, d_nr: u32) -> bool {
+        self.is_synthesized_cascade(d_nr)
+            && self.def(d_nr).attributes.first().is_some_and(|a| {
+                let t = self.type_def_nr(a.typedef.base());
+                (t as usize) < self.definitions.len() && self.def(t).is_program_record()
+            })
     }
 
     /// Is `d_nr` the cascade of a type no file declares — the `__nullable<S>` a `S?` field
@@ -467,7 +479,10 @@ impl Data {
         if !path.insert(d_nr) {
             return false; // already on this path — see the cycle note above
         }
-        if self.drop_hook_nr(d_nr) != u32::MAX || d_nr == self.iterator_def() {
+        if self.drop_hook_nr(d_nr) != u32::MAX
+            || d_nr == self.iterator_def()
+            || Holds::of_record(self.def(d_nr).label()).hook
+        {
             return true;
         }
         if self.def(d_nr).attributes().iter().any(|a| {
@@ -546,11 +561,12 @@ impl Data {
                 | Type::Radix(d, _, _)
                 | Type::Trie(d, _, _) => {
                     path.insert(*d)
-                        && (data
-                            .def(*d)
-                            .attributes
-                            .iter()
-                            .any(|a| walk(data, &a.typedef, path))
+                        && (Holds::of_record(data.def(*d).label()).generator
+                            || data
+                                .def(*d)
+                                .attributes
+                                .iter()
+                                .any(|a| walk(data, &a.typedef, path))
                             || data
                                 .children_of(*d)
                                 .filter(|&c| data.def_type(c) == DefType::EnumValue)
@@ -636,7 +652,9 @@ impl Data {
             matches!(
                 d.def_type,
                 DefType::Struct | DefType::EnumValue | DefType::Vector
-            ) && (d.attributes.iter().any(|a| holds(&a.typedef)) || holds(&d.returned))
+            ) && (d.attributes.iter().any(|a| holds(&a.typedef))
+                || holds(&d.returned)
+                || Holds::of_record(d.label()).generator)
         })
     }
 }

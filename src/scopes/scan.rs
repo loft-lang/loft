@@ -145,6 +145,18 @@ impl Scopes<'_> {
         Some((own, OwnerHolders { witness, temps }))
     }
 
+    /// `@FR-L-CapOwn` — do all records over capture `c` borrow it, so that its store stays with the
+    /// local's witness, which the frame releases?  A local given another value later is not one of
+    /// these: the witness would end a store that a record still reads.
+    fn witness_keeps_the_store(&self, function: &Function, data: &Data, c: u16) -> bool {
+        let builds = &self.capture_build_backing;
+        !builds.reassigned_after_build.contains(&c)
+            && !builds.rebound_in_loop.contains(&c)
+            && super::capture_adoption::shared_slot_keeps_frame_release(
+                data, function, self.d_nr, builds, c,
+            )
+    }
+
     /// `@FR-L-CapKeep`, loft#2131 — the statement that gives the OWNER slot of record `rec` for
     /// capture `c` back to the frame's holder where the capture still names the store it holds:
     /// the local is not done with that store, so a release of the record must not take it along.
@@ -1138,6 +1150,7 @@ impl Scopes<'_> {
                     // A record that only borrows the capture leaves the store with the witness.
                     && !matches!(function.tp(*rec).base(), Type::Reference(r, _)
                         if self.capture_build_backing.stays_beside_a_leaver.contains(&(*r, *c)))
+                    && !self.witness_keeps_the_store(function, data, *c)
                 {
                     let (mut ops, ls, postamble) = self.scan_args(args, function, data, *d_nr);
                     ops.push(Value::Call(*d_nr, ls));

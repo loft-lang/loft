@@ -6,3 +6,4 @@ port	selfhost/src/type_rows.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc	selfhost/src/header_write.loft
 registered	tests/ir_schema_roundtrip.rs	Rust integration test verifying IR roundtrip; kept out of .loft comments to preserve rs_names.pin
 registered	@PLN253	the port owes it: the header line `@swept`, the borrows the body sweep gave a return (step 3f)
+registered	@FR-L-Escape	the header line `@fills`: a closure written into a function field of any file	selfhost/src/program_fills.loft

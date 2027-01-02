@@ -559,16 +559,32 @@ pub fn told_params(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_
 // The locals of `code` that name a place, and that it can tell from a copy of it with nothing
 // written, here or in a function it calls.
 pub fn told_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
-  memo_ready(b, cw_done, cw_mask);
-  tells_copy::told_locals(b, code, f, cw_mask, 3 * (len(cw_mask) / 4))
+  names = tells_copy::names_of_places(b, f);
+  if len(names) == 0 {
+    return [];
+  }
+  told = tells_copy::told_by(b, code, f);
+  // The memo is of the whole program, so it is filled only where a callee can matter.  Filled
+  // already, it is asked: a function made since counts as telling.
+  nd = len(cw_mask) / 4;
+  if nd == 0 || cw_done[nd]! || tells_copy::callees_matter(b, f, names, told, nd) {
+    memo_ready(b, cw_done, cw_mask);
+    tells_copy::add_callees(b, told, cw_mask, 3 * (len(cw_mask) / 4));
+  }
+  tells_copy::told_among(b, f, names, told)
 }
 
 // Fills a memo that is not filled yet: what each function writes and hands to value calls, closed
 // over the calls of the program.  Asked before a memo is copied into a walk's own record, so that
-// no walk fills it again.
+// no walk fills it again.  It is filled for every function there is by then, those made after the
+// memo included: it holds nothing before, so it grows by empty places.
 pub fn memo_ready(b: ir::Bundle, cw_done: vector<boolean>, cw_mask: vector<integer>) {
   nd = len(cw_mask) / 4;
   if nd > 0 && !cw_done[nd]! {
+    since = len(b.data.definitions) - nd;
+    nd += since;
+    cw_done += [for _ in 0..2 * since { false }];
+    cw_mask += [for _ in 0..4 * since { 0 }];
     onward: vector<integer> = [];
     given: vector<Given> = [];
     fill_own(b, nd, cw_done, cw_mask, onward, given);
@@ -1151,11 +1167,8 @@ fn written_names_of_captures(b: ir::Bundle, f: ir::Function, n: ir::Node, cp: in
 
 // Does lambda `d_nr` write through the capture at record offset `at`, or hand it to code that may?
 pub fn lambda_writes_capture(b: ir::Bundle, d_nr: integer, at: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> boolean {
-  nd = len(b.data.definitions);
-  if len(cw_done) < nd {
-    cd = [for i in 0..nd { cw_done[i] ?? false }];
-    cm = [for i in 0..nd { cw_mask[i] ?? 0 }];
-    return scope_fn::has(lambda_written_fields(b, d_nr, true, cd, cm, []), at);
+  if len(cw_mask) == 0 {
+    return scope_fn::has(lambda_written_fields(b, d_nr, true, memo_done(b), memo_mask(b), []), at);
   }
   scope_fn::has(lambda_written_fields(b, d_nr, true, cw_done, cw_mask, []), at)
 }

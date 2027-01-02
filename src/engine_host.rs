@@ -1005,6 +1005,26 @@ fn write_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> std::io::R
     stream.write_all(&frame)
 }
 
+/// The program ends behind what it just wrote to `stream`: the peer is told that nothing follows, and
+/// has a second to read it and close.  Windows resets the connections of a process that ends, and a
+/// reset takes away what the peer has not read yet.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_before_the_end(stream: &mut TcpStream) {
+    let by = std::time::Instant::now() + Duration::from_secs(1);
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let mut rest = [0u8; 256];
+    while std::time::Instant::now() < by {
+        match stream.read(&mut rest) {
+            Ok(0) => return,
+            Err(e) if e.kind() != ErrorKind::WouldBlock && e.kind() != ErrorKind::TimedOut => {
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
 // ── The natives (registered in native.rs; declared in lib/engine_host) ──────
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1985,6 +2005,9 @@ fn pump_ctl(c: &mut ClientKernel, ctl: &mut EngineCtl) {
                             let _ = write_frame(stream, 1, msg.as_bytes());
                         }
                         if QUIT_AFTER_REPLY.load(std::sync::atomic::Ordering::Relaxed) {
+                            if let Some(stream) = c.ctl_conns[i].as_mut() {
+                                read_before_the_end(stream);
+                            }
                             std::process::exit(0);
                         }
                     }
@@ -2473,6 +2496,9 @@ fn handle_debug_control(k: &mut Kernel, ctl: &mut EngineCtl, cid: usize, cmd: &s
         let _ = deliver(k, cid, &msg, false);
     }
     if QUIT_AFTER_REPLY.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(Some(stream)) = k.conns.get_mut(cid) {
+            read_before_the_end(stream);
+        }
         std::process::exit(0);
     }
 }

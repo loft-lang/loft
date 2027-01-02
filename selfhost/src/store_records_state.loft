@@ -5,6 +5,7 @@
 // @PLN237 — Core `State`, `SInfo`, `Summary`, `SrOps`, and `Run` operations for `store_records*.loft`.
 
 use ir;
+use type_hooks;
 use own;
 use binds;
 use function_values;
@@ -1092,9 +1093,8 @@ fn walk_drop_offsets(b: ir::Bundle, n: ir::Node, free_ref: integer, get_dbref: i
 // The slots the cascade of closure record type `d` frees:
 // the offsets its live `_OpDropAll` releases, none for a retired cascade.
 pub fn type_cascade_frees(r: Run, d: integer) -> vector<integer> {
-  nm = ir::def_label(r.b.data.definitions[d]!);
-  dd = scope_fn::def_nr(r.b, "t_{len(nm)}{nm}_OpDropAll");
-  if dd >= 0 && len(r.b.data.bodies[dd]!.code) > 0 {
+  dd = type_hooks::drop_cascade_nr(r.b, d);
+  if dd != type_hooks::NONE && len(r.b.data.bodies[dd]!.code) > 0 {
     drop_all_offsets(r.b, r.b.data.bodies[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref)
   } else {
     []

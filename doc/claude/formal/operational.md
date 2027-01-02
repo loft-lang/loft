@@ -165,12 +165,13 @@ a record before `front` ran, and names the new one afterwards. The element lies 
 A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes, so no address of it
 stands. There the position moves with the element, as a walk's `x#index` does ((I-Index), iteration.md): the
 compiler keeps it in a local and writes its change beside the insert or the removal. A function that makes the
-move runs in a form that is handed the position and moves it (`parser::place_follow`). Behind a key,
-`g.nums[k]!.items[0]!.n = num(g, j)`, the two keys say whether it is the same list: `k` is kept as it was where the place
-is written, and the position moves where the key of the move is equal to it. Where it calls a function
-it was handed (`run(e, front)`), the call says which one that is, and the form is one for that function. For a function of another
-file that form is in the file's header, one for each list in plain fields of a parameter that the function's own body
-moves (`parser::place_follow::list_forms`); for any other the program is built whole. A write whose operands
+ move runs in a form that is handed the position and moves it (`parser::place_follow`). Behind a key,
+ `g.nums[k]!.items[0]!.n = num(g, j)`, the two keys say whether it is the same list: `k` is kept as it was where the place
+ is written, and the position moves where the key of the move is equal to it. Where it calls a function
+ it was handed (`run(e, front)`), the call says which one that is, and the form is one for that function. For a function of another
+ file the caller's file asks for the form of that one place, with the type of each key that is not known there and the function
+ that is handed on, and the file that owns the function makes it and answers
+ what the call does to the element (`parser::place_follow::list_forms`, `program_asks`). A write whose operands
 move nothing has no such local. What is not followed yet is D-op-29.
 
 A path differs here from a VARIABLE, whose contents are its value: `v[set(v)]` reads the list `v`
@@ -785,7 +786,7 @@ drift apart; verified both backends —
   a literal whose fields are all plain values is written over a whole element (`v[1] = D { n: f(v) }`); beside a call through a function value whose function is not known where it is
   called, is a closure handed on that captured the list, or one handed on that moves the list it is given
   (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); in a function that calls itself, or is reached again
-  through others, where more than one level holds such a write: the outermost follows, those below it do not
+  through others, where more than one level holds such a write to one list: the outermost follows, those below it do not
   (`e.ds[k - 1]!.n = wr(e, k - 1)` in `wr`); where the operand moves the list a member of a linked
   group is itself written in; and where the operand reaches the list by another name than the place does, and that
   name or the place's stands for an element (`d = &h[0]!; d.l[1]!.n = front(h[0]!.l)`).  A `-> &τ` call with an effect of its own that answers no one path is refused there.

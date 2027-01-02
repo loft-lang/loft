@@ -519,6 +519,9 @@ none, and its field is left out.  Read back, these limits hold:
               collection element nor a struct field (an enum payload is one); the field takes
               the lambda written in place.  A copy of a fn PARAMETER is not judged here: the
               caller's value is checked where it is passed (the refusal at the argument, loft#2492).
+              A function that stores a function it is given so is no VALUE, and a lambda does not
+              store one: a call through a function value does not say whether what it hands over
+              captures.  The way out is to store a closure that calls it, `fn() -> integer { f() }`.
   (L-FieldCall) a closure read out of a struct FIELD that can hold one is CALLED where it is
               read — `h.f(…)`, or `(h.f)(…)` — and every other use of the read is REFUSED:
               bound to a local, returned, yielded, passed as an argument, put in a tuple, a

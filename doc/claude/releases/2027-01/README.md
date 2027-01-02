@@ -17,7 +17,7 @@ held up by it.
 
 | # | State on 2027-01-01 | What ends it |
 |---|---|---|
-| 1. Nothing got worse | Six open regressions: #3441, #3710, #3749, #3756, #3757, #3775.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | The six cured (#3756 is, on a branch); the examples of the open issues run on `2026.12.0` |
+| 1. Nothing got worse | Seven open regressions: #3441, #3710, #3749, #3756, #3757, #3775 and #3779.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | The seven cured (#3756 is, on a branch); the examples of the open issues run on `2026.12.0` |
 | 2. Every check is green | The nightly on `main` has red jobs, and `integration-ready` too; each has a holder | The release gate on the candidate |
 | 3. An old bug in the three cases | Cures are being checked | They are in the release |
 | 4. The known bugs are told | Not begun | The release text, last |
@@ -35,7 +35,7 @@ held up by it.
 
 | Row of the checklist | By |
 |---|---|
-| The regressions | `fixer`; #3756 and #3757 with `projects`; #3775 with `tester` |
+| The regressions | `fixer`; #3756 and #3757 with `projects`; #3775 and #3779 with `tester` |
 | The examples of the open issues on `2026.12.0`; the reds of the nightly | `tester` |
 | `A-reference-review` (16 chapters), `A-skills-review` (12 skills) | `laptop-superinstructions` |
 | `A-thirdparty`, `A-docs-lint`, `A-deviations`, `M-file-split`, the reports, the release text, the gate, the tag | the merger |

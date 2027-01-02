@@ -69,6 +69,12 @@ call that takes one.  Guards, in `L-CapOwn/`:
 `2929s-an-answer-is-the-callers-where-the-callee-only-calls-what-it-was-lent.loft`,
 `2929u-a-closure-nothing-names-is-its-callees-to-answer-or-release.loft`.
 
+**`LOFT_NO_FRAME_FILE=1`** (`@FR-L-CapOwn`, in the scope pass, BOTH backends) looks the function a
+body belongs to up by its name from the program's own file.  With it off (`Data::fn_def_nr`), it is
+found in the file that declares it.  The bisect step for a capture released twice, or never, by a
+function of a file that is used under its own name.  Guard: `L-CapOwn/`
+`2749b-a-fn-field-two-files-write-frees-each-capture-once.loft`.
+
 **`LOFT_NO_ONE_CAPTURE_SLOT=1`** (`@FR-L-CapOne`, after the scope pass, BOTH backends) lets every
 slot of one closure record release the store it names, so a closure that captures a value beside a
 view of it (`q = o.i; fn() { q.a + o.k }`) frees it twice.  With it off (`keep_one_slot`,

@@ -353,6 +353,16 @@ pub fn insert_evacuations(data: &mut Data, d_nr: u32) {
         drops: (0..data.definitions())
             .filter(|&d| data.is_drop_function(d))
             .collect(),
+        hooked: evacuations
+            .iter()
+            .map(|e| e[2])
+            .filter(|&o| {
+                vars.tp(o)
+                    .base()
+                    .heap_def_nr()
+                    .is_some_and(|td| data.drop_cascade_nr(td) != u32::MAX)
+            })
+            .collect(),
     };
     visit_evacuations(&mut data.bodies[d_nr as usize].code, &evacuations, &ops);
 }
@@ -366,22 +376,21 @@ struct EvacOps {
     distinct: u32,
     /// Every `OpDrop` / `OpDropAll` / `OpDropAllExcept` of the program.
     drops: Vec<u32>,
+    /// The owners whose record has a hook to run.
+    hooked: Vec<u16>,
 }
 
 fn visit_evacuations(node: &mut Value, evs: &[[u16; 4]], ops: &EvacOps) {
     if let Some(operators) = statements(node) {
         let mut i = 0;
         while i < operators.len() {
+            let owner = freed_owner(&operators[i], ops);
+            if i > 0
+                && let Some(o) = owner
+            {
+                keep_moved_undropped(&mut operators[i - 1], o, evs, ops);
+            }
             visit_evacuations(&mut operators[i], evs, ops);
-            let owner = match operators[i].unspan() {
-                Value::Call(d, args) if *d == ops.free_ref || *d == ops.free_distinct => {
-                    match args.first().map(Value::unspan) {
-                        Some(Value::Var(o)) => Some(*o),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            };
             let mut before = Vec::new();
             if let Some(owner) = owner {
                 let mine: Vec<[u16; 4]> = evs.iter().copied().filter(|e| e[2] == owner).collect();
@@ -396,16 +405,6 @@ fn visit_evacuations(node: &mut Value, evs: &[[u16; 4]], ops: &EvacOps) {
                         ],
                     ));
                 }
-                // loft#2597 — an evacuated record moves to the holder, whose scope-exit
-                // cascade runs its hooks and releases it; guard the owner's preceding
-                // `OpDrop` with `not_evacuated` so the drop runs only when no holder
-                // took the record.
-                if !mine.is_empty() && i > 0 && drops_var(&operators[i - 1], owner, &ops.drops) {
-                    let drop = std::mem::replace(&mut operators[i - 1], Value::Null);
-                    operators[i - 1] = mine.iter().fold(drop, |stmt, [holder, fld, o, _]| {
-                        not_evacuated(stmt, *holder, *fld, *o, ops)
-                    });
-                }
             }
             let n = before.len();
             operators.splice(i..i, before);
@@ -413,7 +412,49 @@ fn visit_evacuations(node: &mut Value, evs: &[[u16; 4]], ops: &EvacOps) {
         }
         return;
     }
+    // A release under a test (`if OpDistinctStore(p, buf) OpFreeRef(p)`) stands in no list: it
+    // gets one, so the copy-out runs where the release does.
+    // `@FR-H-Drop` — not for a record with a hook: the next pass of a loop may displace the copy
+    // from its holder, which then has nothing that leads to it and runs no hook.
+    if let Value::If(_, then, other) = node {
+        for arm in [then, other] {
+            if freed_owner(arm, ops)
+                .is_some_and(|o| !ops.hooked.contains(&o) && evs.iter().any(|e| e[2] == o))
+            {
+                let free = std::mem::replace(&mut **arm, Value::Null);
+                **arm = Value::Insert(vec![free]);
+            }
+        }
+    }
     node.for_each_child_mut(&mut |c| visit_evacuations(c, evs, ops));
+}
+
+/// loft#2597 — an evacuated record moves to the holder, whose scope-exit cascade runs its hooks
+/// and releases it: where `stmt` is `owner`'s `OpDrop` before its release, it is guarded with
+/// [`not_evacuated`] so the drop runs only when no holder took the record.
+fn keep_moved_undropped(stmt: &mut Value, owner: u16, evs: &[[u16; 4]], ops: &EvacOps) {
+    if evs.iter().any(|e| e[2] == owner) && drops_var(stmt, owner, &ops.drops) {
+        let drop = std::mem::replace(stmt, Value::Null);
+        *stmt = evs
+            .iter()
+            .filter(|e| e[2] == owner)
+            .fold(drop, |stmt, [holder, fld, o, _]| {
+                not_evacuated(stmt, *holder, *fld, *o, ops)
+            });
+    }
+}
+
+/// The variable whose store `stmt` releases, where `stmt` is such a release.
+fn freed_owner(stmt: &Value, ops: &EvacOps) -> Option<u16> {
+    match stmt.unspan() {
+        Value::Call(d, args) if *d == ops.free_ref || *d == ops.free_distinct => {
+            match args.first().map(Value::unspan) {
+                Some(Value::Var(o)) => Some(*o),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// `@FR-H-RefHome`, `@FR-H-Removed` — put each [`HomeRemoval`] of a function in front of the

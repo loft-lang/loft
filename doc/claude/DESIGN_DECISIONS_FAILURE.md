@@ -18,6 +18,17 @@ trade-offs and the evidence in [DESIGN_DECISIONS-history.md](DESIGN_DECISIONS-hi
 typed error.  Calculation faults yield null in EVERY mode (@C80); a `{…}` interpolation never raises.
 A failed `assert` and a failed `x!` take the same path: what they proved for the compiler
 (`(N-Guard)`, `(N-Present)`) may then be absent, and the program goes on with it, reported.
+**Running out of what the machine gives ends the run, in production too** (owner): the stack, the memory or the
+store table is used up, and there is no value to go on with.  It is not an edge case of one call but of the whole run:
+
+| What is used up | How a program gets there | What is told |
+|---|---|---|
+| The stack | a function that calls itself without end, or two that call each other; a sound recursion that is deeper than the stack holds; large frames; the same inside a `par` worker | the function, its line and the calls above it, at `limits::MAX_CALL_DEPTH`; a `--ship` build ends where the machine's stack does, with a message that names the cause and the command that finds the line |
+| The memory | a list that grows without end | which type holds it, and in how many stores |
+| The store table | more live stores than it has places | `store table exhausted` |
+
+Going on with null in place of the call that is refused is declined: where a function calls itself twice, every level
+doubles the calls that are still tried, so the program hangs without a word.
 **Why.** loft's targets — games, scenes, servers — must not stop; a frozen program is worse than a
 wrong value, while a developer wants the loud stop.
 

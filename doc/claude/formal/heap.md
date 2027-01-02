@@ -548,7 +548,8 @@ through calls: what it cannot see, no `deps` can.
   `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted
   after the home and admits it to `evacuate`, as `Walk::holds_a_copy` does a home that is a copy,
-  which each pass of a loop fills anew; a hold kept that way carries `evacuated_from`, also where
+  which each pass of a loop fills anew (a call's buffer is not kept from pass to pass there,
+  `(R-Reuse)`); a hold kept that way carries `evacuated_from`, also where
   the holder is a parameter, so `Walk::holds_of` judges a copy of the holder, or a reference taken
   over from it, inside the home's block by the home's life.
 - *A copy.* A local whose every bind is a plain one of a place is its record's home
@@ -562,7 +563,9 @@ through calls: what it cannot see, no `deps` can.
   free of a placed call result (callee test: `place_result::callee_keeps_an_offered_record`).
 - *The copy-out.* `scopes::insert_evacuations` puts `OpEvacuate` (`Stores::evacuate`) before
   each free of the home's owner, and of a store that owner views since the scope pass put its copy
-  there (an arm's temporary, a list's backing) or that the other arm of a choice made; `(R-Place)` and `(R-ExitVector)` leave such an owner unplaced.
+  there (an arm's temporary, a list's backing) or that the other arm of a choice made, also
+  where the free stands under a test, unless the record has a drop hook; `(R-Place)` and
+  `(R-ExitVector)` leave such an owner unplaced.
 - *The move.* The parser marks each store owner on the home's dep chain (`mark_ref_home`),
   which store confinement and last-use reclaim leave in place, and null-inits one assigned
   deeper in the holder's block (`scopes::insert_hoists`), where the scope pass then scopes it.
@@ -872,7 +875,12 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
                - the owner's scope end (@PLN125 arc B), in reverse declaration order;
                - a REASSIGNMENT of the owner that displaces the record — a rebuild in
                  place, a call result, a rebind to null — after the new value has been
-                 computed and before anything after the statement runs (loft#1362);
+                 computed and before anything after the statement runs (loft#1362).  The
+                 owner is a local, a FIELD, an ELEMENT, a tuple or variant member, or a
+                 collection as a whole, reached by name or through a `&` link;
+               - a REMOVAL from a collection that owns the record (`v.remove(i)`, a
+                 `#remove`, a clear, `h[key] = null`), at that statement.  A `hash`,
+                 `sorted` or `index` that stands alone owns its records;
                - a CONTAINER's death for what it holds, its own hook first and then its
                  members, through the synthesized cascade (@C111): the members last declared
                  first, and a child of the record's own type after every other member.  A
@@ -1012,10 +1020,10 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
   (H-Elide)  the compiler may elide a copy of a type with `operator copy` together with the drop
              of the structure the copy would have made, where @C86's transparent-link
              conditions hold.  Neither hook may rely on running for an elided copy.
-  (H-Drop-Not) the OLD value of an overwritten FIELD or ELEMENT (`o.s = other`,
-             `v[i] = other`), an element taken OUT (`v.remove(i)`), and a keyed
-             collection's records are NOT released by the language — the author releases
-             them (INTERFACES.md § `operator drop`, the documented boundary).
+  (H-Drop-Not) what only NAMES a record releases nothing: a `reference<T>` field that is
+             re-pointed or ends (H-RefSet), a `&` link that ends, and a `hash`, `sorted` or
+             `index` that stands beside a list of the same records — the list owns them and
+             releases each once.
   (H-DropOnce) a value is released ONCE: the outermost release of a type that declares
              `operator drop` (its cascade, or the hook alone) runs at most once on a value.  No
              program calls the hook (Op-Hook), so a second one is a fault of the compiler, and
@@ -1028,7 +1036,7 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              on it (H-Lease): the record that opened it, and each deep copy of a record
              that names it.  A record returns its lease ONCE, at its death: its store
              freed, re-minted in place or parked for reuse, or the record released inside
-             a store that lives on — and unlike (H-Drop-Not), that includes an overwritten
+             a store that lives on — that includes, as (H-Drop) says, an overwritten
              field or element, an element taken out and a keyed collection's record, since
              the runtime releases the record's claims there too.  The handle closes when
              the last lease returns, so a `File` placed where it MOVES (H-Move) keeps the
@@ -1135,8 +1143,12 @@ pattern so any surviving `H-FreeTwice` / use-after-free surfaces as a corrupted 
 
 ## Deviations
 
-OPEN: **0**.  The entries the register closed, and how each closed, are in
+OPEN: **1**.  The entries the register closed, and how each closed, are in
 [heap-history.md](heap-history.md).
+
+- **D-heap-54** (`(H-Drop)`, loft#3783): <!-- doc-lint: ok --> the compiler releases a displaced record of a LOCAL only.  The old value of a
+  field or an element, an element taken out, the elements of a list in a field that is emptied, and the records of a keyed
+  collection that stands alone lose their hook, on both backends and without a word.
 
 `tests/ownership_drop_gate.rs` gives every generated cell a lease verdict and ties each cell
 that must release once, and does not, to exactly one open entry.

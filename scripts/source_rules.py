@@ -377,6 +377,18 @@ def library_files():
     return out
 
 
+STARTS_BASH = re.compile(r'(?:\bCommand\s*=\s*|\[\s*)["`]bash(?=["`\s])')
+
+
+@rule("bare-bash", "scripts/source_rules_test.py: test_each_rule_can_fail")
+def bare_bash():
+    """A test in loft starts bash by way of `shell::bash()` (lib/loft_testkit): the word `bash` names
+    the one of WSL on Windows, and a test that only looks whether it starts then passes unrun."""
+    return [f"{f}:{n}: {line.strip()[:120]}" for f in files("selfhost/tests", "lib", ends=(".loft",))
+            for n, line in enumerate(text(f).splitlines(), 1)
+            if STARTS_BASH.search(line)]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("rules", nargs="*", metavar="RULE")

@@ -253,7 +253,7 @@ fn default_is_zero_registered(x: Cx, tp: integer) -> boolean {
 
 // `Cx::default_is_zero`: is record type `tp`'s default image all zero bytes?
 fn default_is_zero(b: ir::Bundle, tp: integer) -> boolean {
-  for byte in types::default_image(b.types, tp) {
+  for byte in cgen_tables::record_default(b, tp) {
     if byte != 0 {
       return false;
     }

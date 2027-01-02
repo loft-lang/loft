@@ -25,6 +25,7 @@ mod captures;
 mod list_forms;
 mod sorts;
 mod tuple_writes;
+pub(crate) use list_forms::Forms;
 
 use super::{Data, DefType, Parser, Type, Value, v_block, v_if, v_set};
 use crate::data::I32;
@@ -44,6 +45,12 @@ const ABSENT: i32 = i32::MIN + 1;
 /// The callee's body is in a file built apart: such a program is built whole
 /// ([`crate::data::Data::whole_only`]).
 pub(super) const OTHER_FILE: Stopped = "a function of another file";
+
+/// The function's own file answers that no form of it follows the place ([`list_forms`]).
+const FOLLOWED_ELSEWHERE: Stopped = "a function of another file that is not followed";
+
+/// The function's own file has not answered yet: this file is built again when it has.
+const NOT_ANSWERED: Stopped = "a function of another file that is still to answer";
 
 const WHY: &str = "a place-followed form (@FR-E-Place)";
 
@@ -77,6 +84,8 @@ pub(crate) struct Level {
     keys: Vec<Value>,
     /// The row of the keyed collection, which has the types of `keys`.
     row: u16,
+    /// Those types, where the place was read off an ask, which names no row.
+    types: Vec<Type>,
     /// The position the program wrote, where it is a number.
     written: Option<i32>,
 }
@@ -129,6 +138,10 @@ pub(super) struct Body {
     /// The parameters a call gave a function whose captures leave the followed place alone.
     functions: FxHashMap<u16, u32>,
 }
+
+/// The parameters a form got for the place: the index of each level, and each open key with its
+/// level and its number there.
+type PlaceParams = (Vec<Option<u16>>, Vec<(usize, usize, u16)>);
 
 /// In the place of a function's number: one of several, none of which can reach the followed
 /// place, as they take plain values alone.
@@ -513,34 +526,6 @@ pub(super) fn unwrapped(v: &Value) -> Option<(u16, &Value, &Value)> {
 
 /// The functions an effect was read in, each with the place it was read for.
 type Seen = HashSet<(u32, String)>;
-
-/// The followed forms, each with the function it is a form of.
-///
-/// A write in a form follows its element through one more form of each function its value calls.
-/// Where such a call comes back to the function the write stands in, every form asks for a next
-/// one: that write gets none.
-#[derive(Default)]
-pub(crate) struct FollowedForms {
-    of: FxHashMap<u32, u32>,
-    /// The function whose own writes are followed now; none while a form is made.
-    writer: Option<u32>,
-}
-
-impl FollowedForms {
-    fn base(&self, d: u32) -> u32 {
-        self.of.get(&d).copied().unwrap_or(d)
-    }
-
-    /// Would the form `d` need a form of its own for a write of the function it comes back to?
-    /// `seen`: what a call of `d` runs.
-    fn goes_round(&self, d: u32, seen: &Seen) -> bool {
-        self.of.contains_key(&d)
-            && self.writer.is_some_and(|w| {
-                let writer = self.base(w);
-                seen.iter().any(|(f, _)| self.base(*f) == writer)
-            })
-    }
-}
 
 impl Parser {
     fn op_name(&self, d: u32) -> &str {
@@ -1002,24 +987,22 @@ impl Parser {
         if handed.is_empty() {
             return Event::None;
         }
-        if !matches!(def_body.code.unspan(), Value::Null) {
-            return Event::Call(d, handed);
-        }
-        if native {
+        let no_body = matches!(def_body.code.unspan(), Value::Null);
+        if no_body && native {
             return Event::Unknown("a native function");
         }
-        self.bodyless_event(d, handed)
-    }
-
-    /// A call of `d`, whose body is in another file: what its header says of the lists it is handed.
-    fn bodyless_event(&self, d: u32, mut handed: Vec<Handed>) -> Event {
-        handed.retain(|h| self.placed_moves(d, h));
+        // Which calls a file asks after is read off the headers, the same where the body is here.
+        let shared = self.form_is_shared(d);
+        if no_body || shared {
+            let functions = self.handed_functions(d, args, follow, body);
+            handed.retain(|h| self.placed_moves(d, &functions, h));
+        }
         if handed.is_empty() {
             Event::None
-        } else if self.list_form_serves(d, &handed).is_some() {
-            Event::Call(d, handed)
-        } else {
+        } else if no_body && !shared {
             Event::Unknown(OTHER_FILE)
+        } else {
+            Event::Call(d, handed)
         }
     }
 
@@ -1192,16 +1175,25 @@ impl Parser {
             .collect()
     }
 
-    /// Does `d`, placed from its header, reorder a list of `handed` or put another record in the
-    /// place of one, as that header says?
-    fn placed_moves(&self, d: u32, handed: &Handed) -> bool {
-        let fact = crate::scopes::placed_fact(&self.data, d, crate::scopes::FACT_WALK_EFFECTS);
-        let Some(fact) = fact else {
+    /// Does `d` reorder a list of `handed` or put another record in the place of one, as its
+    /// header says?
+    /// A function it calls by a value counts where that one may move a list.
+    fn placed_moves(&self, d: u32, functions: &[Option<u32>], handed: &Handed) -> bool {
+        let Some(fact) = self.moves_fact(d) else {
             return true;
         };
-        fact.iter()
-            .flat_map(|t| t.split(' '))
-            .any(|token| self.effect_meets(token, handed))
+        fact.split(' ').any(|token| match called_slot(token) {
+            Some(k) => !(functions.get(k).copied().flatten()).is_some_and(|f| self.is_quiet(f)),
+            None => token == "o" || self.effect_meets(token, handed),
+        })
+    }
+
+    /// Does the function `f`, handed to another, move no list whatever it is given?
+    fn is_quiet(&self, f: u32) -> bool {
+        f == REACHES_NOTHING
+            || self
+                .moves_fact(f)
+                .is_some_and(|fact| fact.split(' ').all(|t| t.is_empty() || t.starts_with('g')))
     }
 
     /// Is `token` of the fact [`crate::scopes::FACT_WALK_EFFECTS`] a move of a list `handed` lies in?
@@ -1334,11 +1326,25 @@ impl Parser {
         handed: &[Handed],
         seen: &mut Seen,
     ) -> Result<Effect, Stopped> {
+        if self.form_is_shared(d) && !self.read_through(d) {
+            self.shared_effect(d, given, handed)
+        } else {
+            self.body_effect(d, given, handed, seen)
+        }
+    }
+
+    /// [`Self::callee_effect`], read off the body of `d`.
+    fn body_effect(
+        &self,
+        d: u32,
+        given: &Given,
+        handed: &[Handed],
+        seen: &mut Seen,
+    ) -> Result<Effect, Stopped> {
         let def = self.data.def(d);
         let def_body = self.data.body(d);
         if matches!(def_body.code.unspan(), Value::Null) {
-            let out = self.placed_effect(d, &given.numbers, handed)?;
-            return Self::answer_beside_a_move(def, handed).map(|()| out);
+            return Err(OTHER_FILE);
         }
         if sorts::is_sort(&self.data, d) && !def_body.variables.done {
             return Ok(Effect {
@@ -1364,7 +1370,7 @@ impl Parser {
                 for (n, key) in l.keys.iter_mut().enumerate() {
                     if !known_key(key) {
                         let key_nr = u16::try_from(n).unwrap_or(0);
-                        *key = Value::Var(u16::MAX - 1000 - 50 * level - key_nr);
+                        *key = Value::Var(list_forms::OPEN_KEY - 50 * level - key_nr);
                     }
                 }
             }
@@ -1583,7 +1589,11 @@ impl Parser {
             if l.keys.iter().all(known_key) {
                 continue;
             }
-            let types = self.key_types(l.row);
+            let types = if l.types.is_empty() {
+                self.key_types(l.row)
+            } else {
+                l.types.clone()
+            };
             for (n, (key, tp)) in l.keys.iter().zip(types).enumerate() {
                 if !known_key(key) {
                     out.push((k, n, key.clone(), tp));
@@ -1651,12 +1661,25 @@ impl Parser {
                     Ok(_) => return,
                     Err(why) => return note_unwritten(vars, why),
                 };
-                if self.followed_forms.goes_round(d, &seen) {
+                if self.goes_round(d, &of, &handed, seen) {
                     return note_unwritten(
                         vars,
                         "a write in a function that calls itself, below another such write",
                     );
                 }
+                if self.nests_without_end(d, vars, code) {
+                    return note_unwritten(vars, "a walk in a function that calls itself");
+                }
+                let from = handed.iter().map(|h| h.from).min().unwrap_or(0);
+                let form = if self.form_is_shared(d) {
+                    self.shared_form(d, &handed, &of.functions)
+                } else {
+                    let of = &of.functions;
+                    Some(self.followed_form(d, &handed, follow, (from, by_handed), of, ops))
+                };
+                let Some(form) = form else {
+                    return note_unwritten(vars, NOT_ANSWERED);
+                };
                 let (mut args, record) = match std::mem::replace(code, Value::Null) {
                     Value::Call(_, args) => (args, u16::MAX),
                     Value::CallRef(f, args) => {
@@ -1668,25 +1691,16 @@ impl Parser {
                 if record != u16::MAX {
                     args.push(Value::Var(record));
                 }
-                let from = handed.iter().map(|h| h.from).min().unwrap_or(0);
                 let conds = handed[0].conds.clone();
-                let mut given: Vec<u16> = follow.levels[from..]
+                let given: Vec<u16> = follow.levels[from..]
                     .iter()
                     .filter_map(|l| l.index)
                     .collect();
-                let mut keys: Vec<Value> = (self.open_keys(&follow.levels[from..]).into_iter())
+                let keys: Vec<Value> = (self.open_keys(&follow.levels[from..]).into_iter())
                     .map(|(_, _, key, _)| key)
                     .collect();
                 let behind = written_params(self.data.def(d));
                 let hidden = args.split_off(behind);
-                let form = if let Some(list) = self.list_form_serves(d, &handed) {
-                    // Where the element is gone, what lay in it is not found behind it.
-                    given.truncate(1);
-                    keys.clear();
-                    self.list_form(d, &list, ops)
-                } else {
-                    self.followed_form(d, &handed, follow, (from, by_handed), &of.functions, ops)
-                };
                 if report() {
                     let of = self.data.def(form);
                     eprintln!("[place follow] {} of {}", of.name(), of.position.file);
@@ -1814,12 +1828,16 @@ impl Parser {
             name,
             WHY,
         );
-        let base = self.followed_forms.base(d);
-        self.followed_forms.of.insert(form, base);
+        self.fill_form(form, handed, follow, (from, functions), ops);
+        form
+    }
+
+    /// Gives `form` a parameter for the index of each level of `levels`, and behind those one for
+    /// each open key: which one each level got, and the level and number of each key with its own.
+    fn place_params(&mut self, form: u32, levels: &[Level]) -> PlaceParams {
         let by_ref = Type::RefVar(Box::new(I32.clone()));
-        let first = written_params(self.data.def(form));
-        let mut at = first;
-        let given: Vec<Option<u16>> = follow.levels[from..]
+        let mut at = written_params(self.data.def(form));
+        let given = levels
             .iter()
             .map(|l| {
                 l.index.map(|_| {
@@ -1828,25 +1846,43 @@ impl Parser {
                 })
             })
             .collect();
-        let keys: Vec<(usize, usize, u16)> = (self.open_keys(&follow.levels[from..]).into_iter())
+        let keys = (self.open_keys(levels).into_iter())
             .map(|(k, n, _, tp)| {
                 at += 1;
                 let param = crate::shared_call::insert_param(&mut self.data, form, at - 1, &tp);
                 (k, n, param)
             })
             .collect();
+        (given, keys)
+    }
+
+    /// Writes the indices of `follow` into `form`, a copy of the function that is `handed` them.
+    fn fill_form(
+        &mut self,
+        form: u32,
+        handed: &[Handed],
+        follow: &Follow,
+        (from, functions): (usize, &[Option<u32>]),
+        ops: Ops,
+    ) {
+        let outer = self.follow_for(form);
+        let first = written_params(self.data.def(form));
+        let (given, keys) = self.place_params(form, &follow.levels[from..]);
+        let at = first + given.iter().flatten().count() + keys.len();
         let mut vars = self.data.body(form).variables.clone();
         let mut code = self.data.body(form).code.clone();
-        if sorts::is_sort(&self.data, d)
+        let of = self.data.twins.origin_of(form);
+        if sorts::is_sort(&self.data, of)
             && let Some(Some(index)) = given.first()
         {
-            if !self.count_in_sort(d, &vars, &mut code, *index) {
+            if !self.count_in_sort(of, &vars, &mut code, *index) {
                 note_unwritten(&vars, "a sort of another shape");
             }
             self.data.bodies[form as usize].code = code;
-            return form;
+            self.follow_for(outer);
+            return;
         }
-        let writer = self.followed_forms.writer.take();
+        let writer = self.forms.get_mut().writer.take();
         let mut body = self.body_facts(&vars, &code);
         body.functions =
             given_functions(&vars.arguments(), &functions[..functions.len().min(first)]);
@@ -1866,8 +1902,8 @@ impl Parser {
         let def_body = &mut self.data.bodies[form as usize];
         def_body.variables = vars;
         def_body.code = code;
-        self.followed_forms.writer = writer;
-        form
+        self.forms.get_mut().writer = writer;
+        self.follow_for(outer);
     }
 
     // ── The written place ──
@@ -1880,9 +1916,15 @@ impl Parser {
         let Some(ops) = Ops::of(&self.data) else {
             return;
         };
+        self.declare_asked_forms();
+        // A form is made of its function as it was before its writes were followed, whichever of
+        // the two comes first.
+        let mut followed = Vec::new();
         let mut d = 0;
         // A form made on the way is a function like the others.
         while d < self.data.definitions() {
+            self.fill_forms(ops);
+            self.follow_for(d);
             let def = self.data.def(d);
             let def_body = self.data.body(d);
             if matches!(def.def_type, DefType::Function)
@@ -1893,7 +1935,7 @@ impl Parser {
                 let mut code = def_body.code.clone();
                 let mut vars = def_body.variables.clone();
                 let body = self.body_facts(&vars, &code);
-                self.followed_forms.writer = Some(d);
+                self.forms.get_mut().writer = Some(d);
                 let mut writes = Writes {
                     function: d,
                     line: def.position.line,
@@ -1912,13 +1954,13 @@ impl Parser {
                             def_file(self, d)
                         );
                     }
-                    let def_body = &mut self.data.bodies[d as usize];
-                    def_body.code = code;
-                    def_body.variables = vars;
+                    followed.push((d, vars, code));
                 }
             }
             d += 1;
         }
+        self.forms.get_mut().writer = None;
+        self.finish_forms(followed);
     }
 
     /// Does `code` read an element by position, and hold a move or a call that may make one?
@@ -2057,6 +2099,7 @@ impl Parser {
                     index: Some(u16::MAX - 1 - u16::try_from(levels.len()).ok()?),
                     keys: Vec::new(),
                     row: u16::MAX,
+                    types: Vec::new(),
                 },
                 At::Keys(_, row, keys) => Level {
                     written: None,
@@ -2064,6 +2107,7 @@ impl Parser {
                     index: None,
                     keys: keys.clone(),
                     row: *row,
+                    types: Vec::new(),
                 },
             });
         }
@@ -3112,6 +3156,11 @@ fn written_params(def: &crate::data::Definition) -> usize {
         .iter()
         .position(|a| a.hidden || a.name == "__closure")
         .unwrap_or(def.attributes().len())
+}
+
+/// The parameter whose function a function calls, as a token `c<slot>` of its header says it.
+fn called_slot(token: &str) -> Option<usize> {
+    token.strip_prefix('c')?.parse().ok()
 }
 
 /// The parameters `params` that were given a function the program names.
