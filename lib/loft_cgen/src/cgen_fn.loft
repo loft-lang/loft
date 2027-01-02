@@ -29,6 +29,7 @@ use cgen_bind;
 use cgen_cold;
 use cgen_split;
 use cgen_reltable;
+use cgen_room;
 use cgen_switch;
 use cgen_parallel;
 use cgen_tail;
@@ -226,6 +227,12 @@ fn op_call(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   }
   if name == "OpNarrow32" && len(args) == 1 {
     return narrow32(x, w, args[0]!, ind);
+  }
+  if name == "OpCreateStack" && len(args) == 1 {
+    room = cgen_room::place(w, args[0]!);
+    if room != "" {
+      return E { code: room, kind: K_REF };
+    }
   }
   // A store link's place (`OpVarRef(v)`): the `loft_ref` it holds; a stack link's: its C pointer.
   if name == "OpVarRef" && len(args) == 1 {
@@ -869,17 +876,13 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       }
     }
   }
-  // A function of another file is handed every link as a store place, or none (`cgen_place`).
+  // A function of another file is handed every link as a store place, or none (`cgen_place`); one
+  // of this file, each link its own links join with a place.
   spilled = 0;
-  if places != 0 && native == "" && !cgen_seen::body_seen(x, w.index, d) {
-    why = cgen_place::refused(x, d);
-    if why != "" {
-      refuse(w, why);
-      return none();
-    }
-    all_places = cgen_place::form(x, d);
+  if places != 0 && native == "" {
+    all_places = cgen_room::handed(x, d, places, cgen_seen::body_seen(x, w.index, d));
     spilled = all_places ^ (all_places & places);
-    places = places | all_places;
+    places = all_places;
   }
   if vr_key < 0 && native == "" && places != 0 {
     ret = cgen_types::return_ctype(x.b.data.definitions[d]!, x.b.data.bodies[d]!, places) ?? ret;
@@ -1690,6 +1693,7 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
       if text_held(w, n) {
         return E { code: "loft_view(cx, &{w.names[n]!})", kind: K_VIEW };
       }
+      cgen_room::take_members(w, n, ind);
       E { code: w.names[n]!, kind: kind_of(shape), tup: if is_tuple(shape) || is_ptr(shape) { shape } else { "" } }
     },
     NdTupleGet { var, idx } => {
@@ -1699,6 +1703,10 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
         return none();
       }
       member = members[idx]!;
+      roomed = cgen_room::member_read(w, var, idx);
+      if roomed != "" {
+        return E { code: roomed, kind: kind_of(member) };
+      }
       place = "{w.names[var]!}.f{idx}";
       if member == "text" {
         return E { code: "loft_view(cx, &{place})", kind: K_VIEW };
@@ -2299,6 +2307,12 @@ fn stmt(x: Cx, w: W, v: ir::Node, ind: integer) {
     w.span_file = saved_file;
     w.span_line = saved_line;
   }
+  if w.why == "" && len(w.rooms) > 0 && !(v is NdSpan) {
+    match v {
+      NdSet { var: set_var, inner: _ } => cgen_room::give_members(w, set_var, -1, ind),
+      _ => {},
+    }
+  }
   if w.why == "" && len(w.headers) > 0 && !(v is NdSpan) {
     match loop_shape::unspan(v) {
       NdSet { var: set_var, inner: _ } => cgen_hoist::refresh_rebound(w, set_var, ind),
@@ -2324,37 +2338,6 @@ fn stmt(x: Cx, w: W, v: ir::Node, ind: integer) {
     w.filed_next_path = "";
     w.filed = cgen_ref::filed_record(x.b, v);
     w.filed_path = if w.filed >= 0 { cgen_ref::filed_place(x.b, v) } else { "" };
-  }
-}
-
-// `scopes::link_set_repoints`: does `var = value` re-point the `&` variable — a bind to a
-// variable, to another link, or (a scalar link) to a store place — rather than write through?
-fn link_set_repoints(b: ir::Bundle, w: W, var: integer, value: ir::Node) -> boolean {
-  def = b.data.bodies[w.index]!;
-  inner = match cgen_types::base(def.variables.variables[var]!.type_def[0]!) {
-    TyRefVar { inner: target } => target,
-    _ => return false,
-  };
-  scalar_link = match cgen_types::base(inner) {
-    TyInteger { spec: _ } => true,
-    TyBoolean => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyEnum { n: _, is_ref, dep: _ } => !is_ref,
-    _ => false,
-  };
-  match loop_shape::unspan(value) {
-    NdCall { def_nr, args: _ } => {
-      callee = b.data.definitions[def_nr]!;
-      ret_base = if len(callee.returned) == 0 { ir::TyVoid } else { cgen_types::base(callee.returned[0]!) };
-      callee.name == "OpCreateStack" || callee.name == "OpVarRef" || (callee.returned_ref && (ret_base is TyRefVar)) || (scalar_link && (ret_base is TyReference)) || def.variables.variables[var]!.store_text_link
-    },
-    NdCallRef { var: fv, args: _ } => match cgen_types::base(def.variables.variables[fv]!.type_def[0] ?? ir::TyVoid) {
-      TyFunction { args: _, result, dep: _, consts } => ((consts >> 32) & 1) != 0 && (cgen_types::base(result) is TyRefVar),
-      _ => false,
-    },
-    _ => false,
   }
 }
 
@@ -2522,7 +2505,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       // A store link (`store_link_set`): a re-pointing bind names the new place, any other
       // write goes through the place's own set.
       if w.store_links[var] ?? false {
-        if link_set_repoints(x.b, w, var, inner) {
+        if cgen_ask::link_set_repoints(x.b, w.index, var, inner) {
           w.bound[var] = true;
           e = expr(x, w, inner, ind);
           line(w, ind, "{w.raw[var]!} = {as_ref(w, e)};");
@@ -2537,7 +2520,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       }
       // An `&` local is bound to the variable `OpCreateStack` names: it points there, and
       // every later read and write of it goes through.
-      if w.links[var]! && (!w.params[var]! || link_set_repoints(x.b, w, var, inner)) {
+      if w.links[var]! && (!w.params[var]! || cgen_ask::link_set_repoints(x.b, w.index, var, inner)) {
         if cgen_transient::refuses_link(x.b, w, inner) { return; }
         to = cgen_ask::stack_target(x.b, w, inner);
         checked_ptr = false;
@@ -2616,6 +2599,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
         return;
       }
       assign(x, w, inner, "{w.names[var]!}.f{idx}", members[idx]!, ind);
+      cgen_room::give_members(w, var, idx, ind);
       flush(w, ind);
     },
     NdIf { cond, t, f } => {
@@ -2758,7 +2742,7 @@ fn store_links_of(b: ir::Bundle, w: W, d: ir::Body, seed: vector<integer>) -> ve
       NdSet { var, inner } => {
         vd = d.variables.variables[var]!;
         refvar = match cgen_types::base(vd.type_def[0] ?? ir::TyVoid) { TyRefVar { inner: _ } => true, _ => false };
-        if !vd.argument && refvar && link_set_repoints(b, w, var, inner) {
+        if !vd.argument && refvar && cgen_ask::link_set_repoints(b, w.index, var, inner) {
           binds[var] += [inner];
         }
       },
@@ -2783,7 +2767,7 @@ fn store_links_of(b: ir::Bundle, w: W, d: ir::Body, seed: vector<integer>) -> ve
           NdCall { def_nr, args } => {
             cn = cgen_ask::def_name(b, def_nr);
             if cn == "OpCreateStack" {
-              all_places = false;
+              all_places = all_places && cgen_ask::names_a_room(args, store);
             } else if cn == "OpVarRef" {
               lv = if len(args) == 1 { loop_shape::var_of(loop_shape::unspan(args[0])) } else { -1 };
               if lv < 0 || !store[lv]! {
@@ -2813,8 +2797,11 @@ fn link_access(x: Cx, w: W, v: integer, value: ir::Node?) -> ir::Node? {
   tp = match cgen_types::base(d.variables.variables[v]!.type_def[0]!) {
     TyRefVar { inner } => inner,
     _ => {
-      refuse(w, "a store link that is not a link");
-      return null;
+      if room_of(w, v) == "" {
+        refuse(w, "a store link that is not a link");
+        return null;
+      }
+      d.variables.variables[v]!.type_def[0]!
     },
   };
   get = "";
@@ -3189,6 +3176,9 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     raw: raw,
     links: links,
     store_links: [for _ in links { false }],
+    rooms: [],
+    in_store: [],
+    room_size: "",
     bound: is_param,
     pending_work: [],
     work_ret: work_ret,
@@ -3322,20 +3312,33 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   // instance's text parameters (`n_app@st1`) are store links, and so is every `&` local each bind of which names a field or an element — each a
   // `loft_ref` to the place, read and written through it (`link_access`).
   seed: vector<integer> = [];
+  handed: vector<integer> = [];
   ordinal = 0;
   for v in d_body.variables.variables {
     if v.argument {
       // (A mask names parameters 0..62 only: `1 << 63` is integer's null, and a mask read
       // past it answers every parameter a link; no twin names a place past 62, as the call
       // site refuses one there.)
-      if ordinal < 63 && twin.places & (1 << ordinal) != 0 || v.store_text_link {
+      place = ordinal < 63 && twin.places & (1 << ordinal) != 0;
+      if place {
+        handed += [v#index];
+      }
+      if place || v.store_text_link {
         seed += [v#index];
       }
       ordinal += 1;
     }
   }
   cgen_lazy::declare_tables(w);
-  w.store_links = store_links_of(x.b, w, d_body, seed);
+  cgen_room::make(x, w, handed);
+  for r in w.rooms {
+    seed += [r.v];
+  }
+  w.in_store = store_links_of(x.b, w, d_body, seed);
+  w.store_links = [for s in w.in_store { s }];
+  for r in w.rooms {
+    w.store_links[r.v] = r.field && r.member < 0;
+  }
   w.lr_recs = cgen_fnref::fnref_kept(x, w);
   ordinal = 0;
   for v in d_body.variables.variables {
@@ -3500,7 +3503,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   for vn in cgen_ask::c_order(w.ranks) {
     v = d_body.variables.variables[vn]!;
     // An apart vector and its companions are no records (`@FR-R-Apart`).
-    if (!v.argument || vn == w.tr.phantom || vn == w.vr.phantom) && !w.undeclared[vn]! && !cgen_apart::holds(w, vn) {
+    if (!v.argument || vn == w.tr.phantom || vn == w.vr.phantom) && !w.undeclared[vn]! && !cgen_apart::holds(w, vn) && room_of(w, vn) == "" {
       shape = shapes[vn]!;
       if w.store_links[vn]! {
         out += "    loft_ref {w.raw[vn]!} = {{ 0xFFFF, 0, 0, 0 }};\n";
@@ -3513,6 +3516,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
       }
     }
   }
+  out += cgen_room::declared(w);
   // A temporary of a plain type takes no initial value; one that owns something keeps it.
   for t in w.temps {
     if t.verify {
@@ -3619,15 +3623,19 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     outer = "static";
     name = cgen_decode_structure::twin_name(x, ps_mode, index, ps_off, ps_vtp);
   }
-  rtext = resolve_tuples(x, "{storage} {held(ret)} {name}__fr({list}) {{\n{out}}}\n");
+  // The record its roomed variables lie in is the wrapper's, which hands it over.
+  inner_list = if w.room_size == "" { list } else { "{list}, loft_ref loft_room" };
+  rtext = resolve_tuples(x, "{storage} {held(ret)} {name}__fr({inner_list}) {{\n{out}}}\n");
   rret = resolve_tuples(x, held(ret));
   rlist = resolve_tuples(x, list);
+  rfr = resolve_tuples(x, inner_list);
+  rroom = resolve_tuples(x, w.room_size);
   rinner = resolve_tuples(x, out);
   // `@FR-R-CSplit`: a body over its budget of call sites goes out as a chain of parts.  By default
   // both forms: the parts under `#if LOFT_C_SPLIT_ABOVE > 0 && <sites> > LOFT_C_SPLIT_ABOVE`, so
   // each C compiler takes them above its own size (loft_cc.h), the whole body (out of line, as
   // its parts are) in the `#else` arm.
-  parts = cgen_split::split_body(outer, rret, "{name}__fr", rlist, rinner, whole: x.whole);
+  parts = cgen_split::split_body(outer, rret, "{name}__fr", rfr, rinner, whole: x.whole);
   // `@FR-R-CTable`: the parts' runs of releases are written as data.
   if parts != "" {
     parts = cgen_reltable::tables("{name}__fr", parts);
@@ -3637,13 +3645,13 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   merged = cgen_tail::merge(rret, rinner);
   traced = if merged != "" { rtext } else { "" };
   if merged != "" {
-    rtext = "{storage} {rret} {name}__fr({rlist}) {{\n{merged}}}\n";
+    rtext = "{storage} {rret} {name}__fr({rfr}) {{\n{merged}}}\n";
   }
   if parts != "" {
-    whole = "{outer} {rret} {name}__fr({rlist}) {{\n{if merged != "" { merged } else { rinner }}}}\n";
+    whole = "{outer} {rret} {name}__fr({rfr}) {{\n{if merged != "" { merged } else { rinner }}}}\n";
     rtext = if cgen_split::everywhere() { parts } else { "#if LOFT_C_SPLIT_ABOVE > 0 && {cgen_split::body_sites(rinner)} > LOFT_C_SPLIT_ABOVE\n{parts}#else\n{whole}#endif\n" };
   }
-  Written { split: parts != "", text: rtext, refused: "", name: name, ret: rret, list: rlist, storage: outer, inner: rinner, traced: traced }
+  Written { split: parts != "", text: rtext, refused: "", name: name, ret: rret, list: rlist, room: rroom, storage: outer, inner: rinner, traced: traced }
 }
 
 // `direct_place`: a link of `var`'s kind re-pointed to a store place — a field or an element —
@@ -3869,7 +3877,11 @@ pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
     push += "    uint32_t wm = ++cx->walk_depth;\n";
     release += "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n";
   }
-  call = "{wr.name}__fr({arg_names(wr.list).join(", ")})";
+  if wr.room != "" {
+    push += "    loft_ref loft_room = loft_ref_null(cx);\n    loft_database(cx, &loft_room, (uint32_t) ({wr.room}));\n";
+    release += "    loft_free_ref(cx, loft_room);\n";
+  }
+  call = "{wr.name}__fr({(arg_names(wr.list) + if wr.room == "" { [] } else { ["loft_room"] }).join(", ")})";
   // `@FR-R-DecodeView`: the frame a root's spans read, named for the call and given back after.
   dv_enter = if dv_frame == "" { "" } else { "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {dv_frame};\n" };
   dv_leave = if dv_frame == "" { "" } else { "    cx->dv_frame = dvo;\n" };

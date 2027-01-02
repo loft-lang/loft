@@ -13,6 +13,7 @@ use ir;
 use type_hooks;
 use binds;
 use lower;
+use cgen_room;
 use cgen_tables;
 use cgen_names;
 use cgen_place;
@@ -371,11 +372,7 @@ fn dispatch_arm(x: Cx, value: integer, d: integer, ret: text, buf: boolean, plac
   put: vector<cgen_place::Spilled> = [];
   to_address = "";
   if mask != 0 {
-    no_form = cgen_place::refused(x, callee);
-    if no_form != "" {
-      return no_form;
-    }
-    all_places = cgen_place::form(x, callee);
+    all_places = cgen_room::handed(x, callee, mask, false);
     answer_at = cgen_place::answered(x, d);
     for a in def.attributes {
       i = a#index;

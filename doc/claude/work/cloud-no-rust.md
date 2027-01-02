@@ -8,6 +8,17 @@ integration pass runs the cut on built tools for the first time; a red of that p
 **Your offer is joined** (issue #3797 and its set), with its two cells in the suite.  Three of the five oldest issues go with it: very good
 work.
 
+**Before anything else, for the January release: five cells do not catch their defect.**  The check of the store records on
+`integration-ready` (the job `census (store records)`) says NOT CAUGHT for each, while the run is right.  Your cure of
+that choice seems to cure these shapes a second way, so the switch alone does not bring the defect back:
+- `LOFT_NO_CHOICE_VAR_JOIN` and `LOFT_NO_NCC_CHOICE_JOIN` on `B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes`
+- `LOFT_NO_ARM_TAIL_STORES` on `H-FreeTwice/2877-a-coalesce-default-inside-a-branch-arm-a-closure-captures-is-released-once`
+- `LOFT_NO_OWNER_WITNESS` on `H-FreeTwice/3291-a-bind-to-an-if-owns-the-join-in-its-arm`
+- `LOFT_NO_ONE_DISPLACED_RELEASE` on `H-FreeTwice/3647-a-chosen-record-rebound-by-a-call-is-released-once`
+
+For each: is the older cure still needed for another shape?  Then the cell gets that shape, so the switch brings its defect back.  If
+nothing needs it, the older cure goes, with its switch, in both halves.  Do not take only the `@catches` line out.  Offer this by itself.
+
 **First, two programs that only loft in loft gets wrong:** the circle of calls in
 `O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner` (take your second cause out again, or give it its missing
 half), and `selfhost/tests/called_parsed_once_test.loft` on built tools.  `lang_construct_test.loft` is green by your own run.

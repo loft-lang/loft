@@ -12772,7 +12772,6 @@ fn fact_hooks() -> loft::scopes::FactHooks {
         fills_its_buffer: loft::opt::hoist::fills_its_buffer,
         tuple_reads: loft::lower::tuple_read_facts,
         native_refusal: loft::c::native_refusal,
-        no_place_form: loft::c::no_place_form,
     }
 }
 
