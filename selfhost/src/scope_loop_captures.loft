@@ -48,6 +48,8 @@ struct Build {
   loops: vector<integer>,
   // Is the closure written into a struct's field?
   field: boolean,
+  // The place of that field.
+  place: vector<ir::Node> = [],
   line: integer,
   after: integer,
   in_arm: boolean,
@@ -61,7 +63,8 @@ struct Fill { x: integer, loops: vector<integer> }
 struct Walked { loops: integer, sets: integer, builds: vector<Build>, fills: vector<Fill> }
 
 // A value a build cannot copy; `own` is the pass's own value captured beside it, or -1.
-struct Refused { line: integer, own: integer, x: integer, why: text }
+// `field`: the struct's field the closure goes into, as the program writes it, "" for none known.
+struct Refused { line: integer, own: integer, x: integer, why: text, field: text = "" }
 
 // The outer values build `at` (its number in the text) copies, and the refusals.
 // `confined`: its record ends with its pass and borrows, so the pass releases the copies.
@@ -135,6 +138,15 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
           file: def.position.file,
           line: if r.line == 0 { def.position.line } else { r.line },
           message: "a closure cannot keep `{x}` here: it is a part of a value that has no name, and releasing that value runs a `drop` — keep the whole value in a variable and read the part from it in the closure"
+        }];
+        continue;
+      }
+      if r.why == "some paths" {
+        field = if r.field == "" { "a struct's field" } else { "`{r.field}`" };
+        out += [scope_reshape_refusals::ReshapeRefusal {
+          file: def.position.file,
+          line: if r.line == 0 { def.position.line } else { r.line },
+          message: "a closure in {field} cannot share `{x}` here: the closure is made, and `{x}` gets another value, on some paths only, and `{x}` is written in between — copy it first (`own = {x}`) and use that in the closure"
         }];
         continue;
       }
@@ -239,6 +251,11 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
       }
       if unsettled {
         xs += [x];
+        continue;
+      }
+      // (`@C219` keeps the closure's own writes with the closure: no copy either.)
+      if scope_displaced_owner::unsettled(b, f, displaced, m.record, x) && refused(b, code, m#index, x, w, f, cw_done, cw_mask) == "written" {
+        p.refused += [Refused { line: m.line, own: -1, x: x, why: "some paths", field: place_name(b, f, m.place[0] ?? ir::NdNull).name }];
         continue;
       }
       part = kinds[x#index]! != 0;
@@ -699,6 +716,57 @@ fn captured_below(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
   }
 }
 
+// Into `out` the place of the struct's field that closure build `n` writes: what it takes the record
+// from.
+fn field_place(n: ir::Node, child_rec: integer, out: vector<ir::Node>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => if def_nr == child_rec && len(args) > 0 {
+      out.clear();
+      out += [args[0]!];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    field_place(c, child_rec, out);
+  }
+}
+
+struct WrittenPlace { name: text, tp: ir::TypeT }
+
+// Place `p` as the program writes it, with its type: a local, or a field of such a place; "" for
+// any other.
+fn place_name(b: ir::Bundle, f: ir::Function, p: ir::Node) -> WrittenPlace {
+  match scope_fn::unspan(p) {
+    NdVar { n } => {
+      return WrittenPlace { name: scope_fn::written_name(f, n), tp: scope_fn::tp(f, n) };
+    },
+    NdCall { def_nr, args } => if def_nr == scope_fn::def_nr(b, "OpGetField") && len(args) > 1 {
+      host = place_name(b, f, args[0]!);
+      r = match scope_fn::base(host.tp) {
+        TyReference { n } => n,
+        _ => -1
+      };
+      at = ir_pass_tree::int_of(args[1]!);
+      if host.name != "" && r >= 0 && at != null {
+        // (A function's field holds its number, and the closure's record behind that.)
+        for a in b.data.definitions[r]!.attributes {
+          start = scope_displaced_owner::position(b, r, a.name);
+          function = match scope_fn::base(a.typedef[0] ?? ir::TyVoid) {
+            TyFunction { args: _ } => true,
+            _ => false
+          };
+          if start >= 0 && (start == at! || (function && start + 4 == at!)) {
+            return WrittenPlace { name: "{host.name}.{a.name}", tp: a.typedef[0] ?? ir::TyVoid };
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  WrittenPlace { name: "", tp: ir::TyVoid }
+}
+
 // The builds and the fills below `n`, the builds in the order `after` and `place` count them.
 fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Walked, in_arm: boolean = false) {
   u = scope_fn::unspan(n);
@@ -720,6 +788,7 @@ fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Wa
   record = record_of(b, u);
   if record >= 0 {
     m = Build { record: record, slots: [], captures: [], lambda: lambda_of(u), loops: loops, field: block_name(u) == FIELD_BUILD, line: line, after: w.sets, in_arm: in_arm, at: len(w.builds) };
+    field_place(u, scope_fn::def_nr(b, "OpChildRec"), m.place);
     set_op = scope_fn::def_nr(b, "OpSetDbRef");
     for s in scope_fn::children(u) {
       x = captured(s, set_op);
