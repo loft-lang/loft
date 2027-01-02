@@ -29,6 +29,7 @@ use opt_lazy_split;
 use opt_lease;
 use opt_length;
 use opt_names;
+use opt_mixed_link;
 use opt_native_refusal;
 use opt_non_sentinel;
 use opt_push;

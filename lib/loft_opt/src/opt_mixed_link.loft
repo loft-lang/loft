@@ -1,0 +1,229 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Can a link in a function name a place its caller hands over, and a variable as well
+// (`@FR-B-Ref-Repoint`)?  `p = &a; p = &b` with `a` a `&integer` parameter and `b` a local: in C
+// such a link is the address of a variable, or a place in a store, for the whole function.  So the
+// function has no form that takes `a` as a store place, nor has one that hands `a` on to it.  The C writer asks it of a body, and a
+// header says it of a function whose body stands in another file (`no_place_form`).
+// Part of the native C generator (`@I68`).
+
+use ir;
+use cgen_types;
+use loop_shape;
+use opt_names;
+use opt_non_sentinel;
+use own;
+use per_file;
+
+// Is a link of type `t` one to a plain value that C holds in a variable of its own?
+fn plain_link(t: ir::TypeT) -> boolean {
+  match cgen_types::base(t) {
+    TyRefVar { inner } => match cgen_types::base(inner) {
+      TyInteger { spec: _ } => true,
+      TyBoolean => true,
+      TyFloat => true,
+      TySingle => true,
+      TyCharacter => true,
+      TyEnum { n: _, is_ref, dep: _ } => !is_ref,
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+// What the place expression `x` names: each link it goes through is added to `links`; true where
+// it names a variable.
+fn names_variable(b: ir::Bundle, vars: vector<ir::Variable>, x: ir::Node, links: &vector<integer>) -> boolean {
+  match loop_shape::unspan(x) {
+    NdVar { n } => {
+      if plain_link(vars[n]!.type_def[0] ?? ir::TyVoid) {
+        links += [n];
+      }
+      false
+    },
+    NdCall { def_nr, args } => {
+      def = b.data.definitions[def_nr]!;
+      if def.name == "OpCreateStack" {
+        return true;
+      }
+      if def.name == "OpVarRef" {
+        return len(args) == 1 && names_variable(b, vars, args[0]!, links);
+      }
+      if !def.returned_ref || len(def.returned) == 0 || !plain_link(def.returned[0]!) {
+        return false;
+      }
+      p = cgen_types::returned_ref_param_of(def);
+      if p < 0 || p >= len(def.attributes) || p >= len(args) || !plain_link(def.attributes[p]!.typedef[0] ?? ir::TyVoid) {
+        return false;
+      }
+      names_variable(b, vars, args[p]!, links)
+    },
+    NdCallRef { var, args } => {
+      gives_link = match cgen_types::base(vars[var]!.type_def[0] ?? ir::TyVoid) {
+        TyFunction { args: _, result, dep: _, consts: _ } => plain_link(result),
+        _ => false,
+      };
+      if !gives_link {
+        return false;
+      }
+      found = false;
+      for a in args {
+        if names_variable(b, vars, a, links) { found = true; }
+      }
+      found
+    },
+    _ => false,
+  }
+}
+
+// What the links of one function name: links that take their place from one another name the same
+// places, and stand in one group.
+struct Links {
+  group: vector<integer>,
+  place: vector<boolean>,
+  mixed: boolean,
+}
+
+fn link_var(v: ir::Variable) -> boolean {
+  plain_link(v.type_def[0] ?? ir::TyVoid)
+}
+
+fn links_of(b: ir::Bundle, d: integer, places: integer) -> Links {
+  body = b.data.bodies[d]!;
+  vars = body.variables.variables;
+  group: vector<integer> = [for v in vars { v#index }];
+  named: vector<integer> = [];
+  opt_non_sentinel::walk(body.code[0]!, fn(node: ir::Node) {
+    match node {
+      NdSet { var, inner } => {
+        // (A plain value on the right is written through the link, and binds nothing.)
+        if link_var(vars[var]!) && !(loop_shape::unspan(inner) is NdVar) {
+          from: vector<integer> = [];
+          if names_variable(b, vars, inner, from) {
+            named += [var];
+          }
+          for l in from {
+            was = group[l]!;
+            into = group[var]!;
+            for i in 0..len(group) {
+              if group[i]! == was {
+                group[i] = into;
+              }
+            }
+          }
+        }
+      },
+      _ => {},
+    }
+  });
+  place: vector<boolean> = [for _ in group { false }];
+  at = 0;
+  for v in vars {
+    if v.argument {
+      if at < 64 && places & (1 << at) != 0 {
+        place[group[v#index]!] = true;
+      } else if link_var(v) {
+        named += [v#index];
+      }
+      at += 1;
+    }
+  }
+  mixed = false;
+  for n in named {
+    if place[group[n]!]! {
+      mixed = true;
+    }
+  }
+  Links { group: group, place: place, mixed: mixed }
+}
+
+// Does the argument `a` name one of the handed places?
+fn hands_place(b: ir::Bundle, vars: vector<ir::Variable>, links: Links, a: ir::Node) -> boolean {
+  from: vector<integer> = [];
+  _ = names_variable(b, vars, a, from);
+  hit = false;
+  for l in from {
+    if links.place[links.group[l]!]! {
+      hit = true;
+    }
+  }
+  hit
+}
+
+// The `&` parameters of a plain value of `d`, as a mask, where `d` stands in a file of its own.
+fn link_params(b: ir::Bundle, d: integer) -> integer {
+  def = b.data.definitions[d]!;
+  if len(def.attributes) > 63 || opt_names::is_stdlib(def) || per_file::is_made_for_calls(def) {
+    return 0;
+  }
+  mask = 0;
+  for a in def.attributes {
+    if plain_link(a.typedef[0] ?? ir::TyVoid) {
+      mask = mask | (1 << a#index);
+    }
+  }
+  mask
+}
+
+// Has `d` no form that takes its links as store places (`no_place_form`)?
+pub fn carries_none(b: ir::Bundle, d: integer) -> boolean {
+  places = link_params(b, d);
+  asked: vector<text> = [];
+  places != 0 && refuses(b, d, places, asked)
+}
+
+// Can `d` not be written with the store places `places`: a link of it may name one of them and a
+// variable, or it hands one on to a function that cannot take it?  A function value may run any
+// function, so a place handed to one counts as well.  `asked`: the pairs asked before.
+fn refuses(b: ir::Bundle, d: integer, places: integer, asked: &vector<text>) -> boolean {
+  said = own::placed_fact(b, d, "no_place_form");
+  if said != null {
+    return said! != own::ABSENT;
+  }
+  key = "{d}:{places}";
+  body = b.data.bodies[d]!;
+  if asked.contains(key) || len(body.code) == 0 || body.code[0]! is NdNull {
+    return false;
+  }
+  asked += [key];
+  vars = body.variables.variables;
+  links = links_of(b, d, places);
+  if links.mixed {
+    return true;
+  }
+  hit = false;
+  next_d: vector<integer> = [];
+  next_places: vector<integer> = [];
+  opt_non_sentinel::walk(body.code[0]!, fn(node: ir::Node) {
+    match node {
+      NdCallRef { var: _, args } => for a in args {
+        if hands_place(b, vars, links, a) { hit = true; }
+      },
+      NdCall { def_nr, args } => {
+        attrs = b.data.definitions[def_nr]!.attributes;
+        handed = 0;
+        for a in args {
+          i = a#index;
+          if i < 63 && i < len(attrs) && plain_link(attrs[i]!.typedef[0] ?? ir::TyVoid) && hands_place(b, vars, links, a) {
+            handed = handed | (1 << i);
+          }
+        }
+        if handed != 0 {
+          // Between files every link of the callee is a place; within one, each that is.
+          apart = link_params(b, def_nr);
+          near = b.data.definitions[d]!.position.file == b.data.definitions[def_nr]!.position.file;
+          next_d += [def_nr];
+          next_places += [if apart == 0 || near { handed } else { apart }];
+        }
+      },
+      _ => {},
+    }
+  });
+  for n in next_d {
+    if !hit && refuses(b, n, next_places[n#index]!, asked) {
+      hit = true;
+    }
+  }
+  hit
+}
