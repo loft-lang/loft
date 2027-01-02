@@ -2505,10 +2505,13 @@ impl Run<'_> {
             }
             "OpDatabase" | "OpDatabaseNP" => {
                 let Some(r) = var0 else { return };
-                let site = Self::stores_of(&Self::pts(st, r))
-                    .into_iter()
-                    .find(|k| !k.older)
-                    .map_or(u32::MAX, |k| k.site);
+                let named = Self::stores_of(&Self::pts(st, r));
+                let site = named.iter().find(|k| !k.older).map_or(u32::MAX, |k| k.site);
+                // Null on some paths and a store on others, `r` names two stores now: the one made
+                // again in place, and the one this op makes where it was null.
+                let made = (self.site_of.get(&at).copied())
+                    .filter(|s| named.iter().any(|k| !k.older && k.site == *s))
+                    .unwrap_or(site);
                 let rn = self.var_name(r);
                 // A keyed re-mint clears the whole store its name holds
                 // (`Run::keyed_remint_container`): the record holding the field it views ends.
@@ -2545,7 +2548,7 @@ impl Run<'_> {
                     }
                     if matches!(g.get(r), Tgt::Node(n) if ended.contains(&n)) {
                         let old = g.get(r);
-                        let t = run.mint(&mut g, site);
+                        let t = run.mint(&mut g, made);
                         g.names.insert(r, t);
                         g.meta.kind.insert(r, Hold::Owns);
                         run.facts_bind(&mut g, r, t, old);
@@ -2565,7 +2568,7 @@ impl Run<'_> {
                             )
                         });
                     } else {
-                        let t = run.mint(&mut g, site);
+                        let t = run.mint(&mut g, made);
                         g.names.insert(r, t);
                         g.meta.kind.insert(r, Hold::Owns);
                         run.facts_bind(&mut g, r, t, Tgt::Null);

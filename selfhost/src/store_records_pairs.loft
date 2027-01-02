@@ -826,6 +826,8 @@ pub fn pair_arm_distinct(r: Run, args: vector<ir::Node>, dist_st: State?) -> Sta
   dist_st
 }
 
+// The SAME arm, as `pair_arm_distinct` the other.  Where neither is left the relation has lost the run
+// and the caller keeps both as they were (loft#3736's double free in a loop).
 pub fn pair_arm_same(r: Run, args: vector<ir::Node>, same_st: State?) -> State? {
   if same_st == null || len(args) < 2 {
     return same_st;
