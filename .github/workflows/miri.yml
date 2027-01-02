@@ -672,8 +672,12 @@ jobs:
           -E 'not (test(fill_rs_up_to_date) | test(n9_generated_fill_matches_src) |
           test(native_rs_functions_up_to_date) |
           test(a_private_scope_end_hook_in_a_library_runs) |
-          test(a_delegating_producer_binds_its_companion_cleanly)${{ matrix.extra_filter }})'
-          # ^ the same two the ASan sweep above excludes, for the same reason and not a
+          test(a_delegating_producer_binds_its_companion_cleanly) |
+          test(the_header_sweep_declares_what_every_corpus_program_ends_with)${{ matrix.extra_filter }})'
+          # ^ The last one parses the whole corpus in ONE test, past this profile's time limit
+          #   under ASan; the suite's chunks here and the per-file scan below parse those
+          #   programs too, and the sweep's own answer is checked by the ordinary test run.
+          # The two before it are the same two the ASan sweep above excludes, for the same reason and not a
           #   new one: each spawns the loft binary on BOTH backends, and the `--native`
           #   leg makes the spawned run BUILD native artifacts (the `--native` runtime, a
           #   library cdylib).  That build cannot resolve loft's proc-macro deps under
