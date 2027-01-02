@@ -213,32 +213,35 @@ fn has_body(b: ir::Bundle, d: integer) -> boolean {
 
 // The lambda a closure build (`fn_ref_with_closure`) makes, -1 for any other node.
 pub fn built_lambda(n: ir::Node, nd: integer) -> integer {
-  d = match scope_fn::unspan(n) {
-    NdBlock { block } => lambda_of(block[0]!),
+  match n {
+    NdSpan { inner } => built_lambda(inner, nd),
+    NdBlock { block } => {
+      d = lambda_of(block[0]!);
+      if d < nd { d } else { -1 }
+    },
     _ => -1
-  };
-  if d < nd { d } else { -1 }
+  }
 }
 
+// (The block's name first: it is asked of every block of the program, and the statement looked at
+// after it is a copy.)
 fn lambda_of(bl: ir::Block) -> integer {
-  if len(bl.operators) == 0 {
+  in_field = bl.name == "fn_ref_field_set" || bl.name == "fn_ref_field_replace";
+  if !(in_field || bl.name == "fn_ref_with_closure") || len(bl.operators) == 0 {
     return -1;
   }
   last = scope_fn::unspan(bl.operators[-1]!);
+  if !in_field {
+    return match last { NdFnRef { def_nr } => def_nr, _ => -1 };
+  }
   // Built in place in a function field: the last statement writes the lambda's number.
-  if bl.name == "fn_ref_field_set" || bl.name == "fn_ref_field_replace" {
-    return match last {
-      NdBlock { block: number } => match scope_fn::unspan(number[0]!.operators[0] ?? ir::NdNull) {
-        NdSet { inner } => match scope_fn::unspan(inner) { NdInt { n: d } => d, _ => -1 },
-        _ => -1
-      },
+  match last {
+    NdBlock { block: number } => match scope_fn::unspan(number[0]!.operators[0] ?? ir::NdNull) {
+      NdSet { inner } => match scope_fn::unspan(inner) { NdInt { n: d } => d, _ => -1 },
       _ => -1
-    };
+    },
+    _ => -1
   }
-  if bl.name != "fn_ref_with_closure" {
-    return -1;
-  }
-  match last { NdFnRef { def_nr } => def_nr, _ => -1 }
 }
 
 // Can a value of `t` hold a record of one of `types`, or be a part of one?
