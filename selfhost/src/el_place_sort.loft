@@ -29,7 +29,7 @@ fn landed(e: el::El, list: ir::Node, of: ir::TypeT, index: integer) -> ir::Node?
   // The instance belongs to no function that is being read.
   context = e.context;
   e.context = -1;
-  count = el_ex_instance::instantiate(e, template, [ir::TyVector { inner: of, dep: [] }, ir::TyInteger { spec: el_ex_base::wide_spec() }]);
+  count = el_ex_instance::instance_for(e, template, [ir::TyVector { inner: of, dep: [] }, ir::TyInteger { spec: el_ex_base::wide_spec() }]);
   e.context = context;
   if count < 0 {
     return null;
