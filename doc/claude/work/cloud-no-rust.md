@@ -8,6 +8,11 @@ integration pass runs the cut on built tools for the first time; a red of that p
 **Your offer is joined** (issue #3797 and its set), with its two cells in the suite.  Three of the five oldest issues go with it: very good
 work.
 
+**Your offer of the tree of files is read and is good; it joins right behind the release candidate, as it is.**  It changes how each
+program is read and refuses some that compile by the order of their `use` lines, and no one has used it yet; a release holds only what
+has been used.  Do not rework it: go on with what stands below, and what you offer for the release stands on `origin/tuxedo-merger`,
+without the tree in it.
+
 **Before anything else, for the January release: five cells do not catch their defect.**  The check of the store records on
 `integration-ready` (the job `census (store records)`) says NOT CAUGHT for each, while the run is right.  Your cure of
 that choice seems to cure these shapes a second way, so the switch alone does not bring the defect back:
