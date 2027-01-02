@@ -308,9 +308,10 @@ pub fn settle_circle_returns(e: el::El) {
 
 // Pass 2 read the body of `d`: a parameter only pass 1's borrows named leaves the return again
 // where every exit answers the function's own buffer (`fn cp(h: S) -> S { k = h; k }`: `k` is
-// built in the buffer, a copy of `h`).  An exit of any other form keeps it, and so does a function whose answer a
-// caller above it took for that view already: the caller gives the record an owner for what the return names
-// (`scope_witness::copies_what_it_names`), and without the name nobody released it.
+// built in the buffer, a copy of `h`).  An exit of any other form keeps it.  A function whose answer a caller above
+// it took for that view already names it after all, also where reading the body took the name out: the caller gives
+// the record an owner for what the return names (`scope_witness::copies_what_it_names`), and without the name nobody
+// released it.
 pub fn settle_late_borrows(e: el::El, vars: el_vars::Vars, d: integer) {
   if e.first_pass || len(e.answer_flows) == 0 {
     return;
@@ -326,7 +327,13 @@ pub fn settle_late_borrows(e: el::El, vars: el_vars::Vars, d: integer) {
       late += [for p in f.params { p.param }];
     }
   }
-  if len(late) == 0 || e.circles.lent.contains(d) {
+  if len(late) == 0 {
+    return;
+  }
+  if e.circles.lent.contains(d) {
+    ret = return_of(e, d);
+    named = el_types::deps(ret);
+    e.b.data.definitions[d].returned = [el_types::with_deps(ret, named + [for p in late if !named.contains(p) { p }])];
     return;
   }
   exits: vector<ir::Node> = [df_body.code[0]!];
