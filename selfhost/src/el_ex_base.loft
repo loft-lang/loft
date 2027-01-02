@@ -738,6 +738,17 @@ pub fn calls_an_answered_value(vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+// Is `n` a call through a function value — bare (`NdCallRef`), or wrapped in the block that
+// reads the function value out of a capture (`captured_fn_ref_call`), a field or an element
+// (`fn_call_tmp`), or a `&fn` link (`fnlink`)?
+pub fn is_value_call(n: ir::Node) -> boolean {
+  call = match el_ir::unspan(n) {
+    NdBlock { block: cb } => if (cb[0].name == "captured_fn_ref_call" || cb[0].name == "fn_call_tmp" || cb[0].name == "fnlink") && len(cb[0].operators) > 0 { el_ir::unspan(cb[0].operators[-1]!) } else { el_ir::unspan(n) },
+    _ => el_ir::unspan(n)
+  };
+  call is NdCallRef
+}
+
 // What a call through a function value answers, as its slot's `fn(…) -> τ` declares it: `τ` for
 // a call through a value (or the block a call through a capture is), null for anything else.
 pub fn value_call_answer(vars: el_vars::Vars, n: ir::Node) -> ir::TypeT? {
