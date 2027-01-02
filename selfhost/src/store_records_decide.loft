@@ -665,6 +665,12 @@ pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
         dp = decide_distinct_plain(r, a, st);
         dist_st = store_records_pairs::pair_arm_distinct(r, a, dp.t_st);
         same_st = store_records_pairs::pair_arm_same(r, a, dp.f_st);
+        // One arm of a test runs: a relation with no combination for either has lost the run and
+        // decides nothing (loft#3736; `LOFT_RECORDS_NO_ARM_LEFT=1` ends the walk here).
+        if dist_st == null && same_st == null && !env_on("LOFT_RECORDS_NO_ARM_LEFT") {
+          dist_st = dp.t_st;
+          same_st = dp.f_st;
+        }
         xv = if len(a) > 0 { operand_var(r, a[0]!) } else { null };
         wv = if len(a) > 1 { operand_var(r, a[1]!) } else { null };
         if xv != null && wv != null && same_st != null {
