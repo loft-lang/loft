@@ -1755,9 +1755,12 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   if copy_into >= 0 {
     dd = el_ir_ask::heap_def(el_vars::tp(vars, copy_into));
     vd = el_ir_ask::heap_def(el_vars::tp(vars, v));
-    if dd >= 0 && vd >= 0 && el_ex_bind::copies_as(e, dd, vd) && !(el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == vd) {
+    if dd >= 0 && vd >= 0 && el_ex_bind::copies_as(e, dd, vd) {
       el_vars::make_independent(vars, copy_into, v);
-      bare = el_types::without_deps(el_types::base(el_vars::tp(vars, copy_into)));
+      // `@FR-C-Var` — a name typed as a variant, bound to its enum's value, widens to the enum
+      // (`@FR-N-Join`) or is refused where it is declared: the value keeps its own type.
+      widens = el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == vd;
+      bare = el_types::without_deps(el_types::base(el_vars::tp(vars, if widens { v } else { copy_into })));
       return ex(ir::NdVar { n: v }, if t is TyOptional { ir::TyOptional { inner: bare } } else { bare });
     }
   }

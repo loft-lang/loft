@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A name that widens from a variant to its enum owns what it gets (loft#3802)
+
+`(B-Copy)`, `(C-Var)`, both halves.  `Parser::parse_var` makes the target of `own = e` independent of `e`.  Where `own` still
+had a variant's type and `e` the enum's, the whole arm was skipped, to let the value keep its own type; `own` then kept its
+link to `e`, and a closure over `own` was taken to hold the store of `e`, whose release was left out.  The arm runs for that
+bind too and answers the enum's type.  `lost-write` sees such a name as it sees one declared with the enum's type: a first
+value that nothing reads is reported now.
+
 ### A local with an owner witness owes no release of its own (loft#3801)
 
 `(O-Witness)`, `(L-CapOwn)`, both halves.  `get_free_vars` released a witnessed local once more where no closure record was
