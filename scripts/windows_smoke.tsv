@@ -269,6 +269,8 @@ scripts/receipts_ci.py	--help
 scripts/reference-review.py	--help
 scripts/release_compare.py	--help
 scripts/release_compare_test.py	--help
+scripts/release_issues.py	--help
+scripts/release_issues_test.py	--help
 scripts/registry-heartbeat.sh	--help
 scripts/registry-sign.sh	--help
 scripts/registry-signer-lib.sh	--help
