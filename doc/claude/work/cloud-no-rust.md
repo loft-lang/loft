@@ -14,7 +14,7 @@ promises, and the instructions of both where you can count them.
 
 **Before anything else: offer your cure of issue #3797**, with issues #3349 and #3798 to #3800 as far as they are ready.  The last
 release answers that program right when interpreted, so the January release wants the cure, and waits at most a day for it.
-Leave out what is not finished, and the change of the allocation limits: the owner decides that number.
+Leave out what is not finished.  The allocation limit of the standard library is set on `tuxedo-merger`, so take that row from there.
 
 **First, seven programs that only loft in loft gets wrong** (red in the four corpus jobs of pull request #3792).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
 - `B-Copy/3706-a-copy-is-told-from-its-place-wherever-the-test-stands`: refused, interpreted and compiled.
