@@ -1201,6 +1201,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // An argument that is a variable is borrowed itself; any other value lends what its own
     // type borrows (a literal its store, `resolve_deps`) — except into a `τ?` result, whose
     // borrows Rust keeps only for variables (1a-parser.md § Rust accidents).
+    if !e.first_pass && d != e.context && visible_dep && !e.circles.lent.contains(d) {
+      e.circles.lent += [d];
+    }
     for i in el_types::deps(rp) {
       if i < len(list) && !refused_callee {
         match el_ir::unspan(list[i]) {
