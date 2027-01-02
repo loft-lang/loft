@@ -21,6 +21,13 @@ slice, a list pattern and its rest read the item as `get_val` does; and an insta
 what a called function value's type says of its answer.  The loft half has the same two writers in `el_ex_object.loft`,
 and carries the forms it refused by name.  A choice with one capturing arm is refused whichever arm runs.
 
+### A write into an answered list is a lost write (loft#3716)
+
+`scan_lost_temp_writes` asked the return type which parameter an answer copies.  Of a list the type names the buffer, so
+`copied_list_params` asks the body for an exit that empties the buffer, appends one list and answers it; a body that is
+not there (a file placed from its header) and a call through a function value leave the write unreported.
+`answering_call` finds the call behind a projection, a compound write's place and an `inline_container`.
+
 ### One reading for the two ops that copy a record (loft#3779, loft#3787)
 
 `(H-Move)`, `(H-Copy-Refuse)`, `(H-Spent)`, both halves.  A field that holds the number of its record is written with
