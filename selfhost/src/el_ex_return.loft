@@ -1424,7 +1424,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // (A call through a function value answers a record of no buffer this frame knows: `ref_return`
   // takes no decision at a `return` of one — `return f(4)` is handed up as it is, and the caller
   // releases what it is handed, `@FR-O-Opaque`.)
-  if el_ir::unspan(x) is NdCallRef {
+  if el_ex_base::is_value_call(x) {
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
   // (`ref_return`'s `ls` for a literal is empty: no promotion on the first pass, and none on the

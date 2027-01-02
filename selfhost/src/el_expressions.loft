@@ -1793,17 +1793,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // each arm copied into the buffer (`Bind`), a nullable local's only where present.
       if_copied = false;
       // A call through a function value a PARAMETER holds took `MaterializeView` above; one a
-      // local holds, or read off a field or an element (`fn_call_tmp`), is handed up as it stands:
-      // `ref_return` takes no promotion (`unpromoted`, `last=other` / `last=fn_call_tmp`).
-      // (A struct enum's or a `τ?` result's answer is copied into the buffer, as before.)
+      // local holds, or read off a field, an element, a capture or a `&fn` link (`fn_call_tmp`,
+      // `captured_fn_ref_call`, `fnlink`), is handed up as it stands: `ref_return` takes no
+      // promotion (`unpromoted`, `last=other` / `last=fn_call_tmp`, `@FR-O-Opaque`).
       plain_rec = el_types::struct_enum_def(result) < 0 && !(result is TyOptional);
-      // (…and so is one answering a `τ?` record: the tail's answer is the caller's as it stands,
-      // `AsIs` — a parameter's call took `MaterializeView` above.)
-      if built == null && el_types::struct_enum_def(result) < 0 && result is TyOptional && el_ir_ask::body_tail(code) is NdCallRef && !el_ex_base::calls_a_fnref_parameter(vars, el_ir_ask::body_tail(code)) {
-        built = code;
-        arms_answer = true;
-      }
-      if built == null && plain_rec && (el_ir_ask::body_tail(code) is NdCallRef || match el_ir::unspan(el_ir::last(match code { NdBlock { block: fcb } => fcb[0].operators, _ => [] })) { NdBlock { block: fct } => fct[0].name == "fn_call_tmp", _ => false }) {
+      if built == null && ((el_ex_base::is_value_call(el_ir_ask::body_tail(code)) && !el_ex_base::calls_a_fnref_parameter(vars, el_ir_ask::body_tail(code))) || (plain_rec && el_ir_ask::body_tail(code) is NdCallRef)) {
         built = code;
         arms_answer = true;
       }
