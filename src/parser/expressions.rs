@@ -8191,7 +8191,7 @@ use a separate collection or add after the loop"
             let held = self.capture_record_holds(var_nr);
             if !held
                 && crate::env_once!(std::env::var_os("LOFT_NO_SLICE_COPY").is_none())
-                && crate::data::is_scalar(&elm_tp)
+                && Self::copied_as_bytes(&elm_tp)
                 && !self.is_type_var_element(&elm_tp)
                 && let Value::Iter(_, init, _, _) = code.clone()
                 && let Some((subject, lo_var, hi_var)) = self.slice_plan(&init)
@@ -8462,8 +8462,7 @@ use a separate collection or add after the loop"
                 return Type::Void;
             }
             // (3) emit clear + append on the destination field.
-            let dn = self.data.type_def_nr(&elm_tp);
-            let rec_tp = Value::Int(i32::from(self.data.def(dn).known_type()));
+            let rec_tp = Value::Int(self.append_elem_tp(&elm_tp));
             // A `vector<T>?` field (`.base()` above) takes the same two ops: the clear
             // releases what it held and leaves it present, absent or not.
             let clear = self.cl("OpClearVector", std::slice::from_ref(to));
@@ -16950,6 +16949,12 @@ use a separate collection or add after the loop"
         })
     }
 
+    /// `@FR-H-Stride` — are an item's bytes all there is of it, so a range is copied in one
+    /// block?  A scalar's are, and so is the number a list keeps of a function.
+    fn copied_as_bytes(elm_tp: &Type) -> bool {
+        crate::data::is_scalar(elm_tp) || matches!(elm_tp.base(), Type::Function(..))
+    }
+
     /// The block-copy form of a scalar-element slice bound to `var_nr` (@PLN174 F4a): the
     /// slice prelude `init` (the clamped bounds), then ONE `OpSliceVector` from `subject`
     /// over `lo_var..hi_var` into the local — the statements `materialize_iterator` puts
@@ -17052,6 +17057,9 @@ use a separate collection or add after the loop"
         // — an absent element stays absent through the copy.
         if matches!(elm_tp.base(), Type::Vector(_, _)) {
             ops.push(self.cl("OpCopyRecord", &[src, Value::Var(elm_var), element_id]));
+        } else if matches!(elm_tp.base(), Type::Function(..)) {
+            // The element holds the function's number (`fn_ref_slot_dnr`), as a literal's does.
+            ops.push(self.fn_element_put(Value::Var(elm_var), Value::Int(0), &src, &elm_tp));
         } else if self.is_type_var_element(&elm_tp) {
             // @FR-G-Mono — a TYPE VARIABLE's element is written in the shape the append
             // `v += [x]` writes it (`OpCopyRecord(src, elm, row)` on the fresh element),
@@ -17339,7 +17347,7 @@ use a separate collection or add after the loop"
             // keeps the loop everywhere — the A/B.
             let bulk = crate::env_once!(std::env::var_os("LOFT_NO_SLICE_COPY").is_none());
             if bulk
-                && crate::data::is_scalar(&elm_tp)
+                && Self::copied_as_bytes(&elm_tp)
                 && !self.is_type_var_element(&elm_tp)
                 && let Some(plan) = self.slice_plan(&init)
             {

@@ -1439,6 +1439,14 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list of functions takes every operation a list has.**  `f.insert(0, g)` put another function of the list in the new
+place, `f.reverse()` mixed up the items or stopped the program, and a slice, `f[0] = f[2]!`, `f[0] = if c { g } else { h }`
+and `[for … { g }]` stopped it too or did not compile.  They now move and write whole items, in a generic function too.
+A function that captures something is still refused as an item of a list, as in `[g]`; for these forms that is now
+said, where the program stopped or called with what was captured gone.  That holds for a choice with one such arm too,
+`f[0] = if c { capturing } else { plain }`, also where that arm is never taken: store a plain function, or make the
+choice where the function is called (loft#3737).
+
 **A `reference<D>` somewhere in the program no longer makes a `D?` field drop its value twice.**  After `h.own = make()` the `drop`
 ran at once, while the field still held the value, and again at the end of `h`.  A recursive field did the same with a value that
 had a name.  And `h.own = o.own` between two parameters is accepted again for a type with an `operator copy` (#3779).

@@ -2167,6 +2167,8 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           TySingle => "OpConvBoolFromSingle",
           TyCharacter => "OpConvBoolFromCharacter",
           TyEnum { is_ref } => if is_ref { "" } else { "OpConvBoolFromEnum" },
+          // (A function's number says it is there, as a concrete `f[0]!` asks.)
+          TyFunction => "OpConvBoolFromInt",
           _ => ""
         };
         if conv != "" {

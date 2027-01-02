@@ -10,6 +10,17 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A list item that is a function is its four-byte number, for every writer (loft#3737)
+
+An item of `vector<fn(…)>` is the function's number (`@FR-H-Stride`, `@C116`); the value in a local also has a closure.
+Each operation that reads, moves or writes an item had its own idea of the two.  `element_store_size` asks the element's
+row, so `insert` and `reverse` step by four; every write of one item goes through `fn_element_write`, which refuses a
+value with captures and projects the number; a slice of functions is copied as bytes (`copied_as_bytes`); a walk over a
+slice, a list pattern and its rest read the item as `get_val` does; and an instance of a generic writes through
+`fn_element_put`.  `fn_ref_source_captures` also asks a block's last value, both arms of an `if`, a member of a tuple and
+what a called function value's type says of its answer.  The loft half has the same two writers in `el_ex_object.loft`,
+and carries the forms it refused by name.  A choice with one capturing arm is refused whichever arm runs.
+
 ### One reading for the two ops that copy a record (loft#3779, loft#3787)
 
 `(H-Move)`, `(H-Copy-Refuse)`, `(H-Spent)`, both halves.  A field that holds the number of its record is written with
