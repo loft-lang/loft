@@ -833,8 +833,8 @@ differently and only a cell could ever have caught the claim.
 
 | chapter source | reviewed through | commit |
 |---|---|---|
-| `default` | 2027-01-01 | `8a54de26e0` |
-| `doc/00-vs-python.html` | 2027-01-01 | `8a54de26e0` |
+| `default` | 2027-01-02 | `cc0ef76c17` |
+| `doc/00-vs-python.html` | 2027-01-02 | `006e58b985` |
 | `doc/00-vs-rust.html` | 2026-12-25 | `a297de5b33` |
 | `doc/install.html` | 2026-12-25 | `e32eb46329` |
 | `doc/roadmap.html` | 2026-12-25 | `e32eb46329` |
@@ -860,7 +860,7 @@ differently and only a cell could ever have caught the claim.
 | `tests/docs/22-time.loft` | 2026-11-29 | `0c1e2c8408` |
 | `tests/docs/23-safety.loft` | 2027-01-01 | `8a54de26e0` |
 | `tests/docs/24-json.loft` | 2027-01-01 | `8a54de26e0` |
-| `tests/docs/25-generics.loft` | 2027-01-01 | `8a54de26e0` |
+| `tests/docs/25-generics.loft` | 2027-01-02 | `006e58b985` |
 | `tests/docs/26-closures.loft` | 2026-12-25 | `d80d3f343c` |
 | `tests/docs/27-coroutines.loft` | 2027-01-01 | `8a54de26e0` |
 | `tests/docs/28-tuples.loft` | 2027-01-01 | `8a54de26e0` |
