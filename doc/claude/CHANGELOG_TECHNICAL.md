@@ -17,8 +17,9 @@ are its own to release; what it had handed over at a rebind (`p__own`) was relea
 `src/scopes/displaced_owner.rs` walks the paths of a frame and says of each owner slot whether the local still names the
 value when the record is displaced.  Where it never does, the displaced record's owner slot is released with it; where the
 value is handed over at the rebind, the rebind does it.  A value that some paths still name is copied into the record
-(`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has no owner slot,
-so each of them owns its copy or none does.  A hook runs at the release of the last holder, ahead of the copy that a later
+(`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has owner slots for the
+first function's captures alone, so each of them owns its copy or none does.  A value that cannot be copied waits for the
+rebind only where its slot has an owner slot beside it, and goes to the record at the build elsewhere.  A hook runs at the release of the last holder, ahead of the copy that a later
 closure takes aside.  No comparison is emitted that was not there.  Still open: a value that cannot be copied (it is written,
 or has a hook) in a union record, or one whose closure is built on some paths only.  Switch:
 `LOFT_NO_DISPLACED_OWNER_RELEASE=1`.
