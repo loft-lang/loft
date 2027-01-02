@@ -406,7 +406,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
             ev_ld = if ev_rd >= 0 { ev_rd } else { ev_vid };
             evfs = match e.p.nodes[evit2] { SStructLit { fields: lfs } => lfs, _ => [] };
             el_ex_literal::name_fields(e, ev_ld, evfs);
-            evbody = el_ex_into::fields_at(e, vars, evelm2, evat2, ev_ld, evfs);
+            evbody = el_ex_into::fields_at(e, vars, evelm2, evat2, ev_ld, evfs, lit_node: evit2);
             if evbody == null {
               return ex(ir::NdNull, ir::TyVoid);
             }
@@ -753,7 +753,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         el_ex_literal::first_pass_fields(e, vars, vvd, vvfs);
         continue;
       }
-      vvbody = el_ex_into::fields_at(e, vars, elm, at, vvd, vvfs);
+      vvbody = el_ex_into::fields_at(e, vars, elm, at, vvd, vvfs, lit_node: it);
       if vvbody == null {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -778,7 +778,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         SStructLit { fields: fs } => { fields = fs; },
         _ => {}
       }
-      fl = el_ex_into::object_fields(e, vars, elm, sd, fields);
+      fl = el_ex_into::object_fields(e, vars, elm, sd, fields, lit_node: it);
       if fl == null {
         return ex(ir::NdNull, ir::TyVoid);
       }

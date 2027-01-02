@@ -101,7 +101,7 @@
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">yield_frame</a></span>()</code></pre>
-<p>Ends the current frame and hands control back to the host's frame loop: in the browser the next animation frame, under the interpreter the loop that resumes the program.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; <code>gl_swap_buffers</code> ends a frame the same way. A <code>--native</code> build has no host loop to return to: there the call returns at once and the program runs straight through.</p>
+<p>Ends the current frame and hands control back to the loop that runs the program under the interpreter; in a page that runs the interpreter, that is the next animation frame.  A frame-driven program — an animation, a game loop — calls it once per frame, so it runs and is tested without a graphics backend; <code>gl_swap_buffers</code> ends a frame the same way. A compiled program (<code>--native</code>, <code>--html</code>) has no such loop: there the call returns at once and the program runs straight through, so a page that draws ends its frame with a swap.</p>
 </div>
 
   </article>

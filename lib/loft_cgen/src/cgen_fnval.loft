@@ -17,6 +17,7 @@ use cgen_room;
 use cgen_tables;
 use cgen_names;
 use cgen_place;
+use cgen_value;
 use opt_names;
 use cgen_natives;
 use cgen_types;
@@ -310,6 +311,8 @@ fn dispatch_arm(x: Cx, value: integer, d: integer, ret: text, buf: boolean, plac
   rb_used = false;
   n_visible = len([for a0 in def.attributes if !a0.hidden && a0.name != "__closure" { 1 }]);
   flags = 0;
+  // `@FR-R-ValueRecord`'s pointer clause: a tuple the callee takes by address.
+  by_ptr = cgen_value::vr_ptr_params(x, d);
   for a in def.attributes {
     t = a.typedef[0] ?? ir::TyVoid;
     if a.name == "__closure" {
@@ -323,7 +326,7 @@ fn dispatch_arm(x: Cx, value: integer, d: integer, ret: text, buf: boolean, plac
       if a#index < 63 && (places[visible] ?? false) {
         mask = mask | (1 << a#index);
       }
-      args += ["a{visible}"];
+      args += [if by_ptr.contains(a#index) { "&a{visible}" } else { "a{visible}" }];
       visible += 1;
     } else if (match binds::base(t) { TyRefVar { inner } => binds::base(inner) is TyText, _ => false }) {
       w = "w{len(buffers)}";

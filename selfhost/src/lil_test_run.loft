@@ -727,7 +727,11 @@ pub fn compile_bundle_with_placed(
           return null;
         }
         e.placed.scoped = true;
-        sb_res.errors += sandbox::judge_releases(e, b, sb_cfg, cap_info);
+        for rerr in sandbox::judge_releases(e, b, sb_cfg, cap_info) {
+          if !sb_res.errors.contains(rerr) {
+            sb_res.errors += [rerr];
+          }
+        }
         if with_headers {
           header_write::write_or_check_headers(b, parsed, e.placed);
           el_headers::write_diagnostics(e, b);
