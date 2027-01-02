@@ -301,9 +301,20 @@ fn plan(
     // one path and another value on another: who ends the value is a fact of the run.
     // The same holds where two closures in fields read one value that the local then leaves.
     let displaced = super::displaced_owner::displaced_while_named(data, vars, code);
+    let copyable = |b: &Build, x: u16| {
+        !vars.is_argument(x) && refused(code, b, x, &builds, vars, data).is_none()
+    };
+    // (Of the closures that hold one value in fields, each takes a copy or none does.)
+    let outlived = |b: &Build, x: u16| b.field && displaced.outlived.contains(&(b.record, x));
     let unsettled = |b: &Build, x: u16| {
-        let pair = (b.record, x);
-        displaced.mixed.contains(&pair) || b.field && displaced.outlived.contains(&pair)
+        copyable(b, x)
+            && if outlived(b, x) {
+                builds.iter().all(|o| {
+                    !o.captures.iter().any(|c| c.1 == x) || !outlived(o, x) || copyable(o, x)
+                })
+            } else {
+                displaced.mixed.contains(&(b.record, x))
+            }
     };
     let none = displaced.mixed.is_empty() && displaced.outlived.is_empty();
     if parts.is_empty() && none && builds.iter().all(|b| b.at.loops.is_empty()) {
@@ -414,10 +425,7 @@ fn plan(
             plan.unread.insert(b.node, left_out.clone());
         }
         for &(_, x) in &b.captures {
-            if unsettled(b, x)
-                && !vars.is_argument(x)
-                && refused(code, b, x, &builds, vars, data).is_none()
-            {
+            if unsettled(b, x) {
                 plan.copies.entry(b.node).or_default().push(x);
                 continue;
             }
@@ -736,14 +744,22 @@ fn place(n: &mut Value, plan: &Plan, vars: &mut Function, data: &Data, copied: &
             return;
         }
     };
-    let mut at = 0;
-    while at < ops.len() {
+    // The plan knows a build by its address, which an insert ahead of it changes: read the whole
+    // list first.
+    let mut ahead_of: Vec<Vec<Value>> = Vec::with_capacity(ops.len());
+    for op in ops.iter_mut() {
         let mut ahead = Vec::new();
-        take(&mut ops[at], plan, vars, data, copied, &mut ahead);
-        place(&mut ops[at], plan, vars, data, copied);
-        let made = ahead.len();
-        ops.splice(at..at, ahead);
-        at += made + 1;
+        take(op, plan, vars, data, copied, &mut ahead);
+        place(op, plan, vars, data, copied);
+        ahead_of.push(ahead);
+    }
+    if ahead_of.iter().all(Vec::is_empty) {
+        return;
+    }
+    let was = std::mem::take(ops);
+    for (op, ahead) in was.into_iter().zip(ahead_of) {
+        ops.extend(ahead);
+        ops.push(op);
     }
 }
 

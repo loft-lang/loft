@@ -78,6 +78,8 @@ struct Paths<'a> {
     found: HashSet<(u16, u16)>,
     /// The pairs whose local is given another value while the closure may still be there.
     rebound: HashSet<(u16, u16)>,
+    /// Every capture of a struct by a closure.
+    captured: HashSet<(u16, u16)>,
     /// The record locals built in a struct's field.
     hosted: HashSet<u16>,
     /// The pairs where the closures of two such records hold one value at once.
@@ -179,6 +181,7 @@ impl Paths<'_> {
                         self.together.extend(twins);
                         self.together.insert((w, x));
                     }
+                    self.captured.insert((w, x));
                     armed.insert((w, x));
                     each.insert((w, x));
                 }
@@ -196,9 +199,9 @@ pub(super) struct Displaced {
     pub(super) named: HashSet<(u16, u16)>,
     /// Those among them whose local may also be given another value first, on another path.
     pub(super) mixed: HashSet<(u16, u16)>,
-    /// The closure may hold what it read after the local is given another value, and either
-    /// another closure holds it too or the field is one that several closures are written into,
-    /// whose record has no owner slots.
+    /// The closure may hold what it read after the local is given another value, and another
+    /// closure holds it too; or the field is one that several closures are written into, whose
+    /// record has no owner slots, and a write of it may displace or outlive the local's value.
     pub(super) outlived: HashSet<(u16, u16)>,
     /// The `mixed` pairs whose closure is there wherever the local is given another value.
     pub(super) handed_late: HashSet<(u16, u16)>,
@@ -226,21 +229,26 @@ pub(super) fn displaced_while_named(data: &Data, vars: &Function, code: &Value) 
         loops: Vec::new(),
         found: HashSet::default(),
         rebound: HashSet::default(),
+        captured: HashSet::default(),
         hosted,
         together: HashSet::default(),
         unsure: HashSet::default(),
     };
     paths.walk(code, Some((HashSet::default(), HashSet::default())));
+    // A record of several closures says nothing of what it owns, so they all own theirs or none does.
+    let united =
+        |p: &&(u16, u16)| record_of(vars, p.0).is_some_and(|r| data.def(r).is_union_record());
+    let left: HashSet<u16> = (paths.rebound.iter().chain(&paths.found))
+        .filter(united)
+        .map(|p| p.1)
+        .collect();
+    let mut outlived: HashSet<(u16, u16)> = (paths.captured.iter())
+        .filter(|p| united(p) && left.contains(&p.1))
+        .copied()
+        .collect();
+    outlived.extend(paths.rebound.intersection(&paths.together));
     Displaced {
-        outlived: paths
-            .rebound
-            .iter()
-            .filter(|p| {
-                paths.together.contains(p)
-                    || record_of(vars, p.0).is_some_and(|r| data.def(r).is_union_record())
-            })
-            .copied()
-            .collect(),
+        outlived,
         handed_late: (paths.found.intersection(&paths.rebound))
             .filter(|p| !paths.unsure.contains(p))
             .copied()
