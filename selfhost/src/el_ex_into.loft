@@ -1106,11 +1106,15 @@ pub fn skip_free_named(vars: el_vars::Vars, n: text) {
   }
 }
 
+pub fn check_literal_node(e: el::El, lit_node: integer, d: integer) {
+  el_diag::check_literal_node_visibility(e, lit_node, d);
+}
+
 // The literal's build into record local `v`: nulled, given a record of the struct's store type,
 // then its fields (`fields_at`).  Null when a field is refused.
-pub fn object_fields(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
+pub fn object_fields(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fields: vector<integer>, lit_node: integer = -1) -> vector<ir::Node>? {
   r = ir::NdVar { n: v };
-  body = fields_at(e, vars, v, r, d, fields);
+  body = fields_at(e, vars, v, r, d, fields, lit_node: lit_node);
   if body == null {
     return null;
   }
@@ -1580,7 +1584,10 @@ fn captures_a_record(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 #long "inherited"
-pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
+pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>, lit_node: integer = -1) -> vector<ir::Node>? {
+  if lit_node >= 0 {
+    el_diag::check_literal_node_visibility(e, lit_node, d);
+  }
   prev_fa_eh = vars.enum_hint;
   prev_fa_wlo = vars.wide_lit_ok;
   res = fields_at_inner(e, vars, v, r, d, fields);
@@ -2030,7 +2037,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           if !e.first_pass && rroot >= 0 && rroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, rroot) {
             literal_route(e, fe!, "literal_into_place=in_place(place)");
           }
-          built = fields_at(e, vars, v, place, vd, sub);
+          built = fields_at(e, vars, v, place, vd, sub, lit_node: fe!);
           if built == null {
             return null;
           }
@@ -2046,7 +2053,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             SStructLit { fields: fs } => { sub = fs; },
             _ => {}
           }
-          built = fields_at(e, vars, v, place, fd, sub);
+          built = fields_at(e, vars, v, place, fd, sub, lit_node: fe!);
           if built == null {
             return null;
           }

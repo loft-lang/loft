@@ -512,14 +512,14 @@ pub fn nullable_some_literal(e: el::El, vars: el_vars::Vars, syn: integer, node:
   if el_layout_ask::payload_has_home(e, sd) {
     c = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [w] });
     el_vars::set_skip_free(vars, c, "nullable_some_literal");
-    built_h = el_ex_into::fields_at(e, vars, c, ir::NdVar { n: c }, sd, fields);
+    built_h = el_ex_into::fields_at(e, vars, c, ir::NdVar { n: c }, sd, fields, lit_node: node);
     if built_h == null {
       return null;
     }
     list += [el_ir::v_set(c, el::cl(e, "OpChildRecInPlace", [payload, ir::NdInt { n: s_kt }])), ir::NdInsert { items: built_h! }, ir::NdVar { n: w }];
     return el_ir::v_block(list, ir::TyEnum { n: syn, is_ref: true, dep: [w] }, "NullableSome");
   }
-  built = el_ex_into::fields_at(e, vars, w, payload, sd, fields);
+  built = el_ex_into::fields_at(e, vars, w, payload, sd, fields, lit_node: node);
   if built == null {
     return null;
   }

@@ -3932,6 +3932,27 @@ pub fn refuse_building_a_name_only_type(e: el::El, d_nr: integer, at: integer) -
   false
 }
 
+// `@FR-F-Visible` — check a direct struct or variant literal node `lit_node` resolved to `d`
+// when it is built directly into a slot, field, or collection element without going through
+// `el_ex_object::object` or `el_ex_into::object_into`.
+pub fn check_literal_node_visibility(e: el::El, lit_node: integer, d: integer) {
+  if e.first_pass || lit_node < 0 || d < 0 {
+    return;
+  }
+  match e.p.nodes[lit_node] {
+    SStructLit { at, name, member, base } => {
+      if base != null {
+        return;
+      }
+      qual_refused = member != "" && el::use_exists(e, name) && check_qualified_visibility(e, el::get_source(e, name), name, member, at);
+      if !qual_refused && !refuse_building_a_name_only_type(e, d, at) {
+        _ = check_visibility(e, if el::def(e, d).def_type == el::DT_ENUM_VALUE { "variant" } else { "literal" }, d, -1, at);
+      }
+    },
+    _ => {}
+  }
+}
+
 pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at: integer) -> boolean {
   if e.skip_next_vis {
     e.skip_next_vis = false;
