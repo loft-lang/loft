@@ -4513,10 +4513,15 @@ pub fn captured_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
         && let (Value::Var(c), Value::Int(slot)) = (record.unspan(), slot.unspan())
         && !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_PLACE").is_some())
     {
-        Some((*c, (u32::try_from(*slot).ok()? + 1) << 16))
+        capture_place(*c, *slot)
     } else {
         None
     }
+}
+
+/// The place [`captured_place`] answers for the capture at `slot` of the record `closure`.
+pub(crate) fn capture_place(closure: u16, slot: i32) -> Option<(u16, u32)> {
+    Some((closure, (u32::try_from(slot).ok()? + 1) << 16))
 }
 
 /// The one walk behind all three readers, so *what is a projection* has a single answer.

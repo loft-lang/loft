@@ -822,6 +822,11 @@ pub(super) struct ViewWalk<'a> {
     /// `@FR-P-Cap-View` — set while the walk looks for the statements that end a capture
     /// ([`Self::capture_keeps`]).
     keeps: Option<super::capture_keep::CaptureKeeps>,
+    /// What the calls write through closures, asked in the same walk.
+    closures: Option<(
+        &'a super::closure_reach::ClosureReach<'a>,
+        crate::parser::par_input::Frame<'a>,
+    )>,
     /// The captures `scopes::capture_keep` moved to a copy: no event reaches their bind.
     kept: HashSet<u16>,
     /// What belongs to a write through a capture (`capture_writes`).
@@ -1043,6 +1048,7 @@ impl ViewWalk<'_> {
             proven: super::index_proof::ProvenRemovals::of(code, data),
             reaim: None,
             keeps: None,
+            closures: None,
             kept: super::capture_keep::kept(code, function),
         }
     }
@@ -1050,27 +1056,31 @@ impl ViewWalk<'_> {
     /// `@FR-P-Cap-View` — the statements that end a capture read after them, each with the
     /// capture (`scopes::capture_keep`).
     pub(super) fn capture_keeps(
-        code: &Value,
-        function: &Function,
         data: &Data,
-        removed: &RemovedParams,
-        disturbed: Option<&DisturbedParams>,
+        d: u32,
+        (removed, disturbed, closures): (
+            &RemovedParams,
+            Option<&DisturbedParams>,
+            Option<&super::closure_reach::ClosureReach>,
+        ),
         database: &crate::database::Stores,
-        start_line: u32,
     ) -> super::capture_keep::CaptureKeeps {
+        let def_body = data.body(d);
+        let code = &def_body.code;
         let mut walk = Self::start(
             code,
-            function,
+            &def_body.variables,
             data,
             Some(removed),
             disturbed,
             Some(database),
-            start_line,
+            data.def(d).position.line,
             &[],
             None,
             true,
         );
         walk.keeps = Some(super::capture_keep::CaptureKeeps::default());
+        walk.closures = closures.map(|c| (c, crate::parser::par_input::Frame::of(data, d)));
         walk.walk_block(std::slice::from_ref(code));
         walk.keeps.unwrap_or_default()
     }
@@ -2627,7 +2637,8 @@ impl ViewWalk<'_> {
             n => matches!(n, Value::CallRef(..)),
         });
         let spared = self.states_of(&views);
-        let (hits, nulled) = self.call_disturbances(disturbed, stmt);
+        let (mut hits, nulled) = self.call_disturbances(disturbed, stmt);
+        self.add_written_by_closures(stmt, &mut hits);
         // @C193, @PLN236 C13 step 2 — a callee that only appends keeps every position: the links
         // an append written here would leave open are followed across the call too.
         let follow = self.reaim.is_some()
@@ -2673,6 +2684,26 @@ impl ViewWalk<'_> {
         }
         self.restore_states(spared.into_iter());
         self.release_followed(kept);
+    }
+
+    /// The places of this frame the calls in `stmt` write through a closure.
+    fn add_written_by_closures(&self, stmt: &Value, hits: &mut Vec<CallHit>) {
+        let Some((closures, frame)) = &self.closures else {
+            return;
+        };
+        if self.open.iter().all(Vec::is_empty) {
+            return;
+        }
+        stmt.walk(&mut |n| {
+            if matches!(n, Value::Call(..) | Value::CallRef(..)) {
+                let found = closures.written_by(frame, n);
+                hits.extend(
+                    found
+                        .into_iter()
+                        .map(|(place, at, d, pd)| (place, at, Some(d), pd, std::ptr::from_ref(n))),
+                );
+            }
+        });
     }
 
     /// The places of this frame the calls in `stmt` disturb, and those they write a null into.

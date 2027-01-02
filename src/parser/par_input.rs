@@ -34,12 +34,12 @@ pub(crate) struct ParBodyCheck {
 
 /// A function's code with every capture read as a variable: the one at `captures[i]` of the
 /// closure's record is number `vars.count() + i`.
-struct Frame<'a> {
-    def_nr: u32,
-    vars: &'a Function,
-    closure: Option<u16>,
-    captures: Vec<i32>,
-    code: Value,
+pub(crate) struct Frame<'a> {
+    pub(crate) def_nr: u32,
+    pub(crate) vars: &'a Function,
+    pub(crate) closure: Option<u16>,
+    pub(crate) captures: Vec<i32>,
+    pub(crate) code: Value,
 }
 
 /// The closures a piece of code runs or hands on: the function values it names, and the function
@@ -61,9 +61,9 @@ struct Ran {
 /// The functions a function value may be, and whether it may be one that nothing here names: a
 /// parameter, an element of a list, the answer of a call.
 #[derive(Clone, Default)]
-struct Functions {
-    known: Vec<u32>,
-    unknown: bool,
+pub(crate) struct Functions {
+    pub(crate) known: Vec<u32>,
+    pub(crate) unknown: bool,
 }
 
 impl Functions {
@@ -84,7 +84,7 @@ impl Functions {
         }
     }
 
-    fn join(mut self, other: Functions) -> Functions {
+    pub(crate) fn join(mut self, other: Functions) -> Functions {
         for d in other.known {
             if !self.known.contains(&d) {
                 self.known.push(d);
@@ -158,7 +158,7 @@ fn function_put<'v>(n: &'v Value, place: &Value, off: i32, data: &Data) -> Optio
 }
 
 impl<'a> Frame<'a> {
-    fn of(data: &'a Data, def_nr: u32) -> Frame<'a> {
+    pub(crate) fn of(data: &'a Data, def_nr: u32) -> Frame<'a> {
         let def_body = data.body(def_nr);
         let vars = def_body.variables();
         let mut frame = Frame {
@@ -172,7 +172,7 @@ impl<'a> Frame<'a> {
         frame
     }
 
-    fn with_captures_named(&mut self, code: &Value, data: &Data) -> Value {
+    pub(crate) fn with_captures_named(&mut self, code: &Value, data: &Data) -> Value {
         let mut out = code.clone();
         let Some(closure) = self.closure else {
             return out;
@@ -210,6 +210,18 @@ impl<'a> Frame<'a> {
             };
         });
         out
+    }
+
+    /// A piece of this function's own code, its captures read as the variables of this frame.
+    pub(crate) fn renamed(&self, code: &Value, data: &Data) -> Value {
+        let mut frame = Frame {
+            def_nr: self.def_nr,
+            vars: self.vars,
+            closure: self.closure,
+            captures: self.captures.clone(),
+            code: Value::Null,
+        };
+        frame.with_captures_named(code, data)
     }
 
     fn names_a_capture(&self, place: &Value) -> bool {
@@ -268,7 +280,11 @@ impl<'a> Frame<'a> {
     }
 
     /// `names` with every place one of them was made a name of.
-    fn with_places(&self, names: impl IntoIterator<Item = u16>, data: &Data) -> FxHashSet<u16> {
+    pub(crate) fn with_places(
+        &self,
+        names: impl IntoIterator<Item = u16>,
+        data: &Data,
+    ) -> FxHashSet<u16> {
         let mut out = FxHashSet::default();
         let mut todo: Vec<u16> = names.into_iter().collect();
         while let Some(v) = todo.pop() {
@@ -412,7 +428,7 @@ impl<'a> Frame<'a> {
     }
 
     /// The functions the value `of` may be.
-    fn functions(
+    pub(crate) fn functions(
         &self,
         of: &Value,
         given: &[(u16, Functions)],
@@ -465,7 +481,7 @@ impl<'a> Frame<'a> {
 
     /// The functions the variable `f` may be: what the caller gave for a parameter, else every
     /// value the function binds to it.
-    fn named_functions(
+    pub(crate) fn named_functions(
         &self,
         f: u16,
         given: &[(u16, Functions)],
@@ -715,17 +731,50 @@ fn written_params_given(
 
 /// Every function that builds the closure of lambda `d_nr`, with what each of its builds puts into
 /// the fields of the record.
-fn builders(d_nr: u32, data: &Data) -> Vec<(Frame<'_>, Vec<Vec<(i32, Value)>>)> {
-    let mut out = Vec::new();
+pub(crate) fn builders(d_nr: u32, data: &Data) -> Vec<(Frame<'_>, Vec<Vec<(i32, Value)>>)> {
+    let around = data.closure_builders.with_lazy(
+        || builders_of(data),
+        |by: Option<&mut Builders>| {
+            by.map_or_else(
+                || builders_of(data).remove(&d_nr),
+                |by| by.get(&d_nr).cloned(),
+            )
+        },
+    );
+    around
+        .unwrap_or_default()
+        .into_iter()
+        .map(|b| {
+            let around = Frame::of(data, b);
+            let fills = crate::use_analysis::closure_fills(&around.code, d_nr, data);
+            (around, fills)
+        })
+        .collect()
+}
+
+/// Per closure, the functions that build it.
+type Builders = crate::fxhash::FxHashMap<u32, Vec<u32>>;
+
+/// Look for the closures each function builds once, until dropped: [`builders`] reads the program
+/// for every question otherwise.
+pub(crate) fn builders_summary(data: &Data) -> crate::data::ScopedSpan {
+    data.closure_builders
+        .open(crate::data::Lazy::<Builders>::Pending)
+}
+
+fn builders_of(data: &Data) -> Builders {
+    let mut by = Builders::default();
     for b in 0..data.definitions.len() as u32 {
-        if crate::use_analysis::closure_fills(data.body(b).code(), d_nr, data).is_empty() {
-            continue;
-        }
-        let around = Frame::of(data, b);
-        let fills = crate::use_analysis::closure_fills(&around.code, d_nr, data);
-        out.push((around, fills));
+        data.body(b).code().walk(&mut |n| {
+            if let Some((built, _)) = crate::use_analysis::closure_build(n, data) {
+                let around = by.entry(built).or_default();
+                if !around.contains(&b) {
+                    around.push(b);
+                }
+            }
+        });
     }
-    out
+    by
 }
 
 /// The refusal of a `par` body that writes `name`, which its workers read off the source or a
@@ -767,6 +816,7 @@ impl Parser {
 
     /// `@FR-C-ParInput` — refuse every recorded `par` body that writes what the workers read.
     pub(crate) fn check_par_bodies(&mut self) {
+        let _builders = builders_summary(&self.data);
         for c in std::mem::take(&mut self.par_body_checks) {
             if (c.def_nr as usize) < self.data.definitions.len()
                 && let Some(message) = self.par_body_refusal(&c)

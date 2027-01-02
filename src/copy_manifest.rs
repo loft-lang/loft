@@ -193,6 +193,10 @@ fn with_via(var: &str, via: Option<&str>) -> String {
 /// Split a row's first field back into the name and the callee clause the sentence appends.
 fn peel_via(var: &str) -> (&str, String) {
     match var.split_once('\u{1}') {
+        // The name of a closure's function is the compiler's.
+        Some((name, callee)) if callee.starts_with("__lambda") => {
+            (name, " inside the call to a closure".to_string())
+        }
         Some((name, callee)) => (name, format!(" inside the call to `{callee}`")),
         None => (var, String::new()),
     }

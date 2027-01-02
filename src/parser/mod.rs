@@ -2887,7 +2887,7 @@ mod monomorph;
 mod named_arguments;
 mod nullable_slots;
 mod packages;
-mod par_input;
+pub(crate) mod par_input;
 mod parallel;
 mod passes;
 pub(crate) mod place_follow;
