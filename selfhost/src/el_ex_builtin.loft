@@ -249,7 +249,7 @@ pub fn sort_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>) ->
   inner = match el_types::peel_link(types[0] ?? ir::TyVoid) { TyVector { inner: vi } => vi, _ => ir::TyUnknown { n: 0 } };
   et = el_schema::content_type(e, inner);
   if et < 0 {
-    el::refuse(e, "a `sort` of a vector of this element type: {type_kind(inner)}");
+    el::refuse(e, "a `sort` of a vector of this element type: {el_types::type_kind(inner)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   ex(el::cl(e, "OpSortVector", [list[0], ir::NdInt { n: et }]), ir::TyVoid)
@@ -300,7 +300,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
   }
   et = el_schema::content_type(e, inner);
   if et < 0 {
-    el::refuse(e, "a `remove` from a vector of this element type: {type_kind(inner)}");
+    el::refuse(e, "a `remove` from a vector of this element type: {el_types::type_kind(inner)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // `@FR-Col-Group` (`group_elem_remove`, loft#1669): a vector member of a linked collection

@@ -136,7 +136,7 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
   // alias's width: its byte, short or 4-byte integer row (`database.byte` / `short`,
   // `narrow_io_part`).
   if (vt is TyReference && struct_ref(e, vt) < 0) || vt is TyEnum || vt is TyTuple || vt is TyOptional {
-    refuse_known(e, x.tp, "a file write of this value: {type_kind(x.tp)}");
+    refuse_known(e, x.tp, "a file write of this value: {el_types::type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   if !e.first_pass && struct_ref(e, vt) >= 0 {
@@ -183,7 +183,7 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
   }
   row = if cast_row >= 0 { cast_row } else { match vt { TyInteger { spec } => el_schema::int_part(e, spec, el::NONE, false), TyReference { n: rn } => el::def(e, rn).known_type, _ => el_schema::content_type(e, vt) } };
   if row < 0 {
-    el::refuse(e, "a file write of a value with no byte layout: {type_kind(x.tp)}");
+    el::refuse(e, "a file write of a value with no byte layout: {el_types::type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   if f >= 0 {
@@ -880,7 +880,7 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   }
   read = slice_read(e, vars, st, rev: rev);
   if read == null {
-    el::refuse(e, "a `for` over a vector slice of this element type: {type_kind(st.elem)}");
+    el::refuse(e, "a `for` over a vector slice of this element type: {el_types::type_kind(st.elem)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
@@ -996,7 +996,7 @@ fn slice_through_temp(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::
   if el_vars::rebind_must_mint(vars, v) {
     rows = vector_rows(e, elem, 0, true);
     if rows == null {
-      el::refuse(e, "a vector slice of this element type: {type_kind(elem)}");
+      el::refuse(e, "a vector slice of this element type: {el_types::type_kind(elem)}");
       return null;
     }
     items += el_ex_literal::literal_store(e, vars, v, rows!);
@@ -1092,7 +1092,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     rec = el_schema::content_type(e, elem);
   }
   if rows == null || rec < 0 || lov < 0 || hiv < 0 {
-    el::refuse(e, "a vector slice of this element type: {type_kind(elem)}");
+    el::refuse(e, "a vector slice of this element type: {el_types::type_kind(elem)}");
     return null;
   }
   r = rows!;
@@ -1155,7 +1155,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     root = amp_place_root(e, subj);
     read = slice_read(e, vars, SliceStart { init: init, subj: subj, idx: idx, elem: elem });
     if idx < 0 || root < 0 || read == null {
-      el::refuse(e, "a vector slice of this element type: {type_kind(elem)}");
+      el::refuse(e, "a vector slice of this element type: {el_types::type_kind(elem)}");
       return null;
     }
     // (A held call's elements borrow the work ref the call was bound to inside its block.)
@@ -1243,7 +1243,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     return ir::NdInsert { items: head + [el_ir::v_if(ir::NdVar { n: nflag }, absent_backing(e, vars, v, db, r), ir::NdInsert { items: copied })] };
   }
   if refill {
-    el::refuse(e, "a vector slice of this element type into the caller's buffer: {type_kind(elem)}");
+    el::refuse(e, "a vector slice of this element type into the caller's buffer: {el_types::type_kind(elem)}");
     return null;
   }
   sview = el::cl(e, "OpSliceView", [ir::NdVar { n: v }, subj, ir::NdVar { n: lov }, ir::NdVar { n: hiv }, ir::NdInt { n: rec }]);
@@ -1554,7 +1554,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     if msg != "" {
       el::diag_error(e, -1, msg);
     } else if !el_types::is_unknown(x.tp) {
-      el::refuse(e, "an index into something other than a vector: {type_kind(x.tp)}");
+      el::refuse(e, "an index into something other than a vector: {el_types::type_kind(x.tp)}");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1702,7 +1702,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   // A tagged `__nullable<S>` element is already the slot's spelling of `S?` (`@FR-L-Null-Tag`),
   // its absence read through the tag when it leaves the slot: wrapped, it is the `τ??`
   // `@FR-N-Idem` forbids, and a local bound to it is typed apart from a constant index's read.
-  tagged_elem = match t { TyEnum { is_ref } => is_ref && is_nullable_wrapper(e, t), _ => false };
+  tagged_elem = match t { TyEnum { is_ref } => is_ref && el_types::is_nullable_wrapper(e, t), _ => false };
   if may_miss && !(t is TyOptional) && !tagged_elem && !el_types::stores_nullable(e, t) {
     t = ir::TyOptional { inner: t };
   }
@@ -1799,7 +1799,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       if e.first_pass {
         continue;
       }
-      if el_d >= 0 && is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == struct_ref(e, el_types::peel_link(kx.tp)) {
+      if el_d >= 0 && el_types::is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == struct_ref(e, el_types::peel_link(kx.tp)) {
         ksd_n = el_ex_into::nullable_payload(e, el_d);
         kx = el_ex_slot::record_item(e, vars, kx, ir::TyReference { n: ksd_n, dep: [] }, it#index);
         ksome_d = el::variant_of(e, el_d, "Some");
@@ -1838,7 +1838,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
     // A literal of `S` onto the keyed member of a `vector<S?>` group, whose record is the tagged
     // `__nullable<S>` (`@FR-Col-Group`, `@FR-L-Null-Tag`): built as the present slot and copied
     // into the fresh element, as the vector member's append builds it (`parse_item`'s tagged arm).
-    if el_d >= 0 && sd != el_d && is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == sd {
+    if el_d >= 0 && sd != el_d && el_types::is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == sd {
       nb = el_ex_slot::nullable_some_literal(e, vars, el_d, it);
       if nb == null {
         return null;
@@ -2093,7 +2093,7 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
     lt = el::def(e, f).attributes[len(args)]!.typedef[0];
     lv = stored(e, vars, lx, lt);
     if lv == null {
-      refuse_known(e, lx.tp, "a keyed range limit of this type: {type_kind(lx.tp)}");
+      refuse_known(e, lx.tp, "a keyed range limit of this type: {el_types::type_kind(lx.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     args += [lv!];
@@ -2521,7 +2521,7 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
     if untyped_empty(a) || !el_types::is_unknown(a.tp) && !(el_types::base(a.tp) is TyBoolean) {
       ca = el_ex_pattern::condition(e, vars, a, spelled, el_ex_null::node_start(e, l));
       if ca == null {
-        el::refuse(e, "a `&&` or `||` operand that is not a boolean: {type_kind(a.tp)}");
+        el::refuse(e, "a `&&` or `||` operand that is not a boolean: {el_types::type_kind(a.tp)}");
         return ex(ir::NdNull, ir::TyBoolean);
       }
       a = ca!;
@@ -2529,7 +2529,7 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
     if untyped_empty(b) || !el_types::is_unknown(b.tp) && !(el_types::base(b.tp) is TyBoolean) {
       cb = el_ex_pattern::condition(e, vars, b, spelled, el_ex_null::node_start(e, r));
       if cb == null {
-        el::refuse(e, "a `&&` or `||` operand that is not a boolean: {type_kind(b.tp)}");
+        el::refuse(e, "a `&&` or `||` operand that is not a boolean: {el_types::type_kind(b.tp)}");
         return ex(ir::NdNull, ir::TyBoolean);
       }
       b = cb!;
@@ -2724,7 +2724,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     amp_bang_at = match e.p.nodes[n!] { SPostfix { at: bpat } => bpat, _ => -1 };
     a = if amp_bang_pe >= 0 { el_ex_assign::expression(e, vars, amp_bang_pe) } else { el_ex_assign::expression(e, vars, n!) };
     if amp_bang_pe >= 0 {
-      if is_nullable_wrapper(e, a.tp) {
+      if el_types::is_nullable_wrapper(e, a.tp) {
         ab_rx = el_ex_slot::read_through_tag(e, vars, a);
         if ab_rx != null {
           a = ex(ab_rx!.code, el_types::with_deps(el_types::peel_link(ab_rx!.tp), el_types::deps(a.tp)));
@@ -3052,7 +3052,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       el::diag_error(e, e.at, "a `&` to a tuple names a place — a tuple variable, a vector element or a struct field; a literal or a call result of tuple type is a value with no place for the link to name.  Bind it to a local and link that: `t = make(); c = &t;`");
       return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
     }
-    el::refuse(e, "a `&` reference to something other than a scalar or a vector place: {type_kind(el_types::base(a.tp))}");
+    el::refuse(e, "a `&` reference to something other than a scalar or a vector place: {el_types::type_kind(el_types::base(a.tp))}");
     // Refused; a link to a KEYED collection keeps Rust's type (`@FR-B-Ref-Uniform`: `&τ` is a
     // link to the place of any `τ`): unknown, the link's next use read its operand untyped, so
     // an append through it (`a = &h; a += [Row {…}]`) minted a `vector<Row>` Rust never has.
@@ -3394,7 +3394,7 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
   nm = el_types::elem_name(e, elm);
   if rows == null || (nm == "" && !(el_types::base(elm) is TyVector)) {
     if !el_types::is_unknown(elm) {
-      el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
+      el::refuse(e, "a vector concatenation of this element type: {el_types::type_kind(elm)}");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -3403,7 +3403,7 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
   // narrow one, `integer(0, 255)`, does not find.)
   rec = if elm is TyVector || elm is TyTuple || (elm is TyOptional && struct_ref(e, elm) < 0) { append_row(e, elm) } else if elm is TyFunction { el_schema::content_type(e, elm) } else if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if el_types::struct_enum_def(elm) >= 0 { el::def(e, el_types::struct_enum_def(elm)).known_type } else if elm is TyInteger { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
   if rec < 0 {
-    el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
+    el::refuse(e, "a vector concatenation of this element type: {el_types::type_kind(elm)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if appending {
