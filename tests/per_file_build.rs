@@ -8424,3 +8424,66 @@ fn main() {
         after.compiled
     );
 }
+
+/// @PLN249, `@FR-B-Ref-Uniform` (a `&` parameter takes a variable, a field and an element alike) —
+/// a function with `&` parameters of plain values, called from another file with a field: the
+/// form that takes store places is its own file's to write, so a caller built apart, which does
+/// not see the function's body, links it.  A variable handed over beside the field is written,
+/// read back and answered as the variable it is, in a direct call and through a function value.
+/// Answers by hand, `n` starting at 1 and `f` at 1.5: `up(k, 2, n)` makes `k` 7 and `n` 2 and
+/// answers 7; `pick(k, f)` makes `f` 2 and `k` 17, which its link then makes 117; `up(n, 3, k)`
+/// makes `n` 5 and `k` 118 and answers 5.  With `k` starting at 6 it is 8, 5 and 119; with
+/// `pick` adding 20, `k` ends as 129.
+/// @falsified-at e0b85fcb53: the build after each edit says `per-file: refused (…)` and is whole.
+#[test]
+fn a_field_handed_to_a_link_parameter_of_another_file_builds_after_an_edit() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("place-form");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (file, text) in [
+        (
+            "lib/low.loft",
+            "pub fn up(x: &integer, n: integer, p: &integer) -> integer { x += n; p += 1; x }\n\
+             pub fn pick(x: &integer, y: &float) -> &integer { y += 0.5; x += 10; x }\n",
+        ),
+        (
+            "lib/mid.loft",
+            "use low;\n\npub struct El { pub n: integer, pub f: float }\n\n\
+             pub fn go(el: El) -> text {\n  k = 5;\n  a = low::up(k, 2, el.n);\n  \
+             l = &low::pick(k, el.f);\n  l += 100;\n  f = low::up;\n  b = f(el.n, 3, k);\n  \
+             \"{a} {b} {k}\"\n}\n",
+        ),
+        (
+            "main.loft",
+            "use mid;\n\nfn main() {\n  e = mid::El { n: 1, f: 1.5 };\n  r = mid::go(e);\n  \
+             println(\"{r} {e.n} {e.f}\");\n}\n",
+        ),
+    ] {
+        fa::write(dir.join(file), text).expect("write a source");
+    }
+    let run = || {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_TRACE_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft");
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!said.contains("refused ("), "{said}");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
+        )
+    };
+    let says = |t: &str| (Some(0), t.to_string());
+    assert_eq!(run(), says("7 5 118 5 2"), "the first build");
+    edit(&dir, "lib/mid.loft", "k = 5", "k = 6");
+    assert_eq!(run(), says("8 5 119 5 2"), "the calling file alone");
+    edit(&dir, "lib/low.loft", "x += 10", "x += 20");
+    assert_eq!(run(), says("8 5 129 5 2"), "the called file again");
+    assert_eq!(run(), says("8 5 129 5 2"), "nothing moved");
+}

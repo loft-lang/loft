@@ -33,10 +33,9 @@ pub(crate) struct Spilled<'t> {
 
 /// The C functions that read and write a place of type `tp`, and the `min` a biased one takes:
 /// what `FnWriter::link_access` reads and writes a link through.
-fn place_ops(tp: &Type) -> Option<(&'static str, &'static str, Option<i64>)> {
+fn place_ops(tp: &Type, c: CType) -> Option<(&'static str, &'static str, Option<i64>)> {
     if let Some(n) = NarrowSlot::of_type(tp) {
         let min = Some(i64::from(n.min));
-        let w32 = super::width32_c();
         return Some(match n.get_op() {
             "OpGetByte" => ("loft_get_byte", "loft_set_byte_v", min),
             "OpGetByteNullable" => ("loft_get_byte_nullable", "loft_set_byte_nullable", min),
@@ -44,7 +43,7 @@ fn place_ops(tp: &Type) -> Option<(&'static str, &'static str, Option<i64>)> {
             "OpGetShortRaw" | "OpGetShortFull" => {
                 ("loft_get_short_raw", "loft_set_short_raw", min)
             }
-            "OpGetInt4" if w32 => ("loft_get_int4_32", "loft_set_int4_32", None),
+            "OpGetInt4" if c == CType::Int32 => ("loft_get_int4_32", "loft_set_int4_32", None),
             "OpGetInt4" => ("loft_get_int4", "loft_set_int4", None),
             "OpGetInt4Raw" => ("loft_get_int4_raw", "loft_set_int4_raw", None),
             "OpGetInt4Full" => ("loft_get_int4_full", "loft_set_int4_raw", None),
@@ -72,7 +71,7 @@ fn place_params(data: &Data, d: u32) -> u64 {
     attrs
         .iter()
         .enumerate()
-        .filter(|(_, a)| matches!(a.typedef.base(), Type::RefVar(t) if place_ops(t).is_some()))
+        .filter(|(_, a)| matches!(a.typedef.base(), Type::RefVar(t) if place_ops(t, CType::Int).is_some()))
         .fold(0, |m, (i, _)| m | (1 << i))
 }
 
@@ -103,7 +102,7 @@ impl Cx<'_> {
         ];
         let mut after = Vec::new();
         for (i, (v, c)) in vars.iter().enumerate() {
-            let (get, set, min) = place_ops(v.tp).ok_or("a variable of no place kind")?;
+            let (get, set, min) = place_ops(v.tp, *c).ok_or("a variable of no place kind")?;
             let mut at = format!("loft_field(cx, {rec}, {})", 8 * i);
             for (o, oc) in vars[..i].iter().rev() {
                 let apart = v.address.starts_with('&') && o.address.starts_with('&');

@@ -32,7 +32,7 @@ fn from_declaration(b: ir::Bundle, d: integer) -> boolean {
   def.c_sig != "" || cgen_clibs::is_forwarded(b, d) || (!has_code && def.native != "")
 }
 
-fn split_file(x: Cx, d: integer) -> text? {
+pub fn split_file(x: Cx, d: integer) -> text? {
   def = x.b.data.definitions[d]!;
   if x.per_file && (def.name == "n___upgrade_drain" || def.name == "n___upgrade_register" || per_file::is_cascade_of_program_record(x.b, d)) {
     return null;
