@@ -115,6 +115,58 @@ fn a_stdlib_generic_instance_runs_the_same_warm() {
     let _ = fa::remove_dir_all(&cache_dir);
 }
 
+/// The lowered body of the program's instance of `reduce`, with the image at `cache_dir` or none.
+fn lowered_reduce(script: &std::path::Path, cache_dir: Option<&std::path::Path>) -> String {
+    let mut cmd = loft::platform::process::harness_command(loft_bin());
+    cmd.args(["introspect", "--all-fns"]).arg(script);
+    match cache_dir {
+        Some(dir) => cmd.env("LOFT_STDLIB_CACHE", "1").env("XDG_CACHE_HOME", dir),
+        None => cmd
+            .env_remove("LOFT_STDLIB_CACHE")
+            .env("LOFT_NO_CACHE", "1"),
+    };
+    let out = cmd.output().expect("failed to invoke loft binary");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    (text.lines())
+        .skip_while(|l| !(l.starts_with("fn i_") && l.contains("vector_reduce(")))
+        .take_while(|l| !l.starts_with("byte-code for"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `@FR-G-Mono`, `@FR-B-Copy` — an instance of a standard library generic has one body, whether
+/// the library was parsed or came from its image.  A template from the image fills its instances
+/// a second time (`Parser::rebuild_stale_monomorphs`), and that filling left out the copy of a
+/// tuple's members where a name keeps them (`acc = init` in `reduce`).
+#[test]
+fn a_stdlib_generic_instance_has_one_body_warm_and_cold() {
+    let pid = std::process::id();
+    let script = std::env::temp_dir().join(format!("loft_d2b_body_{pid}.loft"));
+    fa::write(
+        &script,
+        "fn main() {\n  v = [1, 2, 3];\n  \
+         r = v.reduce((0, [100]), |acc, e| { (acc.0 + 1, acc.1 + [e]) });\n  \
+         println(\"{r.0} {len(r.1)}\");\n}\n",
+    )
+    .expect("write script");
+    let cache_dir = std::env::temp_dir().join(format!("loft_d2b_body_cache_{pid}"));
+    let _ = fa::remove_dir_all(&cache_dir);
+    let off = lowered_reduce(&script, None);
+    assert!(
+        off.contains("tuple_member_copy"),
+        "the instance copies what `acc` keeps: {off}"
+    );
+    let (ok, out) = run(&script, Some(&cache_dir));
+    assert!(
+        ok && out.contains("3 4"),
+        "the run that writes the image: {out}"
+    );
+    let warm = lowered_reduce(&script, Some(&cache_dir));
+    assert_eq!(off, warm, "the image's template gives another body");
+    let _ = fa::remove_dir_all(&cache_dir);
+    let _ = fa::remove_file(&script);
+}
+
 /// @PLN11 arc E — a corrupt / non-store bundle at the cache path must be a
 /// clean cache miss (graceful reparse), never a crash.
 #[test]

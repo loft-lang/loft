@@ -925,6 +925,21 @@ impl Data {
         ))))
     }
 
+    /// The tuple `t` with an `S?` member named as the source writes it: a stored one is the tagged
+    /// slot `__nullable<S>` (`@FR-L-Null-Tag`), which a reader of the member asks for by `S?`.
+    #[must_use]
+    pub fn untagged_members(&self, t: &Type) -> Type {
+        match t {
+            Type::Tuple(elems) => {
+                Type::Tuple(elems.iter().map(|e| self.untagged_members(e)).collect())
+            }
+            Type::Optional(inner) if matches!(inner.base(), Type::Tuple(_)) => {
+                Type::optional(self.untagged_members(inner))
+            }
+            _ => self.slot_value_type(t).unwrap_or_else(|| t.clone()),
+        }
+    }
+
     /// The two spellings of a nullable STRUCT, compared as one type: `τ?` written by the
     /// author (`Optional(Reference(S))`) against the synthetic enum the field rewrite
     /// produces (`Enum(__nullable<S>, true)`).

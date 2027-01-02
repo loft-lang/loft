@@ -114,6 +114,7 @@ mod construct_elide;
 mod convert;
 mod delivery;
 mod displaced_closure;
+mod displaced_owner;
 pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use drops::closure_runs_hooks;
 

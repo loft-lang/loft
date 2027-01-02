@@ -4065,6 +4065,14 @@ pub fn snapshot_keeps_refill() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_SNAPSHOT_KEEPS_REFILL"))
 }
 
+/// `LOFT_NO_DISPLACED_OWNER_RELEASE=1` — a closure that the frame displaces from a struct's field
+/// leaves behind the store its owner slot holds (`scopes::displaced_owner`).
+#[must_use]
+pub fn displaced_owner_release_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_DISPLACED_OWNER_RELEASE"))
+}
+
 /// `LOFT_NO_RECORD_SNAPSHOT_RELEASES=1` — a closure build releases a displaced capture slot
 /// itself unless that CAPTURE's type owns a droppable (`vectors.rs`), though the displaced
 /// record's snapshot releases every slot once the record owns one: a second free.

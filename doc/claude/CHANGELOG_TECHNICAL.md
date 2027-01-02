@@ -10,6 +10,34 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A displaced closure releases what its owner slot holds (loft#3736)
+
+`(L-CapOwn)`, both halves.  A frame that replaces a closure record it built skips that record's cascade, since the captures
+are its own to release; what it had handed over at a rebind (`p__own`) was released by nobody.
+`src/scopes/displaced_owner.rs` walks the paths of a frame and says of each owner slot whether the local still names the
+value when the record is displaced.  Where it never does, the displaced record's owner slot is released with it; where the
+value is handed over at the rebind, the rebind does it.  A value that some paths still name is copied into the record
+(`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has no owner slot,
+so each of them owns its copy or none does.  A hook runs at the release of the last holder, ahead of the copy that a later
+closure takes aside.  No comparison is emitted that was not there.  Still open: a value that cannot be copied (it is written,
+or has a hook) in a union record, or one whose closure is built on some paths only.  Switch:
+`LOFT_NO_DISPLACED_OWNER_RELEASE=1`.
+
+### An instance built twice ends as one built once
+
+`(G-Mono)`, `(B-Copy)`, the Rust half; the port has one routine for both.  A template that comes from the standard library's
+image is no body of this run, so its instances are filled again after pass 2 (`rebuild_stale_monomorphs`).  That path had
+its own list of last steps and lacked the newest, the copies of `own_handed_values`: `acc = init` in `reduce` at a tuple
+shared the caller's list on a warm start and copied it on a cold one.  Both paths end in `finish_instance` now.  A library
+compiled apart was right: its template's body is final.
+
+### A boxed tuple binds as the tuple that was written (loft#3712)
+
+`(G-Mono)`, `(L-Null-Tag)`, both halves.  A function answers a tuple with a heap member in its `__tuple<…>` record, where a member
+`S?` is the tagged slot `__nullable<S>`.  The unifier bound `U` to the members as stored, so the instance asked for a second record
+of the same tuple; it reads them through `Data::untagged_members` now, as a written tuple is read.  And a parameter's `(A, B)`,
+which stays a tuple where `A` is a variable, is paired with the members of such a record.
+
 ### A list item that is a function is its four-byte number, for every writer (loft#3737)
 
 An item of `vector<fn(…)>` is the function's number (`@FR-H-Stride`, `@C116`); the value in a local also has a closure.

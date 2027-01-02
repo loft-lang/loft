@@ -4153,7 +4153,7 @@ fn uncopied_members_copied(e: el::El, vars: el_vars::Vars, items: vector<ir::Nod
     mb = el_types::base(mt);
     c: Ex? = ex(it, mt);
     inner = match el_ir::unspan(it) { NdTuple { items: ii } => ii, _ => [] };
-    reads = match el_ir::unspan(it) { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet") || el::def(e, rd).name == "OpRefFromChildRec", _ => false };
+    reads = reads_a_record(e, it);
     if len(inner) > 0 {
       tes = match mb { TyTuple { elems: te } => te, _ => [] };
       if len(tes) == len(inner) {
@@ -4173,6 +4173,19 @@ fn uncopied_members_copied(e: el::El, vars: el_vars::Vars, items: vector<ir::Nod
     tps += [c!.tp];
   }
   ex(ir::NdTuple { items: out }, ir::TyTuple { elems: tps })
+}
+
+// Is `n` a member still read off a record?  A nullable record's read asks its tag first
+// (`if <present> OpGetField(…) else OpNullRefSentinel()`).
+fn reads_a_record(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "OpGet") || el::def(e, def_nr).name == "OpRefFromChildRec",
+    NdIf { t, f } => match el_ir::unspan(f) {
+      NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" && reads_a_record(e, t),
+      _ => false
+    },
+    _ => false
+  }
 }
 
 // port: copy_unboxed_members — each heap member of the tuple `x` reads off a record, copied.
