@@ -36,6 +36,12 @@ says that it may start.
 from the tree of files.  `nouse.py` lists them and `--add` writes the lines; it comes into `scripts/` with the next offer of
 `projects`.  Yours are `scope_*` and the C writer.
 
+**While the scope cut waits, and ahead of the issues above: the tree of files.**  Step 4 of the plan in
+[253-cycle-member-alone](../plans/253-cycle-member-alone/README.md), rule S1 of its strict rules: the order of the files comes from their
+`use` lines alone.  With it comes a check that refuses a module that is named without a `use` line, in both halves, with a message
+that names the file and the line to write.  Write the design first, in at most a page, and offer that on its own; nobody else has
+this work.
+
 The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds
 of a pass that are yours come in between.
 
