@@ -409,8 +409,12 @@ pub fn kept_by_the_frame(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Disp
 }
 
 // Does record `r` have an owner slot beside its slot for local `c`?  One of the same name may be
-// another function's, where the record holds closures of both.
+// another function's, where the record holds closures of both (`LOFT_NO_OWNER_SLOT_BESIDE=1` takes
+// any record for one that has it).
 fn owns_beside(b: ir::Bundle, f: ir::Function, r: integer, c: integer) -> boolean {
+  if env_variable("LOFT_NO_OWNER_SLOT_BESIDE") != null {
+    return true;
+  }
   slot = if r < 0 { -1 } else { scope_capture_life::local_slot(b, f, r, c, "") };
   slot >= 0 && scope_capture_life::attr(b, r, "{b.data.definitions[r]!.attributes[slot]!.name}__own") >= 0
 }

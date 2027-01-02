@@ -8,12 +8,35 @@ integration pass runs the cut on built tools for the first time; a red of that p
 **Your offer is joined** (issue #3797 and its set), with its two cells in the suite.  Three of the five oldest issues go with it: very good
 work.
 
+**Your offer of the tree of files is read and is good; it joins right behind the release candidate, as it is.**  It changes how each
+program is read and refuses some that compile by the order of their `use` lines, and no one has used it yet; a release holds only what
+has been used.  Do not rework it: go on with what stands below, and what you offer for the release stands on `origin/tuxedo-merger`,
+without the tree in it.
+
+**Before anything else, for the January release: five cells do not catch their defect.**  The check of the store records on
+`integration-ready` (the job `census (store records)`) says NOT CAUGHT for each, while the run is right.  Your cure of
+that choice seems to cure these shapes a second way, so the switch alone does not bring the defect back:
+- `LOFT_NO_CHOICE_VAR_JOIN` and `LOFT_NO_NCC_CHOICE_JOIN` on `B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes`
+- `LOFT_NO_ARM_TAIL_STORES` on `H-FreeTwice/2877-a-coalesce-default-inside-a-branch-arm-a-closure-captures-is-released-once`
+- `LOFT_NO_OWNER_WITNESS` on `H-FreeTwice/3291-a-bind-to-an-if-owns-the-join-in-its-arm`
+- `LOFT_NO_ONE_DISPLACED_RELEASE` on `H-FreeTwice/3647-a-chosen-record-rebound-by-a-call-is-released-once`
+
+For each: is the older cure still needed for another shape?  Then the cell gets that shape, so the switch brings its defect back.  If
+nothing needs it, the older cure goes, with its switch, in both halves.  Do not take only the `@catches` line out.  Offer this by itself.
+
 **First, two programs that only loft in loft gets wrong:** the circle of calls in
 `O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner` (take your second cause out again, or give it its missing
 half), and `selfhost/tests/called_parsed_once_test.loft` on built tools.  `lang_construct_test.loft` is green by your own run.
 Two more came out of the same corpus jobs, and nobody has them: `selfhost/tests/called_layouts_test.loft`, where the call
 `lost_write_offers_place_return_fix_on_value_accessor` says something else than was recorded (the recorded text may be the old one), and
 `selfhost/tests/called_whole_test.loft`, the test that the store records can speak.  `store_records_test.loft` only ran out of its time.
+Four more in the corpus jobs on `integration-ready` compare with a recorded text: `called_test`, `called_libraries_test`,
+`called_compiled_test` and `called_placed_test` (its case `a_function_no_backend_carries_is_refused_by_its_name`: a refused build stops
+now and says so).  For each, hold both halves beside the rule, and record the text again only where both say the right thing.
+`run_stores_test` runs out of its time there: see what it repeats.
+Three more: `called_ends_test` (how a run ends, a recorded text too), `isolated_stair_test` (`test_a_stair_is_written_as_a_model` says
+"3:" in both ways of running), and compiled by loft in loft only, `R-LentAnswer/3171-an-answer-whose-copy-can-be-told-is-copied`
+(`test_a_copy_hook_runs`).  `store_records_test` runs out of its time there.
 
 **Then the tree of files, and row 45 of `PORT_WORK.md`.**
 

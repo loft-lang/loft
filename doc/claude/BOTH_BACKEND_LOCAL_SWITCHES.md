@@ -283,7 +283,7 @@ soundness condition is `store_dead_after_block`, NOT the flag: a local READ afte
 does not confine, because freeing a confined store while the local still holds it returns the
 wrong element on the branch NOT taken. QUALITY-history.md § Cluster III Route 2.
 
-**Owner witness for a mixed-ownership local (loft#1336, default-ON, both backends):** a
+**Owner witness for a mixed-ownership local (issue #1336, default-ON, both backends):** a
 heap-record local that OWNS after one assignment (a copy, a minting call) and VIEWS after
 another carries a hidden `__own_<name>` naming the store it minted while it still holds it;
 the IR releases it by store identity at the rebind or at scope exit, and the local itself is
@@ -322,7 +322,7 @@ counter seeded at `a - 1`, which a computed start cannot use because `a - 1` is 
 sentinel when `a` is the type's minimum.  **`LOFT_NO_NEXT_COUNTER=1`** emits the
 null-encoded form again on both backends: the first bisect step for a wrong value out of a
 counted loop whose start is a variable or an expression.  Every value the compare and the
-step see is unchanged, so the edges are too — including loft#1525, an inclusive range to
+step see is unchanged, so the edges are too — including issue #1525, an inclusive range to
 the type MAXIMUM that never terminates on either form.
 
 **`LOFT_NO_BYTE_COPY=1`** (`@FR-R-ByteCopy`, default-ON, scope pass, BOTH backends) makes

@@ -29,6 +29,15 @@ A capture that no write reaches stays a view: a write through it reaches the var
 "a closure" where it named the compiler's own function.  In the port a captured `&` link to an enum with fields is shared, as
 one to a record is, and the questions about a call's argument moved from `scope_view_walk.loft` to `scope_view_args.loft`.
 
+### The store records follow a loop past a test their relation has lost (loft#3736)
+
+Checker only, both halves.  `pair_arms` refines the two arms of `OpDistinctStore` by the combinations a slot and a local can
+have.  Where the slot is written through a field's record, the relation could have none for either arm; the walk then ended at
+the test, and the double free of loft#3736 behind it went unreported where the loop makes the field's first closure.  Such a
+relation decides nothing now.  A store that an op makes where its local was null also carries that op's own site, not the site
+of the store made again in place on another path, so the graphs can answer for it.  `LOFT_NO_OWNER_SLOT_BESIDE=1` switches the
+cure of that double free off, and the cell `3736e` is caught with it.  The 3886 suite programs give no report.
+
 ### A choice whose arms differ in who owns the value has one owner (loft#3349)
 
 `(H-FreeTwice)`, `(H-Move)`, `(H-Drop)`, both halves; loft#3347, loft#3356 and loft#3797 to loft#3800 are the same fault.

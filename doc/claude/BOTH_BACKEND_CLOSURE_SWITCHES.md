@@ -388,3 +388,8 @@ released store.  Guard: `L-CapOwn/3402-a-struct-that-outlives-the-closure-it-cal
 of a closure holds when another closure is written over it, and lets the closures of one field share a captured struct that
 gets another value (`src/scopes/displaced_owner.rs`).  The program then leaks a store per replaced closure, or frees one
 twice.  Guard: `L-CapOwn/3736-a-closure-written-over-in-a-field-lets-go-of-what-it-captured.loft`.
+
+**`LOFT_NO_OWNER_SLOT_BESIDE=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves a captured struct with the frame
+where the closure's record has no owner slot for it, as the record of a field that closures of two functions fill
+(`src/scopes/displaced_owner.rs`).  The frame and the next closure then both release the struct.  Guard:
+`L-CapOwn/3736b-a-field-that-closures-of-two-functions-fill-releases-once.loft`.

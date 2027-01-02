@@ -278,14 +278,12 @@ advances the one the container holds.
 
 **OPEN: 1.**
 
-- **D-cor-6** *(loft#2929)* — `(G-Call)` keeps no closure for a generator whose handle leaves the <!-- doc-lint: ok -->
-  function its closure was made in, where that function goes on reading the closure or what it <!-- doc-lint: ok -->
-  captured after the call: `f = mk(5); s = S { g: f(1) }; h = f(2); … s` and
-  `x = [k]; f = fn(…) { … x … }; s = S { g: f(5) }; x[0]; s`.  Name and frame each need a closure
+- **D-cor-6** *(loft#3804)* — `(G-Call)` keeps no closure for a generator whose handle leaves the <!-- doc-lint: ok -->
+  function its closure was made in, where that function goes on reading what the closure captured:
+  `x = [k]; f = fn(…) { … x … }; s = S { g: f(5) }; x[0]; s`.  The name and the frame each need a closure
   of their own there, a copy, which the compiler does not make yet (@PLN239 P5 S8), so
-  `s.g#next` reads a released store and answers wrong, identically on both backends.  The static
-  checker reports both (`LOFT_STORE_RECORDS=1`).  The workaround: a closure built for the handle that leaves,
-  read by nothing else.
+  `s.g#next` reads a released store and answers wrong, identically on both backends.  The
+  workaround: capture a copy that nothing else reads (`y = x`).
 
 The closed entries are in the companion [coroutines-history.md](coroutines-history.md).
 

@@ -1,0 +1,274 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What the links of one function join, and the room of a variable one of them names
+// (`@FR-B-Ref-Repoint`, `@F21`).  A part of the C generator in loft, `@I68`.
+//
+// A link in C is the address of a variable or a place in a store, for the whole function.  So
+// where a link names a `&` parameter handed as a place and then a variable (`p = &a; p = &b`),
+// that variable lies in a record of its own, its room: it has an address in C and a place in a
+// store, and every link of the function is a place.  The frame around the body makes the record
+// before the call and releases it after (`cgen_fn::wrapper`).
+
+use cgen_ask;
+use cgen_place;
+use cgen_types;
+use ir;
+use loop_shape;
+use opt_non_sentinel;
+use cgen_cx::*;
+use cgen_w::*;
+
+// Which variables and parameters of a function its links join: what one link names at one time
+// or another, all of it a place in a store where any of it is.
+struct Links {
+  group: vector<integer>,
+  // The variables a link names, a tuple for its member.
+  named: vector<integer>,
+  // The members of tuples a link names as a field of a narrow type, which is not how the C tuple
+  // holds them.
+  members: vector<Named>,
+}
+
+// Member `i` of the tuple `v`, named by a link to `tp`.
+struct Named { v: integer, i: integer, tp: ir::TypeT }
+
+// Is `t` a link to a plain value, one C holds in a variable of its own?
+fn plain_link(t: ir::TypeT) -> boolean {
+  match cgen_types::base(t) {
+    TyRefVar { inner } => cgen_place::place_ops(inner, "int") != "",
+    _ => false,
+  }
+}
+
+// Is the field of a store that a link to `t` names the C value itself?
+fn lies_whole(t: ir::TypeT, shape: text) -> boolean {
+  cgen_place::narrow_link_ops(t) == "" && (shape == "int" || !(cgen_types::base(t) is TyInteger))
+}
+
+fn links_of(b: ir::Bundle, d: integer) -> Links {
+  body = b.data.bodies[d]!;
+  vars = body.variables.variables;
+  links = Links { group: [for v in vars { v#index }], named: [], members: [] };
+  if len(body.code) == 0 {
+    return links;
+  }
+  opt_non_sentinel::walk(body.code[0]!, fn(node: ir::Node) {
+    match node {
+      NdSet { var, inner } => if plain_link(vars[var]!.type_def[0] ?? ir::TyVoid) && cgen_ask::link_set_repoints(b, d, var, inner) {
+        bind(b, d, links, var, inner);
+      },
+      _ => {},
+    }
+  });
+  links
+}
+
+// Link `to` takes its place from `x`: everything `x` may name is joined with it.
+fn bind(b: ir::Bundle, d: integer, links: Links, to: integer, x: ir::Node) {
+  vars = b.data.bodies[d]!.variables.variables;
+  match loop_shape::unspan(x) {
+    NdVar { n } => if plain_link(vars[n]!.type_def[0] ?? ir::TyVoid) { join(links, to, n); },
+    NdCall { def_nr, args } => {
+      def = b.data.definitions[def_nr]!;
+      if def.name == "OpCreateStack" && len(args) == 1 {
+        match args[0]! {
+          NdVar { n } => {
+            join(links, to, n);
+            links.named += [n];
+          },
+          NdTupleGet { var: tup, idx } => {
+            join(links, to, tup);
+            tp = match cgen_types::base(vars[to]!.type_def[0] ?? ir::TyVoid) {
+              TyRefVar { inner } => inner,
+              _ => ir::TyVoid,
+            };
+            if lies_whole(tp, "int") {
+              links.named += [tup];
+            } else {
+              links.members += [Named { v: tup, i: idx, tp: tp }];
+            }
+          },
+          _ => {},
+        }
+      } else if def.name == "OpVarRef" {
+        for a in args {
+          bind(b, d, links, to, a);
+        }
+      } else if def.returned_ref && plain_link(def.returned[0] ?? ir::TyVoid) {
+        at = cgen_types::returned_ref_param_of(def);
+        from = if at < 0 { 0 } else { at };
+        if from < len(args) {
+          bind(b, d, links, to, args[from]!);
+        }
+      }
+    },
+    NdCallRef { var: _, args } => for a in args { bind(b, d, links, to, a); },
+    _ => {},
+  }
+}
+
+fn join(links: Links, a: integer, b: integer) {
+  old = links.group[b]!;
+  into = links.group[a]!;
+  for i in 0..len(links.group) {
+    if links.group[i]! == old {
+      links.group[i] = into;
+    }
+  }
+}
+
+// Is `v` joined with one of the places `handed`?
+fn here(links: Links, handed: vector<integer>, v: integer) -> boolean {
+  for p in handed {
+    if links.group[p]! == links.group[v]! {
+      return true;
+    }
+  }
+  false
+}
+
+// Give each variable, and member of a tuple, a room that needs one where the parameters `handed` of the function are
+// places in a store.
+pub fn make(x: Cx, w: W, handed: vector<integer>) {
+  if len(handed) == 0 || w.gen_elem != "" {
+    return;
+  }
+  links = links_of(x.b, w.index);
+  vars = x.b.data.bodies[w.index]!.variables.variables;
+  at = "0";
+  for v in links.named {
+    if !here(links, handed, v) || room_of(w, v) != "" {
+      continue;
+    }
+    shape = w.shapes[v]!;
+    tp = vars[v]!.type_def[0] ?? ir::TyVoid;
+    whole = is_tuple(shape) || lies_whole(tp, shape);
+    if !whole && cgen_place::place_ops(tp, shape) == "" {
+      continue;
+    }
+    w.rooms += [Room { v: v, field: !whole, at: at }];
+    w.raw[v] = "{w.raw[v]!}_rm";
+    w.names[v] = if whole { "(*{w.raw[v]!})" } else { w.raw[v]! };
+    at = "{at} + {if is_tuple(shape) { "(sizeof({held(shape)}) + 7) / 8 * 8" } else { "8" }}";
+  }
+  for m in links.members {
+    shape = tuple_members(w.shapes[m.v] ?? "")[m.i] ?? "";
+    ops = if shape == "" { "" } else { cgen_place::place_ops(m.tp, shape) };
+    if !here(links, handed, m.v) || ops == "" || member_room(w, m.v, m.i) != null {
+      continue;
+    }
+    w.rooms += [Room { v: m.v, at: at, member: m.i, ops: ops }];
+    at = "{at} + 8";
+  }
+  w.room_size = if len(w.rooms) == 0 { "" } else { at };
+}
+
+fn member_room(w: W, v: integer, i: integer) -> Room? {
+  for r in w.rooms {
+    if r.v == v && r.member == i {
+      return r;
+    }
+  }
+  null
+}
+
+fn place_at(at: text) -> text {
+  "loft_field(cx, loft_room, {at})"
+}
+
+// The read of member `i` of the tuple `v` where it lies in a store; "" for any other.
+pub fn member_read(w: W, v: integer, i: integer) -> text {
+  r = member_room(w, v, i) ?? return "";
+  read(r)
+}
+
+fn read(r: Room) -> text {
+  ops = r.ops.split(',');
+  "{ops[0]!}(cx, {place_at(r.at)}, 0{min_arg(ops)})"
+}
+
+fn min_arg(ops: vector<text>) -> text {
+  if (ops[2] ?? "") == "" { "" } else { ", {c_long(ops[2]! as integer ?? 0)}" }
+}
+
+// The tuple `v` takes its members from the record of the rooms, before it is read whole.
+pub fn take_members(w: W, v: integer, ind: integer) {
+  for r in w.rooms {
+    if r.v == v && r.member >= 0 {
+      line(w, ind, "{w.names[v]!}.f{r.member} = {read(r)};");
+    }
+  }
+}
+
+// Those members take what was written to the tuple `v`: to its member `only`, or to all for -1.
+pub fn give_members(w: W, v: integer, only: integer, ind: integer) {
+  for r in w.rooms {
+    if r.v == v && r.member >= 0 && (only < 0 || only == r.member) {
+      ops = r.ops.split(',');
+      line(w, ind, "{ops[1]!}(cx, {place_at(r.at)}, 0{min_arg(ops)}, {w.names[v]!}.f{r.member});");
+    }
+  }
+}
+
+// The store place of the variable, or the tuple member, that `OpCreateStack` names; "" for one
+// with no room.
+pub fn place(w: W, x: ir::Node) -> text {
+  match loop_shape::unspan(x) {
+    NdVar { n } => {
+      at = room_of(w, n);
+      if at == "" { "" } else { "loft_field(cx, loft_room, {at})" }
+    },
+    NdTupleGet { var: tup, idx } => {
+      own = member_room(w, tup, idx);
+      if own != null {
+        return place_at(own.at);
+      }
+      at = room_of(w, tup);
+      if at == "" { "" } else { "loft_field(cx, loft_room, {at} + offsetof({held(w.shapes[tup]!)}, f{idx}))" }
+    },
+    _ => "",
+  }
+}
+
+// The declarations of the variables in their rooms.
+pub fn declared(w: W) -> text {
+  out = "";
+  for r in w.rooms if r.member < 0 {
+    name = w.raw[r.v]!;
+    shape = w.shapes[r.v]!;
+    out += if r.field {
+      "    loft_ref {name} = loft_field(cx, loft_room, {r.at});\n"
+    } else {
+      "    {held(shape)} {name}__in = {initial(shape)};\n    {held(shape)} *{name} = loft_place(cx, loft_field(cx, loft_room, {r.at}), 0);\n    *{name} = {name}__in;\n"
+    };
+  }
+  out
+}
+
+// The store places a call hands `d`, which is handed `places` of its parameters so: all of them
+// where its body is not `seen`, and else those its links join with one of `places`.
+pub fn handed(x: Cx, d: integer, places: integer, seen: boolean) -> integer {
+  form = cgen_place::form(x, d);
+  if places == 0 || (form != 0 && !seen) {
+    return places | form;
+  }
+  params = cgen_place::link_params(x.b, d);
+  if params == (params & places) {
+    return places;
+  }
+  links = links_of(x.b, d);
+  groups: vector<integer> = [for v in x.b.data.bodies[d]!.variables.variables if v.argument { links.group[v#index]! }];
+  all = places;
+  for i in 0..min(len(groups), 63) {
+    if params & (1 << i) != 0 {
+      for o in 0..min(len(groups), 63) {
+        if places & (1 << o) != 0 && groups[o]! == groups[i]! {
+          all = all | (1 << i);
+        }
+      }
+    }
+  }
+  all
+}

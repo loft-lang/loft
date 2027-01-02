@@ -584,6 +584,11 @@ impl Run<'_> {
     /// combinations that can take it — the DISTINCT arm none where the two are one store, the
     /// SAME arm only equal ones — and each place is narrowed to what those name.  An arm
     /// left with no combination cannot run.
+    ///
+    /// One arm of a test runs, so a relation with no combination for EITHER has lost the run (a
+    /// slot written through a field's record, which it does not see) and decides nothing: with both
+    /// arms gone the walk would end here, and nothing behind the test would be judged
+    /// (loft#3736's double free in a loop).  `LOFT_RECORDS_NO_ARM_LEFT=1` ends it.
     pub(super) fn pair_arms(
         &self,
         args: &[Value],
@@ -622,11 +627,19 @@ impl Run<'_> {
             st.rel.insert(key, cs);
             Some(st)
         };
+        let unrefined = (distinct.clone(), same.clone());
         let same = same.and_then(|s| refine(s, &may_same, true)).map(|mut s| {
             self.same_slot_holds(&mut s, key);
             s
         });
-        (distinct.and_then(|d| refine(d, &may_distinct, false)), same)
+        let distinct = distinct.and_then(|d| refine(d, &may_distinct, false));
+        if distinct.is_none()
+            && same.is_none()
+            && crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ARM_LEFT").is_none())
+        {
+            return unrefined;
+        }
+        (distinct, same)
     }
 
     /// The SAME arm of a slot's test with a local `q`: the two are one store, so a store the

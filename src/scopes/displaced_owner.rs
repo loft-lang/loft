@@ -354,8 +354,12 @@ pub(super) fn kept_by_the_frame(
 }
 
 /// Does record `r` have an owner slot beside its slot for local `c`?  One of the same name may be
-/// another function's, where the record holds closures of both.
+/// another function's, where the record holds closures of both (`LOFT_NO_OWNER_SLOT_BESIDE=1`
+/// takes any record for one that has it).
 fn owns_beside(data: &Data, vars: &Function, r: u32, c: u16) -> bool {
+    if crate::keys::owner_slot_beside_off() {
+        return true;
+    }
     let slot = local_slot(data, vars, r, c, "");
     slot != usize::MAX && data.attr(r, &format!("{}__own", data.attr_name(r, slot))) != usize::MAX
 }
