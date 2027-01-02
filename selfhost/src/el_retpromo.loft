@@ -593,6 +593,9 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
       return says("SkipJoinArm", -1);
     }
   }
+  if record_ret && buf_attr >= 0 && buf_var >= 0 && buf_var != v && !returns_own_field && el_ex_copy::refers_into_its_own_store(e, vars, v, ctx.ret) {
+    return says("SkipJoinArm", -1);
+  }
   // A lambda's too, reserved or grown: a call hands in one buffer, so a second local of the tail
   // (`if c { x } else { y }`) is copied into the first one's, never grown beside it.
   if heap_return(el_types::base(ctx.ret)) && buf_attr >= 0 && buf_var != v {

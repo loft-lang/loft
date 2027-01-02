@@ -801,7 +801,9 @@ pub fn vector_rebind_release(s: scope_state::Scopes, b: ir::Bundle, stmt: ir::No
     _ => { return out; }
   }
   v = scope_state::mapped(s, ov);
-  if !scope_state::in_scope(s, v) || !(scope_fn::base(scope_fn::tp(f, v)) is TyVector)
+  // A null ahead of a sunk bind only declares the local (`sink_vec_bind_into_arms`).
+  declares = sunk_rebind_release() && rhs is NdNull && !(scope_fn::tp(f, v) is TyOptional);
+  if !scope_state::in_scope(s, v) || declares || !(scope_fn::base(scope_fn::tp(f, v)) is TyVector)
     || scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || scope_fn::is_compiler_generated(f, v) {
     return out;
   }
@@ -834,6 +836,83 @@ pub fn vector_rebind_release(s: scope_state::Scopes, b: ir::Bundle, stmt: ir::No
     out += [scope_fn::v_set(c, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
   }
   out
+}
+
+// `LOFT_NO_SUNK_REBIND_RELEASE=1` keeps the old elements of a list that a block or an arm replaces until
+// the function ends.
+fn sunk_rebind_release() -> boolean { env_variable("LOFT_NO_SUNK_REBIND_RELEASE") == null }
+
+// The statements of `bl`, with the copy a block or an arm ends in (`v = { w }`, `v = if c { f() } else { w }`)
+// as statements of a list.  The parser sinks such a bind as one `Insert`; it displaces what `v` held as `v = w`
+// does (`@FR-H-Drop`), and the releases of a rebind are placed around statements.  An arm that is that `Insert`
+// itself (a `match` arm without braces) brings no list, and gets one.
+pub fn with_sunk_rebinds(s: scope_state::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> vector<ir::Node> {
+  found = false;
+  if (bl.result[0] ?? ir::TyVoid) is TyVoid {
+    for op in bl.operators {
+      if sunk_rebind(s, b, op, f) || arm_sunk_rebind(s, b, op, f) {
+        found = true;
+      }
+    }
+  }
+  if !found || !sunk_rebind_release() {
+    return bl.operators;
+  }
+  out: vector<ir::Node> = [];
+  for op in bl.operators {
+    if sunk_rebind(s, b, op, f) {
+      match scope_fn::unspan(op) { NdInsert { items } => { out += items; }, _ => {} }
+    } else {
+      out += [list_sunk_arms(s, b, op, f)];
+    }
+  }
+  out
+}
+
+// Is `op` a sunk bind of a list whose elements have a hook?
+fn sunk_rebind(s: scope_state::Scopes, b: ir::Bundle, op: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(op) {
+    NdInsert { items } => {
+      for o in items {
+        match scope_fn::unspan(o) {
+          NdSet { var: ov, inner: rhs } => {
+            v = scope_state::mapped(s, ov);
+            if scope_state::in_scope(s, v) && scope_backings::literal_backing_of(rhs, f, s.ops.get_field) >= 0
+              && vector_cascade_nr(s, b, f, v) != type_hooks::NONE {
+              return true;
+            }
+          },
+          _ => {}
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// Is an arm of the choice `op` itself a sunk bind?
+fn arm_sunk_rebind(s: scope_state::Scopes, b: ir::Bundle, op: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(op) {
+    NdIf { cond: _, t, f: e } => sunk_rebind(s, b, t, f) || arm_sunk_rebind(s, b, t, f) || sunk_rebind(s, b, e, f) || arm_sunk_rebind(s, b, e, f),
+    _ => false
+  }
+}
+
+// Gives each arm of the choice `op` that is a sunk bind itself a list to stand in.
+fn list_sunk_arms(s: scope_state::Scopes, b: ir::Bundle, op: ir::Node, f: ir::Function) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: list_sunk_arms(s, b, inner, f) },
+    NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: listed_arm(s, b, t, f), f: listed_arm(s, b, e, f) },
+    _ => op
+  }
+}
+
+fn listed_arm(s: scope_state::Scopes, b: ir::Bundle, arm: ir::Node, f: ir::Function) -> ir::Node {
+  if sunk_rebind(s, b, arm, f) {
+    return ir::NdBlock { block: [ir::Block { name: "branch bind", operators: [arm], result: [ir::TyVoid], scope: 0, var_size: 0 }] };
+  }
+  list_sunk_arms(s, b, arm, f)
 }
 
 // `@FR-H-Drop` for a vector local that may hold a CALL's

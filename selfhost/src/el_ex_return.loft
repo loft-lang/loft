@@ -1729,6 +1729,11 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // or the local cannot be the buffer), so it is delivered into the buffer — a call by handing
   // it the buffer in place of its own work ref, a named local by a copy.
   buf = return_buffer(e, vars);
+  // (A local that may refer into its own record keeps its store, `refers_into_its_own_store`.)
+  if buf >= 0 && w >= 0 && w != buf && !chain && (x is NdVar) && el_ex_copy::refers_into_its_own_store(e, vars, w, result) {
+    el_trace::retpromo(e, vars, w, "SkipJoinArm");
+    return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+  }
   if buf >= 0 && w >= 0 && w != buf {
     bound = bind_into_buffer(e, vars, x, w, buf, chain);
     if bound != null {
@@ -2080,6 +2085,10 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // The buffer is bound by it (`RetPromotion::Bind`): no later exit renames it.
   in_loop = lv >= 0 && (len(vars.active_loops) > 0 || vars.whiles > 0) && el_ex_if::made_in_loop(e, vars, lv) && !el_ex_copy::views_local(vars, lv);
   lbuf = return_buffer(e, vars);
+  if in_loop && lbuf >= 0 && lbuf != lv && el_ex_copy::refers_into_its_own_store(e, vars, lv, result) {
+    el_trace::retpromo(e, vars, lv, "SkipJoinArm");
+    return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+  }
   if in_loop && lbuf >= 0 && e.first_pass {
     el_trace::retpromo(e, vars, lv, "Bind");
     ba0 = attr_nr(el::def(e, d), el_vars::name_of(vars, lbuf));

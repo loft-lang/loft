@@ -3281,11 +3281,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (A link to a record re-pointed at the record's out-of-line CHILD — `cur = &cur.next`, the
     // field `N?` — names the child's record, absent where none: the link keeps its type.)
     child = calls(e, el_ir::unspan(x.code), "OpRefFromChildRec") && match x.tp { TyOptional { inner: ci } => struct_ref(e, el_types::base(ci)) >= 0 && struct_ref(e, el_types::base(ci)) == struct_ref(e, el_types::base(cur)), _ => false };
-    if !e.first_pass && !child && !el_types::is_equal(e, el_types::without_deps(cur), el_types::without_deps(to)) {
+    // (`@FR-N-Decl` one link in: a local link that may name an absent place is bound to one a
+    // guard proved there, `if v[i] != null { t = &v[i].n; }`, and keeps its type.)
+    proved = !vars.vars[v].argument && match cur { TyOptional { inner: proved_in } => el_types::is_equal(e, el_types::without_deps(proved_in), el_types::without_deps(to)), _ => false };
+    if !e.first_pass && !child && !proved && !el_types::is_equal(e, el_types::without_deps(cur), el_types::without_deps(to)) {
       refuse_known(e, x.tp, "a link re-pointed at a place of another type: {el_types::type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if x.tp is TyRefVar {
+    if (x.tp is TyRefVar) && !proved {
       el_vars::set_var_type(vars, v, x.tp);
     }
     return ex(el_ex_assign_link::peel_place_ref_set(v, x.code), ir::TyVoid);

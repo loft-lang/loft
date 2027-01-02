@@ -292,6 +292,8 @@ impl Scopes<'_> {
         is_return: bool,
         is_place: bool,
     ) -> Vec<Value> {
+        let spliced = self.with_sunk_rebinds(bl, function, data);
+        let bl = spliced.as_ref().unwrap_or(bl);
         let mut ls = Vec::new();
         // Releases owed at the END of the current statement: a statement's own parts arrive
         // flat, so they wait for the statement boundary, a `Line` marker or the block's end.

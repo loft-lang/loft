@@ -46,7 +46,7 @@ pub fn convert(s: scope_state::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Func
       scope_state::set_add(s.fnref_bound, s.fnref_depth * 65536 + h);
     }
   }
-  ops = bl.operators;
+  ops = scope_drops::with_sunk_rebinds(s, b, bl, f);
   void_block = (bl.result[0] ?? ir::TyVoid) is TyVoid;
   for v in ops {
     i = v#index;

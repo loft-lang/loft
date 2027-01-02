@@ -1527,7 +1527,7 @@ impl Run<'_> {
     /// when it is one, and every parameter — still naming a store the frame released.
     pub(super) fn leaving(&mut self, s: &State, value: &Val, answer: Option<u16>) {
         self.leaving_captures(s, value);
-        self.leaving_points(s, answer);
+        self.leaving_points(s, value, answer);
         self.answer_claims_made(value);
     }
 
@@ -1610,8 +1610,9 @@ impl Run<'_> {
     /// A holder that outlives the frame — a parameter, the return buffer among them, or the
     /// variable handed back — keeps the references written into it: one naming a record whose
     /// store this frame ended on every path is read after its end by the caller
-    /// (`@FR-H-RefHome`).
-    fn leaving_points(&mut self, s: &State, answer: Option<u16>) {
+    /// (`@FR-H-RefHome`).  A return buffer the answer is not in holds nothing the caller reads:
+    /// it only releases it.
+    fn leaving_points(&mut self, s: &State, value: &Val, answer: Option<u16>) {
         // The callee half: the references of a parameter copied into another parameter, which
         // the caller reads as a copy between the two arguments (`Run::carries`).
         for (to, &p) in self.params.iter().enumerate() {
@@ -1638,7 +1639,15 @@ impl Run<'_> {
                 }
             }
         }
-        let holders: Vec<u16> = self.params.iter().copied().chain(answer).collect();
+        let attrs = self.data.def(self.d_nr).attributes();
+        let left_behind = |i: usize, p: u16| {
+            attrs.get(i).is_some_and(|a| a.hidden)
+                && !value.pts.contains(&Pt::Unknown)
+                && Self::pts(s, p).is_disjoint(&value.pts)
+        };
+        let params = self.params.iter().enumerate();
+        let read = params.filter(|(i, p)| !left_behind(*i, **p));
+        let holders: Vec<u16> = read.map(|(_, p)| *p).chain(answer).collect();
         for h in holders {
             for k in Self::stores_of(&s.points.get(&h).cloned().unwrap_or_default()) {
                 let info = info_of(s, k);
