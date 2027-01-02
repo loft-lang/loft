@@ -15,6 +15,7 @@ use loft_opt;
 use lex;
 use syntax;
 use el;
+use el_above;
 use frontend;
 use el_definitions;
 use create;
@@ -30,7 +31,7 @@ fn main() {
   if args[1]!.ends_with("state.loft") {
     state_src += file("{args[1]![0..len(args[1]!) - 10]}state_ops.loft").content() ?? "";
   }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, syntax::prepare(lex::lex("")), "", true);
   for f in frontend::stdlib_files(args[0]) {
     p = syntax::prepare(lex::lex(file(f).content() ?? ""));

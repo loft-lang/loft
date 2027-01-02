@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — What `el_types` needs of the files above it, handed down in the pool of a build: a generic type's
+// instance is laid out where it is made, and laying it out asks for types again.
+
+use ir;
+use el;
+use el_convert;
+use el_dispatch;
+use el_schema;
+use el_types;
+
+// The pool every build starts with.
+pub fn new_pool() -> el::SyntaxPool {
+  el::SyntaxPool { files: [], lay_out: lay_out, type_name: el_convert::source_type_name }
+}
+
+// Lay out `d`, an instance of a generic type or a tuple's record, unless it has its layout.  `past` >= 0: a type
+// named in the source, whose shapes are checked first.
+fn lay_out(e: el::El, d: integer, past: integer) {
+  if past >= 0 && el_types::is_open_instance(e, d) {
+    el_schema::lay_out_open_instance(e, d);
+    return;
+  }
+  if past >= 0 {
+    el_dispatch::check_named_instance(e, d, past);
+  }
+  el_schema::lay_out_late(e, d);
+  el_schema::lay_out_late_enum(e, d);
+}

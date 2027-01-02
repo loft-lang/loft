@@ -14,6 +14,7 @@ use debug_log;
 use diagnostics;
 use ir;
 use el;
+use el_above;
 use lil_complete;
 use lil_debug;
 use lil_test_run;
@@ -56,7 +57,7 @@ pub struct Prompt {
 pub struct Stop { pub word: text, pub rest: text }
 
 pub fn begin(std: ir::Bundle, lib_dirs: vector<text>, project: text) -> Prompt {
-  Prompt { std: std, pool: el::new_pool(), lib_dirs: lib_dirs, project: project, defs: [], lines: [], breaks: [], record: "" }
+  Prompt { std: std, pool: el_above::new_pool(), lib_dirs: lib_dirs, project: project, defs: [], lines: [], breaks: [], record: "" }
 }
 
 pub fn reset(p: Prompt) {

@@ -6,6 +6,7 @@
 // `refs` and `tag`.  The answers are the server's own (`lang_buffer`, `lang_workspace`, `lang_tags`), as lines
 // or, with `--json`, as one value.
 use el;
+use el_above;
 use ir;
 use lang_buffer;
 use lang_names;
@@ -51,7 +52,7 @@ pub fn symbols(r: Reader, args: const vector<text>) -> integer {
   path = q.words[0]!;
   source = file(path).content();
   if source == null { eprintln("loft symbols: cannot read {path}"); return 1; }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   all = lang_buffer::outline(read_of(pool, r, source!, path));
   if q.json {
     println(json_array([for s in all { json_object([
@@ -73,7 +74,7 @@ pub fn def(r: Reader, args: const vector<text>) -> integer {
   path = q.words[1] ?? "query.loft";
   source = if len(q.words) > 1 { file(path).content() } else { "" };
   if source == null { eprintln("loft def: cannot read {path}"); return 1; }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   all = lang_buffer::every(read_of(pool, r, source!, path), source!.split('\n'), r.root, name);
   if q.json {
     println(json_array([for c in all { card_json(c, path) }]).to_json());
@@ -93,7 +94,7 @@ pub fn hover(r: Reader, args: const vector<text>) -> integer {
   if line < 0 || col < 0 { eprintln("loft hover: line and col must be positive integers"); return 2; }
   source = file(path).content();
   if source == null { eprintln("loft hover: cannot read {path}"); return 1; }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = read_of(pool, r, source!, path);
   c = lang_buffer::under(e, lang_names::all(e), source!.split('\n'), r.root, line, col);
   if c == null {

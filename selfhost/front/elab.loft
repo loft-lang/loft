@@ -13,6 +13,7 @@ use lex;
 use syntax;
 use diagnostics;
 use el;
+use el_above;
 use el_definitions;
 use el_expressions;
 use el_ex_instance;
@@ -107,7 +108,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
     eprintln("{f}: does not parse");
     return 2;
   }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, p, f, false);
   el::set_cur_lines(e, src);
   upto = el::std_count(base!);
@@ -199,7 +200,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
 }
 
 fn stdlib(files: vector<text>) {
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, syntax::prepare(lex::lex("")), "", true);
   for f in files {
     src = file(f).content() ?? "";

@@ -5,6 +5,7 @@
 // @I91 — a name across the files of a workspace: where it stands, and what renaming it changes.  A file
 // that is open is read as the editor holds it, any other as it is on disk.
 use el;
+use el_above;
 use ir;
 use lang_buffer;
 use lang_names;
@@ -123,7 +124,7 @@ pub fn reached(e: el::El, w: Workspace, open: const vector<Open>, path: text, na
 // Every call of the method `key`, in any file: `len` of a text is not `len` of a vector.
 pub fn calls(std: ir::Bundle, w: Workspace, open: const vector<Open>, name: text, key: text, libs: vector<text>, project: text) -> vector<Place> {
   out: vector<Place> = [];
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   // (Only a file that spells the name can call it.)
   for p in in_files(spelled(w, open, name)) {
     source = "";

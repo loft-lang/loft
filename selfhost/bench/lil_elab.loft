@@ -11,6 +11,7 @@
 use lex;
 use syntax;
 use el;
+use el_above;
 use el_rows;
 use el_definitions;
 use el_expressions;
@@ -217,7 +218,7 @@ fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base
   if tree == null {
     return null;
   }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, p, base_file, false);
   e.lib_dirs = libs.lib_dirs;
   e.flag_lib_dirs = libs.flag_lib_dirs;
@@ -336,7 +337,7 @@ fn elaborate_one_spec(
   base_pseudo = if fdir == "" { "__loft_test_base.loft" } else { "{fdir}/__loft_test_base.loft" };
   wants_diag = len(ann.expect_errors) > 0 || len(ann.expect_errors_fn) > 0;
 
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   depth = 0;
   while depth <= lil_test_diag::MAX_PEEL {
     seeded = if sb_cfg.active || ship { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases, observes) };
@@ -538,7 +539,7 @@ fn run_defs(a: vector<text>) {
 }
 
 fn run_elab_stdlib(files: vector<text>) {
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, syntax::prepare(lex::lex("")), "", true);
   for f in files {
     src = file(f).content() ?? "";
@@ -572,7 +573,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     eprintln("{f}: does not parse");
     return 2;
   }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, p, f, false);
   el::set_cur_lines(e, src);
   upto = load::std_count(base!);
@@ -723,7 +724,7 @@ fn run_legacy_raw(out_raw: text, f: text, image: text, std_image: text) {
     eprintln("stopped: {f} does not parse");
     exit(2);
   }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, p, f, false);
   el::set_cur_lines(e, src);
   el::load_base(e, base!, upto, types_upto);

@@ -28,6 +28,7 @@ use lex;
 use syntax;
 use diagnostics;
 use el;
+use el_above;
 use el_definitions;
 use el_expressions;
 use el_ex_instance;
@@ -134,7 +135,7 @@ fn run_passed(a: vector<text>) {
 }
 
 fn run_elab_stdlib(files: vector<text>) {
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, syntax::prepare(lex::lex("")), "", true);
   for f in files {
     src = file(f).content() ?? "";
@@ -168,7 +169,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     eprintln("{f}: does not parse");
     return 2;
   }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, p, f, false);
   el::set_cur_lines(e, src);
   upto = el::std_count(base!);
@@ -640,7 +641,7 @@ fn main() {
     eprintln("stopped: {f} does not parse");
     exit(2);
   }
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, p, f, false);
   el::set_cur_lines(e, src);
   el::load_base(e, base!, upto, types_upto);

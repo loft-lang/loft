@@ -375,12 +375,15 @@ pub struct ParsedFile {
   pub tree: integer
 }
 
+// The files read, and what the files below the layout and the conversions call up there
+// (`el_above::new_pool`).
 pub struct SyntaxPool {
-  pub files: vector<ParsedFile>
-}
-
-pub fn new_pool() -> SyntaxPool {
-  SyntaxPool { files: [] }
+  pub files: vector<ParsedFile>,
+  // `el_above::lay_out`: an instance just made gets its layout; `past` is the node after the name that asked
+  // for it, -1 for none.
+  pub lay_out: fn(El, integer, integer),
+  // `el_convert::source_type_name`: a type as the author writes it.
+  pub type_name: fn(El, ir::TypeT) -> text
 }
 
 // `Walk::read`: a body the body sweep has read.

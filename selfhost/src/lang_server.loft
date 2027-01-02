@@ -11,6 +11,7 @@
 use catalogue;
 use diagnostics;
 use el;
+use el_above;
 use fix_choice;
 use ir;
 use lang_buffer;
@@ -594,7 +595,7 @@ fn request(s: Server, id: text, method: text, params: const JsonValue) {
 
 // Answers until the editor says `exit` or goes away; `root` is the directory that holds `default/`.
 pub fn serve(std: ir::Bundle, root: text, libs: vector<text>, project: text) -> integer {
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   init_el = el::empty_el(pool);
   s = Server {
     std: std,

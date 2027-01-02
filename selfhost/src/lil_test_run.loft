@@ -22,6 +22,7 @@ use lex;
 use syntax;
 use const_off;
 use el;
+use el_above;
 use el_rows;
 use el_definitions;
 use el_ex_instance;
@@ -374,7 +375,7 @@ fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base
     return null;
   }
   const_off::take_out(p, base_file);
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = el::new_el_in(pool, p, base_file, false);
   e.registry = lil_auto_install::registry();
   e.lib_dirs = libs.lib_dirs;
@@ -635,7 +636,7 @@ pub fn compile_bundle_with_placed(
   fdir = parent_dir(f);
   base_pseudo = if fdir == "" { "__loft_test_base.loft" } else { "{fdir}/__loft_test_base.loft" };
 
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   depth = 0;
   #decreases lil_test_diag::MAX_PEEL - depth
   while depth <= lil_test_diag::MAX_PEEL {
@@ -1633,7 +1634,7 @@ pub fn run_pure_introspect_from_std(
     }
   }
   if !has_file_out || len(sections) > 0 || as_json {
-    tpool = el::new_pool();
+    tpool = el_above::new_pool();
     tape = if trace { lil_type_tape::of_program(read_in_memory_in(tpool, std, src, prog_path, cli_libs, cli_project, telling: true)) } else { [] as vector<debug_log::Taped> };
     shown = debug_log::introspect_report(b, img, st, sections, fn_filter, all_fns, as_json, names: rep.names_seen, tape: tape);
     if against != "" && !as_json { return differs(against, shown); }
@@ -2106,7 +2107,7 @@ pub fn diagnose_source_in_memory(
   cli_project: text,
   reached_pass2: &boolean
 ) -> diagnostics::Diagnostics {
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = read_in_memory_in(pool, std, raw_src, raw_f, cli_libs, cli_project, telling: false);
   reached_pass2 = e.reached;
   e.diags
@@ -2120,7 +2121,7 @@ pub fn diagnose_in_memory_world(
   cli_project: text,
   world: text
 ) -> diagnostics::Diagnostics {
-  pool = el::new_pool();
+  pool = el_above::new_pool();
   e = read_in_memory_in(pool, std, raw_src, raw_f, cli_libs, cli_project, telling: true, world: world);
   e.diags
 }
