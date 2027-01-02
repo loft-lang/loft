@@ -1,0 +1,64 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3777, `@FR-P-Cap-View`, `@FR-L-CapWrite` — a pattern capture keeps what the pattern matched
+// when a closure writes a literal of the SAME variant or struct over the place.  Such a literal is
+// written into the place field by field, so no copy in the code shows the write.
+//
+// Axes this file MOVES:  what the closure writes (the variable, a field, an element, a text field), how
+//                        (a literal, a function with a `&` parameter that it calls), what is captured (a
+//                        list, a text), the pattern (`is`, `match`), and a write beside the place.
+// Axes it HOLDS FIXED:   the new value is of the variant or struct that is there already.
+//
+// @falsified-at: ec4b6bef6 — by hand, on both backends.
+//   CHANNEL: value.
+//   WITNESS: twelve functions, each alone: all but the last three.  `the_variable` answers `[9] Lst {l:[9]}`
+//     there, `cleared_through_a_parameter` `[] Nope {}`, `a_struct` `[9] [9]`, and `a_text_field`
+//     `abc Txt {t:"abc"}`: the capture's own write landed in the new text.
+//   HOLDS: `another_field`, `the_list_beside_it` and `a_text_written_by_the_capture`.
+
+enum E { Lst { l: vector<integer> }, Txt { t: text }, Nope }
+struct Q { l: vector<integer> }
+struct S { e: E, o: E, l: vector<integer> }
+fn mk() -> E { Lst { l: [1, 2] } }
+fn run(h: fn()) { h(); }
+fn renew(a: &E) { a = Lst { l: [9] }; }
+fn clear(a: &E) { a = Nope; }
+
+fn the_variable() -> text { a = mk(); sw = fn() { a = Lst { l: [9] }; }; if a is Lst { l } { sw(); return "{l} {a}"; } "no" }
+fn by_match() -> text { a = mk(); sw = fn() { a = Lst { l: [9] }; }; match a { Lst { l } => { sw(); "{l} {a}" }, _ => "no" } }
+fn from_a_closure() -> text { a = mk(); sw = fn() { a = Lst { l: [9] }; }; f = fn() -> text { if a is Lst { l } { sw(); return "{l} {a}"; } "no" }; f() }
+fn handed_on() -> text { a = mk(); sw = fn() { a = Lst { l: [9] }; }; if a is Lst { l } { run(sw); return "{l} {a}"; } "no" }
+fn a_field() -> text { a = S { e: mk(), o: mk(), l: [] }; sw = fn() { a.e = Lst { l: [9] }; }; if a.e is Lst { l } { sw(); return "{l} {a.e}"; } "no" }
+fn an_element() -> text { v = [mk(), mk()]; sw = fn() { v[0] = Lst { l: [9] }; }; if v[0]! is Lst { l } { sw(); return "{l} {v[0]!}"; } "no" }
+fn a_struct() -> text { a = Q { l: [1, 2] }; sw = fn() { a = Q { l: [9] }; }; match a { Q { l } => { sw(); "{l} {a.l}" } } }
+fn through_a_parameter() -> text { a = mk(); sw = fn() { renew(a); }; if a is Lst { l } { sw(); return "{l} {a}"; } "no" }
+fn cleared_through_a_parameter() -> text { a = mk(); sw = fn() { clear(a); }; if a is Lst { l } { sw(); return "{l} {a}"; } "no" }
+fn a_text_field() -> text { a = Txt { t: "ab" }; sw = fn() { a.t = "zz"; }; if a is Txt { t } { sw(); t += "c"; return "{t} {a}"; } "no" }
+fn a_text_whole() -> text { a: E = Txt { t: "ab" }; sw = fn() { a = Txt { t: "zz" }; }; if a is Txt { t } { sw(); t += "c"; return "{t} {a}"; } "no" }
+fn a_text_in_the_closure() -> text { a: E = Txt { t: "ab" }; out = ""; f = fn() { if a is Txt { t } { a = Txt { t: "zz" }; t += "c"; out = t; } }; f(); "{out} {a}" }
+
+// What the closure does not write stays a view: a write through the capture reaches the place.
+fn another_field() -> text { a = S { e: mk(), o: mk(), l: [] }; sw = fn() { a.o = Lst { l: [9] }; }; if a.e is Lst { l } { sw(); l += [3]; return "{l} {a.e} {a.o}"; } "no" }
+fn the_list_beside_it() -> text { a = S { e: mk(), o: mk(), l: [1, 2] }; sw = fn() { a.e = Lst { l: [9] }; }; match a { S { l } => { sw(); l += [3]; "{l} {a.l}" } } }
+fn a_text_written_by_the_capture() -> text { a: E = Txt { t: "ab" }; f = fn() { if a is Txt { t } { t += "c"; } }; f(); "{a}" }
+
+fn main() {
+  for _ in 0..2 {
+    assert(the_variable() == "[1,2] Lst {{l:[9]}}", "the variable: {the_variable()}");
+    assert(by_match() == "[1,2] Lst {{l:[9]}}", "by match: {by_match()}");
+    assert(from_a_closure() == "[1,2] Lst {{l:[9]}}", "from a closure: {from_a_closure()}");
+    assert(handed_on() == "[1,2] Lst {{l:[9]}}", "handed on: {handed_on()}");
+    assert(a_field() == "[1,2] Lst {{l:[9]}}", "a field: {a_field()}");
+    assert(an_element() == "[1,2] Lst {{l:[9]}}", "an element: {an_element()}");
+    assert(a_struct() == "[1,2] [9]", "a struct: {a_struct()}");
+    assert(through_a_parameter() == "[1,2] Lst {{l:[9]}}", "through a parameter: {through_a_parameter()}");
+    assert(cleared_through_a_parameter() == "[1,2] Nope {{}}", "cleared through one: {cleared_through_a_parameter()}");
+    assert(a_text_field() == "abc Txt {{t:\"zz\"}}", "a text field: {a_text_field()}");
+    assert(a_text_whole() == "abc Txt {{t:\"zz\"}}", "a text whole: {a_text_whole()}");
+    assert(a_text_in_the_closure() == "abc Txt {{t:\"zz\"}}", "a text in the closure: {a_text_in_the_closure()}");
+    assert(another_field() == "[1,2,3] Lst {{l:[1,2,3]}} Lst {{l:[9]}}", "another field: {another_field()}");
+    assert(the_list_beside_it() == "[1,2,3] [1,2,3]", "the list beside it: {the_list_beside_it()}");
+    assert(a_text_written_by_the_capture() == "Txt {{t:\"abc\"}}", "by the capture: {a_text_written_by_the_capture()}");
+  }
+}

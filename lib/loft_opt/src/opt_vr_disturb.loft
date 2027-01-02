@@ -1119,11 +1119,15 @@ fn variant_texts(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
   }
 }
 
-// Does `holder` name a struct-enum's record?
+// Does `holder` name a struct-enum's record?  A captured variable counts as one: a text a pattern
+// captures of a plain record is not written back, so a write to it ends nothing.
 fn holds_a_variant(b: ir::Bundle, vars: ir::Function, holder: ir::Node) -> boolean {
   match loop_shape::unspan(holder) {
     NdVar { n } => match opt_vr_layout::peel_link(vars.variables[n]!.type_def[0] ?? ir::TyVoid) { TyEnum { is_ref } => is_ref, _ => false },
     NdCall { def_nr, args } => {
+      if own::captured_place(b, holder) != null {
+        return true;
+      }
       row = if len(args) > 2 && def_name(b, def_nr) == "OpGetField" { int_of(args[2]!) ?? -1 } else { -1 };
       if row < 0 || row >= len(b.types) || b.types[row]!.name.starts_with("__nullable<") {
         return false;
@@ -1711,6 +1715,9 @@ fn capture_places(b: ir::Bundle, d: integer, out: Found, work: vector<integer>, 
   }
   raw: vector<integer> = [];
   producers(b, cv.vars, cv.code, raw);
+  if env_variable("LOFT_NO_CAPTURE_KEEP") == null {
+    values_in_captures(b, d, cv, raw);
+  }
   for cause in RECORDED {
     for r in raw {
       if r#index % RAW == 0 && raw[r#index + 3]! == cause {
@@ -1727,6 +1734,46 @@ fn capture_places(b: ir::Bundle, d: integer, out: Found, work: vector<integer>, 
   cap_fw_walk(b, cv, d, cv.code, fwd);
 }
 
+// The captured variable `arg` hands on whole to a `&` parameter, through the temporary that is bound to
+// it, in a capture view.
+fn whole_capture(b: ir::Bundle, cv: opt_vr_fnvalue::CapView, arg: ir::Node) -> Place {
+  items = match loop_shape::unspan(arg) { NdInsert { items } => items, _ => return no_place() };
+  temp = match peel_stack_ref(b, items[-1] ?? return no_place()) { NdVar { n } => n, _ => return no_place() };
+  for op in items {
+    bound = match loop_shape::unspan(op) {
+      NdSet { var, inner } => if var == temp { match loop_shape::unspan(inner) { NdVar { n } => n, _ => -1 } } else { -1 },
+      _ => -1
+    };
+    if opt_vr_fnvalue::slot_of(cv, bound) >= 0 {
+      return Place { v: bound, f: ANY, depth: 0 };
+    }
+  }
+  no_place()
+}
+
+// What a closure writes into the values it captured where the code holds no copy (`values_in_place`).
+// Such a place is the closure's record there: the capture's offset and one in the high half, the field
+// inside the captured value in the low half.
+fn values_in_captures(b: ir::Bundle, d: integer, cv: opt_vr_fnvalue::CapView, out: vector<integer>) {
+  def = b.data.bodies[d]!;
+  raw: vector<integer> = [];
+  values_in_place(b, def.variables, def.code[0]!, raw);
+  for at in 0..len(raw) / RAW {
+    r = at * RAW;
+    field = raw[r + 1]!;
+    if field < 65536 || own::label_of(def.variables.variables[raw[r]!]!) != "__closure" {
+      continue;
+    }
+    v = opt_vr_fnvalue::var_of_slot(cv, opt_vr_fnvalue::CAPTURE + (field / 65536 - 1) / 4);
+    inner = field % 65536;
+    depth = raw[r + 2]!;
+    // No offset is the whole value, or its first field: the bytes written tell the two apart, but not
+    // past an element read.
+    f = if inner == 0 && depth > 0 { ANY } else { inner };
+    add_span(out, Place { v: v, f: f, depth: depth, at: ElemIdx { run: raw[r + 5]!, idx: raw[r + 6]! } }, raw[r + 3]!, raw[r + 4]!);
+  }
+}
+
 fn cap_fw_walk(b: ir::Bundle, cv: opt_vr_fnvalue::CapView, d: integer, n: ir::Node, fwd: vector<integer>) {
   match n { NdSpan { inner } => { cap_fw_walk(b, cv, d, inner, fwd); return; }, _ => {} }
   match n {
@@ -1734,6 +1781,9 @@ fn cap_fw_walk(b: ir::Bundle, cv: opt_vr_fnvalue::CapView, d: integer, n: ir::No
       if def_nr >= 0 && binds::loft_defined(b, def_nr) {
         for a in args {
           p = call_arg_place(b, a);
+          if p.v < 0 {
+            p = whole_capture(b, cv, a);
+          }
           slot = opt_vr_fnvalue::slot_of(cv, p.v);
           if slot >= 0 {
             fwd += [def_nr, a#index, d, slot, p.f, p.depth, p.at.run, p.at.idx];

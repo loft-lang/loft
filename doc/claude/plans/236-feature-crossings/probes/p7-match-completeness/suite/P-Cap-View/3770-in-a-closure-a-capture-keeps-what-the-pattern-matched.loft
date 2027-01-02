@@ -29,7 +29,7 @@ fn is_and_a_function() -> text { a = mk(); f = fn() -> text { if a is Lst { l } 
 fn is_and_a_write() -> text { a = mk(); f = fn() -> text { if a is Lst { l } { a = Nope; return "{l} {a}"; } "no" }; f() }
 fn match_and_a_function() -> text { a = mk(); f = fn() -> text { match a { Lst { l } => { clear(a); "{l} {a}" }, _ => "no" } }; f() }
 fn match_and_a_write() -> text { a = mk(); f = fn() -> text { match a { Lst { l } => { a = Nope; "{l} {a}" }, _ => "no" } }; f() }
-fn a_text_by_is() -> text { a = Txt { t: "one" }; f = fn() -> text { if a is Txt { t } { a = Txt { t: "two" }; return "{t} {a.t ?? "none"}"; } "no" }; f() }
+fn a_text_by_is() -> text { a: E = Txt { t: "one" }; f = fn() -> text { if a is Txt { t } { a = Txt { t: "two" }; return "{t} {a}"; } "no" }; f() }
 fn a_text_by_match() -> text { a: E = Txt { t: "one" }; f = fn() -> text { match a { Txt { t } => { clear(a); "{t} {a}" }, _ => "no" } }; f() }
 fn a_record_by_is() -> text { a: E = Rec { r: P { x: 1, s: "p" } }; f = fn() -> text { if a is Rec { r } { clear(a); return "{r.x}{r.s} {a}"; } "no" }; f() }
 fn a_record_by_match() -> text { a: E = Rec { r: P { x: 1, s: "p" } }; f = fn() -> text { match a { Rec { r } => { a = Rec { r: P { x: 2, s: "q" } }; "{r.x}{r.s}" }, _ => "no" } }; f() }
@@ -48,7 +48,7 @@ fn the_capture_as_the_answer() -> text { a = mk(); f = fn() -> vector<integer> {
 fn another_captured_variable() -> text { a = mk(); b = mk(); f = fn() -> text { if a is Lst { l } { clear(b); return "{l} {a} {b}"; } "no" }; f() }
 fn after_is_not() -> text { a = mk(); f = fn() -> text { if a is not Lst { l } { return "no"; } clear(a); "{l} {a}" }; f() }
 fn a_null() -> text { a: E? = mk(); f = fn() -> text { if a is Lst { l } { a = null; return "{l} {a}"; } "no" }; "{f()} {a}" }
-fn the_field_of_a_struct() -> text { a = P { x: 1, s: "p" }; f = fn() -> text { match a { P { s } => { a = P { x: 2, s: "q" }; "{s} {a.s}" } } }; "{f()} {a.s}" }
+fn the_field_of_a_struct() -> text { a = P { x: 1, s: "p" }; out = ""; f = fn() { match a { P { s } => { a = P { x: 2, s: "q" }; out = "{s} {a.s}"; } } }; f(); "{out} {a.s}" }
 fn a_link_of_the_function() -> text { b = mk(); "{through_a_link(b)} {b}" }
 
 fn main() {
@@ -57,7 +57,7 @@ fn main() {
     assert_eq(is_and_a_write(), "[1,2] Nope {{}}", "is and a write");
     assert_eq(match_and_a_function(), "[1,2] Nope {{}}", "match and a function");
     assert_eq(match_and_a_write(), "[1,2] Nope {{}}", "match and a write");
-    assert_eq(a_text_by_is(), "one two", "a text by is");
+    assert_eq(a_text_by_is(), "one Txt {{t:\"two\"}}", "a text by is");
     assert_eq(a_text_by_match(), "one Nope {{}}", "a text by match");
     assert_eq(a_record_by_is(), "1p Nope {{}}", "a record by is");
     assert_eq(a_record_by_match(), "1p", "a record by match");

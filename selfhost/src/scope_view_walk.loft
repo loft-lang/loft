@@ -3885,6 +3885,11 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
           if tvp != null && tvp!.v >= 0 && (w.keeps.on || !scope_fn::is_hidden_container(w.f, tvp!.v)) {
             places += [scope_view_places::VPlace { v: tvp!.v, f: opt_vr_disturb::text_field(tvp!.f, tvp!.depth, tga[1]!), depth: tvp!.depth }];
           }
+          // `@FR-L-CapHeap` — in a closure the record may be a captured variable.
+          held = if tvp == null && w.keeps.on { own::captured_place(b, tga[0]!) } else { null };
+          if held != null {
+            places += [scope_view_places::VPlace { v: held!.v, f: opt_vr_disturb::text_field(held!.f, 0, tga[1]!), depth: 0 }];
+          }
         }
       },
       _ => {}

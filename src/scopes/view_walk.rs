@@ -96,7 +96,12 @@ fn text_payload_place(
             Some(((*x, u32::try_from(*off).ok()?), 0))
         }
         (base, off) => {
+            // `@FR-L-CapHeap` — in a closure the record may be a captured variable.
             let ((c, field), depth) = crate::use_analysis::view_source_place_depth(data, base)
+                .or_else(|| {
+                    let captured = crate::use_analysis::captured_place(data, base);
+                    captured.filter(|_| temps).map(|place| (place, 0))
+                })
                 .filter(|((c, _), _)| temps || !function.is_hidden_container(*c))?;
             Some(((c, text_field(field, depth, off)), depth))
         }

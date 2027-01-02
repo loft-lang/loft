@@ -285,7 +285,12 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
     _ => view_source_place_depth(b, scope_fn::through_default(b, inner))
   };
   if p == null {
-    return;
+    // `@FR-L-CapHeap` — a loop over a captured list steps the whole capture.
+    held_cap = own::captured_place(b, inner);
+    if held_cap == null {
+      return;
+    }
+    p = VPlace { v: held_cap!.v, f: held_cap!.f, depth: 0 };
   }
   elems = p!.depth + 1;
   for o in out {

@@ -1460,7 +1460,8 @@ showed the new value; inside a `match` it did not (#3769).
 **A pattern capture keeps its value when a closure writes the variable.**  With `a = mk(); clear = fn() {
 a = Nope; };`, `if a is Lst { l } { run(clear); … l … }` showed the emptied list: only a closure called by
 its own name was seen.  Now `l` holds what the pattern matched however `clear` runs: handed to a function,
-kept in a record's field, or called by another closure (#3777).
+kept in a record's field, or called by another closure.  The same holds where the closure writes the same
+variant again, `a = Lst { l: [9] }`, which showed `[9]` also when called by its name (#3777).
 
 **A `par` body may read what its workers read.**  `o[k] = r` counted as a write of `k`, and a call of any closure as a
 write of every value that some closure writes, so right programs were refused (#3335).
