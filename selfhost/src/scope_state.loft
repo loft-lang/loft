@@ -150,6 +150,11 @@ pub struct CaptureBuilds {
   // `record type * 65536 + capture`: a record that stays in the frame over a local that another
   // record, which may leave, captured too (`scope_staying_closures`).
   pub stays_beside_a_leaver: vector<integer>,
+  // loft#3736 — `record local * 65536 + capture`: the pairs whose store the frame keeps, because a
+  // write of the closure's field finds the local still naming it (`scope_displaced_owner`).
+  pub named_when_displaced: vector<integer>,
+  // Those among them that take the store over where the local is given another value.
+  pub handed_at_rebind: vector<integer>,
   // `record type * 65536 + capture` for each fn-ref capture that borrows because a branch may
   // have given it a closure another record captures as well (loft#2929, `@FR-L-CapOne`).
   pub branch_shared: vector<integer>,
@@ -254,7 +259,9 @@ pub struct FrameRecords {
   pub stays_beside: vector<integer>,
   // The record types that borrow because a name of the frame holds them beside a call's closure
   // (`scope_mixed_names`): the verdicts read after the pass see its releases in the body.
-  pub borrowing: vector<integer>
+  pub borrowing: vector<integer>,
+  // `CaptureBuilds.handed_at_rebind`.
+  pub handed_late: vector<integer>
 }
 
 pub fn ops_of(b: ir::Bundle) -> Ops {

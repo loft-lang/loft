@@ -1,0 +1,453 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3736, `@FR-L-CapOwn` — what a closure this frame wrote into a struct's field owns goes with
+// it when the frame writes the field again.
+//
+// `for i in 0..3 { h.f = fn() { p.n + i }; p = P { n: i }; }`: the record of the closure holds the
+// store of `p` that it read, and once `p` names another one its owner slot (`p__own`) is the only
+// name left.  The next write of the field displaces the record, so the store ends there.
+//
+// An owner slot is filled at two points: where the local is given another value, which is after the
+// frame is done with the store, and at the build, from the local's witness.  The second is early
+// where the field is written again with the local still naming the store
+// (`displaced_while_named`).  There the witness keeps the store and the frame releases it, so an
+// owner slot of a displaced record never holds what the frame still reads.  Where the local is given
+// another value on some paths only, each closure gets a copy of its own where no program can tell
+// (`scope_loop_captures`), and keeps the store for good where one could.
+//
+// Of a captured struct only: a list goes to its closure by `scope_pass_handover`.
+//
+// `LOFT_NO_DISPLACED_OWNER_RELEASE=1` leaves the store behind.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use type_hooks;
+use scope_fn;
+use ir_pass_tree;
+use scope_state;
+use scope_capture_life;
+use scope_capture_leave;
+use scope_capture_names;
+use scope_staying_closures;
+use store_records_unbuilt;
+
+// Pairs of a record local and a local its closure captured, each `record local * 65536 + local`.
+pub struct Displaced {
+  // A write of the field may displace the closure while the local names what it read.
+  pub named: vector<integer>,
+  // Those among them whose local may also be given another value first, on another path.
+  pub mixed: vector<integer>,
+  // The closure may hold what it read after the local is given another value, and another closure
+  // holds it too; or the field is one that several closures are written into, whose record has no
+  // owner slots.
+  pub outlived: vector<integer>,
+  // The `mixed` pairs whose closure is there wherever the local is given another value.
+  pub handed_late: vector<integer>
+}
+
+// The owner slots that end with each displaced record of local `w`.
+pub struct EndSlot { pub w: integer, pub at: integer, pub held: vector<ir::TypeT> }
+
+// What is armed on a path, on some way there and on each; not `on` where the path does not go on.
+struct Armed { on: boolean, some: vector<integer>, each: vector<integer> }
+
+// What is armed where a loop is left, and where it goes round again.
+struct Ends { out: Armed, again: Armed }
+
+// A walk along the paths of the body: a build arms its captures, another value for the local disarms
+// them, and a displaced record of the same type finds the ones still armed.
+struct Paths {
+  set_dbref: integer,
+  loops: vector<Ends>,
+  found: vector<integer>,
+  // The pairs whose local is given another value while the closure may still be there.
+  rebound: vector<integer>,
+  // Every capture of a struct by a closure.
+  captured: vector<integer>,
+  // The record locals built in a struct's field.
+  hosted: vector<integer>,
+  // The pairs where the closures of two such records hold one value at once.
+  together: vector<integer>,
+  // The rebound pairs whose local is given another value where no closure may have been made.
+  unsure: vector<integer>
+}
+
+struct Write { w: integer, at: integer, x: integer }
+
+fn off() -> boolean {
+  env_variable("LOFT_NO_DISPLACED_OWNER_RELEASE") != null
+}
+
+fn no_path() -> Armed {
+  Armed { on: false, some: [], each: [] }
+}
+
+// The record type of local `w`, -1 for none.
+fn record_of(f: ir::Function, w: integer) -> integer {
+  match scope_fn::base(scope_fn::tp(f, w)) {
+    TyReference { n } => n,
+    _ => -1
+  }
+}
+
+// The record local, the slot and the local of a capture's write: `OpSetDbRef(w, slot, x)`.
+fn capture_write(n: ir::Node, set_dbref: integer, f: ir::Function) -> Write? {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if def_nr == set_dbref && len(args) == 3 {
+      w = ir_pass_tree::var_of(args[0]!) ?? -1;
+      at = ir_pass_tree::int_of(args[1]!);
+      x = ir_pass_tree::var_of(args[2]!) ?? -1;
+      if w >= 0 && at != null && x >= 0 && scope_capture_life::is_record_local(f, w) {
+        return Write { w: w, at: at!, x: x };
+      }
+    },
+    _ => {}
+  }
+  null
+}
+
+// The record type that `n`, a write of a field, displaces (`___oldrec_N = …`), -1 for none.
+fn displaces(n: ir::Node, f: ir::Function) -> integer {
+  match n {
+    NdSet { var, inner } => if !scope_fn::is_null(scope_fn::unspan(inner)) && scope_fn::strip_underscores(scope_fn::fn_label(f, var)).starts_with("oldrec") {
+      return record_of(f, var);
+    },
+    _ => {}
+  }
+  -1
+}
+
+fn join(a: Armed, b: Armed) -> Armed {
+  if !a.on {
+    return b;
+  }
+  if !b.on {
+    return a;
+  }
+  some = [for p in a.some { p }];
+  for p in b.some {
+    scope_state::set_add(some, p);
+  }
+  Armed { on: true, some: some, each: [for p in a.each if scope_fn::has(b.each, p) { p }] }
+}
+
+fn leave(p: Paths, out: integer, again: boolean, armed: Armed) {
+  at = len(p.loops) - 1 - out;
+  if at < 0 {
+    return;
+  }
+  if again {
+    p.loops[at].again = join(p.loops[at]!.again, armed);
+  } else {
+    p.loops[at].out = join(p.loops[at]!.out, armed);
+  }
+}
+
+fn walk(p: Paths, n0: ir::Node, f: ir::Function, armed: Armed) -> Armed {
+  if !armed.on {
+    return no_path();
+  }
+  n = scope_fn::unspan(n0);
+  match n {
+    NdIf { cond, t, f: other } => {
+      tested = walk(p, cond, f, armed);
+      a = walk(p, t, f, tested);
+      b = walk(p, other, f, tested);
+      join(a, b)
+    },
+    NdLoop { block } => {
+      // A second pass starts with what the first one armed; a third adds nothing.
+      left = no_path();
+      now = armed;
+      for _ in 0..2 {
+        p.loops += [Ends { out: no_path(), again: no_path() }];
+        for op in block[0]!.operators {
+          now = walk(p, op, f, now);
+        }
+        ends = p.loops[-1]!;
+        p.loops.remove(len(p.loops) - 1);
+        left = join(left, ends.out);
+        now = join(now, ends.again);
+      }
+      left
+    },
+    NdBreak { n: out } => {
+      leave(p, out, false, armed);
+      no_path()
+    },
+    NdContinue { n: out } => {
+      leave(p, out, true, armed);
+      no_path()
+    },
+    NdReturn { inner } => {
+      _ = walk(p, inner, f, armed);
+      no_path()
+    },
+    NdSet { var: x, inner } => {
+      now = walk(p, inner, f, armed);
+      if !now.on {
+        return now;
+      }
+      for a in now.some {
+        if a % 65536 == x {
+          scope_state::set_add(p.rebound, a);
+          if !scope_fn::has(now.each, a) {
+            scope_state::set_add(p.unsure, a);
+          }
+        }
+      }
+      some = [for a in now.some if a % 65536 != x { a }];
+      each = [for a in now.each if a % 65536 != x { a }];
+      r = displaces(n, f);
+      if r >= 0 {
+        for a in some {
+          if record_of(f, a / 65536) == r {
+            scope_state::set_add(p.found, a);
+          }
+        }
+        some = [for a in some if record_of(f, a / 65536) != r { a }];
+        each = [for a in each if record_of(f, a / 65536) != r { a }];
+      }
+      Armed { on: true, some: some, each: each }
+    },
+    _ => {
+      now = armed;
+      cw = capture_write(n, p.set_dbref, f);
+      if cw != null && record_of(f, cw!.x) >= 0 {
+        pair = cw!.w * 65536 + cw!.x;
+        twins = [for a in now.some if a % 65536 == cw!.x && a != pair && scope_fn::has(p.hosted, a / 65536) { a }];
+        if scope_fn::has(p.hosted, cw!.w) && len(twins) > 0 {
+          for a in twins {
+            scope_state::set_add(p.together, a);
+          }
+          scope_state::set_add(p.together, pair);
+        }
+        some = [for a in now.some { a }];
+        each = [for a in now.each { a }];
+        scope_state::set_add(p.captured, pair);
+        scope_state::set_add(some, pair);
+        scope_state::set_add(each, pair);
+        now = Armed { on: true, some: some, each: each };
+      }
+      for ch in scope_fn::children(n) {
+        now = walk(p, ch, f, now);
+      }
+      now
+    }
+  }
+}
+
+// The record locals built in a struct's field: `w = OpChildRec(…)`.
+fn hosted_in(n0: ir::Node, child_rec: integer, out: vector<integer>) {
+  n = scope_fn::unspan(n0);
+  match n {
+    NdSet { var, inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr } => if def_nr == child_rec {
+        scope_state::set_add(out, var);
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    hosted_in(ch, child_rec, out);
+  }
+}
+
+// What a write of a field finds of the closures `code` puts there.
+pub fn displaced_while_named(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Displaced {
+  none = Displaced { named: [], mixed: [], outlived: [], handed_late: [] };
+  if off() {
+    return none;
+  }
+  builds = false;
+  for w in 0..scope_fn::count(f) {
+    if scope_capture_life::is_record_local(f, w) {
+      builds = true;
+      break;
+    }
+  }
+  if !builds {
+    return none;
+  }
+  hosted: vector<integer> = [];
+  hosted_in(code, scope_fn::def_nr(b, "OpChildRec"), hosted);
+  p = Paths { set_dbref: scope_fn::def_nr(b, "OpSetDbRef"), loops: [], found: [], rebound: [], captured: [], hosted: hosted, together: [], unsure: [] };
+  _ = walk(p, code, f, Armed { on: true, some: [], each: [] });
+  mixed = [for a in p.found if scope_fn::has(p.rebound, a) { a }];
+  // A record of several closures says nothing of what it owns, so they all own theirs or none does.
+  united = [for a in p.captured if is_union_record(b, record_of(f, a / 65536)) { a }];
+  // (A value the local keeps stays the frame's, and they all borrow it.)
+  left = [for a in united if scope_fn::has(p.rebound, a) { a % 65536 }];
+  outlived = [for a in united if scope_fn::has(left, a % 65536) { a }];
+  for a in p.rebound {
+    if scope_fn::has(p.together, a) {
+      scope_state::set_add(outlived, a);
+    }
+  }
+  Displaced {
+    outlived: outlived,
+    handed_late: [for a in mixed if !scope_fn::has(p.unsure, a) { a }],
+    mixed: mixed,
+    named: p.found
+  }
+}
+
+// The one record that every closure written into a fn field shares?
+fn is_union_record(b: ir::Bundle, r: integer) -> boolean {
+  r >= 0 && ir::def_label(b.data.definitions[r]!).starts_with("__closure_0u_")
+}
+
+// The pairs whose owner slot may hold, where the record is displaced, what the local still names:
+// the store went there at the build.
+pub fn owned_while_named(b: ir::Bundle, ops: scope_state::Ops, d_nr: integer, f: ir::Function, code: ir::Node) -> vector<integer> {
+  named = displaced_while_named(b, f, code).named;
+  for fr in ops.frames {
+    if fr.d_nr == d_nr {
+      return [for a in named if !scope_fn::has(fr.handed_late, a) { a }];
+    }
+  }
+  named
+}
+
+// The position of field `name` of record type `r`, -1 for none.
+fn position(b: ir::Bundle, r: integer, name: text) -> integer {
+  t = b.types[b.data.definitions[r]!.known_type];
+  if t == null {
+    return -1;
+  }
+  fields: vector<ir::DbField> = match t!.parts[0] {
+    PtStruct { fields } => fields,
+    PtEnumValue { fields } => fields,
+    _ => []
+  };
+  for fld in fields {
+    if fld.name == name {
+      return if fld.position == 65535 { -1 } else { fld.position };
+    }
+  }
+  -1
+}
+
+// The owner slots of each record local this frame builds that hold nothing the frame still names
+// when the record is displaced: every build that fills one from a witness is followed by another
+// value for the local.
+pub fn released_with_record(b: ir::Bundle, ops: scope_state::Ops, d_nr: integer, f: ir::Function, code: ir::Node) -> vector<EndSlot> {
+  if off() {
+    return [];
+  }
+  named = owned_while_named(b, ops, d_nr, f, code);
+  slots: vector<EndSlot> = [];
+  early: vector<EndSlot> = [];
+  owner_slots_in(b, ops.set_dbref, f, code, named, slots, early);
+  [for s in slots if !has_end(early, s.w, s.at) { s }]
+}
+
+fn has_end(list: vector<EndSlot>, w: integer, at: integer) -> boolean {
+  for s in list {
+    if s.w == w && s.at == at {
+      return true;
+    }
+  }
+  false
+}
+
+fn owner_slots_in(b: ir::Bundle, set_dbref: integer, f: ir::Function, n0: ir::Node, named: vector<integer>, slots: vector<EndSlot>, early: vector<EndSlot>) {
+  n = scope_fn::unspan(n0);
+  cw = capture_write(n, set_dbref, f);
+  if cw != null {
+    w = cw!.w;
+    r = record_of(f, w);
+    if r >= 0 {
+      for at in b.data.definitions[r]!.attributes {
+        read = scope_capture_leave::owner_slot_capture(b, r, at#index);
+        if read == "" {
+          continue;
+        }
+        own = position(b, r, at.name);
+        if own == cw!.at {
+          for p in named {
+            if p / 65536 == w && scope_fn::name(f, p % 65536) == read {
+              early += [EndSlot { w: w, at: own, held: [] }];
+              break;
+            }
+          }
+        } else if position(b, r, read) == cw!.at && scope_fn::name(f, cw!.x) == read && !has_end(slots, w, own) {
+          slots += [EndSlot { w: w, at: own, held: [at.typedef[0] ?? ir::TyVoid] }];
+        }
+      }
+    }
+  }
+  for ch in scope_fn::children(n) {
+    owner_slots_in(b, set_dbref, f, ch, named, slots, early);
+  }
+}
+
+// The pairs whose store stays with the frame at the build (`named`): the struct stays in the frame,
+// and a write of its field may displace the closure with the local still naming the store.  Where the
+// local may also be given another value first (`handed_late`), the witness hands the store to the
+// closure there (`hand_over_at_rebind`).
+pub fn kept_by_the_frame(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Displaced {
+  found = displaced_while_named(b, f, code);
+  named = [for a in found.named if !scope_fn::has(found.mixed, a) || scope_fn::has(found.handed_late, a) { a }];
+  if len(named) > 0 {
+    gone = scope_staying_closures::carried_out(b, f, code);
+    named = [for a in named if !scope_fn::has(gone, a / 65536) { a }];
+  }
+  Displaced { named: named, mixed: [], outlived: [], handed_late: [for a in named if scope_fn::has(found.handed_late, a) { a }] }
+}
+
+// `emptied`, with the release of the owner slots of record local `w` ahead of it, read through the
+// displaced record `t`.
+pub fn end_slots(b: ir::Bundle, ops: scope_state::Ops, t: integer, w: integer, ends: vector<EndSlot>, emptied: ir::Node) -> ir::Node {
+  out: vector<ir::Node> = [];
+  for s in ends {
+    if s.w != w {
+      continue;
+    }
+    slot = ir::NdCall { def_nr: ops.get_dbref, args: [ir::NdVar { n: t }, ir::NdInt { n: s.at }] };
+    end: ir::Node = ir::NdCall { def_nr: ops.free_ref, args: [slot] };
+    hooks = store_records_unbuilt::release_cascade_nr(b, s.held[0] ?? ir::TyVoid);
+    if hooks != type_hooks::NONE {
+      end = ir::NdInsert { items: [ir::NdCall { def_nr: hooks, args: [slot] }, end] };
+    }
+    out += [ir::NdIf { cond: ir::NdCall { def_nr: ops.conv_bool_from_ref, args: [slot] }, t: end, f: ir::NdNull }];
+  }
+  if len(out) == 0 {
+    return emptied;
+  }
+  out += [emptied];
+  ir::NdInsert { items: out }
+}
+
+// `@FR-L-CapOwn` — what goes ahead of `c = …` for a store that stayed with the frame at the build:
+// each closure that reads it takes it over, now that the local lets go of it.
+pub fn hand_over_at_rebind(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, c: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  late = s.capture_build_backing.handed_at_rebind;
+  if len(late) == 0 {
+    return out;
+  }
+  witness = scope_state::get(s.owner_witness, c);
+  if witness < 0 {
+    return out;
+  }
+  for w in 0..scope_fn::count(f) {
+    if !scope_fn::has(late, w * 65536 + c) {
+      continue;
+    }
+    own = scope_capture_names::record_slot_pos(s, b, f, w, c, "__own");
+    if own >= 0 {
+      out += [own_slot_gets(s, w, own, ir::NdVar { n: witness })];
+      out += [scope_fn::v_set(witness, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+    }
+  }
+  out
+}
+
+// `w.<capture>__own = held`.
+pub fn own_slot_gets(s: scope_state::Scopes, w: integer, own: integer, held: ir::Node) -> ir::Node {
+  ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: w }, ir::NdInt { n: own }, held] }
+}
