@@ -10,6 +10,12 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The record a removal looks up is no view at risk (loft#3811)
+
+A removal from a linked group binds its record to a work reference, hands it to each member's `OpHashRemove`, and the last
+one ends it.  The reshape refusal walks hidden locals too, so with a drop hook on the record it took that reference for a
+view held across the removal.  `read_beside_removal` (both halves) asks whether anything else reads it.
+
 ### What a captured list is rebound to on some paths has an owner of its own (loft#3735)
 
 `(L-CapOwn)` with `(H-DropOnce)`, both halves.  `scopes::capture_binds` cuts a captured list's life where a plain statement

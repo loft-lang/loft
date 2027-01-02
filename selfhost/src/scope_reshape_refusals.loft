@@ -966,6 +966,52 @@ fn no_collection(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean 
   true
 }
 
+// Does `n` read `v` anywhere but as the record an `OpHashRemove` takes out?
+fn read_beside_removal(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdVar { n: x } => if x == v { return true; },
+    NdCallRef { var: x } => if x == v { return true; },
+    NdTupleGet { var: x } => if x == v { return true; },
+    NdFnRef { var: x } => if x == v { return true; },
+    NdCall { def_nr: d_nr, args: kids } => {
+      removal = len(kids) > 1 && op_name(b, d_nr) == "OpHashRemove";
+      for kid in kids {
+        record = removal && kid#index == 1 && (match scope_fn::unspan(kid) { NdVar { n: x } => x == v, _ => false });
+        if !record && read_beside_removal(b, kid, v) {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner: sub } => read_beside_removal(b, sub, v),
+    NdCallRef { args: kids } => removal_reads_among(b, kids, v),
+    NdBlock { block: body } => removal_reads_among(b, body[0]!.operators, v),
+    NdLoop { block: body } => removal_reads_among(b, body[0]!.operators, v),
+    NdInsert { items: kids } => removal_reads_among(b, kids, v),
+    NdTuple { items: kids } => removal_reads_among(b, kids, v),
+    NdParallel { arms: kids } => removal_reads_among(b, kids, v),
+    NdSet { inner: sub } => read_beside_removal(b, sub, v),
+    NdReturn { inner: sub } => read_beside_removal(b, sub, v),
+    NdDrop { inner: sub } => read_beside_removal(b, sub, v),
+    NdYield { inner: sub } => read_beside_removal(b, sub, v),
+    NdTuplePut { inner: sub } => read_beside_removal(b, sub, v),
+    NdIf { cond: when, t: yes, f: no } => read_beside_removal(b, when, v) || read_beside_removal(b, yes, v) || read_beside_removal(b, no, v),
+    NdIter { create: made, next: walked, init: start } => read_beside_removal(b, made, v) || read_beside_removal(b, walked, v) || read_beside_removal(b, start, v),
+    _ => false
+  }
+}
+
+fn removal_reads_among(b: ir::Bundle, items: vector<ir::Node>, v: integer) -> boolean {
+  for c in items {
+    if read_beside_removal(b, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
 // Producer (1): a `&` link this frame holds, or a
 // plain view of a member that owns a droppable (`@FR-H-View-Drop`), still used where its container
 // is disturbed (`@FR-B-Ref-Reshape`).  The walk is `scope_view_walk::view_ends`; the copy rule's
@@ -1028,7 +1074,10 @@ fn view_refusals(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, line:
     // written by the other arm: no path writes the null and then reads the value.  Whether the value may
     // be copied at all is the lease check's question (`@FR-H-Copy-Refuse`).
     stash = d.cause == scope_view_walk::RELEASED && scope_join_rewrite::child_write_moves() && scope_fn::fn_label(f, view).starts_with("__ref_");
-    if (!amp && !drops) || (amp && copy_event) || held_for_a_group || stash {
+    // `@FR-Col-Group` — a removal from a linked group looks its record up once and hands it to each
+    // member's removal, the last of which ends it: no statement reads it after that.
+    removed_record = scope_fn::fn_label(f, view).starts_with("__ref_") && !read_beside_removal(b, body, view);
+    if (!amp && !drops) || (amp && copy_event) || held_for_a_group || stash || removed_record {
       continue;
     }
     container = scope_fn::shown_name(f, d.container);
