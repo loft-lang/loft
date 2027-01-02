@@ -14,13 +14,10 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_convert;
-use el_ex_null;
-use el_ex_binary;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
-use el_field_read;
+use el_fit;
 
 // Refuse `code`, of type `tp`, where the program reads it as a `boolean` and its type has no `?`.
 // `place` names the reader (`` `if` ``, "parameter 1 of `show`").  True when refused.
@@ -74,7 +71,7 @@ fn written_test(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -
     TyEnum { n } => return WrittenTest { shown: shown, cure: if answers_ok(e, n) { "`{name}.ok()`" } else { "`{name} != null`" } },
     _ => return WrittenTest { shown: shown, cure: "`{name} != null`" }
   };
-  WrittenTest { shown: shown, cure: if el_ex_null::non_null_slot_reads_null(b) { "{value}, or `{name} != null` for a value that is there" } else { value } }
+  WrittenTest { shown: shown, cure: if non_null_slot_reads_null(b) { "{value}, or `{name} != null` for a value that is there" } else { value } }
 }
 
 // Has the enum a method `ok`, as the result of a file operation has?
@@ -105,23 +102,10 @@ pub fn answered_flag(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::T
   prev_at = e.nstore_at;
   e.nstore_what = "the return value";
   e.nstore_at = at;
-  out = el_convert::convert_store(e, vars, code, have, result);
+  out = el_fit::convert_store(e, vars, code, have, result);
   e.nstore_what = prev_what;
   e.nstore_at = prev_at;
   out
-}
-
-// Whether that value is there, as its own null test asks it.
-pub fn presence(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::TypeT) -> ir::Node? {
-  hb = el_types::base(el_types::peel_link(have));
-  if el_types::keyed_kind(hb) {
-    return el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [code])]);
-  }
-  if el_types::struct_enum(hb) {
-    absent = el_field_read::enum_null_test(e, vars, code, hb);
-    return if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
-  }
-  el_ex_binary::present_check(e, vars, code, hb, hb is TyReference, hb is TyVector)
 }
 
 // A value that meets the type of the one beside it: the other arm of an `if` or a `match`, the
@@ -133,9 +117,9 @@ pub fn convert_joined(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::T
   }
   // (`convert_admitting` reads a value with a `?` as its base, which no operator turns into a flag.)
   if asks_presence(src, should) {
-    return if e.first_pass { code } else { presence(e, vars, code, src) };
+    return if e.first_pass { code } else { el_fit::presence(e, vars, code, src) };
   }
-  el_convert::convert_admitting(e, vars, code, src, should)
+  el_fit::convert_admitting(e, vars, code, src, should)
 }
 
 // Where the last expression of block `n` starts, for a report on the value it answers.
@@ -143,5 +127,27 @@ pub fn tail_start(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SBlock { stmts } => if len(stmts) == 0 { e.at } else { el_syntax_text::node_start(e, stmts[-1]!) },
     _ => el_syntax_text::node_start(e, n)
+  }
+}
+
+// Can a non-nullable slot of `spec` ever read back as null (@C127)?
+// `@C85`: reads only the range, never `not_null`, so an overflowing wide field still reads null.
+// `@PLN152`: answers whether `!x` on a non-nullable slot of this spec is a real null test.
+pub fn int_spec_reads_null(spec: ir::IntegerSpec) -> boolean {
+  spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)
+}
+
+// Can a non-nullable slot of `tp` ever read back as null (@C127)?
+pub fn non_null_slot_reads_null(tp: ir::TypeT) -> boolean {
+  match tp {
+    TyOptional { inner: _ } => true,
+    TyInteger { spec } => int_spec_reads_null(spec),
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyText { dep: _ } => true,
+    TyEnum { n: _ } => true,
+    _ => false
   }
 }

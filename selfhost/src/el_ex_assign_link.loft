@@ -37,6 +37,7 @@ use el_expr::*;
 use el_ir_ask;
 use el_field_read;
 use el_tuple_copy;
+use el_tag_read;
 
 fn has_child_rec_read(e: el::El, n: ir::Node) -> boolean {
   u = el_ir::unspan(n);
@@ -448,7 +449,7 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
     if nb == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    rx = el_ex_slot::read_through_tag(e, vars, ex(nb!, ir::TyEnum { n: syn, is_ref: true, dep: [] }));
+    rx = el_tag_read::read_through_tag(e, vars, ex(nb!, ir::TyEnum { n: syn, is_ref: true, dep: [] }));
     if rx == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -459,7 +460,7 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
     return ex(el_ex_slot::nullable_set_null(e, vars, syn, ir::NdVar { n: v }), ir::TyVoid);
   }
   if el_types::is_nullable_wrapper(e, nx_nl.tp) {
-    rs = el_ex_slot::read_through_tag(e, vars, nx_nl);
+    rs = el_tag_read::read_through_tag(e, vars, nx_nl);
     if rs == null {
       return ex(ir::NdNull, ir::TyVoid);
     }

@@ -61,6 +61,9 @@ use el_ir_ask;
 use el_field_read;
 use el_deliver_ask;
 use el_place_write;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
@@ -643,7 +646,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         },
         _ => {}
       }
-      vx = el_ex_tuple::as_other_tuple(e, vars, vx, el_ex_tuple::tuple_hint_type(e, ir::TyTuple { elems: velems })) ?? vx;
+      vx = el_ex_tuple::as_other_tuple(e, vars, vx, el_tuple_read::tuple_hint_type(e, ir::TyTuple { elems: velems })) ?? vx;
       vw = tuple_place_write(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_index_set");
       if vw == null && el_convert::refuse_field_apart(e, vx.tp, ir::TyTuple { elems: velems }, "", el::past_statement(e)) {
         return ex(ir::NdNull, ir::TyVoid);
@@ -1006,7 +1009,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       gl = el_ex_place_record::group_elem_begin(e, vars, place, p.tp, val: nb!);
       gplace = if gl == null { place } else { ir::NdVar { n: gl!.found } };
       if el_layout_ask::payload_has_home(e, pay_sd) {
-        rx_h = el_ex_slot::read_through_tag(e, vars, ex(nb!, ir::TyEnum { n: syn, is_ref: true, dep: [] }));
+        rx_h = el_tag_read::read_through_tag(e, vars, ex(nb!, ir::TyEnum { n: syn, is_ref: true, dep: [] }));
         if rx_h == null {
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -1059,7 +1062,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       // (`@FR-H-Removed`: a tagged value into a slot whose payload has a home of its own is written as
       // its payload, in place over a present one, so a stored reference to it reads the new value.)
       if el_layout_ask::payload_has_home(e, pay_sd) {
-        rx_s = el_ex_slot::read_through_tag(e, vars, x);
+        rx_s = el_tag_read::read_through_tag(e, vars, x);
         if rx_s != null {
           return ex(el_ir::v_block(el_ex_slot::nullable_slot_write(e, vars, syn, place, rx_s!.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
         }
@@ -1279,7 +1282,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   }
   // `place! op= e` (`@FR-E-Asgn-Discharge`) at a tagged slot: the record in it is the place.
   if op != "=" && vars.present_place == target_in && el_types::is_nullable_wrapper(e, pt) {
-    held = el_ex_slot::read_through_tag(e, vars, ex(el_ir::unspan(p.code), el_types::base(pt)));
+    held = el_tag_read::read_through_tag(e, vars, ex(el_ir::unspan(p.code), el_types::base(pt)));
     if held != null {
       p.code = held!.code;
       pt = el_types::base(held!.tp);
@@ -1470,7 +1473,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       prev_f0 = e.nstore_at;
       e.nstore_at = vars.from;
-      nv0 = el_ex_operator::stored(e, vars, if field_place || elem_nullable { ex(x.code, el_types::base(x.tp)) } else { x }, pb);
+      nv0 = el_fit::stored(e, vars, if field_place || elem_nullable { ex(x.code, el_types::base(x.tp)) } else { x }, pb);
       e.nstore_what = prev_w;
       e.nstore_at = prev_f0;
       if nv0 != null {
@@ -1495,18 +1498,18 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         // receiver's (`v[i].typedef`, a `u16`) takes the value as its base does.)
         if nullable_narrow_read(e, rd_place) {
           vars.assign_seam = true;
-          nv = el_ex_operator::stored(e, vars, x, pt);
+          nv = el_fit::stored(e, vars, x, pt);
           // (Rust's place assignment converts the value twice, the first answer dropped: a
           // checked cast mints its `__dn4_N` both times, the first left unscoped.)
           if nv != null && !e.first_pass && match el_ir::unspan(nv!) { NdBlock { block: nvb } => nvb[0].name == "dn4cast", _ => false } {
-            nv = el_ex_operator::stored(e, vars, x, pt);
+            nv = el_fit::stored(e, vars, x, pt);
           }
           vars.assign_seam = false;
           if nv != null && !e.first_pass {
             nv = el_convert::guard_range(e, nv!, pt, el_convert::guard_source(vars, nv!, x.tp), true);
           }
         } else {
-          nv = el_ex_operator::stored(e, vars, x, pb);
+          nv = el_fit::stored(e, vars, x, pb);
         }
       }
       if nv != null {
@@ -1860,7 +1863,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   prev_pf = e.nstore_at;
   // (Whoever named what is stored, as `insert` does, has said where its value stands.)
   e.nstore_at = if prev_pw != "" && prev_pf >= 0 { prev_pf } else { vars.from };
-  v = if nullw != null { nullw } else { el_ex_operator::stored(e, vars, x, pt) };
+  v = if nullw != null { nullw } else { el_fit::stored(e, vars, x, pt) };
   e.nstore_what = prev_pw;
   e.nstore_at = prev_pf;
   if v == null {
@@ -2260,7 +2263,7 @@ pub fn template_element_write(e: el::El, vars: el_vars::Vars, place: ir::Node, p
   if tv < 0 {
     return null;
   }
-  v = el_ex_operator::stored(e, vars, x, el_types::without_deps(pt));
+  v = el_fit::stored(e, vars, x, el_types::without_deps(pt));
   if v == null {
     return null;
   }

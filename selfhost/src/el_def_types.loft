@@ -35,6 +35,7 @@ use el_def_fields;
 use el_syntax_text;
 use el_expr;
 use el_overloads;
+use el_fit;
 
 // `Parser::parse_constant`, `const NAME = value;`: a definition of its own (`DefType::Constant`),
 // positioned where the parser stands on the `;`, typed by its value and holding the value's code,
@@ -158,7 +159,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   if !e.first_pass && declared != null && el_convert::narrowing_int(el_types::base(x.tp), el_types::base(declared!)) {
     prev_at = e.at;
     e.at = el_syntax_text::node_start(e, value!);
-    nx = el_convert::convert_store(e, vars, x.code, x.tp, declared!);
+    nx = el_fit::convert_store(e, vars, x.code, x.tp, declared!);
     e.at = prev_at;
     if nx == null {
       return;

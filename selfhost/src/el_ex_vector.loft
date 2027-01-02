@@ -47,7 +47,6 @@ use el_ex_report;
 use diagnostics;
 use el_diag;
 use el_ex_key_range;
-use el_ex_tuple;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
@@ -58,6 +57,9 @@ use el_field_read;
 use el_group_ask;
 use el_def_place_return;
 use el_tuple_copy;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // The first field of record `d_nr` with no fixed width, as a path (`Self::first_unserialisable_field`),
 // or "": binary I/O writes and reads fixed-width records only.
@@ -2029,7 +2031,7 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
   } else {
     lx = el_ex_assign::expression(e, vars, limit!);
     lt = el::def(e, f).attributes[len(args)]!.typedef[0];
-    lv = el_ex_operator::stored(e, vars, lx, lt);
+    lv = el_fit::stored(e, vars, lx, lt);
     if lv == null {
       refuse_known(e, lx.tp, "a keyed range limit of this type: {el_types::type_kind(lx.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2062,7 +2064,7 @@ pub fn key_value(e: el::El, vars: el_vars::Vars, k: integer, kt: ir::TypeT) -> K
       _ = el_convert::nstore_unwrap_report(e, el_types::base(kx.tp), kt, "the key", k_at, cure_for: k_cure, never_error: true);
     }
   }
-  v = el_ex_operator::stored(e, vars, kx, if absent_key { ir::TyOptional { inner: kt } } else { kt });
+  v = el_fit::stored(e, vars, kx, if absent_key { ir::TyOptional { inner: kt } } else { kt });
   // The first pass's key is not converted where its type is still settling (a `??` of a narrow key): its
   // code is the second pass's to build, and only that pass refuses — the first sees an incomplete table by
   // construction (loft#683).
@@ -2223,7 +2225,7 @@ fn append_tuple_key(e: el::El, vars: el_vars::Vars, at: integer, k: integer, kt:
       _ => -1
     };
     if ubk >= 0 {
-      ub = el_ex_tuple::unbox_tuple_dbref(e, vars, tvx.code, ubk, tms);
+      ub = el_tuple_read::unbox_tuple_dbref(e, vars, tvx.code, ubk, tms);
       if ub != null {
         tvx = ub!;
       }
@@ -2267,7 +2269,7 @@ fn append_tuple_key(e: el::El, vars: el_vars::Vars, at: integer, k: integer, kt:
     tx = el_ex_assign::expression(e, vars, ti);
     vars.expect_node = sv_en2;
     vars.expect = sv_et2.tp;
-    tv = el_ex_operator::stored(e, vars, tx, mti);
+    tv = el_fit::stored(e, vars, tx, mti);
     if tv == null && e.first_pass {
       tv = tx.code;
     }
@@ -2575,7 +2577,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     a = if amp_bang_pe >= 0 { el_ex_assign::expression(e, vars, amp_bang_pe) } else { el_ex_assign::expression(e, vars, n!) };
     if amp_bang_pe >= 0 {
       if el_types::is_nullable_wrapper(e, a.tp) {
-        ab_rx = el_ex_slot::read_through_tag(e, vars, a);
+        ab_rx = el_tag_read::read_through_tag(e, vars, a);
         if ab_rx != null {
           a = ex(ab_rx!.code, el_types::with_deps(el_types::peel_link(ab_rx!.tp), el_types::deps(a.tp)));
         }
@@ -2944,7 +2946,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       return ex(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [x.code])]), ir::TyBoolean);
     }
 
-    c = el_convert::convert_admitting(e, vars, x.code, x.tp, ir::TyBoolean);
+    c = el_fit::convert_admitting(e, vars, x.code, x.tp, ir::TyBoolean);
     if c != null {
       return ex(el::cl(e, "OpNot", [c!]), ir::TyBoolean);
     }
@@ -3612,7 +3614,7 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
     } else {
       // (Any other width is `coalesce_not_null`'s last arm: the value converted to a boolean,
       // `convert_admitting`, negated — a `u8`'s `OpConvBoolFromInt` too.)
-      nb = el_convert::convert_admitting(e, vars, x.code, dispatch_tp, ir::TyBoolean);
+      nb = el_fit::convert_admitting(e, vars, x.code, dispatch_tp, ir::TyBoolean);
       if nb == null { ir::NdNull } else { el::cl(e, "OpNot", [nb!]) }
     },
     TyCharacter => el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromCharacter", [x.code])]),

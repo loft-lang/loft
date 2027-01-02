@@ -23,7 +23,6 @@ use own;
 use el_expressions;
 use el_materialize;
 use el_ex_assign;
-use el_ex_closure;
 use el_ex_place_literal;
 use el_ex_call;
 use el_ex_copy;
@@ -37,19 +36,20 @@ use el_ex_tuple;
 use el_ex_tail_view;
 use el_ex_deliver_exit;
 use el_given_closure;
-use el_ex_slot;
 use el_truth;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_ir_ask;
 use el_tret;
-use el_ex_operator;
 use el_field_read;
 use el_return_buffer;
 use el_deliver_ask;
 use el_ex_text_return;
 use el_def_place_return;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // Is `t` a tuple of functions and scalars (`(fn() -> integer, integer)`)?  It is answered on the
 // stack, as a tuple of scalars is.
@@ -94,7 +94,7 @@ fn convert_scalar_tuple_return(e: el::El, vars: el_vars::Vars, code: ir::Node, s
         mc = if hm is TyNull {
           if el_types::type_var(e, wm) >= 0 { el_ir::v_block([ir::NdNull], wfull, "tvnull") } else { el_expr::null_of(e, wm) }
         } else {
-          el_ex_operator::stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional || el_types::type_var(e, wm) >= 0) { wfull } else { wm })
+          el_fit::stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional || el_types::type_var(e, wm) >= 0) { wfull } else { wm })
         };
         if mc == null {
           refuse_known(e, hm, "a `return` tuple member its declared type converts: {el_types::type_kind(hm)} to {el_types::type_kind(wm)}");
@@ -225,7 +225,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     // tail: a `__nullable<S>` value leaving for a non-slot return (`-> S?`, `-> S`, `-> &S`) is
     // read through its tag, absence the reference null sentinel (`return h.a;` with `a: R?`).
     if el_types::is_nullable_wrapper(e, v.tp) && !el_types::is_nullable_wrapper(e, result) && el_types::struct_ref(e, el_types::base(result)) == el_types::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
-      tagged = el_ex_slot::read_through_tag(e, vars, v);
+      tagged = el_tag_read::read_through_tag(e, vars, v);
       if tagged == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -264,13 +264,13 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
         return ex(ir::NdReturn { inner: flag! }, ir::TyNever);
       }
     }
-    if el_convert::refuse_empty_vector(e, x!, result) || !(el_types::base(v.tp) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, v.tp, result, "return", el_syntax_text::node_start(e, x!)) {
+    if el_convert::refuse_empty_vector(e, x!, result) || !(el_types::base(v.tp) is TyTuple && el_tuple_read::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, v.tp, result, "return", el_syntax_text::node_start(e, x!)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if cursor_for_vector(e, v, result, x!) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
-    if !e.first_pass && el_ex_call::report_same_named_pair(e, result, v.tp, "return", el_syntax_text::node_start(e, x!)) {
+    if !e.first_pass && el_type_text::report_same_named_pair(e, result, v.tp, "return", el_syntax_text::node_start(e, x!)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if !e.first_pass && el_types::base(v.tp) is TyFunction && el_types::base(result) is TyFunction && !el_types::fn_stands_for(el_types::base(v.tp), el_types::base(result)) {
@@ -294,7 +294,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       if el_types::is_nullable_wrapper(e, result) || el_field_read::enum_slot_form(e, result, true, el::def(e, e.context).returned_const) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-      rc = el_convert::convert_store(e, vars, v.code, v.tp, result);
+      rc = el_fit::convert_store(e, vars, v.code, v.tp, result);
       return ex(ir::NdReturn { inner: rc ?? v.code }, ir::TyNever);
     }
     // A struct enum is a record as well: a variant is built into the buffer as a struct is.
@@ -327,7 +327,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       }
       prev_rf = e.nstore_at;
       e.nstore_at = el_ex_null::value_start(e, x!);
-      rt = el_ex_operator::stored(e, vars, v, result);
+      rt = el_fit::stored(e, vars, v, result);
       e.nstore_at = prev_rf;
       return ex(ir::NdReturn { inner: rt ?? v.code }, ir::TyNever);
     }
@@ -907,7 +907,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       TyTuple { elems: urte } => {
         ubtd_r = match el_types::base(el_types::peel_link(v.tp)) { TyReference { n: utn } => if starts_with(el::def(e, utn).name, "__tuple<") { utn } else { -1 }, _ => -1 };
         if ubtd_r >= 0 && el_types::tuple_def_of(e, [for urm in urte { el_types::without_deps(urm) }]) == ubtd_r {
-          ub_r = el_ex_tuple::unbox_tuple_dbref(e, vars, v.code, ubtd_r, urte);
+          ub_r = el_tuple_read::unbox_tuple_dbref(e, vars, v.code, ubtd_r, urte);
           if ub_r != null {
             return ex(ir::NdReturn { inner: ub_r!.code }, ir::TyNever);
           }
@@ -1072,12 +1072,12 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     }
     prev_from = e.nstore_at;
     e.nstore_at = el_ex_null::value_start(e, x!);
-    rc = el_ex_operator::stored(e, vars, v, result);
+    rc = el_fit::stored(e, vars, v, result);
     e.nstore_at = prev_from;
     if rc == null {
       // (A named tuple whose member changes representation is read member by member, as a declared
       // local's is.)
-      rc = match el_types::base(result) { TyTuple { elems: rels } => el_ex_closure::tuple_declared(e, vars, v, rels), _ => null };
+      rc = match el_types::base(result) { TyTuple { elems: rels } => el_fit::tuple_declared(e, vars, v, rels), _ => null };
     }
     if rc == null {
       if !e.first_pass && el_types::plain_scalar(el_types::base(v.tp)) && el_types::plain_scalar(el_types::base(result)) {
@@ -1332,7 +1332,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // `__tuple<…>` work ref of its own (`synthetic_tuple_return`), minted on the second pass as the
   // tail's is — `boxed_tail_into`, the tail's walk.
   rbtd = match el_types::base(result) { TyReference { n: rbn } => if starts_with(el::def(e, rbn).name, "__tuple<") { rbn } else { -1 }, _ => -1 };
-  rv0 = if rbtd >= 0 && (el_types::base(v.tp) is TyTuple) { el_ex_tuple::unbox_tuple_element(e, vars, v) ?? v } else { v };
+  rv0 = if rbtd >= 0 && (el_types::base(v.tp) is TyTuple) { el_tuple_read::unbox_tuple_element(e, vars, v) ?? v } else { v };
   // (So is ANOTHER tuple's record — `return mk(k)` with `mk -> (text, integer)` under `-> (text,
   // float)`: its members are converted in, never the buffer renamed onto the call's.)
   // loft#1742: a call's stored tuple returned under a wider declared tuple has each member converted in.
@@ -2595,65 +2595,6 @@ pub fn merge_view_call(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::No
     bl.result = [then_tp!];
   }
   ir::NdBlock { block: [bl] }
-}
-
-// `@FR-L-Null-Which`'s leaves: each leaf of `n` (a block's tail, both arms of an `if`) holding
-// a `__nullable<S>` slot of type `slot` read through its tag (`read_through_tag`), each block
-// retyped as the pointer `pt`.  Null where a leaf cannot be read so.
-pub fn tag_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, slot: ir::TypeT, pt: ir::TypeT) -> ir::Node? {
-  match n {
-    // (A `null` leaf — a match's `_ => null` — is the reference null sentinel.)
-    NdNull => {
-      return el::cl(e, "OpNullRefSentinel", []);
-    },
-    // (The leaf's span is dropped with the read it was: the tag test stands in its place.)
-    NdSpan { pos: _, inner } => {
-      return tag_leaves(e, vars, inner, slot, pt);
-    },
-    // (A literal built as the slot's record is a leaf: it is read whole, `plain_literal`.)
-    NdBlock { block } => if block[0].name != "NullableSome" {
-      bl = block[0];
-      if len(bl.operators) == 0 {
-        return null;
-      }
-      r = tag_leaves(e, vars, bl.operators[-1]!, slot, pt);
-      if r == null {
-        return null;
-      }
-      bl.operators[-1] = r!;
-      bl.result = [pt];
-      return ir::NdBlock { block: [bl] };
-    },
-    NdIf { cond, t, f } => {
-      a = tag_leaves(e, vars, t, slot, pt);
-      b = tag_leaves(e, vars, f, slot, pt);
-      return if a == null || b == null { null } else { el_ir::v_if(cond, a!, b!) };
-    },
-    NdInsert { items } => {
-      if len(items) == 0 {
-        return null;
-      }
-      ri = tag_leaves(e, vars, items[-1]!, slot, pt);
-      if ri == null {
-        return null;
-      }
-      return ir::NdInsert { items: items[0..len(items) - 1] + [ri!] };
-    },
-    // (A leaf that leaves the function answers nothing here.  A node of its own, as every other
-    // arm makes: answering `n` itself makes the result a view of the caller's tree.)
-    NdReturn { inner } => {
-      return ir::NdReturn { inner: inner };
-    },
-    // (What a match that runs past its last arm answers: the sentinel already.)
-    NdCall { def_nr } => {
-      if el::def(e, def_nr).name == "OpNullRefSentinel" {
-        return el::cl(e, "OpNullRefSentinel", []);
-      }
-    },
-    _ => {}
-  }
-  r = el_ex_slot::read_through_tag(e, vars, ex(n, slot));
-  if r == null { null } else { r!.code }
 }
 
 // The type a tail `if` of parameter views keeps for the body, where it is not the union of its

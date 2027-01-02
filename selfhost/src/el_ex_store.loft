@@ -21,14 +21,14 @@ use el_ex_format;
 use el_ex_member;
 use el_ex_null;
 use el_ex_object;
-use el_ex_tuple;
 use el_ex_report;
 use el_type_text;
 use el_expr::*;
 use el_captures;
-use el_ex_operator;
 use el_group_ask;
 use el_left_values;
+use el_fit;
+use el_tuple_read;
 
 // `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
 // bytes `x` occupies — a vector's or a sorted collection's elements times their stride
@@ -249,12 +249,12 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
   // element's record (`tuple_unbox`), before it is stored or staged.)
   xel = elem;
   if ib is TyTuple {
-    ux = el_ex_tuple::unbox_tuple_element(e, vars, elem);
+    ux = el_tuple_read::unbox_tuple_element(e, vars, elem);
     if ux != null {
       xel = ux!;
     }
   }
-  val0: ir::Node? = if ib is TyFunction { xel.code } else { el_ex_operator::stored(e, vars, xel, inner) };
+  val0: ir::Node? = if ib is TyFunction { xel.code } else { el_fit::stored(e, vars, xel, inner) };
   stride = el_ex_member::elem_stride(e, inner);
   db = el_schema::content_type(e, ib);
   ed = el_types::type_def_nr(e, ib);

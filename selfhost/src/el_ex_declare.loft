@@ -36,14 +36,15 @@ use el_ex_link;
 use el_ex_tuple;
 use diagnostics;
 use el_ex_tail_view;
-use el_ex_slot;
 use el_ex_place_literal;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_ir_ask;
-use el_ex_operator;
 use el_tuple_copy;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 pub fn bind_text_link_kind(e: el::El, vars: el_vars::Vars, at: integer, v: integer, store: boolean) {
   if e.first_pass || v < 0 || v >= len(vars.vars) {
@@ -614,7 +615,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // A declared local copies a whole record or vector local as an inferred one does.
   if el_types::is_nullable_wrapper(e, x.tp) && !el_ex_bind::is_link(e, rhs!) {
     dkept_deps = el_types::deps(x.tp);
-    drx = el_ex_slot::read_through_tag(e, vars, x);
+    drx = el_tag_read::read_through_tag(e, vars, x);
     if drx == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -655,7 +656,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if el_types::base(x.tp) is TyVector && el_ex_bind::is_match_block(x.code) && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
     return el_ex_bind::sink_block(e, vars, v, x);
   }
-  ux = el_ex_tuple::unbox_tuple_element(e, vars, x, bind: true);
+  ux = el_tuple_read::unbox_tuple_element(e, vars, x, bind: true);
   if ux != null {
     x = ux!;
   }
@@ -664,7 +665,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if tbx == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  x = el_ex_tuple::unbox_for_declared(e, vars, tbx!, declared!);
+  x = el_tuple_read::unbox_for_declared(e, vars, tbx!, declared!);
   // A flag or a plain enum declared, a number, a flag or an enum given: only a cast brings one to the
   // other here, though a call converts it.
   scalar_to = el_types::base(declared!) is TyBoolean || el_types::plain_enum(el_types::base(declared!));
@@ -694,7 +695,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if whole != null {
     x = whole!;
   }
-  c = if pre != null { pre } else if whole != null { null } else { el_ex_operator::stored(e, vars, x, declared!) };
+  c = if pre != null { pre } else if whole != null { null } else { el_fit::stored(e, vars, x, declared!) };
   e.nstore_what = prev_what;
   e.at = prev_at;
   vars.assign_seam = false;
@@ -705,7 +706,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       TyTuple { elems: want } => {
         prev_tw2 = e.nstore_what;
         e.nstore_what = "this tuple";
-        c = el_ex_closure::tuple_declared(e, vars, x, want);
+        c = el_fit::tuple_declared(e, vars, x, want);
         e.nstore_what = prev_tw2;
         if c != null && !e.first_pass {
           _ = el_vars::change_var_type(e, vars, v, el_ex_closure::converted_tuple_type(c!, x, want));

@@ -32,7 +32,6 @@ use el_ex_loop;
 use el_ex_deliver_syntax;
 use el_ex_into;
 use el_ex_for;
-use el_ex_closure;
 use el_ex_tuple;
 use el_ex_format;
 use el_ex_elsewhere;
@@ -48,6 +47,8 @@ use el_layout_ask;
 use el_ir_ask;
 use el_field_write;
 use el_tuple_copy;
+use el_fit;
+use el_tuple_read;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).
@@ -925,7 +926,7 @@ fn unboxed_item(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   if td < 0 {
     return null;
   }
-  el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, td, elems, force_p1: true)
+  el_tuple_read::unbox_tuple_dbref(e, vars, x.code, td, elems, force_p1: true)
 }
 
 // The members of a list's tuple item that is written out, `(a, 1)`: each is stored in its place of
@@ -1668,7 +1669,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
         // (An item that may not fit is the program's error, reported once by the store's
         // conversion; the item stays as written.  One that is a `??` is guarded there.)
-        dg = el_convert::convert_store(e, vars, x.code, x.tp, in_t);
+        dg = el_fit::convert_store(e, vars, x.code, x.tp, in_t);
         conv += [if dg != null && el_convert::discharge_guarded(dg!) { ex(dg!, x.tp) } else { x }];
         continue;
       }
@@ -1731,7 +1732,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if el_types::is_unknown(elem_decl) && el_types::base(in_t) is TyInteger && el_types::base(x.tp) is TyFloat {
       wide: vector<Ex> = [];
       for y in conv {
-        cy = if e.first_pass { y.code } else { el_convert::convert_store(e, vars, y.code, y.tp, ir::TyFloat) ?? ir::NdNull };
+        cy = if e.first_pass { y.code } else { el_fit::convert_store(e, vars, y.code, y.tp, ir::TyFloat) ?? ir::NdNull };
         wide += [ex(cy, ir::TyFloat)];
       }
       in_t = ir::TyFloat;
@@ -1749,7 +1750,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
             if e.first_pass || el_types::is_equal(e, y.tp, tj_lit!) {
               wide_tup += [ex(y.code, tj_lit!)];
             } else {
-              cy_t = el_ex_closure::tuple_declared(e, vars, y, tjw);
+              cy_t = el_fit::tuple_declared(e, vars, y, tjw);
               if cy_t == null {
                 ok_wt = false;
               } else {
@@ -1766,7 +1767,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     if !e.first_pass && !el_types::is_equal(e, in_t, x.tp) && (in_t is TyTuple) && (x.tp is TyTuple) {
       in_te = match in_t { TyTuple { elems: ite } => ite, _ => [] };
-      tdc = el_ex_closure::tuple_declared(e, vars, x, in_te);
+      tdc = el_fit::tuple_declared(e, vars, x, in_te);
       if tdc != null {
         conv += [ex(tdc!, in_t)];
         continue;
@@ -1783,7 +1784,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
             conv += [other!];
             continue;
           }
-          ub = el_ex_tuple::boxed_value_read(e, vars, x, ubtd, ube);
+          ub = el_tuple_read::boxed_value_read(e, vars, x, ubtd, ube);
           if ub != null {
             conv += [ex(ub!.code, ub!.tp)];
             continue;
@@ -1798,7 +1799,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     e.nstore_what = "element {raw_x#index} of this vector literal";
     // (The first pass converts nothing: an element with a member declared below is unresolved
     // there on both sides, and the second pass decides — loft#944.)
-    cx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
+    cx = if e.first_pass { x.code } else { el_fit::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
     e.nstore_what = prev_what;
     e.nstore_at = prev_from;
     if !e.first_pass && el_ir::is_null(cx) && !(x.tp is TyOptional) && el_types::plain_enum(el_types::peel_link(x.tp)) && el_types::base(in_t) is TyInteger {
@@ -1807,7 +1808,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       el::diag_error(e, el_tok, "cannot store {el_type_text::source_type_name(e, x.tp)} elements in a vector<{el_type_text::source_type_name(e, in_t)}>{el_type_text::enum_number_cure(e, x.tp, in_t)}");
       cx = x.code;
     }
-    if ((!e.first_pass && el_ir::is_null(cx)) || (e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(in_t) && !(in_t is TyOptional && el_types::base(x.tp) is TyInteger && el_types::base(in_t) is TyInteger) && el_convert::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null)) && (el_types::base(x.tp) is TyFloat || el_types::base(x.tp) is TySingle || el_types::base(x.tp) is TyInteger) && (el_types::base(in_t) is TyInteger || el_types::base(in_t) is TySingle) {
+    if ((!e.first_pass && el_ir::is_null(cx)) || (e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(in_t) && !(in_t is TyOptional && el_types::base(x.tp) is TyInteger && el_types::base(in_t) is TyInteger) && el_fit::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null)) && (el_types::base(x.tp) is TyFloat || el_types::base(x.tp) is TySingle || el_types::base(x.tp) is TyInteger) && (el_types::base(in_t) is TyInteger || el_types::base(in_t) is TySingle) {
       // (At the element itself: two wrong ones are two faults.)
       el_tok2 = match e.p.nodes[n] { SVecLit { at: lt2, items: lits } => if len(lits) == len(xs) { element_start(e, lits[raw_x#index]!) } else { closing_bracket(e, lt2) }, _ => -1 };
       // loft#1146 — a float item in a `vector<single>` is refused naming the `1.0f` suffix first.
@@ -1835,7 +1836,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     // (Two functions that differ are refused where the literal is first read: pass 2 reads its
     // items against the element pass 1 took from them, which would pass for a written type.)
-    fn_differ = e.first_pass && el_types::is_unknown(elem_decl) && x.tp is TyFunction && in_t is TyFunction && !el_types::type_has_unresolved(x.tp) && !el_types::type_has_unresolved(in_t) && el_convert::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null;
+    fn_differ = e.first_pass && el_types::is_unknown(elem_decl) && x.tp is TyFunction && in_t is TyFunction && !el_types::type_has_unresolved(x.tp) && !el_types::type_has_unresolved(in_t) && el_fit::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null;
     if fn_differ || (!e.first_pass && el_ir::is_null(cx) && el_types::is_unknown(elem_decl) && !el_types::keyed_kind(in_t)) {
       el::error_past(e, el::past_node(e, n), "No common type {el_type_text::source_type_name(e, x.tp)} for vector {el_type_text::source_type_name(e, in_t)}");
       return refused_build();

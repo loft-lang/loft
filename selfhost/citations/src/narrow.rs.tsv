@@ -13,3 +13,4 @@ registered	formal/types.md	The port tells the full integer apart where it asks w
 registered	@FR-E-Uncomp-NN	The port computes a declared range's default and its guard in its conversions.	selfhost/src/el_convert.loft
 registered	loft#1630	The port's `ir::IntegerSpec` holds `max` as a 64-bit `integer`, so a range wholly below zero has a bound with no unsigned field to misread it.
 registered	@FR-L-Narrow-Spare	The port picks a narrow slot's kind, and the codes it spares, in its narrow-encoding library (`slot_of`).	lib/loft_ir/src/narrow.loft
+port	selfhost/src/el_truth.loft

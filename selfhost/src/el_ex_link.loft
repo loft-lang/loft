@@ -29,6 +29,9 @@ use el_field_places;
 use el_ir_ask;
 use el_def_place_return;
 use el_tuple_copy;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // `Parser::variants_own_heap`: is `v` a struct-enum one of whose variants owns heap?
 pub fn variants_own_heap(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
@@ -278,7 +281,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     if e.first_pass {
       return arg;
     }
-    rx = el_ex_slot::read_through_tag(e, vars, ex(arg, at));
+    rx = el_tag_read::read_through_tag(e, vars, ex(arg, at));
     if rx == null {
       return null;
     }
@@ -479,7 +482,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     if len(tel) > 0 && tpd >= 0 && el_ir_ask::calls(e, el_place, "OpGetVector") && el_types::tuple_def_of(e, tel) == tpd {
       // (Read as a tuple value first, the element takes its unbox cursor on both passes,
       // `unbox_tuple_from_dbref` — a `__ref_N` the table keeps.)
-      _ = el_ex_tuple::unbox_cursor(e, vars, tpd, el_place);
+      _ = el_tuple_read::unbox_cursor(e, vars, tpd, el_place);
       if e.first_pass {
         return arg;
       }
@@ -513,7 +516,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       itel = match el_types::base(inner) { TyTuple { elems: ites } => ites, _ => [] };
       itd = if len(itel) > 0 && el_ir_ask::calls(e, place, "OpGetVector") { el_types::tuple_def_of(e, itel) } else { -1 };
       if itd >= 0 {
-        _ = el_ex_tuple::unbox_cursor(e, vars, itd, place);
+        _ = el_tuple_read::unbox_cursor(e, vars, itd, place);
       }
       // (Typed as the place's read: a reference member borrows the container the place is in.)
       troot1 = place_root(e, place);
@@ -842,7 +845,7 @@ fn unbox_tuple_amp_reads(e: el::El, vars: el_vars::Vars, n: ir::Node, tvars: vec
           ], ir::TyReference { n: synth, dep: [copy_w] }, "tuple_amp_copy");
           saved_fp = e.first_pass;
           e.first_pass = false;
-          ub = el_ex_tuple::unbox_tuple_dbref(e, vars, copied, synth, elems);
+          ub = el_tuple_read::unbox_tuple_dbref(e, vars, copied, synth, elems);
           e.first_pass = saved_fp;
           if ub != null {
             return ub!.code;
@@ -1775,7 +1778,7 @@ pub fn amp_decl_rhs(e: el::El, vars: el_vars::Vars, v: integer, declared: ir::Ty
             got_nm = el_type_text::source_type_name(e, gb);
             el::diag_error(e, e.at, "a `&` link takes its target's type, so the annotation `&{want_nm}` cannot re-type a link to a `{got_nm}` — they are different ranges, and the link would read the stored bytes at the wrong width. Drop the annotation (`p = &x` takes the target's type), or write `&{got_nm}`");
             if el_convert::narrowing_int(gb, wb) {
-              _ = el_convert::convert_store(e, vars, ir::NdVar { n: v }, gb, wb);
+              _ = el_fit::convert_store(e, vars, ir::NdVar { n: v }, gb, wb);
             }
           }
         },

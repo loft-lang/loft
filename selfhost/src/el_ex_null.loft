@@ -36,8 +36,6 @@ use el_ex_if;
 use el_head_cells;
 use el_diag;
 use diagnostics;
-use el_ex_tuple;
-use el_ex_slot;
 use el_ex_report;
 use el_type_text;
 use el_syntax_text;
@@ -48,6 +46,9 @@ use el_ir_ask;
 use el_field_read;
 use el_overloads;
 use el_deliver_ask;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
 // enum or text link is typed as its referent, a struct or list link as the referent borrowing the
@@ -134,7 +135,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
   // `@FR-L-Null-Which` (loft#3232): a default that is a tagged slot (`v[0] ?? v[1]` over a
   // `vector<S?>`, an `S?` field) is read through its tag, as the subject is (`coalesce`).
   if env_variable("LOFT_NO_COALESCE_DEFAULT_TAG") == null {
-    dr = el_ex_slot::read_through_tag(e, vars, d);
+    dr = el_tag_read::read_through_tag(e, vars, d);
     if dr == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -229,9 +230,9 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
       if e.first_pass {
         return ex(el_ir::v_block([el_ir::v_set(held_t, x.code), el_ir::v_if(ir::NdBoolean { b: true }, d.code, d.code)], tup_tp, "ncc"), if d.tp is TyOptional { ir::TyOptional { inner: tup_tp } } else { tup_tp });
       }
-      dc_t = el_ex_operator::stored(e, vars, d, if d.tp is TyOptional { ir::TyOptional { inner: tup_tp } } else { tup_tp }) ?? d.code;
+      dc_t = el_fit::stored(e, vars, d, if d.tp is TyOptional { ir::TyOptional { inner: tup_tp } } else { tup_tp }) ?? d.code;
       pres_t = el_ex_operator::record_tuple_not_null(e, vars, held_t, lrd) ?? ir::NdBoolean { b: true };
-      ub_t = el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: held_t }, lrd, t_elems);
+      ub_t = el_tuple_read::unbox_tuple_dbref(e, vars, ir::NdVar { n: held_t }, lrd, t_elems);
       t_arm = if ub_t != null { ub_t!.code } else { dc_t };
       res_tp = if ub_t != null { ub_t!.tp } else { tup_tp };
       return ex(el_ir::v_block([el_ir::v_set(held_t, x.code), el_ir::v_if(pres_t, t_arm, dc_t)], res_tp, "ncc"), if d.tp is TyOptional { ir::TyOptional { inner: res_tp } } else { res_tp });
@@ -456,7 +457,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
       xc = ube!.code;
       xtp = ube!.tp;
     }
-    dc_t = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, lhs) };
+    dc_t = if d.tp is TyNever { ex_node(d.code) } else { el_fit::convert_admitting(e, vars, d.code, d.tp, lhs) };
     if dc_t == null {
       return coalesce_mismatch(e, vars, d, lhs);
     }
@@ -473,10 +474,10 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
     }
     use_tv = if held_t >= 0 { held_t } else { tv_t };
     if e.first_pass {
-      _ = el_ex_operator::tuple_not_null(e, vars, use_tv, te);
+      _ = el_fit::tuple_not_null(e, vars, use_tv, te);
       return ex(ir::NdNull, rt_t);
     }
-    tcheck = el_ex_operator::tuple_not_null(e, vars, use_tv, te);
+    tcheck = el_fit::tuple_not_null(e, vars, use_tv, te);
     if tcheck == null {
       el::refuse(e, "a `??` on this type: {el_types::type_kind(lhs)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -535,13 +536,13 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
   if e.first_pass {
     return ex(ir::NdNull, rt);
   }
-  check = el_convert::convert_admitting(e, vars, subject, lhs, ir::TyBoolean);
+  check = el_fit::convert_admitting(e, vars, subject, lhs, ir::TyBoolean);
   // A boolean has its own null (@PLN17): it is tested against that null, not for its truth, so
   // `false ?? x` stays `false`.
   if lhs is TyBoolean {
     check = el::cl(e, "OpNeBool", [subject, el::cl(e, "OpConvBoolFromNull", [])]);
   }
-  taken = el_convert::convert_admitting(e, vars, subject, lhs, result);
+  taken = el_fit::convert_admitting(e, vars, subject, lhs, result);
   if check == null || taken == null {
     el::refuse(e, "a `??` on this type: {el_types::type_kind(lhs)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -834,7 +835,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
   if op != "=" {
     x = el_ex_operator::builtin_op(e, vars, op[..-1], held, x, spelled: op);
   }
-  v0 = el_ex_operator::stored(e, vars, x, et);
+  v0 = el_fit::stored(e, vars, x, et);
   if v0 == null {
     if !el_types::is_unknown(x.tp) { el::mistake_past(e, el::past_node(e, rhs), "Cannot assign {el_type_text::source_type_name(e, x.tp)} to a field of type {el_type_text::source_type_name(e, et)}"); }
     return ex(ir::NdNull, ir::TyVoid);
@@ -1622,7 +1623,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     }
     // An `S?` slot's default is its record's (`read_through_tag`).
     if el_types::is_nullable_wrapper(e, x.tp) {
-      rx = el_ex_slot::read_through_tag(e, vars, x);
+      rx = el_tag_read::read_through_tag(e, vars, x);
       if rx == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1776,7 +1777,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   nn_field = not_null_field_name(e, pe!, x);
   // An `S?` slot is read as the `S?` it holds first (`handle_present`'s `read_through_tag`).
   // On pass 1 the field still has its declared `S?` type: `fill_all` tags it at the pass's end.
-  rx = el_ex_slot::read_through_tag(e, vars, x);
+  rx = el_tag_read::read_through_tag(e, vars, x);
   if rx == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1837,7 +1838,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
         TyTuple { elems: b_elems } => if read_off_record(e, vars, x.code) {
           el_ex_operator::record_test_names(e, vars, b_elems);
         } else {
-          _ = el_ex_binary::present_check(e, vars, ir::NdVar { n: held1 }, b, false, false);
+          _ = el_fit::present_check(e, vars, ir::NdVar { n: held1 }, b, false, false);
         },
         _ => {}
       }
@@ -1892,7 +1893,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       subject = ir::NdVar { n: held };
     }
   }
-  check = el_ex_binary::present_check(e, vars, subject, b, record, vec);
+  check = el_fit::present_check(e, vars, subject, b, record, vec);
   if senum {
     absent = el_field_read::enum_null_test(e, vars, subject, b);
     check = if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
@@ -2116,7 +2117,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems
   if td < 0 {
     return null;
   }
-  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true, by_root: true);
+  ub = el_tuple_read::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true, by_root: true);
   if ub == null { null } else { ex(el_ir::respan(code, ub!.code), ub!.tp) }
 }
 
@@ -2223,32 +2224,10 @@ fn keyed_field_read(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// Can a non-nullable slot of `spec` ever read back as null (@C127)?
-// `@C85`: reads only the range, never `not_null`, so an overflowing wide field still reads null.
-// `@PLN152`: answers whether `!x` on a non-nullable slot of this spec is a real null test.
-pub fn int_spec_reads_null(spec: ir::IntegerSpec) -> boolean {
-  spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)
-}
-
-// Can a non-nullable slot of `tp` ever read back as null (@C127)?
-pub fn non_null_slot_reads_null(tp: ir::TypeT) -> boolean {
-  match tp {
-    TyOptional { inner: _ } => true,
-    TyInteger { spec } => int_spec_reads_null(spec),
-    TyBoolean => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyText { dep: _ } => true,
-    TyEnum { n: _ } => true,
-    _ => false
-  }
-}
-
 // Field name when `node` is a direct `.field` read whose non-nullable slot cannot read null.
 pub fn not_null_field_name(e: el::El, node: integer, x: Ex) -> text {
   tp = x.tp;
-  if tp is TyOptional || names_a_record(e, x.code) || el_types::is_pointer(tp) || el_types::is_nullable_wrapper(e, tp) || non_null_slot_reads_null(tp) {
+  if tp is TyOptional || names_a_record(e, x.code) || el_types::is_pointer(tp) || el_types::is_nullable_wrapper(e, tp) || el_truth::non_null_slot_reads_null(tp) {
     return "";
   }
   match e.p.nodes[node] {
