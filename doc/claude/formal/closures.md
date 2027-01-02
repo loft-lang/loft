@@ -172,6 +172,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  the part is written, by either, or is a keyed collection — the local owns a copy of the
                  part from its bind on, and the two share that by (L-CapHeap).  A second `=` of such a
                  local is refused, with the same way out.
+                 A closure written again into a struct's field ends what the old one owned.  Where
+                 the closure is made on some paths only, and the local it captured gets another value
+                 on some paths only, which of the two holds the old value last is a fact of the run:
+                 the closure takes a copy, and is refused where the value is written in between.
                  Where releasing the value runs a `drop`, the closure is refused: the program keeps the
                  whole value in a variable and reads the part through it (loft#3139).  A captured
                  view whose bind names one of several stores (`c = w[i] ?? d`, an `if`, a `match`, a
