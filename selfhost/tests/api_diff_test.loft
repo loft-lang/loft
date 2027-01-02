@@ -3,6 +3,7 @@
 //
 // @F48 — two surfaces compared (`lil_api_diff`): what a caller can see is a break and is named, and
 // what none can see is not.
+// @ARGS: --lib lib/loft_ir/src
 use lil_api_diff;
 
 fn open(kind: text, name: text, sig: text) -> lil_api_diff::Member {
