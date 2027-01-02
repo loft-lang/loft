@@ -2958,7 +2958,8 @@ fn fn_param_copy(function: &crate::variables::Function, val: &Value, value: &Val
 }
 
 /// Does `v` end — through its blocks' tails and both arms of every `if` — in tuple literals
-/// and tuple locals only, with at least one branch on the way?
+/// and tuple locals only, with at least one branch or a block inside a block on the way?
+/// (`x = { k = 1; v[k]! }`: `assign_bound` opens one block itself.)
 fn branch_ends_in_tuples(data: &Data, function: &crate::variables::Function, v: &Value) -> bool {
     fn tails(
         data: &Data,
@@ -2972,7 +2973,9 @@ fn branch_ends_in_tuples(data: &Data, function: &crate::variables::Function, v: 
             }
             Value::Block(bl) => {
                 let at = value_statement(data, &bl.operators)?;
-                tails(data, function, &bl.operators[at], branched)
+                let tail = &bl.operators[at];
+                let deeper = matches!(tail.unspan(), Value::Block(_));
+                tails(data, function, tail, branched || deeper)
             }
             Value::Tuple(_) => Some(branched),
             Value::Var(t) if is_tuple_local(function, *t) => Some(branched),

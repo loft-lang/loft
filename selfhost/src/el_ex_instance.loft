@@ -24,6 +24,7 @@ use ir_pass_tree;
 use el_schema;
 use el_convert;
 use frame;
+use gen_facts;
 use el_length;
 use el_par;
 use el_definitions;
@@ -746,7 +747,9 @@ fn retype_unboxed(vars: el_vars::Vars, v: integer, was: ir::Node, now: ir::Node)
     TyTuple { elems } => {
       held = el_ex_tuple::unboxed_member_types(now, elems);
       if held != elems {
-        el_vars::set_var_type(vars, v, ir::TyTuple { elems: held });
+        whole = ir::TyTuple { elems: held };
+        // (`@FR-L-Null` — a name that may hold no tuple keeps its `?`.)
+        el_vars::set_var_type(vars, v, if (el_vars::tp(vars, v) is TyOptional) { ir::TyOptional { inner: whole } } else { whole });
       }
     },
     _ => {}
@@ -1034,6 +1037,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       f.variables[v#index].skip_free = false;
       f.variables[v#index].type_def = [el_types::without_deps(v.type_def[0] ?? ir::TyVoid)];
     }
+    // (`@FR-T-Record`: bound to a tuple, the slot holds a text of its own for each text member, which
+    // ends with the name.  The other members stay views, by their deps.)
+    if lbl == "" && v.skip_free && gen_facts::tuple_owns_text(f, v#index) && match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => gen_facts::carries_text(elems), _ => false } {
+      f.variables[v#index].skip_free = false;
+    }
   }
   join_bind = false;
   if textual || record {
@@ -1144,13 +1152,15 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     amp_before = [for ah in amp_holders([code]) if !el_types::is_heap_record(el_types::base(el_vars::tp(tvv, ah))) { ah }];
     code = lower_tv_blocks(e, tvv, code, bound, stale_row, h: h, ctx_d: d, ahs: all_hs, abounds: all_bounds);
     code = without_unwrapped_holders(code, amp_before);
+    el_vars::number_on(tvv);
+    code = el_ex_handed::own_unboxed_binds(e, tvv, tv, code);
     new_refs: vector<integer> = [];
     for rvi in before_vr..len(tvv.vars) {
       rv_nm = tvv.vars[rvi]!.name;
       rv_tp = el_types::base(el_vars::tp(tvv, rvi));
       // (`work_ref_takes_preamble`: one that borrows is set where it is bound, not at the head.)
       rv_own = !tvv.vars[rvi]!.argument && !tvv.vars[rvi]!.skip_free && !tvv.inline_refs.contains(rvi) && (len(el_types::deps(el_vars::tp(tvv, rvi))) == 0 || tvv.vars[rvi]!.caller_hidden_buf);
-      if rv_own && starts_with(rv_nm, "__ref_") && (el_types::is_heap_record(rv_tp) || (rv_tp is TyVector) || el_ex_base::keyed_kind(rv_tp)) {
+      if rv_own && (starts_with(rv_nm, "__ref_") || starts_with(rv_nm, "__vdb_")) && (el_types::is_heap_record(rv_tp) || (rv_tp is TyVector) || el_ex_base::keyed_kind(rv_tp)) {
         new_refs += [rvi];
       }
     }
@@ -2440,9 +2450,14 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
         tb0 = el_types::base(tpt);
         if bl.name == "tvnullvalue" {
-          // (A tuple, boxed as a record where it is returned, has no null value of its own.)
+          // `@FR-L-Null` — a tuple's null is the absent tuple where it is bound or passed, and the
+          // record's absence where it is answered: known once the answers are boxed
+          // (`el_ex_tuple::settle_absent_tuples`), as for the other mark.
           if tb0 is TyTuple {
-            return ops[0]!;
+            bl.name = "tvnull";
+            bl.result = [tpt];
+            bl.operators = ops;
+            return ir::NdBlock { block: [bl] };
           }
           mfv = el_ex_match::match_fallback(e, el_types::without_deps(tb0));
           if mfv != null {
