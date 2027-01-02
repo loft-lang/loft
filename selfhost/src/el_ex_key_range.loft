@@ -21,6 +21,7 @@ use el_walk_rec;
 use el_ex_proof;
 use el_syntax_text;
 use el_expr::*;
+use el_ir_ask;
 
 // `parse_key`'s partial-key test: fewer keys than an ordered collection of several keys has.
 fn partial_key(ct: ir::TypeT, keys: vector<integer>) -> boolean {
@@ -101,7 +102,7 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRang
     if !(cb is TySorted || cb is TyIndex) {
       return null;
     }
-    ch = el_ex_vector::viewing_its_holder(e, cx.code, cb);
+    ch = el_ir_ask::viewing_its_holder(e, cx.code, cb);
     cv = el_vars::create_unique(vars, "vector", ch);
     el_vars::set_iteration_source(vars, cv);
     // (A view is written before its one read, an owner keeps its store, as in `hold_loop_source`.)
@@ -380,7 +381,7 @@ pub fn range_source(e: el::El, vars: el_vars::Vars, n: integer, x: Ex) -> Ex {
   vars.source_of.site = -1;
   ct = el_types::base(x.tp);
   if e.first_pass || reads_one_place(e, x.code) {
-    holders = el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, ct));
+    holders = el_types::deps(el_ir_ask::viewing_its_holder(e, x.code, ct));
     match el_ir::unspan(x.code) {
       NdVar { n: cv } => { holders += [cv]; },
       _ => {}
@@ -392,7 +393,7 @@ pub fn range_source(e: el::El, vars: el_vars::Vars, n: integer, x: Ex) -> Ex {
     vars.source_of.made = [kr1!];
     return ex(x.code, ct);
   }
-  tp = el_ex_vector::viewing_its_holder(e, x.code, ct);
+  tp = el_ir_ask::viewing_its_holder(e, x.code, ct);
   // A call's own collection is in the container that took its answer (`{ w = made(); w }`).
   container = match el_ir::unspan(x.code) {
     NdBlock { block } => if len(block) > 0 && block[0]!.name == "inline_container" && len(block[0]!.operators) > 0 { block[0]!.operators[-1]! } else { ir::NdNull },

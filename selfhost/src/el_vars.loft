@@ -768,7 +768,7 @@ pub struct Vars {
   // own write has ended the old proofs (-1: none).
   pub amp_narrowed: integer = -1,
   // `@FR-N-Guard` — the names written while code is read out of its running order (an update's
-  // `..base`, `el_ex_proof::parse_as_at`), when `proof_log_on`.
+  // `..base`, `el_ex_into::parse_as_at`), when `proof_log_on`.
   pub proof_log_on: boolean = false,
   pub proof_log: vector<el::ProofWrite> = [],
   pub arg_pres: vector<ir::Node> = [],

@@ -1,0 +1,306 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Who owns what the arms of a choice hand on, asked by a bind (`el_ex_bind`) and by a write into a
+// nullable slot (`el_ex_slot`).  It stands below both: it reads the IR and the locals, and makes no
+// expression of its own.  `@I58`.
+
+use ir;
+use own;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+
+// `Function::owns_store`: no inline ref, no `skip_free`, and independent — no borrow, or a lone
+// self-dep on anything but a record, which is the re-init-in-place ownership marker that
+// `formal/ownership.md` (g) reads as owned; a record's self-dep is the self-projection rebind
+// (`x = x.next`) that views the store it displaces (loft#2017).  The one answer to "who owes
+// the free" (loft#664).
+pub fn owns_store(vars: el_vars::Vars, v: integer) -> boolean {
+  if v < 0 || v >= len(vars.vars) || vars.inline_refs.contains(v) || vars.vars[v].skip_free {
+    return false;
+  }
+  t = el_vars::tp(vars, v);
+  ds = el_types::deps(t);
+  record = match el_types::base(t) { TyReference { n: _, dep: _ } => true, TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false };
+  len(ds) == 0 || (len(ds) == 1 && ds[0]! == v && !record)
+}
+
+// `Parser::var_is_mint`: a compiler local that owns its store — its self-dep (a work ref's) is
+// the ownership marker, not a view.
+pub fn var_is_mint(vars: el_vars::Vars, d: integer) -> boolean {
+  el_vars::is_compiler_generated(vars, d) && owns_store(vars, d)
+}
+
+// `arm_holders`: the variables that hold the records a `??`'s arms answer; false where an arm
+// ends in none.
+pub fn arm_holders(e: el::El, n: ir::Node, out: vector<integer>) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: hv } => { out += [hv]; true },
+    NdIf { cond: _, t: ht, f: hf } => arm_holders(e, ht, out) && arm_holders(e, hf, out),
+    NdBlock { block: hb } => len(hb[0].operators) > 0 && arm_holders(e, hb[0].operators[-1]!, out),
+    NdInsert { items: hi } => len(hi) > 0 && arm_holders(e, hi[-1]!, out),
+    // The absent arm of a slot read through its tag is no record, so nobody holds one.
+    NdCall { def_nr: hd } if el::def(e, hd).name == "OpNullRefSentinel" => true,
+    NdCall { def_nr: hd, args: ha } => len(ha) > 0 && (own::is_projection_op(e.b, hd) || el::def(e, hd).name == "OpGetDbRef") && arm_holders(e, ha[0]!, out),
+    _ => false
+  }
+}
+
+// How `name_discharged_arms` names the arms of one choice (`ArmNaming`): the type `held` of each name;
+// the value goes into a slot, which takes a copy; an arm lends a record that somebody else holds; an
+// arm builds a record in a buffer of the frame, and the local has another bind; the local has another
+// bind.
+struct ArmNaming {
+  held: ir::TypeT,
+  copied: boolean,
+  lends: boolean,
+  beside_literal: boolean,
+  rebound: boolean
+}
+
+// `name_discharged_arms` (`@FR-O-Complete`, `@FR-H-Move`): an arm of a choice that ends in a `??` or a
+// `!` whose record lies in a temporary of its own (`if c { d } else { find(k)! }`) names that record
+// first, as `{ f = find(k)!; f }` does, and the choice hands on the name.  The temporary stayed the
+// owner otherwise, beside an arm that only lends, and the record was released twice or by nobody
+// (loft#3349, loft#3356).  Where no arm lends, the local owns what each of them made; a `!` beside a
+// literal is named too where the local is bound again, as the temporary it tested kept its release
+// there.  A `??` whose default is a local lends on one path only, so it is named where the local it is
+// bound to has another store to release (`rebound`).  One whose default is a part of a record stays as
+// it is, since a name would copy the part.  A choice that is `copied` into a slot names every one of
+// them.  Answers the value, and in `taken` the temporaries the names took over from.
+// `LOFT_NO_ARM_JOIN_NAME=1` names none.
+pub fn name_discharged_arms(e: el::El, vars: el_vars::Vars, value: ir::Node, tp: ir::TypeT, copied: boolean, rebound: boolean, taken: vector<integer>) -> ir::Node {
+  if e.first_pass || env_variable("LOFT_NO_ARM_JOIN_NAME") != null {
+    return value;
+  }
+  if !match el_types::base(tp) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false } || !has_discharged_arm(value, false) {
+    return value;
+  }
+  naming = ArmNaming {
+    held: el_types::without_deps(el_types::base(tp)),
+    copied: copied,
+    lends: copied || an_arm_lends(e, vars, value),
+    beside_literal: rebound && builds_a_record(value),
+    // Beside a part, the local views and a witness holds what it owns.
+    rebound: rebound && !reads_a_part(e, value)
+  };
+  name_discharged_arm(e, vars, value, naming, false, taken)
+}
+
+// Does an arm of the choice `n` end in a `??` or a `!`?
+fn has_discharged_arm(n: ir::Node, in_arm: boolean) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => has_discharged_arm(t, true) || has_discharged_arm(f, true),
+    NdBlock { block } => if block[0].name == "ncc" || block[0].name == "ncr" { in_arm } else {
+      len(block[0].operators) > 0 && has_discharged_arm(block[0].operators[-1]!, in_arm)
+    },
+    NdInsert { items } => len(items) > 0 && has_discharged_arm(items[-1]!, in_arm),
+    _ => false
+  }
+}
+
+// Does an arm of the joined value `n` read a part of a record, which the value then views?
+fn reads_a_part(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => reads_a_part(e, t) || reads_a_part(e, f),
+    NdBlock { block } => len(block[0].operators) > 0 && reads_a_part(e, block[0].operators[-1]!),
+    NdInsert { items } => len(items) > 0 && reads_a_part(e, items[-1]!),
+    NdCall { def_nr, args } => len(args) > 0 && (own::is_projection_op(e.b, def_nr) || el::def(e, def_nr).name == "OpGetDbRef"),
+    _ => false
+  }
+}
+
+// Does an arm of the joined value `n` build a record literal?
+fn builds_a_record(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => builds_a_record(t) || builds_a_record(f),
+    NdBlock { block } => if block[0].name == "ncc" || block[0].name == "ncr" { false } else {
+      block[0].name == "Object" || (len(block[0].operators) > 0 && builds_a_record(block[0].operators[-1]!))
+    },
+    NdInsert { items } => len(items) > 0 && builds_a_record(items[-1]!),
+    _ => false
+  }
+}
+
+// `an_arm_lends`: does an arm hand on a record that somebody else holds: a local, or a part of a record?
+fn an_arm_lends(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => an_arm_lends(e, vars, t) || an_arm_lends(e, vars, f),
+    NdBlock { block } => len(block[0].operators) > 0 && an_arm_lends(e, vars, block[0].operators[-1]!),
+    NdInsert { items } => len(items) > 0 && an_arm_lends(e, vars, items[-1]!),
+    NdVar { n: v } => !el_vars::is_compiler_generated(vars, v),
+    _ => reads_a_part(e, n)
+  }
+}
+
+fn name_discharged_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, naming: ArmNaming, in_arm: boolean, taken: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: name_discharged_arm(e, vars, inner, naming, in_arm, taken) },
+    NdIf { cond, t, f } => {
+      yes = name_discharged_arm(e, vars, t, naming, true, taken);
+      no = name_discharged_arm(e, vars, f, naming, true, taken);
+      ir::NdIf { cond: cond, t: yes, f: no }
+    },
+    NdBlock { block } => {
+      if len(block[0].operators) == 0 {
+        return n;
+      }
+      if block[0].name == "ncc" || block[0].name == "ncr" {
+        if !in_arm || !(naming.lends || (naming.beside_literal && block[0].name == "ncr")) {
+          return n;
+        }
+        holders = holders_to_name(e, vars, block[0].operators[-1]!, naming);
+        if holders == null {
+          return n;
+        }
+        name = el_vars::create_unique(vars, "_arm_answer", naming.held);
+        el_vars::set_defined(vars, name);
+        // A name of the program to every pass after: its arm is its scope.
+        el_vars::mark_user_named(vars, name, "name_discharged_arm");
+        bind_moves_owned_join(e, vars, name, n);
+        taken += holders!;
+        return el_ir::v_block([el_ir::v_set(name, n), ir::NdVar { n: name }], naming.held, "arm answer");
+      }
+      last = name_discharged_arm(e, vars, block[0].operators[-1]!, naming, in_arm, taken);
+      made = block[0];
+      made.operators = block[0].operators[..-1] + [last];
+      ir::NdBlock { block: [made] }
+    },
+    NdInsert { items } => if len(items) == 0 { n } else {
+      ir::NdInsert { items: items[..-1] + [name_discharged_arm(e, vars, items[-1]!, naming, in_arm, taken)] }
+    },
+    _ => n
+  }
+}
+
+// `holders_to_name`: the temporaries a name takes over from in an arm that ends in `tail`, null where
+// the arm keeps its form.
+fn holders_to_name(e: el::El, vars: el_vars::Vars, tail: ir::Node, naming: ArmNaming) -> vector<integer>? {
+  holders: vector<integer> = [];
+  if !arm_holders(e, tail, holders) || (!naming.copied && reads_a_part(e, tail)) || len(holders) == 0 {
+    return null;
+  }
+  if !var_is_mint(vars, holders[0]!) {
+    return null;
+  }
+  own_ones = [for h in holders if var_is_mint(vars, h) { h }];
+  if len(own_ones) == len(holders) || naming.copied || naming.rebound { own_ones } else { null }
+}
+
+// `@FR-H-Move` (`Parser::bind_moves_owned_join`): a `??` whose join borrows nothing is a FRESH
+// value, and a bind MOVES it — the local owns that store, as it owns an `if` of fresh arms, so it
+// names none of the join's temps, and the temps are marked as taken (`join_moved`) for the scope
+// pass to reset behind the bind.  A declared parameter is the caller's and keeps its view; the
+// hidden return buffer a local was renamed onto is that local.  A store an earlier bind left the
+// local viewing stays in its borrows: the local is mixed, its witness releases the moved store,
+// and the return promotion never renames it onto the buffer.
+// `LOFT_NO_OWNED_JOIN_BIND=1` keeps every such local a view of the temps.
+pub fn bind_moves_owned_join(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::Node) {
+  if v < 0 || v >= len(vars.vars) || el_vars::is_compiler_generated(vars, v) || env_variable("LOFT_NO_OWNED_JOIN_BIND") != null {
+    return;
+  }
+  vt = el_vars::tp(vars, v);
+  if !match el_types::base(vt) { TyReference { n: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => false } {
+    return;
+  }
+  if is_declared_parameter(e, vars, v) {
+    return;
+  }
+  temps = owned_join_temps(vars, rhs);
+  if len(temps) == 0 {
+    // An `if` with such a join in an arm: the local owns what every arm hands it, unless one of
+    // them lends (loft#3291).
+    arms = arm_join_temps(vars, rhs);
+    if arms == null || len(arms!) == 0 || len([for d in el_types::deps(vt) if !arms!.contains(d) { d }]) > 0 {
+      return;
+    }
+    temps = arms!;
+  }
+  kept: vector<integer> = [for d in el_types::deps(vt) if !temps.contains(d) { d }];
+  for d in el_vars::earlier_views_of(vars, v) {
+    if !kept.contains(d) {
+      kept += [d];
+    }
+  }
+  el_vars::set_type(vars, v, el_types::with_deps(vt, kept));
+  for t in temps {
+    el_vars::set_join_moved(vars, t);
+  }
+}
+
+// `Parser::is_declared_parameter`: is `v` a parameter the program wrote?  The hidden return buffer
+// a local was renamed onto is that local.
+pub fn is_declared_parameter(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if !vars.vars[v].argument {
+    return false;
+  }
+  an = el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
+  an < 0 || !el::def(e, e.context).attributes[an]!.hidden
+}
+
+// `Parser::owned_join_temps`: the temps of an owned-join `??` — the "ncc" block's own, and those
+// of a `??` its default arm is (`f() ?? g() ?? P { … }`), whose store the local may hold too.
+// Empty where the value is no such block or any temp's join borrows: the value is then a view of
+// what it borrows.
+fn owned_join_temps(vars: el_vars::Vars, rhs: ir::Node) -> vector<integer> {
+  match el_ir::unspan(rhs) {
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name != "ncc" {
+        return [];
+      }
+      out = el_types::deps(bl.result[0] ?? ir::TyVoid);
+      if len(out) == 0 {
+        return [];
+      }
+      for d in out {
+        if !el_vars::is_owned_join(vars, d) {
+          return [];
+        }
+      }
+      if len(bl.operators) > 0 {
+        match el_ir::unspan(bl.operators[-1]!) {
+          NdIf { cond: _, t: _, f: dflt } => {
+            if match el_ir::unspan(dflt) { NdBlock { block: ib } => ib[0].name == "ncc", _ => false } {
+              inner = owned_join_temps(vars, dflt);
+              if len(inner) == 0 {
+                return [];
+              }
+              out += inner;
+            }
+          },
+          _ => {}
+        }
+      }
+      out
+    },
+    _ => []
+  }
+}
+
+// `Parser::arm_join_temps`: the temps of every owned-join `??` an arm of the `if` `n` ends in; null
+// when one of those joins borrows.
+fn arm_join_temps(vars: el_vars::Vars, n: ir::Node) -> vector<integer>? {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => {
+      a = arm_join_temps(vars, t);
+      b = arm_join_temps(vars, f);
+      return if a == null || b == null { null } else { a! + b! };
+    },
+    NdBlock { block } => {
+      if block[0].name == "ncc" {
+        own = owned_join_temps(vars, n);
+        return if len(own) == 0 { null } else { own };
+      }
+      return if len(block[0].operators) == 0 { [] } else { arm_join_temps(vars, block[0].operators[-1]!) };
+    },
+    NdInsert { items } => {
+      return if len(items) == 0 { [] } else { arm_join_temps(vars, items[-1]!) };
+    },
+    // (Any other tail holds no join of its own; what it lends is in the local's type.)
+    _ => {}
+  }
+  []
+}

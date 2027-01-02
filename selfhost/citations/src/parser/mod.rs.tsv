@@ -53,7 +53,6 @@ registered	@FR-R-Demote	The port's demote of a literal's destination into its on
 registered	@FR-F-Block	The arms of a branch in statement position are voided in the port's `el_ex_if` (`void_dropped_arms`), known from the syntax tree.	selfhost/src/el_ex_if.loft
 registered	@FR-F-Drop	The arms of a branch in statement position are voided in the port's `el_ex_if` (`void_dropped_arms`), and their work still runs.	selfhost/src/el_ex_if.loft
 registered	@PLN152	The adjacent `if !place` after a narrow store is the port's assignment, which cites the plan's step 5.	selfhost/src/el_ex_assign.loft
-registered	loft#2407	An untyped `[]` arm beside a typed one is the port's `empty_arm`, beside the issue.	selfhost/src/el_ex_literal.loft
 registered	@FR-F-Target	A template's literal checked against its accumulator is the port's `interpolation_target`.	selfhost/src/el_ex_format.loft
 registered	loft#2763	The lambdas of a literal whose type pass 1 cannot name yet are made in the order pass 2 looks them up in the port's `defer_forward_literal_fields`, beside the issue.	selfhost/src/el_ex_into.loft
 registered	@PLN199	The port marks a `use`d library's functions for the bridge where it numbers them (`fn_number_write`).	selfhost/src/el_ex_object.loft

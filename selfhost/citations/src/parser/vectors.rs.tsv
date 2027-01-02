@@ -42,21 +42,20 @@ registered	@FR-Disp-Hint	The port gives a short lambda no hint where the call na
 registered	loft#1250	The port refuses a lambda that writes a `const` parameter it captures (`refuse_lambda`: "a lambda that captures a local of its function: a parameter written by it"), so the const-parameter message is not reached.
 registered	loft#739	The port makes a scalar capture's cell, its `value` flag matching its type, in `ensure_cell`.	selfhost/src/el_cell.loft
 registered	@C180	The port gives a captured struct, vector or fn-ref parameter its owner slot in `add_capture_owner_slots`.	selfhost/src/el_definitions.loft
-registered	loft#2496	The port lays a closure record out late in `lay_out_late`, blocked by an unknown field only.	selfhost/src/el_schema.loft
 registered	loft#762	The port binds a comprehension's `_` to its own fresh slot and names the outer one again after the body in `loop_var`.	selfhost/src/el_ex_base.loft
-registered	loft#2321	The port gives back an ended binding a loop variable's spelling named, after the body, in `loop_var`.	selfhost/src/el_ex_base.loft
 registered	loft#2658	The port's `map_call` and `filter_call` walk a vector only (a keyed source is refused: "a `map` over or to an element of this kind"), so no combinator holds a keyed snapshot beside its callback.
 registered	loft#1213	The runtime materialises an absent keyed FIELD in place (`collection_rec`); the port runs that on the shared C runtime and builds nothing for it at the append.
 registered	loft#2008	The port's keyed field append builds no vector copy and takes no snapshot (`field_append`'s `keyed_field`), so its lookups read the keyed store.	selfhost/src/el_ex_append.loft
 registered	STORE_RECORDS.md	The home doc of the LOFT_NO_TUPLE_FN_LOCAL and LOFT_NO_APPEND_SOURCE_DISARM switches, which the port does not have.
 registered	@C90	The nullable scalar cell (`__cell_opt_<stem>`) is named in the port's cell module, not in the files that port vectors.rs.	selfhost/src/el_cell.loft
 registered	@FR-L-CapBox	A narrow integer cell keeps its whole spec in the port's cell module (`cell_value_type`, `int_cell_stem`).	selfhost/src/el_cell.loft
-registered	@FR-Col-Hash	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
-registered	@FR-Col-Index	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
-registered	@FR-Col-Spatial	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
 registered	@FR-Col-Trie	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
 registered	formal/IMPLEMENTATIONS.md	Its keyed-family note belongs to `is_keyed`, whose port twin `keyed_kind` is kept in the base module.	selfhost/src/el_ex_base.loft
 registered	loft#1070	The port refuses a record member with no store type ("a tuple member copy of a record of this kind") where the Rust keeps a generic's type-variable member uncopied.
 registered	loft#2678	read as missing in the port (`field_append`'s plain branch), but its cell 2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft passes on both: no difference measured
 registered	loft#1170	a deferral counter for an operand pass 1 could not type; the port elaborates such an operand again on the second pass, so it needs no twin
 registered	tests/ownership_drop_gate.baseline	The port refuses a copy of a droppable member out of a live container in its post-scope lints (`copy-of-droppable`), so no tuple member copy of one is built.	selfhost/src/post_scope_lints.loft
+port	selfhost/src/el_tuple_copy.loft
+port	selfhost/src/el_schema.loft
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_base.loft

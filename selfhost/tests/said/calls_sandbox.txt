@@ -61,7 +61,7 @@ fn scripted() -> integer { peek([1, 2]) }
 fn main() -> integer { scripted() }
 --- loft 1 --timeout 60 <d>/prog.loft
 error: sandboxed code rejected — 2 admission violation(s):
-prog.loft:2:34: sandboxed `scripted` reaches `i_7integer_n_peek`, which needs capability `fs#read` — not granted.
+prog.loft:2:34: sandboxed `scripted` reaches `peek`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow` (its library `prog` holds the sandboxed code and cannot be allow-listed).
   allowed capabilities: []
 undeclared capability `fs` — a `group#right` link references it but no matching `capability` is declared.
@@ -1728,11 +1728,11 @@ fn main() -> integer { scripted(Ent { health: 5 }) }
 --- loft 1 --timeout 60 <d>/prog.loft
 error: sandboxed code rejected — 1 admission violation(s):
 prog.loft:2:45: sandboxed `scripted` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.
-  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.  A write through a link names no field: where the profile grants the field `r = &x.field` links to, write `x.field = …` itself.
+  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.  A write through a link names no field: where the profile grants the field `r = &x.field` links to, write `x.field = …` itself.  What a `reference<T>` leads to is taken for the host's: write the record itself, before the reference to it is made or instead of through it.
 --- or
 error: sandboxed code rejected — 1 admission violation(s):
 prog.loft:2:23: sandboxed `scripted` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.
-  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.  A write through a link names no field: where the profile grants the field `r = &x.field` links to, write `x.field = …` itself.
+  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.  A write through a link names no field: where the profile grants the field `r = &x.field` links to, write `x.field = …` itself.  What a `reference<T>` leads to is taken for the host's: write the record itself, before the reference to it is made or instead of through it.
 === sandboxed_recursion_rejection_names_tree_walk
 --- file loft.toml
 [sandbox]

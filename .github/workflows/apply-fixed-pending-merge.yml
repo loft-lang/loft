@@ -53,21 +53,20 @@ jobs:
           # the lint job warns about it).  Re-reading the whole branch on every push is safe:
           # an issue already labelled is skipped below.
           declare -A fixer=()
-          for c in $(git rev-list "origin/$DEFAULT..$SHA" 2>/dev/null || true); do
-            for n in $(git log -1 --format=%B "$c" \
-                | grep -oiE '(close[sd]?|fix(es|ed)?|resolve[sd]?) +#[0-9]+' \
-                | grep -oE '[0-9]+' | sort -u || true); do
-              [ -n "${fixer[$n]:-}" ] || fixer[$n]=$c
-            done
-          done
-          for n in "${!fixer[@]}"; do
+          while read -r n c; do
+            [ -n "${fixer[$n]:-}" ] || fixer[$n]=$c
+          done < <(git log --format='commit-sha %H%n%B' "origin/$DEFAULT..$SHA" \
+            | grep -oiE '^commit-sha [0-9a-f]{40}$|(close[sd]?|fix(es|ed)?|resolve[sd]?) +#[0-9]+' \
+            | awk '$1 == "commit-sha" { c = $2; next } { sub(/.*#/, ""); print $0, c }')
+          # The open issues that still want the label, in one list: a branch names hundreds of
+          # issues, and one call for each of them on every push passes the hourly limit of
+          # `github.token`, after which no issue is labelled.  A list that cannot be read fails
+          # the job.  The red-steps dashboard (`ci-advisory`) is no defect a commit fixes.
+          wanted=$(gh issue list --repo "$REPO" --state open --limit 3000 --json number,labels \
+            -q '.[] | select([.labels[].name] | (index("fixed-pending-merge") or index("ci-advisory")) | not) | .number') || exit 1
+          for n in $wanted; do
+            [ -n "${fixer[$n]:-}" ] || continue
             fix_sha=${fixer[$n]}
-            # One call per issue: the whole branch is re-read on every push, so most are
-            # already labelled and answer `OPEN true` here.
-            # The red-steps dashboard (`ci-advisory`) is no defect a commit fixes: never labelled.
-            seen=$(gh issue view "$n" --repo "$REPO" --json state,labels \
-              -q '"\(.state) \([.labels[].name] | index("fixed-pending-merge") != null) \([.labels[].name] | index("ci-advisory") != null)"' 2>/dev/null) || continue
-            [ "$seen" = "OPEN false false" ] || continue
             gh issue edit "$n" --repo "$REPO" --add-label fixed-pending-merge
             gh issue comment "$n" --repo "$REPO" --body \
               "🔧 Fix pushed on branch \`$BRANCH\` (commit \`$fix_sha\`), not yet merged to \`main\` — labeled \`fixed-pending-merge\`. The \`Fixes #$n\` trailer closes this on merge; the author adds the verification / regression-test note."

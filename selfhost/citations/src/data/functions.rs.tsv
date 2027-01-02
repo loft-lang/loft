@@ -38,3 +38,4 @@ port	selfhost/src/scope_staying_closures.loft
 registered	loft#2086	The port refuses a method whose name its receiver already carries (`el_definitions::add_fn`: "a method whose name its receiver already carries"), so it has no second report and no parse to continue past it.
 registered	@PLN253	The gap registered at src/data.rs.
 registered	@FR-Disp-Trigger	The port asks the same of a dispatcher where a policy is judged (`chooses_overload`).	selfhost/src/sandbox.loft
+port	selfhost/src/el_overloads.loft

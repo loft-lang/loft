@@ -15,7 +15,6 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use el_definitions;
 use el_ex_assign;
 use el_ex_object;
 use el_ex_null;
@@ -33,6 +32,7 @@ use el_expr::*;
 use el_layout_ask;
 use el_ir_ask;
 use el_overloads;
+use el_field_read;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.  A nullable one is no target:
 // `c: Cmd? = "b{n}"` is refused, as Rust refuses it.
@@ -84,7 +84,7 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
 fn bound_declares(e: el::El, tv: integer, key: text) -> boolean {
   for iface in el::def(e, tv).bounds {
     for c in e.b.data.definitions {
-      if c.parent == iface && el_definitions::interface_method_name(c.name) == key {
+      if c.parent == iface && el_overloads::interface_method_name(c.name) == key {
         return true;
       }
     }
@@ -126,7 +126,7 @@ fn bound_renders(e: el::El, tv: integer) -> boolean {
   direct = if len(el::def(e, tv).bounds) > 0 { el::def(e, tv).bounds } else if e.context >= 0 { el::def(e, e.context).bounds } else { [] };
   for iface in el::expand_interface_bounds(e, direct) {
     for c in e.b.data.definitions {
-      if c.parent == iface && el_definitions::interface_method_name(c.name) == el::op_key("to_text") {
+      if c.parent == iface && el_overloads::interface_method_name(c.name) == el::op_key("to_text") {
         return true;
       }
     }
@@ -1264,7 +1264,7 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
     }
   }
   subj = val;
-  if !el_ex_name::repeatable_place(e, el_ir::unspan(val)) {
+  if !el_field_read::repeatable_place(e, el_ir::unspan(val)) {
     // `@FR-O-Borrow-Final`: the holder takes the subject's borrows, so it views the record
     // and releases nothing; a value struct's holder owns the copy its bind makes
     // (`@FR-B-Copy`), and a fresh call result has no borrow to take (P5-D7).

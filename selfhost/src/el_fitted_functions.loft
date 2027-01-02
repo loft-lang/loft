@@ -9,7 +9,6 @@ use ir;
 use el;
 use el_vars;
 use el_types;
-use el_definitions;
 use el_ex_deliver_syntax;
 
 // The function type written where the name being read stands: a lambda's hint, the expected type of
@@ -87,78 +86,4 @@ pub fn fits_by_defaults(e: el::El, d: integer, hint: ir::TypeT) -> integer {
     },
     _ => -1
   }
-}
-
-// `fn(p0, …) -> R { d(p0, …) }` over the first `named` parameters of `d`, one per function and count.
-// Its body is a call the program could have written, so it is read as one: `d` answers to a name of
-// its own while it is.
-pub fn fitted_function(e: el::El, d: integer, named: integer) -> integer {
-  for f in e.fitted {
-    if f.of == d && f.named == named {
-      return f.made;
-    }
-  }
-  name = "__fit{named}_{ir::source_name_of_key(el::def(e, d).name)}";
-  while el::made_nr(e, "n_{name}") >= 0 {
-    name += "_";
-  }
-  hint: ir::TypeT = ir::TyVoid;
-  match el_types::function_value_type(e, d) {
-    TyFunction { args, result, consts } => {
-      hint = ir::TyFunction { args: args[0..named], result: el_types::without_deps(result), dep: [], consts: consts & ((1l << named) - 1) };
-    },
-    _ => {}
-  }
-  names: vector<text> = [];
-  args: vector<integer> = [];
-  for i in 0..named {
-    names += ["p{i}"];
-    e.p.nodes += [SName { at: e.at, name: "p{i}", member: "", via: "", made: false }];
-    e.p.nodes += [SArg { at: e.at, name: "", e: len(e.p.nodes) - 1 }];
-    args += [len(e.p.nodes) - 1];
-  }
-  callee = "__fitted_{d}";
-  el::bind_name(e, "n_{callee}", d);
-  e.p.nodes += [SName { at: e.at, name: callee, member: "", via: "", made: false }];
-  e.p.nodes += [SCall { at: e.at, f: len(e.p.nodes) - 1, args: args }];
-  // (The synthetic statement stands at token 0, which gives no line marker, as a hoisted default's.)
-  e.p.nodes += [SStmt { at: 0, e: len(e.p.nodes) - 1, semi: false, orelse: null }];
-  e.p.nodes += [SBlock { at: 0, stmts: [len(e.p.nodes) - 1], end: 0 }];
-  body = len(e.p.nodes) - 1;
-  ctx = e.context;
-  tvs = e.type_vars;
-  caps = e.captures;
-  rec = e.closure_rec;
-  cvar = e.closure_var;
-  line = e.line;
-  fp = e.first_pass;
-  no_caps: vector<el::Capture> = [];
-  no_tvs: vector<el::TypeVar> = [];
-  e.captures = no_caps;
-  e.type_vars = no_tvs;
-  e.closure_rec = -1;
-  e.closure_var = -1;
-  e.line = el::PAST_EVERY_LINE;
-  // The pass that declares it, then the one that reads its body.
-  e.first_pass = true;
-  key = el_definitions::parse_function(e, e.at, name, [], null, body, short_names: names, hint: hint, made: true);
-  e.first_pass = false;
-  if key != "" {
-    key = el_definitions::parse_function(e, e.at, name, [], null, body, short_names: names, hint: hint, made: true);
-  }
-  e.first_pass = fp;
-  e.line = line;
-  e.captures = caps;
-  e.closure_rec = rec;
-  e.closure_var = cvar;
-  e.context = ctx;
-  e.type_vars = tvs;
-  t = if key == "" { -1 } else { el::made_nr(e, key) };
-  if t < 0 {
-    el::refuse(e, "a function named where a type with fewer parameters is written");
-    return d;
-  }
-  e.b.data.definitions[t].synthetic = "fitted_function";
-  e.fitted += [el::Fitted { of: d, named: named, made: t }];
-  t
 }

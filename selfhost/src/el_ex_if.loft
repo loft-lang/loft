@@ -5,7 +5,6 @@
 // against their expectation, joined into one type (a tuple, an int union, a text built
 // into its destination), and the arms that halt or are dropped.
 use el_ex_base::*;
-use binds;
 use ir;
 use syntax::*;
 use el;
@@ -25,12 +24,12 @@ use el_ex_return;
 use el_ex_tuple;
 use el_ex_format;
 use el_ex_text_return;
-use el_ex_substitute;
 use el_link_records;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_ir_ask;
+use el_deliver_ask;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -376,7 +375,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   vars.is_neg_captures = [];
   // A template's first pass types an operator over its variable as the variable (`call_op`);
   // the second resolves it to the bound's stub.
-  if !(e.first_pass && el_ex_substitute::generic_holder(e, c.tp) >= 0) {
+  if !(e.first_pass && el_types::generic_holder(e, c.tp) >= 0) {
     cc = el_ex_pattern::condition(e, vars, c, "`if`", el_syntax_text::node_start(e, cond));
     if cc == null {
       el::refuse(e, "an `if` condition that is not a boolean: {el_types::type_kind(c.tp)}");
@@ -417,7 +416,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     t = el_ex_literal::empty_arm(e, vars, t, expected, ir::TyVoid, syn: then);
   }
   // `@FR-C-Never` — a then arm that ends in a halt answers nothing, as a jump does.
-  if t.tp is TyVoid && ends_in_halt(e, t.code) {
+  if t.tp is TyVoid && el_ir_ask::ends_in_halt(e, t.code) {
     t = ex(t.code, ir::TyNever);
   }
   if other == null && t.tp is TyNever {
@@ -676,7 +675,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // `@FR-C-Never`: a then arm that never finishes answers nothing, so it takes the else's type
   // (`true_type = false_type`, its block re-typed).
   // Both arms never finishing is no exception: the null still goes behind the then arm's.
-  if t.tp is TyNever && !el_types::is_unknown(chain_expected) && !(chain_expected is TyVoid) && !ends_in_halt(e, t.code) {
+  if t.tp is TyNever && !el_types::is_unknown(chain_expected) && !(chain_expected is TyVoid) && !el_ir_ask::ends_in_halt(e, t.code) {
     // An `else if` arm that leaves is read against the type the arms before it named, and takes
     // that type as it stands: nothing goes behind its `return`.
     t = ex(block_typed(t.code, chain_expected), chain_expected);
@@ -756,7 +755,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
         }
         cjt = ir::TyOptional { inner: ir::TyReference { n: payload, dep: cjd } };
         cjoined = if el_types::is_nullable_wrapper(e, t.tp) { el_ir::v_if(c.code, csl!, f.code) } else { el_ir::v_if(c.code, t.code, csl!) };
-        return ex(if len(cjd) > 0 { own_join_arm(e, vars, cjoined, cjt) } else { cjoined }, cjt);
+        return ex(if len(cjd) > 0 { el_deliver_ask::own_join_arm(e, vars, cjoined, cjt) } else { cjoined }, cjt);
       }
     }
   }
@@ -780,7 +779,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   enum_null = match t.tp { TyEnum { is_ref } => !is_ref, _ => false };
   // An arm already `τ?` of a plain scalar or a plain enum beside a `null` arm: the null is `τ`'s,
   // the join `τ?` (widened to `integer?` when `τ` is a named-width integer, `arm_expectation`).
-  if f.tp is TyNull && t.tp is TyOptional && (el_types::plain_scalar(el_types::base(t.tp)) || el_convert::plain_enum(el_types::base(t.tp)) || el_types::base(t.tp) is TyText) {
+  if f.tp is TyNull && t.tp is TyOptional && (el_types::plain_scalar(el_types::base(t.tp)) || el_types::plain_enum(el_types::base(t.tp)) || el_types::base(t.tp) is TyText) {
     et = if (match el_types::base(t.tp) { TyInteger { spec: nts } => nts.forced_size > 0, _ => false }) { ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } } } else { t.tp };
     if e.first_pass && !(el_types::base(t.tp) is TyText) {
       return ex(ir::NdNull, et);
@@ -920,7 +919,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // a mask), which then answers in that width.
   if misfits_named_width(t.tp, f.tp) || (f.tp is TyVoid && !vars.stmt_construct && named_width(t.tp)) {
     if !e.first_pass {
-      el::diag_error(e, el_syntax_text::node_start(e, other!), "expected {el_type_text::source_type_name(e, t.tp)}, got {el_type_text::source_type_name(e, f.tp)} on else{el_convert::enum_number_cure(e, f.tp, t.tp)}");
+      el::diag_error(e, el_syntax_text::node_start(e, other!), "expected {el_type_text::source_type_name(e, t.tp)}, got {el_type_text::source_type_name(e, f.tp)} on else{el_type_text::enum_number_cure(e, f.tp, t.tp)}");
     }
     return ex(ir::NdNull, t.tp);
   }
@@ -962,7 +961,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     // An arm whose call answers a fresh record beside a borrowing one gets a home in this frame
     // (`own_joined_call_arms`).
     if !e.first_pass && len(ds) > 0 && (el_types::base(t.tp) is TyReference || same_enum) {
-      joined = own_join_arm(e, vars, joined, jt);
+      joined = el_deliver_ask::own_join_arm(e, vars, joined, jt);
     }
     return ex(joined, jt);
   }
@@ -1077,7 +1076,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     // mints a store as a struct's does (loft#2467) — that borrows gives its owning call arms a
     // home.
     if !e.first_pass && len(deps) > 0 && el_types::is_heap_record(el_types::base(jt)) {
-      joined = own_join_arm(e, vars, joined, jt);
+      joined = el_deliver_ask::own_join_arm(e, vars, joined, jt);
     }
     return ex(joined, jt);
   }
@@ -1095,7 +1094,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     ojt = el_types::with_deps(t.tp, ds);
     ojoined = el_ir::v_if(c.code, arm_typed(t.code, td), arm_typed(f.code, fd));
     if !e.first_pass && len(ds) > 0 && el_types::is_heap_record(el_types::base(ojt)) {
-      ojoined = own_join_arm(e, vars, ojoined, ojt);
+      ojoined = el_deliver_ask::own_join_arm(e, vars, ojoined, ojt);
     }
     return ex(ojoined, ojt);
   }
@@ -1125,7 +1124,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     kjt = el_types::with_deps(t.tp, kds);
     kjoined = el_ir::v_if(c.code, t.code, f.code);
     if !e.first_pass && len(kds) > 0 {
-      kjoined = own_join_arm(e, vars, kjoined, kjt);
+      kjoined = el_deliver_ask::own_join_arm(e, vars, kjoined, kjt);
     }
     return ex(kjoined, kjt);
   }
@@ -1160,7 +1159,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // record gets a home in this frame, as the record joins above do.  Without one, a `??` over
   // the join (`(if c { place(s) } else { mint(s) }) ?? d`) left the minted store with no owner.
   if !e.first_pass && t.tp is TyOptional && f.tp is TyOptional && len(el_types::deps(jt_end)) > 0 && el_types::is_heap_record(el_types::base(jt_end)) {
-    return ex(own_join_arm(e, vars, el_ir::v_if(c.code, t.code, f.code), jt_end), jt_end);
+    return ex(el_deliver_ask::own_join_arm(e, vars, el_ir::v_if(c.code, t.code, f.code), jt_end), jt_end);
   }
   own_vector_join(e, vars, ex(el_ir::v_if(c.code, t.code, f.code), jt_end))
 }
@@ -1173,7 +1172,7 @@ pub fn own_vector_join(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   if e.first_pass || !(el_types::base(x.tp) is TyVector) || len(el_types::deps(x.tp)) == 0 {
     return x;
   }
-  code = own_join_arm(e, vars, x.code, x.tp);
+  code = el_deliver_ask::own_join_arm(e, vars, x.code, x.tp);
   deps = el_types::deps(x.tp);
   homes: vector<integer> = [];
   arm_homes(code, homes);
@@ -1210,46 +1209,6 @@ pub fn arm_homes(n: ir::Node, out: vector<integer>) {
       }
     },
     _ => {}
-  }
-}
-
-// `Parser::own_joined_call_arms` (loft#1019): a record join that borrows gives each arm whose
-// value is a call answering a fresh record a home in this frame — the call's hidden `__ref_N`
-// buffer, or else a fresh inline `__ref_p2_N` — as `{ buf = call; buf }`, so the store the
-// arm made is freed.  Descends through nested `if`s and to a block's tail.  The join stays a
-// view, which formal/ownership.md calls correct because the owned arm is materialised: this
-// frame holds the store on every path (`@FR-O-Complete`).  The fresh work ref is written by
-// the call before its one read, so it is inline: its null-init mints no store (loft#1872).
-pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT) -> ir::Node {
-  match arm {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: own_join_arm(e, vars, inner, tp) },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: own_join_arm(e, vars, t, tp), f: own_join_arm(e, vars, f, tp) },
-    NdBlock { block } => {
-      bl = block[0];
-      if len(bl.operators) > 0 {
-        bl.operators[len(bl.operators) - 1] = own_join_arm(e, vars, bl.operators[-1] ?? ir::NdNull, tp);
-      }
-      ir::NdBlock { block: [bl] }
-    },
-    NdCall { def_nr, args } => {
-      d = el::def(e, def_nr);
-      d_body = el::body(e, def_nr);
-      // `@FR-G-Own` — a generator step hands over a store of its own, as an owning call does.
-      if d.name != "OpCoroutineNext" && (!binds::loft_named(d.name) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) || el_ir_ask::returns_argument_view(d)) {
-        return arm;
-      }
-      // (A vector call that delivers into this frame's buffer has its home there.)
-      if el_types::base(tp) is TyVector && el_ex_base::takes_hidden_buffer(vars, args) {
-        return arm;
-      }
-      buf = hidden_ref_arg(vars, args);
-      if buf < 0 {
-        buf = el_vars::work_ref_p2(vars, el_types::without_deps(el_types::base(tp)));
-        el_vars::mark_inline(vars, buf, "materialise_owned_call");
-      }
-      el_ir::v_block([el_ir::v_set(buf, arm), ir::NdVar { n: buf }], tp, "join-arm-owner")
-    },
-    _ => arm
   }
 }
 
@@ -1394,27 +1353,6 @@ fn retail_null(e: el::El, code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::
   retail(code, tail, t)
 }
 
-// `Parser::arm_expectation`: what the else arm is read against — a plain integer as the
-// default integer, a sized one as nothing in particular, anything else as itself.
-// `ends_in_halt`: the halt call itself (`exit`, `panic`), or a block whose last operator does.
-pub fn ends_in_halt(e: el::El, n: ir::Node) -> boolean {
-  cur = el_ir::unspan(n);
-  #ends "cur descends to the last operator of a nested block each round; the IR is a finite tree and any other node returns"
-  while true {
-    match cur {
-      NdBlock { block } => {
-        if len(block[0].operators) == 0 {
-          return false;
-        }
-        cur = el_ir::unspan(block[0].operators[-1]);
-      },
-      NdCall { def_nr } => { return el::def(e, def_nr).name == "n_exit" || el::def(e, def_nr).name == "n_panic"; },
-      _ => { return false; }
-    }
-  }
-  false
-}
-
 // `Parser::null_value` of the wanted type: a collection, record or struct enum's reference
 // sentinel, a scalar's or a text's own null.  Null where none is carried.
 pub fn halt_null(e: el::El, t: ir::TypeT) -> ir::Node? {
@@ -1460,13 +1398,6 @@ pub fn void_arm(n: ir::Node) -> ir::Node {
     },
     _ => n
   }
-}
-
-// A block arm re-typed as `t` (its result), any other node as it is.
-// `declared_in_loop` (`created_in_loop(v) != u16::MAX`): was the variable made while a loop — a
-// `for` or a `while` — was open?  The first pass's answer stands on the second.
-pub fn made_in_loop(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
-  vars.loop_made.contains(v) || e.loop_made.contains(e.context * 65536 + v)
 }
 
 // `tuple_join_open`: a tuple type with a `null` member, at any depth.
@@ -1757,7 +1688,7 @@ pub fn numeric_arm_join(a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
 }
 
 pub fn widen_numeric_code(e: el::El, vars: el_vars::Vars, code: ir::Node, from_tp: ir::TypeT, target: ir::TypeT) -> ir::Node {
-  if e.first_pass || el_ir::is_null(code) || ends_in_halt(e, code) {
+  if e.first_pass || el_ir::is_null(code) || el_ir_ask::ends_in_halt(e, code) {
     return code;
   }
   fb = el_types::base(from_tp);
@@ -1771,7 +1702,7 @@ pub fn widen_numeric_code(e: el::El, vars: el_vars::Vars, code: ir::Node, from_t
 }
 
 fn widen_within(e: el::El, vars: el_vars::Vars, code: ir::Node, from_tp: ir::TypeT, target: ir::TypeT) -> ir::Node {
-  if el_ir::is_null(code) || ends_in_halt(e, code) {
+  if el_ir::is_null(code) || el_ir_ask::ends_in_halt(e, code) {
     return code;
   }
   match code {

@@ -30,16 +30,13 @@ use el_ex_binary;
 use el_ex_literal;
 use el_ex_vector;
 use el_ex_name;
-use el_ex_into;
 use el_ex_iter_attr;
-use el_ex_link;
 use el_ex_operator;
 use el_ex_if;
 use el_head_cells;
 use el_diag;
 use diagnostics;
 use el_ex_tuple;
-use el_ex_substitute;
 use el_ex_slot;
 use el_ex_report;
 use el_type_text;
@@ -48,6 +45,9 @@ use el_expr::*;
 use el_field_places;
 use el_layout_ask;
 use el_ir_ask;
+use el_field_read;
+use el_overloads;
+use el_deliver_ask;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
 // enum or text link is typed as its referent, a struct or list link as the referent borrowing the
@@ -57,7 +57,7 @@ pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
   match el_types::base(x.tp) {
     TyRefVar { inner: li } => {
       lb = el_types::base(li);
-      if el_types::plain_scalar(lb) || el_convert::plain_enum(lb) || lb is TyText {
+      if el_types::plain_scalar(lb) || el_types::plain_enum(lb) || lb is TyText {
         lt = if opt && !(li is TyOptional) { ir::TyOptional { inner: li } } else { li };
         return ex(x.code, lt);
       }
@@ -229,7 +229,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
       if e.first_pass {
         return ex(el_ir::v_block([el_ir::v_set(held_t, x.code), el_ir::v_if(ir::NdBoolean { b: true }, d.code, d.code)], tup_tp, "ncc"), if d.tp is TyOptional { ir::TyOptional { inner: tup_tp } } else { tup_tp });
       }
-      dc_t = stored(e, vars, d, if d.tp is TyOptional { ir::TyOptional { inner: tup_tp } } else { tup_tp }) ?? d.code;
+      dc_t = el_ex_operator::stored(e, vars, d, if d.tp is TyOptional { ir::TyOptional { inner: tup_tp } } else { tup_tp }) ?? d.code;
       pres_t = el_ex_operator::record_tuple_not_null(e, vars, held_t, lrd) ?? ir::NdBoolean { b: true };
       ub_t = el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: held_t }, lrd, t_elems);
       t_arm = if ub_t != null { ub_t!.code } else { dc_t };
@@ -363,7 +363,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
         el_vars::add_join_owners(vars, held, el_types::deps(d.tp));
         // `@FR-O-Complete` — the join views the holder, so a default that answers a list of its
         // own (a generic's call, which takes no buffer) has a home too.
-        homed = el_ex_if::own_join_arm(e, vars, d.code, el_types::without_deps(lhs));
+        homed = el_deliver_ask::own_join_arm(e, vars, d.code, el_types::without_deps(lhs));
         homes: vector<integer> = [];
         el_ex_if::arm_homes(homed, homes);
         el_vars::add_join_owners(vars, held, homes);
@@ -410,7 +410,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
       }
       kdc = hand_over_discharged(vars, d.code, view: len(el_types::deps(lhs)) > 0);
       // A call default of the viewing join gets its home (`join-arm-owner`), made before the holder.
-      kdf = if !e.first_pass && len(el_types::deps(lhs)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, lhs) } else { kdc };
+      kdf = if !e.first_pass && len(el_types::deps(lhs)) > 0 { el_deliver_ask::own_join_arm(e, vars, d.code, lhs) } else { kdc };
       kheld = el_vars::create_unique(vars, "_ncc", lhs);
       // Handed off, never freed here: the consumer releases the store, and a holder freed at the
       // block's exit would be freed before that consumer reads it (`@FR-H-FreeAll`).
@@ -442,7 +442,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
     kp = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [x.code])]);
     // `materialise_owned_call` (loft#1019, `joined_heap_value`): the join is a VIEW of the local,
     // so a call default gets a home in this frame (`join-arm-owner`), freed at scope exit.
-    kd = if len(el_types::deps(kt)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, kt) } else { kdo };
+    kd = if len(el_types::deps(kt)) > 0 { el_deliver_ask::own_join_arm(e, vars, d.code, kt) } else { kdo };
     return ex(el_ir::v_if(kp, x.code, kd), kt);
   }
   // `@FR-T-Absent`: a tuple subject (stack `TyTuple`, or an element read unboxed to one) is
@@ -494,7 +494,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
     return ex(d.code, lhs);
   }
   // A plain enum's value is a scalar here: its null is the zero ordinal (`OpConvBoolFromEnum`).
-  if !el_types::plain_scalar(lhs) && !el_convert::plain_enum(lhs) {
+  if !el_types::plain_scalar(lhs) && !el_types::plain_enum(lhs) {
     el::refuse(e, "a `??` on this type: {el_types::type_kind(lhs)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -816,7 +816,7 @@ pub fn file_attr(e: el::El, vars: el_vars::Vars, fv: integer, attr: text) -> Ex 
       el::refuse(e, "a file's `#exists` with no `NotExists` format");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    return call_op(e, vars, "!=", [fmt, el::def(e, fmt_d).attributes[a]!.value[0]], [et, et]);
+    return el_ex_operator::call_op(e, vars, "!=", [fmt, el::def(e, fmt_d).attributes[a]!.value[0]], [et, et]);
   }
   el::mistake(e, e.at, "Unknown # operation on File");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
@@ -834,7 +834,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
   if op != "=" {
     x = el_ex_operator::builtin_op(e, vars, op[..-1], held, x, spelled: op);
   }
-  v0 = stored(e, vars, x, et);
+  v0 = el_ex_operator::stored(e, vars, x, et);
   if v0 == null {
     if !el_types::is_unknown(x.tp) { el::mistake_past(e, el::past_node(e, rhs), "Cannot assign {el_type_text::source_type_name(e, x.tp)} to a field of type {el_type_text::source_type_name(e, et)}"); }
     return ex(ir::NdNull, ir::TyVoid);
@@ -939,7 +939,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
         }
         el_schema::make_vector_def(e, inner, nm, el::pos_at(e, ci + 1), true, narrow_early: false);
       }
-      if arg == null || !(el_types::plain_scalar(inner) || el_convert::plain_enum(inner) || el_types::struct_ref(e, inner) >= 0) || nm == "" {
+      if arg == null || !(el_types::plain_scalar(inner) || el_types::plain_enum(inner) || el_types::struct_ref(e, inner) >= 0) || nm == "" {
         el::refuse(e, "a file read of a vector with no size, or of this element type: {el_types::type_kind(inner)}");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -992,7 +992,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   // A nullable scalar is read as its dense one is, into a local that starts out null.
   dense = match rt { TyOptional { inner } => inner, _ => rt };
   // A plain enum is read as its byte (`@FR-R-TypedRead`).
-  if !el_types::plain_scalar(dense) && !(dense is TyText) && !el_convert::plain_enum(dense) {
+  if !el_types::plain_scalar(dense) && !(dense is TyText) && !el_types::plain_enum(dense) {
     el::refuse(e, "a file read of this type: {el_types::type_kind(rt)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1483,7 +1483,7 @@ fn place_calls(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     },
     _ => {}
   }
-  el_ex_into::any_user_call(e, [n])
+  el_ir_ask::any_user_call(e, [n])
 }
 
 // `done`, a compound assignment to a place, behind the halt of `present`, the read of that place
@@ -1717,7 +1717,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       // (loft#2567: the default is a fresh expression — it never takes the subject chain's
       // borrows, and builds a store of its own whatever the subject is.)
       vt = el_types::without_deps(b);
-      lit = el_ex_literal::empty_literal_to(e, vars, vt, borrows: []);
+      lit = el_ex_base::empty_literal_to(e, vars, vt, borrows: []);
       return coalesce_with(e, vars, x, ex(lit, match el_ir::unspan(lit) { NdBlock { block: lb } => lb[0].result[0] ?? vt, _ => vt }));
     }
     // A keyed collection defaults to that collection, empty (`build_default`'s collection arm,
@@ -1751,7 +1751,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       first = if sdv < 0 { -1 } else { el::variant_of(e, sen, el::def(e, sen).attributes[sdv]!.name) };
       if first >= 0 {
         // (The slot is read before its default, which numbers after a holder the read names.)
-        sx = ex(el_ex_slot::enum_slot_read(e, x.code, x.tp, vars), x.tp);
+        sx = ex(el_field_read::enum_slot_read(e, x.code, x.tp, vars), x.tp);
         return el_ex_binary::enum_coalesce(e, vars, sx, el_ex_name::unit_variant(e, vars, sen, first));
       }
     }
@@ -1813,7 +1813,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
-  } else if !el_types::plain_scalar(b) && !(b is TyVector) && !el_types::keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !(b is TyTuple) && !el_types::struct_enum(b) && !el_convert::plain_enum(b) {
+  } else if !el_types::plain_scalar(b) && !(b is TyVector) && !el_types::keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !(b is TyTuple) && !el_types::struct_enum(b) && !el_types::plain_enum(b) {
     // (An enum without fields is tested by its own truth, `OpConvBoolFromEnum`.)
     // (A tuple is absent where every member is null, `present_check`'s tuple arm.)
     // (A function value is tested by its definition's number.)
@@ -1894,7 +1894,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   }
   check = el_ex_binary::present_check(e, vars, subject, b, record, vec);
   if senum {
-    absent = enum_null_test(e, vars, subject, b);
+    absent = el_field_read::enum_null_test(e, vars, subject, b);
     check = if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
   }
   if boxed >= 0 {
@@ -2007,7 +2007,7 @@ fn discharged_at_record(e: el::El, vars: el_vars::Vars, x: Ex, shown: text, at: 
 // handed no buffer, so its store has no holder but the discharge's temp.
 fn keyed_answer(e: el::El, subject: ir::Node, b: ir::TypeT) -> boolean {
   // (A callee that may answer its argument leaves the caller's store in the temp.)
-  el_types::keyed_kind(el_types::base(b)) && el_ex_assign::minting_call(e, subject) && match el_ir::unspan(subject) {
+  el_types::keyed_kind(el_types::base(b)) && el_ir_ask::minting_call(e, subject) && match el_ir::unspan(subject) {
     NdCall { def_nr } => !own::returns_borrowed_view(el::def(e, def_nr)),
     _ => false
   }
@@ -2120,11 +2120,6 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems
   if ub == null { null } else { ex(el_ir::respan(code, ub!.code), ub!.tp) }
 }
 
-// `Definition::is_loft_defined`: a function with a body the program or a library wrote.
-pub fn loft_defined(d: ir::Definition, d_body: ir::Body) -> boolean {
-  (binds::loft_named(d.name) || d.instance_of >= 0) && len(d_body.code) > 0 && d_body.code[0]! is NdBlock
-}
-
 // The line a token starts on.
 pub fn el_line(e: el::El, at: integer) -> integer {
   e.p.line[at] ?? 0
@@ -2174,108 +2169,6 @@ pub fn wrapper_null_test(e: el::El, x: ir::Node, absent: boolean) -> ir::Node {
   if absent { test } else { el::cl(e, "OpNot", [test]) }
 }
 
-// `null_test`'s enum arms — `x == null` of an enum `x` (base type `vb`), or null when `vb` is
-// no enum.  A plain enum is a discriminant byte with two absent spellings (0 and the written
-// null), which `OpConvBoolFromEnum` reads both of; the shape comes from the enum's own
-// definition (`is_value_enum`), since a field read of one arrives as a reference.  A nullable
-// struct enum (`Shape?`, loft#1065) is a handle holding the reference sentinel a nullable
-// struct does, and its null is spelled by where it lives: discriminant 0 in an inline `__nullable<S>`
-// (`@PLN25`, which `!` reaches through `unary` too), the
-// slot's record pointer 0 in a field, and in a handle the store sentinel or, for a slot it
-// may view, a zero first word.
-pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT) -> ir::Node? {
-  en = match vb { TyEnum { n } => n, _ => -1 };
-  if en < 0 {
-    return null;
-  }
-  d = el::def(e, en);
-  if starts_with(d.name, "__nullable<") {
-    disc = el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [x, ir::NdInt { n: 0 }])]);
-    return el::cl(e, "OpEqInt", [disc, ir::NdInt { n: 0 }]);
-  }
-  value = match d.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false };
-  if value {
-    return el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromEnum", [x])]);
-  }
-  ux = el_ir::unspan(x);
-  if el_ex_link::call_returns_enum_slot(e, vars, ux) {
-    // (Typed as the call is, with what it borrows: a borrow lives in the test's own block.)
-    w_es = el_vars::work_ref(vars, vb);
-    el_vars::set_skip_free(vars, w_es, "enum_null_test");
-    el_vars::mark_inline(vars, w_es, "enum_null_test");
-    w_empty = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: w_es }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);
-    return el_ir::v_block([el_ir::v_set(w_es, x), el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: w_es }]), ir::NdBoolean { b: true }, w_empty)], ir::TyBoolean, "enum slot call null-test");
-  }
-  holds_slot = match ux { NdVar { n: sv } => var_holds_enum_slot(vars, sv, vb), _ => false };
-  if !holds_slot {
-    match ux {
-      NdCall { def_nr, args } => {
-        if el::def(e, def_nr).name == "OpGetField" && len(args) >= 2 {
-          return slot_word_absent(e, vars, args[0]!, args[1]!);
-        }
-      },
-      _ => {}
-    }
-    if !el_ex_name::repeatable_place(e, ux) {
-      // A call result is a handle its callee built: read once.
-      return el::cl(e, "OpRefIsNull", [x]);
-    }
-  }
-  empty = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [x, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);
-  el_ir::v_if(el::cl(e, "OpRefIsNull", [x]), ir::NdBoolean { b: true }, empty)
-}
-
-// Is the slot at `pos` of the place `base` absent: its first word 0, or the place itself not
-// there, whose word is null (`@FR-E-Truthy`: an absent element is falsy)?  A record a local holds is
-// there unless its type says it may not be.
-fn slot_word_absent(e: el::El, vars: el_vars::Vars, base: ir::Node, pos: ir::Node) -> ir::Node {
-  word = el::cl(e, "OpGetInt4", [base, pos]);
-  there = match el_ir::unspan(base) { NdVar { n } => !(el_vars::tp(vars, n) is TyOptional), _ => false };
-  if there {
-    el::cl(e, "OpEqInt", [word, ir::NdInt { n: 0 }])
-  } else if el_ex_name::repeatable_place(e, el_ir::unspan(base)) {
-    el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [base]), el::cl(e, "OpEqInt", [word, ir::NdInt { n: 0 }]), ir::NdBoolean { b: true })
-  } else {
-    // `@FR-E-Once` — a place that runs code (`v[next(c)]`) is read once: `1 / word` is null for a
-    // word of `0` and for a word that is null, and for no other.
-    el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [el::cl(e, "OpDivIntNullable", [ir::NdInt { n: 1 }, word])])])
-  }
-}
-
-pub fn var_holds_enum_slot(vars: el_vars::Vars, v: integer, t: ir::TypeT) -> boolean {
-  views_nullable_element_slot(vars, t) || (v >= 0 && v < el_vars::count(vars) && (vars.amp_places.contains(v) || vars.vars[v]!.amp_link || (vars.vars[v]!.argument && (el_types::base(el_vars::tp(vars, v)) is TyRefVar))))
-}
-
-// `views_a_nullable_element_slot`: does a value of type `t` view the slot of a `vector<τ?>`?
-// The walk follows deps three levels and stops at the first collection it reaches.  Only a
-// nullable element answers yes: a value viewing a dense vector is a whole handle whose absence
-// is the store sentinel, so a local bound from a view-returning call is not read as a slot
-// (loft#1421).
-pub fn views_nullable_element_slot(vars: el_vars::Vars, t: ir::TypeT) -> boolean {
-  deps = el_types::deps(t);
-  seen: vector<integer> = [];
-  for _ in 0..3 {
-    next: vector<integer> = [];
-    for d in deps {
-      if d >= el_vars::count(vars) || seen.contains(d) {
-        continue;
-      }
-      seen += [d];
-      dt = el_vars::tp(vars, d);
-      db = el_types::base(dt);
-      if el_types::is_collection(db) {
-        return match db { TyVector { inner } => inner is TyOptional, _ => false };
-      }
-      next += el_types::deps(dt);
-    }
-    if len(next) == 0 {
-      return false;
-    }
-    deps = next;
-  }
-  false
-}
-
 // `Parser::place_step` / the `#next` word (`@FR-I-Cursor`, C23-R9): one step of the cursor `x`
 // holds, the call a written `next(x)` lowers to, on that same place.
 pub fn step_of(e: el::El, vars: el_vars::Vars, at: integer, x: Ex) -> Ex {
@@ -2313,7 +2206,7 @@ pub fn cursor_step(e: el::El, tp: ir::TypeT) -> integer {
     if len(el::def(e, tv).bounds) == 0 {
       return -1;
     }
-    return el::def_nr(e, el_ex_substitute::bound_stub_name(el::def(e, tv).name, "#next", 1));
+    return el::def_nr(e, el_overloads::bound_stub_name(el::def(e, tv).name, "#next", 1));
   }
   d = el_ex_operator::find_op_method(e, "next", pt);
   if d >= 0 && el::def(e, d).operator_form { d } else { -1 }

@@ -25,3 +25,4 @@ registered	loft#796	The port lays a forward-typed field out before any read of i
 registered	@C79	A key field written through an explicit `&` link into a keyed local is refused, never quietly made a copy, by the port's `note_key_write` (the plan 246 cell w47a passes both halves).	selfhost/src/el_ex_place.loft
 registered	@FR-B-Ref-Reshape	A key field written through an explicit `&` link into a keyed local is refused, never quietly made a copy, by the port's `note_key_write` (the plan 246 cell w47a passes both halves).	selfhost/src/el_ex_place.loft
 registered	loft#821	A whole tuple written into a `vector<(…)>` element is set member by member in the element's record, whichever spelling the slot carries, by the port's element write (the plan 246 cell q15 passes both halves).	selfhost/src/el_ex_place.loft
+port	selfhost/src/el_field_write.loft

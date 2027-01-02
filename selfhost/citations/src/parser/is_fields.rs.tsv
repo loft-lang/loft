@@ -1,3 +1,4 @@
 uncarried	0
 port	selfhost/src/el_ex_is_fields.loft
 port	selfhost/src/el_ex_name.loft
+port	selfhost/src/el_field_read.loft

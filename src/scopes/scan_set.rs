@@ -2110,6 +2110,10 @@ impl Scopes<'_> {
         if !crate::keys::env_set("LOFT_NO_NCR_ARM_MOVE")
             && !self.owner_witness.contains_key(&v)
             && !function.is_captured(v)
+            // @FR-O-Proxy asks free — a local that an arm made a view (`if c { o.p } else { f()! }`)
+            // releases nothing, so the temp keeps what it took.
+            && (function.proxy_says_owned(v)
+                || crate::env_once!(std::env::var_os("LOFT_NCR_MOVES_INTO_VIEW").is_some()))
             // A record's store moves; a text value is copied, its temp owns no store to hand on.
             && matches!(
                 function.tp(v).base(),
@@ -3890,7 +3894,10 @@ impl Scopes<'_> {
         function: &Function,
         data: &Data,
     ) -> WitnessSet {
-        if !self.literal_moves.contains(&ov) && !self.literal_moves.contains(&v) {
+        let witnessed = self.moved_buffer.is_some_and(|(local, av)| {
+            local == ov && self.takes_witnessed_literal(v, scanned, av, function, data)
+        });
+        if !witnessed && !self.literal_moves.contains(&ov) && !self.literal_moves.contains(&v) {
             return kind;
         }
         let moved = |t: u16| {
@@ -3915,6 +3922,25 @@ impl Scopes<'_> {
             }
             kept => kept,
         }
+    }
+
+    /// Does the witness of `v` take over the record with a hook that the literal `value` builds in
+    /// the buffer `av`?  Not where a closure captured `v`: the closure's record holds the value as well,
+    /// and the buffer runs the hook in the order the two are released.
+    /// `LOFT_NO_WITNESS_LITERAL_MOVE=1` leaves every one with the buffer.
+    fn takes_witnessed_literal(
+        &self,
+        v: u16,
+        value: &Value,
+        av: u16,
+        function: &Function,
+        data: &Data,
+    ) -> bool {
+        self.owner_witness.contains_key(&v)
+            && !function.is_captured(v)
+            && construction_work_ref(value.unspan(), function) == Some(av)
+            && data.type_owns_droppable_anywhere(function.tp(v))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_LITERAL_MOVE").is_some())
     }
 
     /// `@FR-O-Buffer`, `@FR-H-FreeTwice` — record the literal work-refs `rhs` delivers to `v`
@@ -4009,12 +4035,16 @@ impl Scopes<'_> {
             // loft#2594's does: the buffer is reset to null behind the bind and the witness
             // is its one owner.  A bind the witness does not take keeps the buffer's free.
             // `LOFT_NO_WITNESS_DELIVERED_MOVE=1` leaves the buffer its free.
-            if self.owner_witness.contains_key(&v)
+            // `@FR-H-Drop` — so does the store of a literal that one arm builds for a witnessed local
+            // whose other arm views a part (`y = if c { o.p } else { P { … } }`): left with the buffer, a
+            // value with a hook ran it when the buffer was built again, one pass late (loft#3347).  One
+            // without a hook keeps the buffer, which a loop builds in again.
+            let delivered = self.owner_witness.contains_key(&v)
                 && crate::keys::witness_delivered_move()
                 && construction_work_ref(unspanned, function).is_none()
                 && delivered_work_ref(unspanned, function, data) == Some(av)
-                && self.witness_takes(unspanned, v, ov, function, data)
-            {
+                && self.witness_takes(unspanned, v, ov, function, data);
+            if delivered || self.takes_witnessed_literal(v, unspanned, av, function, data) {
                 if at_bind {
                     self.moved_buffer = Some((ov, av));
                 }

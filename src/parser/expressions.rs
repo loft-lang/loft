@@ -12418,7 +12418,7 @@ use a separate collection or add after the loop"
     /// whose hook never ran.  Both passes decide it from the same marks.  A declared parameter
     /// is the caller's and keeps its view; the hidden return buffer a local was renamed onto is
     /// that local.  `LOFT_NO_OWNED_JOIN_BIND=1` keeps every such local a view of the temps.
-    fn bind_moves_owned_join(&mut self, code: &Value) {
+    pub(super) fn bind_moves_owned_join(&mut self, code: &Value) {
         let Value::Set(v, rhs) = code.unspan() else {
             return;
         };
@@ -12660,6 +12660,24 @@ use a separate collection or add after the loop"
         self.assign_at = outer_at;
         let made = self.discard_slot.take();
         self.discard_slot = outer_discard;
+        if let Value::Set(v, rhs) = code.unspan_mut()
+            && *v < self.vars.count()
+        {
+            let site = (self.context, *v);
+            if self.first_pass {
+                *self.record_binds.entry(site).or_insert(0) += 1;
+            }
+            let rebound = self.record_binds.get(&site).is_some_and(|&n| n > 1);
+            let bound = self.vars.tp(*v).clone();
+            let taken = self.name_discharged_arms(rhs, &bound, false, rebound);
+            // The local views none of the temporaries an arm's name took its record out of.
+            if !taken.is_empty() {
+                let mut deps = bound.depend();
+                deps.retain(|d| !taken.contains(d));
+                self.vars
+                    .set_type(*v, bound.with_deps(&crate::data::Deps::frame(deps)));
+            }
+        }
         self.bind_moves_owned_join(code);
         let first = matches!(code.unspan(), Value::Set(v, _)
             if self.first_bind_at.get(&(self.context, *v)) == Some(&(at.line, at.pos)));

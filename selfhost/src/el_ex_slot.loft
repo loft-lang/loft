@@ -5,28 +5,28 @@
 // A record or enum slot stored with its tag: written from a value, a view or another slot, cleared,
 // and read through its tag as the dense value it holds.  `el_ex_into` builds a literal into a place
 // and asks here where that place is such a slot.
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
 use el_ir;
 use own;
 use el_vars;
+use el_arm_owner;
 use el_types;
 use el_convert;
-use el_ex_null;
-use el_ex_link;
 use el_ex_literal;
 use el_ex_place;
 use el_ex_return;
 use el_ex_tail_view;
-use el_ex_name;
 use el_ex_into;
-use el_ex_report;
 use scope_join_rewrite;
 use el_type_text;
 use el_expr::*;
 use el_layout_ask;
+use el_field_read;
+use el_ir_ask;
+use el_deliver_ask;
+use el_tuple_copy;
 
 // `held_slot` (`@FR-E-Once`): a slot's write names its place once per step — the clear, the tag, the
 // payload.  A place whose address runs code (`v[next(c)] = x`, `at(h) = null`) runs it once: an index
@@ -34,7 +34,7 @@ use el_layout_ask;
 // stands.  Answers the slot as the steps name it; null: the place reads the same however often it
 // is named.
 fn held_slot(e: el::El, vars: el_vars::Vars, syn: integer, slot: ir::Node, steps: &vector<ir::Node>) -> ir::Node? {
-  if e.first_pass || !el_ex_place::addressing_has_effects(e, slot) || env_variable("LOFT_NO_HELD_SLOT") != null {
+  if e.first_pass || !el_ir_ask::addressing_has_effects(e, slot) || env_variable("LOFT_NO_HELD_SLOT") != null {
     return null;
   }
   // (An index that runs code is taken into a temp; a view bound through one that may write the
@@ -139,20 +139,6 @@ pub fn in_slot_form(e: el::El, vars: el_vars::Vars, syn: integer, val: ir::Node)
   }
 }
 
-// port: use_analysis::projection_root — the local a field, element or tuple-member read (`s.h`,
-// `v[i].h`, `t.0`) reads out of, at any depth; -1 for a bare local or anything else.
-pub fn projection_root(e: el::El, value: ir::Node) -> integer {
-  match el_ir::unspan(value) {
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      at = if nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 0 } else if nm == "OpStep" || nm == "OpStepKey" { 1 } else { -1 };
-      if at >= 0 && at < len(args) { place_root(e, args[at]!) } else { -1 }
-    },
-    NdTupleGet { var } => var,
-    _ => -1
-  }
-}
-
 // `Parser::stash_views` (`@FR-B-View`): the stash `src` of `value` views the root of a projection
 // (`a.1`, `s.h`), or what the read of a slot through its tag views.  A payload that can hold
 // itself keeps a copy of its own: its source may lie in the slot that is written.
@@ -162,7 +148,7 @@ fn stash_views(e: el::El, vars: el_vars::Vars, src: integer, sd: integer, value:
   }
   match el_ir::unspan(value) {
     NdCall { def_nr: _, args: _ } => {
-      root = projection_root(e, value);
+      root = el_tuple_copy::projection_root(e, value);
       if root >= 0 {
         el_vars::depend(vars, src, root);
       }
@@ -225,9 +211,11 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
   }
   src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
   write = nullable_slot_write_from(e, vars, syn, slot_ref, src, fresh);
-  stash_views(e, vars, src, sd, value);
+  taken: vector<integer> = [];
+  given = el_arm_owner::name_discharged_arms(e, vars, value, ir::TyReference { n: sd, dep: [] }, true, true, taken);
+  stash_views(e, vars, src, sd, given);
   named: vector<ir::Node> = [];
-  bound = name_coalesced(e, vars, value, sd, named);
+  bound = name_coalesced(e, vars, given, sd, named);
   named + [el_ir::v_set(src, bound), write]
 }
 
@@ -246,21 +234,6 @@ pub fn nullable_item_write(e: el::El, vars: el_vars::Vars, syn: integer, to: ir:
     return null;
   }
   return if e.first_pass { [] } else { nullable_slot_write(e, vars, syn, to, x.code, fresh: true) };
-}
-
-// `arm_holders`: the variables that hold the records a `??`'s arms answer; false where an arm
-// ends in none.
-fn arm_holders(e: el::El, n: ir::Node, out: vector<integer>) -> boolean {
-  match el_ir::unspan(n) {
-    NdVar { n: hv } => { out += [hv]; true },
-    NdIf { cond: _, t: ht, f: hf } => arm_holders(e, ht, out) && arm_holders(e, hf, out),
-    NdBlock { block: hb } => len(hb[0].operators) > 0 && arm_holders(e, hb[0].operators[-1]!, out),
-    NdInsert { items: hi } => len(hi) > 0 && arm_holders(e, hi[-1]!, out),
-    // The absent arm of a slot read through its tag is no record, so nobody holds one.
-    NdCall { def_nr: hd } if el::def(e, hd).name == "OpNullRefSentinel" => true,
-    NdCall { def_nr: hd, args: ha } => len(ha) > 0 && (own::is_projection_op(e.b, hd) || el::def(e, hd).name == "OpGetDbRef") && arm_holders(e, ha[0]!, out),
-    _ => false
-  }
 }
 
 // `captured_arms`: the closure record behind each arm of a branch that is a captured record read
@@ -291,7 +264,7 @@ fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, 
   holders: vector<integer> = [];
   named = match el_ir::unspan(value) {
     NdBlock { block: nb } => if nb[0].name == "ncc" {
-      len(nb[0].operators) > 0 && arm_holders(e, nb[0].operators[-1]!, holders)
+      len(nb[0].operators) > 0 && el_arm_owner::arm_holders(e, nb[0].operators[-1]!, holders)
     } else if el_vars::tested_name(vars, nb[0]!, holders) {
       true
     } else {
@@ -329,7 +302,7 @@ fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, 
 
 fn all_mints(vars: el_vars::Vars, holders: vector<integer>) -> boolean {
   for h in holders {
-    if !el_ex_tail_view::var_is_mint(vars, h) {
+    if !el_arm_owner::var_is_mint(vars, h) {
       return false;
     }
   }
@@ -338,13 +311,14 @@ fn all_mints(vars: el_vars::Vars, holders: vector<integer>) -> boolean {
 
 // `plain_literal` (`@FR-H-Move`): a literal for a `T?` slot is built as the slot's own record, tag and
 // payload (`NullableSome`).  Where the payload is taken out of that record again — an arm of a choice, a
-// slot whose payload has a home of its own (`el_layout_ask::payload_has_home`) — and it has a hook to run, the
-// literal is built as the plain record it is instead: the write then moves that record, where a payload
-// read out of the wrapper stayed the wrapper's to release as well.  Null for anything else.
+// slot whose payload has a home of its own (`el_layout_ask::payload_has_home`) — the literal is built
+// as the plain record it is instead: the write then moves that record, where a payload read out of the
+// wrapper stayed the wrapper's to release as well (and ran its hook there).  Null for anything else.
+// `LOFT_PLAIN_LITERAL_HOOKS_ONLY=1` does so only for a type with a hook.
 fn plain_literal(e: el::El, vars: el_vars::Vars, syn: integer, value: ir::Node) -> ir::Node? {
   sd = el_types::nullable_payload(e, syn);
   ops = match el_ir::unspan(value) { NdBlock { block } => if block[0].name == "NullableSome" { block[0].operators } else { return null; }, _ => return null };
-  if e.first_pass || len(ops) < 4 || !scope_join_rewrite::child_write_moves() || !el_types::owns_droppable(e, sd, []) {
+  if e.first_pass || len(ops) < 4 || !scope_join_rewrite::child_write_moves() || (!el_types::owns_droppable(e, sd, []) && env_variable("LOFT_PLAIN_LITERAL_HOOKS_ONLY") != null) {
     return null;
   }
   wrapper = match el_ir::unspan(ops[-1]!) { NdVar { n: w } => w, _ => return null };
@@ -384,7 +358,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
   // `@FR-Col-Group`, `@FR-L-Null-Tag`.)
   syn = match x.tp { TyEnum { n, is_ref } => if is_ref && el_types::is_nullable_wrapper(e, x.tp) { n } else { -1 }, TyReference { n } => if el_types::is_nullable_wrapper(e, x.tp) { n } else { -1 }, _ => -1 };
   if syn < 0 {
-    return ex(enum_slot_read(e, x.code, x.tp, vars), x.tp);
+    return ex(el_field_read::enum_slot_read(e, x.code, x.tp, vars), x.tp);
   }
   some_d = el::variant_of(e, syn, "Some");
   sd = el_types::nullable_payload(e, syn);
@@ -399,7 +373,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
   }
   // A choice (an `if`, a `match`) between slots is read at the arm it takes, so each arm is a
   // place read where it stands (loft#3229).
-  if !(el_ir::unspan(x.code) is NdReturn) && el_ex_tail_view::tail_is_join(x.code) {
+  if !(el_ir::unspan(x.code) is NdReturn) && el_deliver_ask::tail_is_join(x.code) {
     leaves = el_ex_return::tag_leaves(e, vars, x.code, x.tp, rt);
     if leaves != null {
       return ex(leaves!, rt);
@@ -411,10 +385,10 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
   }
   pp = el_types::field_position(e, some_kt, "payload");
   homed = el_layout_ask::payload_has_home(e, sd);
-  if el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
-    return ex(nullable_pick(e, x.code, pp, s_kt, homed: homed), rt);
+  if el_field_read::repeatable_place(e, el_ir::unspan(x.code)) {
+    return ex(el_field_read::nullable_pick(e, x.code, pp, s_kt, homed: homed), rt);
   }
-  scall_d = slot_call_def(e, x.code);
+  scall_d = el_ir_ask::slot_call_def(e, x.code);
   if scall_d >= 0 {
     shd = match el_types::base(el::def(e, scall_d).returned[0] ?? ir::TyVoid) { TyReference { n: shn } => shn, _ => -1 };
     if shd >= 0 {
@@ -423,7 +397,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
       scall = slot_call_node(e, x.code);
       rooted = replace_slot_root(e, x.code, ir::NdVar { n: owner });
       viewed = ir::TyOptional { inner: ir::TyReference { n: sd, dep: [owner] } };
-      return ex(el_ir::v_block([el_ir::v_set(owner, scall), nullable_pick(e, rooted, pp, s_kt, homed: homed)], viewed, "nullable_slot_read"), viewed);
+      return ex(el_ir::v_block([el_ir::v_set(owner, scall), el_field_read::nullable_pick(e, rooted, pp, s_kt, homed: homed)], viewed, "nullable_slot_read"), viewed);
     }
   }
   // Anything else is named first, in a work-ref that borrows the slot's store.
@@ -433,7 +407,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
   // The view borrows the store `named` holds: with no deps of its source to inherit, it names
   // `named` (a consumer that keeps it borrows rather than frees).
   nt = if len(el_types::deps(x.tp)) == 0 { ir::TyOptional { inner: ir::TyReference { n: sd, dep: [named] } } } else { rt };
-  ex(el_ir::v_block([el_ir::v_set(named, x.code), nullable_pick(e, ir::NdVar { n: named }, pp, s_kt, homed: homed)], nt, "nullable_slot_read"), nt)
+  ex(el_ir::v_block([el_ir::v_set(named, x.code), el_field_read::nullable_pick(e, ir::NdVar { n: named }, pp, s_kt, homed: homed)], nt, "nullable_slot_read"), nt)
 }
 
 // Is a value typed `at` a tagged `__nullable<S>` slot meeting a dense `S`?
@@ -474,18 +448,6 @@ pub fn record_item(e: el::El, vars: el_vars::Vars, raw: Ex, to: ir::TypeT, nth: 
   ex(x.code, el_types::base(x.tp))
 }
 
-pub fn slot_call_def(e: el::El, n: ir::Node) -> integer {
-  match el_ir::unspan(n) {
-    NdCall { def_nr: d, args } => if el::def(e, d).name == "OpGetField" && len(args) > 0 {
-      match el_ir::unspan(args[0]!) {
-        NdCall { def_nr: cd } => if starts_with(el::def(e, cd).name, "Op") { slot_call_def(e, args[0]!) } else { cd },
-        _ => slot_call_def(e, args[0]!)
-      }
-    } else { -1 },
-    _ => -1
-  }
-}
-
 fn slot_call_node(e: el::El, n: ir::Node) -> ir::Node {
   match el_ir::unspan(n) {
     NdCall { def_nr: d, args } => if el::def(e, d).name == "OpGetField" && len(args) > 0 {
@@ -513,35 +475,6 @@ fn replace_slot_root(e: el::El, n: ir::Node, rep: ir::Node) -> ir::Node {
   }
 }
 
-pub fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: boolean) -> integer {
-  if e.first_pass || !wanted || el_ex_name::repeatable_place(e, el_ir::unspan(value)) {
-    return -1;
-  }
-  match el_ir::unspan(value) {
-    NdCall { def_nr: gd, args: ga } => {
-      if el::def(e, gd).name != "OpGetField" || len(ga) != 3 {
-        return -1;
-      }
-      match el_ir::unspan(ga[0]!) {
-        NdCall { def_nr: cd } => {
-          hd = match el_types::base(el::def(e, cd).returned[0] ?? ir::TyVoid) { TyReference { n: hn } => hn, _ => -1 };
-          if hd < 0 {
-            return -1;
-          }
-          nv = el_vars::work_ref(vars, ir::TyReference { n: hd, dep: [] });
-          el_vars::mark_inline(vars, nv, "read_through_enum_slot");
-          if el_ex_base::views_its_container(el::def(e, cd).name) {
-            el_vars::set_skip_free(vars, nv, "read_through_enum_slot");
-          }
-          nv
-        },
-        _ => -1
-      }
-    },
-    _ => -1
-  }
-}
-
 // A struct enum's `E?` slot made absent (`@FR-L-Null`): its word cleared, at the slot's own
 // position in the record it is a field of.
 pub fn enum_slot_clear(e: el::El, slot: ir::Node) -> ir::Node {
@@ -554,69 +487,6 @@ pub fn enum_slot_clear(e: el::El, slot: ir::Node) -> ir::Node {
     _ => {}
   }
   el::cl(e, "OpSetInt4", [slot, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
-}
-
-// `read_through_enum_slot` (`@FR-L-Null-Which`, loft#1529): a struct enum's `E?` FIELD read
-// leaving its slot for a position that is no slot (a field read's base, a local) is the pointer —
-// the null sentinel where the slot's first word is zero: `if OpGetInt4(r, pos) == 0 nullref else
-// OpGetField(r, pos, E)`.  On the second pass, for a slot off a place a test may read twice.
-pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::Vars? = null) -> ir::Node {
-  if e.first_pass || !(tp is TyOptional) || el_types::struct_enum_def(el_types::base(tp)) < 0 || el_types::is_nullable_wrapper(e, tp) {
-    return code;
-  }
-  if vars != null && el_ex_link::call_returns_enum_slot(e, vars, code) {
-    named_c = el_vars::work_ref(vars!, el_types::base(tp));
-    el_vars::set_skip_free(vars!, named_c, "enum_slot_read");
-    el_vars::mark_inline(vars!, named_c, "enum_slot_read");
-    absent_c = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: named_c }]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: named_c }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
-    return el_ir::v_block([el_ir::v_set(named_c, code), el_ir::v_if(absent_c, el::cl(e, "OpNullRefSentinel", []), ir::NdVar { n: named_c })], tp, "enum_slot_read_named");
-  }
-  match el_ir::unspan(code) {
-    // (A variable viewing a `vector<E?>` element slot — a `for e in v` loop variable — or a `&`
-    // link to an `E?` slot is a sub-reference into the slot: absent where its handle is null or its tag is zero.)
-    NdVar { n: sv } => {
-      if vars != null && el_ex_null::var_holds_enum_slot(vars!, sv, tp) {
-        absent = el_ir::v_if(el::cl(e, "OpRefIsNull", [code]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [code, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
-        return el_ir::v_if(absent, el::cl(e, "OpNullRefSentinel", []), code);
-      }
-    },
-    NdCall { def_nr: gd, args: ga } => {
-      if el::def(e, gd).name == "OpGetField" && len(ga) == 3 {
-        if el_ex_name::repeatable_place(e, el_ir::unspan(code)) {
-          return el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ga[0]!, ga[1]!]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), if e.first_pass { code } else { el_ex_report::silence_all(e, code) });
-        }
-        if vars != null {
-          named = enum_slot_name(e, vars!, code, true);
-          if named >= 0 {
-            slot = el::cl(e, "OpGetField", [ir::NdVar { n: named }, ga[1]!, ga[2]!]);
-            absent = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: named }, ga[1]!]), ir::NdInt { n: 0 }]);
-            return el_ir::v_block([el_ir::v_set(named, ga[0]!), el_ir::v_if(absent, el::cl(e, "OpNullRefSentinel", []), slot)], el_types::with_deps(tp, [named]), "enum_slot_read_named");
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  code
-}
-
-// A tagged `S?` slot of type `wt` that may be read twice, as the value a tuple's member is: its
-// payload, or the absent record (`@FR-L-Null-Tag`).
-pub fn nullable_member_read(e: el::El, slot: ir::Node, wt: ir::TypeT) -> ir::Node {
-  syn = el_types::struct_enum_def(wt);
-  sd = el_types::nullable_payload(e, syn);
-  some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
-  nullable_pick(e, slot, el_types::field_position(e, some_kt, "payload"), el::def(e, sd).known_type, homed: el_layout_ask::payload_has_home(e, sd))
-}
-
-// `nullable_pick`: the payload of slot `slot` where its discriminant says present, else the
-// reference null sentinel.
-pub fn nullable_pick(e: el::El, slot: ir::Node, payload_pos: integer, s_kt: integer, homed: boolean = false) -> ir::Node {
-  present = el::cl(e, "OpNot", [el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [slot, ir::NdInt { n: 0 }])]), ir::NdInt { n: 0 }])]);
-  raw = el::cl(e, "OpGetField", [slot, ir::NdInt { n: payload_pos }, ir::NdInt { n: s_kt }]);
-  // `@FR-E-Report` — the tag's read of the slot reports, the payload's is silent.
-  payload = el_ex_report::silence_all(e, if homed { el::cl(e, "OpRefFromChildRec", [raw]) } else { raw });
-  el_ir::v_if(present, payload, el::cl(e, "OpNullRefSentinel", []))
 }
 
 // `parse_some_payload_object` (@PLN25 single-payload): a `__nullable<S>::Some` value from an

@@ -20,14 +20,11 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use el_ex_member;
 use el_ex_named;
 use el_ex_generic;
 use el_ex_link;
-use el_ex_base;
 use el_definitions;
 use diagnostics;
-use el_diag;
 use el_ex_substitute;
 use el_ex_instance;
 use own;
@@ -790,7 +787,7 @@ pub fn candidates(e: el::El, name: text, tp0: ir::TypeT) -> vector<integer> {
   if len(td.bounds) > 0 && el_types::type_var(e, ir::TyReference { n: tn, dep: [] }) >= 0 {
     stubs: vector<integer> = [];
     for a in 1..10 {
-      st = el::def_nr(e, el_ex_substitute::bound_stub_name(td.name, name, a));
+      st = el::def_nr(e, el_overloads::bound_stub_name(td.name, name, a));
       if st >= 0 {
         stubs += [st];
       }
@@ -807,11 +804,11 @@ pub fn candidates(e: el::El, name: text, tp0: ir::TypeT) -> vector<integer> {
     if d < 0 {
       continue;
     }
-    if el_ex_substitute::receives(e, d, tn) {
+    if el_overloads::receives(e, d, tn) {
       return [d];
     }
     own = el::source_nr(e, td.source, key);
-    if own >= 0 && el_ex_substitute::receives(e, own, tn) {
+    if own >= 0 && el_overloads::receives(e, own, tn) {
       return [own];
     }
   }
@@ -1003,7 +1000,7 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   } else if el_types::base(p) is TyBoolean && !arg_nullable && !el_types::is_unknown(a) {
     // `@FR-E-Truthy`: only a value with a `?` becomes a `boolean` by itself.
     return -1;
-  } else if el_convert::converts(e, a, p) || el_types::base(p) is TyBoolean && (a is TyReference || a is TyVector || el_types::keyed_kind(a) || el_types::struct_enum(a)) {
+  } else if el_types::converts(e, a, p) || el_types::base(p) is TyBoolean && (a is TyReference || a is TyVector || el_types::keyed_kind(a) || el_types::struct_enum(a)) {
     // (`@FR-C-Only`: a character and a number are no such pair.)
     CONVERTED
   } else {
@@ -1158,7 +1155,7 @@ fn is_operator_alias(e: el::El, iface: integer, child_nr: integer, method: text)
     return false;
   }
   for c in e.b.data.definitions {
-    if c.parent == iface && c#index != child_nr && c.def_type == el::DT_FUNCTION && c.operator_form && len(el_overloads::visible_params(e, c#index)) == arity && el_definitions::interface_method_name(c.name) == form {
+    if c.parent == iface && c#index != child_nr && c.def_type == el::DT_FUNCTION && c.operator_form && len(el_overloads::visible_params(e, c#index)) == arity && el_overloads::interface_method_name(c.name) == form {
       return true;
     }
   }
@@ -1229,94 +1226,6 @@ fn satisfies(e: el::El, d: integer, b: el_overloads::Binding) -> boolean {
     }
   }
   true
-}
-
-// port: check_instance_shapes — `@FR-G-Mono`: an instance is what its hand-written twin would be, so
-// a type the twin could not declare is refused where the variable is bound: a keyed collection as a
-// vector element (@C114), a nullable tuple in a field or an element (@C119).  Reports the first of
-// `types` that holds one, before token `past`; true where none does.
-pub fn check_instance_shapes(e: el::El, types: vector<ir::TypeT>, past: integer) -> boolean {
-  seen: vector<integer> = [];
-  for t in types {
-    part = undeclarable_part(e, t, false, seen);
-    if part != null {
-      if el_types::keyed_kind(part!) {
-        el_ex_base::refuse_keyed_element(e, part!, past);
-      } else {
-        el::error_past(e, past, el_diag::nullable_tuple_refusal(el_type_text::source_type_name(e, part!)));
-      }
-      return false;
-    }
-  }
-  true
-}
-
-// port: check_named_instance — `check_instance_shapes` of a type instance the program names or builds,
-// reported before token `past`, where it is first met.
-pub fn check_named_instance(e: el::El, inst: integer, past: integer) {
-  if e.first_pass || inst < 0 || el_types::is_open_instance(e, inst) || e.refused_shapes.contains(inst) {
-    return;
-  }
-  if !check_instance_shapes(e, [el::def(e, inst).returned[0] ?? ir::TyVoid], past) {
-    e.refused_shapes += [inst];
-  }
-}
-
-// port: undeclarable_part — the part of `t` no declaration can spell: the tuple of a stored `(…)?`,
-// or a vector's keyed element.  `stored` is true inside a field or an element; a nullable tuple that
-// is only passed or answered is no stored form.
-fn undeclarable_part(e: el::El, t: ir::TypeT, stored: boolean, seen: &vector<integer>) -> ir::TypeT? {
-  match t {
-    TyOptional { inner } => {
-      ib = el_types::base(inner);
-      if stored {
-        if ib is TyTuple {
-          return ib;
-        }
-        if ib is TyReference { n } {
-          if el::def(e, n).name.starts_with("__tuple<") {
-            return ir::TyTuple { elems: [for a in el::def(e, n).attributes { a.typedef[0] ?? ir::TyVoid }] };
-          }
-        }
-      }
-      return undeclarable_part(e, inner, stored, seen);
-    },
-    TyRefVar { inner } => return undeclarable_part(e, inner, stored, seen),
-    TyVector { inner } => return if el_types::keyed_kind(inner) { inner } else { undeclarable_part(e, inner, true, seen) },
-    TyTuple { elems } => {
-      for m in elems {
-        part = undeclarable_part(e, m, stored, seen);
-        if part != null {
-          return part;
-        }
-      }
-    },
-    TyReference { n } | TyEnum { n } => {
-      tuple = el::def(e, n).name.starts_with("__tuple<");
-      if (el::def(e, n).instance_of < 0 && !tuple) || el_types::is_open_instance(e, n) || seen.contains(n) {
-        return null;
-      }
-      seen += [n];
-      records = [n];
-      if t is TyEnum {
-        for d in e.b.data.definitions {
-          if d.parent == n {
-            records += [d#index];
-          }
-        }
-      }
-      for r in records {
-        for a in el::def(e, r).attributes {
-          part = undeclarable_part(e, a.typedef[0] ?? ir::TyVoid, !tuple || stored, seen);
-          if part != null {
-            return part;
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  null
 }
 
 // port: check_satisfaction / satisfaction_messages — I6 (@FR-G-Sat): the concrete
@@ -1412,7 +1321,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     if c.parent != iface || c.def_type != el::DT_FUNCTION {
       continue;
     }
-    method = el_definitions::interface_method_name(c.name);
+    method = el_overloads::interface_method_name(c.name);
     if method == "" || is_operator_alias(e, iface, c#index, method) {
       continue;
     }
@@ -1445,12 +1354,12 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       // name is asked by its name and fails the bound (`@FR-Op-Iface`).
       if c.operator_form {
         op_plain = if method.starts_with("#") { method[1..] } else { method };
-        tt_op = el_ex_member::find_fn(e, method, concrete_type);
+        tt_op = el_overloads::find_fn(e, method, concrete_type);
         if tt_op >= 0 && el::def(e, tt_op).operator_form && len(el_overloads::visible_params(e, tt_op)) == want_arity {
           found = tt_op;
           shown_method = op_plain;
         } else {
-          tt_plain = el_ex_member::find_fn(e, op_plain, concrete_type);
+          tt_plain = el_overloads::find_fn(e, op_plain, concrete_type);
           if tt_plain >= 0 && !el::def(e, tt_plain).operator_form {
             out += ["`{op_plain}` is a plain `fn`, and the interface asks for `operator {op_plain}`"];
             continue;
@@ -1462,7 +1371,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       }
       // `@FR-Op-Std`: a program's `fn Op…` meets no operator member, only the stdlib's.
       if found < 0 {
-        std_op = el_ex_member::find_fn(e, method, concrete_type);
+        std_op = el_overloads::find_fn(e, method, concrete_type);
         if std_op >= 0 && el::def(e, std_op).source == el::STD_SOURCE && len(el_overloads::visible_params(e, std_op)) == want_arity {
           continue;
         }
@@ -1490,16 +1399,16 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     } else {
       // A variant's own type first, its enum's methods the fallback (`@FR-G-Sat`).
       if cdef.def_type == el::DT_ENUM_VALUE {
-        found = el_ex_member::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
+        found = el_overloads::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
       }
       if found < 0 {
-        found = el_ex_member::find_fn(e, method, concrete_type);
+        found = el_overloads::find_fn(e, method, concrete_type);
       }
       // @PLN25 E2 — a synth `__nullable<S>` satisfies through `S`'s methods.
       if found < 0 && cdef.name.starts_with("__nullable<") && cdef.name.ends_with(">") {
         s = el::def_nr(e, cdef.name[11..size(cdef.name) - 1]);
         if s >= 0 {
-          found = el_ex_member::find_fn(e, method, el::def(e, s).returned[0] ?? ir::TyVoid);
+          found = el_overloads::find_fn(e, method, el::def(e, s).returned[0] ?? ir::TyVoid);
         }
       }
       if found < 0 {
@@ -1582,7 +1491,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
             if en >= 0 {
               for vd in e.b.data.definitions {
                 if vd.def_type == el::DT_ENUM_VALUE && vd.parent == en && shown == el_overloads::source_type_name(e, ft) {
-                  vf = el_ex_member::find_fn(e, method, ir::TyReference { n: vd#index, dep: [] });
+                  vf = el_overloads::find_fn(e, method, ir::TyReference { n: vd#index, dep: [] });
                   if vf >= 0 {
                     vis = [for va in el::def(e, vf).attributes if !va.hidden { va }];
                     if ci < len(vis) && !vis[ci]!.value_const {
@@ -1644,17 +1553,17 @@ fn conflicting_bound_defaults(e: el::El, bounds: vector<integer>, concrete: inte
       if c.parent != iface || c.def_type != el::DT_FUNCTION {
         continue;
       }
-      method = el_definitions::interface_method_name(c.name);
+      method = el_overloads::interface_method_name(c.name);
       if method == "" || el_ex_substitute::interface_default_fn(e, c#index) < 0 {
         continue;
       }
       want = len(el_overloads::visible_params(e, c#index));
       found = -1;
       if cdef.def_type == el::DT_ENUM_VALUE {
-        found = el_ex_member::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
+        found = el_overloads::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
       }
       if found < 0 {
-        found = el_ex_member::find_fn(e, method, concrete_type);
+        found = el_overloads::find_fn(e, method, concrete_type);
       }
       overridden = false;
       if found >= 0 && len(el_overloads::visible_params(e, found)) == want {
@@ -1778,12 +1687,12 @@ pub fn report_failed_generic_bounds(e: el::El, source: integer, set: integer, na
       }
     }
   }
-  direct = el_ex_member::look(e, source, "n_{name}");
+  direct = el_overloads::look(e, source, "n_{name}");
   if direct >= 0 && el::def(e, direct).def_type == el::DT_GENERIC && !cands.contains(direct) {
     cands += [direct];
   }
   if len(types) > 0 {
-    m_fn = el_ex_member::find_fn(e, name, types[0]!, source);
+    m_fn = el_overloads::find_fn(e, name, types[0]!, source);
     if m_fn >= 0 && el::def(e, m_fn).def_type == el::DT_GENERIC && !cands.contains(m_fn) {
       cands += [m_fn];
     }
@@ -1961,11 +1870,11 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_overloads::Binding) -> e
           if !ifaces.contains(child_def.parent) || child_def.def_type != el::DT_FUNCTION {
             continue;
           }
-          method = el_definitions::interface_method_name(child_def.name);
+          method = el_overloads::interface_method_name(child_def.name);
           if method == "" {
             continue;
           }
-          imp = el_ex_member::find_fn(e, method, concrete_type);
+          imp = el_overloads::find_fn(e, method, concrete_type);
           if imp < 0 {
             continue;
           }
@@ -2397,7 +2306,7 @@ fn enum_member_cure(e: el::El, given: vector<ir::TypeT>, routines: vector<intege
     for r in routines {
       ats = el::def(e, r).attributes;
       if g#index < len(ats) {
-        cure = el_convert::enum_number_cure(e, g, ats[g#index].typedef[0]);
+        cure = el_type_text::enum_number_cure(e, g, ats[g#index].typedef[0]);
         if cure != "" {
           return cure;
         }
@@ -2531,11 +2440,6 @@ fn file_member(e: el::El, source: integer, likely: integer) -> ir::Node {
   ir::NdInt { n: -1 }
 }
 
-// The file `file_member` held as definition `d`, or `none`.
-pub fn file_of_member(e: el::El, d: integer, none: integer) -> integer {
-  if d >= 0 && d < len(e.b.data.definitions) { el::def(e, d).source } else { none }
-}
-
 // `@FR-G-Select` (`Parser::defer_set_call`): inside a template body (`DT_GENERIC`), a call to an
 // overload set whose routed arguments mention a type variable is stamped `"tvselect"` so each
 // instance re-selects at its concrete argument types.
@@ -2598,7 +2502,7 @@ pub fn program_definition_applies(e: el::El, source: integer, name: text, types:
     }
   } else {
     t0 = if len(r) > 0 && !(r[0]! is TyNull) { r[0]! } else { ir::TyUnknown { n: 0 } };
-    d = el_ex_member::find_fn(e, name, t0, source);
+    d = el_overloads::find_fn(e, name, t0, source);
   }
   if !e.default && source < 0 {
     d = el::written_or_own(e, d, "n_{name}");
@@ -2652,7 +2556,7 @@ pub fn members(e: el::El, set: integer, args: vector<ir::TypeT>, only: integer, 
     // receiver ranks beside them, so a concrete override always beats a `GENERIC` default.
     if len(defaults) > 0 {
       if len(args) > 0 {
-        conc = el_ex_member::find_fn(e, name, args[0]!, only);
+        conc = el_overloads::find_fn(e, name, args[0]!, only);
         if conc >= 0 && (el::def(e, conc).def_type == el::DT_FUNCTION || el::def(e, conc).def_type == el::DT_GENERIC) && !candidates.contains(conc) {
           candidates += [conc];
         }

@@ -14,7 +14,6 @@ use el_ex_base;
 use el_ex_assign;
 use el_ex_match;
 use el_ex_loop;
-use el_ex_generic;
 use el_ex_call;
 use el_ex_instance;
 use el_diag;
@@ -25,13 +24,13 @@ use el_vp_census;
 use el_ex_walk;
 use el_dispatch;
 use el_ex_substitute;
-use el_ex_literal;
-use el_ex_vector;
 use ir_vr_shape;
 use el_type_text;
 use el_expr;
 use el_overloads;
 use el_function_names;
+use el_field_read;
+use el_tuple_copy;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -78,7 +77,7 @@ fn worker_takes_element(e: el::El, p0: ir::TypeT, elem: ir::TypeT) -> boolean {
   }
   boxed = match pb { TyTuple { elems: pe } => el_types::tuple_def_of(e, [for m in pe { el_types::without_deps(m) }]) == struct_of(eb), _ => false }
     || match eb { TyTuple { elems: ee } => el_types::tuple_def_of(e, [for m in ee { el_types::without_deps(m) }]) == struct_of(pb), _ => false };
-  boxed || el_ex_call::takes(e, pb, eb) || el_convert::converts(e, eb, pb)
+  boxed || el_ex_call::takes(e, pb, eb) || el_types::converts(e, eb, pb)
 }
 
 fn struct_of(t: ir::TypeT) -> integer {
@@ -474,7 +473,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     dtd = match w.var_tp { TyReference { n: dtdn } => dtdn, _ => -1 };
     if dtd >= 0 {
       for dv in destr_vars {
-        dfg = el_ex_base::field_get(e, dtd, dv#index, acc);
+        dfg = el_field_read::field_get(e, dtd, dv#index, acc);
         if dfg != null {
           code = el_ir::replace_var(code, dv, dfg!);
         }
@@ -567,8 +566,8 @@ fn par_row_to_local(e: el::El, vars: el_vars::Vars, v: integer, row: integer) ->
         return [];
       }
       copy = if el_vars::tp(vars, v) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
-      made = el_ex_literal::literal_store(e, vars, v, rows!);
-      made + [el::cl(e, copy, [ir::NdVar { n: v }, ir::NdVar { n: row }, ir::NdInt { n: el_ex_vector::append_row(e, inner) }])]
+      made = el_tuple_copy::literal_store(e, vars, v, rows!);
+      made + [el::cl(e, copy, [ir::NdVar { n: v }, ir::NdVar { n: row }, ir::NdInt { n: el_ex_base::append_row(e, inner) }])]
     },
     _ => [el_ir::v_set(v, ir::NdVar { n: row })]
   }
@@ -1560,7 +1559,7 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
       }
     }
     if didx >= 0 {
-      fg = if td >= 0 { el_ex_base::field_get(e, td, didx, ir::NdVar { n: t_var }) } else { null };
+      fg = if td >= 0 { el_field_read::field_get(e, td, didx, ir::NdVar { n: t_var }) } else { null };
       if fg == null {
         el::refuse(e, "a destructuring `par` tuple member read of this type");
         return -1;
@@ -1642,7 +1641,7 @@ fn predict_worker_ret(e: el::El, d: integer, arg_tps: vector<ir::TypeT>) -> ir::
     }
   }
   for h in b.vars {
-    ret = el_ex_generic::substitute_var(ret, h, el_types::without_deps(b.types[h#index] ?? ir::TyVoid));
+    ret = el_ex_substitute::substitute_var(ret, h, el_types::without_deps(b.types[h#index] ?? ir::TyVoid));
   }
   ret
 }
@@ -1736,13 +1735,13 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     plan = e.par_deferred[s.id]!;
     elem_tp = plan.elem_tp;
     for hv in hs {
-      elem_tp = el_ex_generic::substitute_var(elem_tp, hv, bounds[hv#index] ?? ir::TyVoid);
+      elem_tp = el_ex_substitute::substitute_var(elem_tp, hv, bounds[hv#index] ?? ir::TyVoid);
     }
     extra_tps: vector<ir::TypeT> = [];
     for et in plan.extra_tps {
       sub_et = et;
       for hv in hs {
-        sub_et = el_ex_generic::substitute_var(sub_et, hv, bounds[hv#index] ?? ir::TyVoid);
+        sub_et = el_ex_substitute::substitute_var(sub_et, hv, bounds[hv#index] ?? ir::TyVoid);
       }
       extra_tps += [sub_et];
     }

@@ -20,10 +20,8 @@ use el_ex_place_record;
 use el_ex_place_literal;
 use el_ex_place_compound;
 use el_ex_object;
-use el_ex_null;
 use el_keyed_assign;
 use el_ex_link;
-use el_ex_name;
 use el_ex_tuple;
 use el_ex_loop;
 use el_ex_literal;
@@ -37,6 +35,8 @@ use el_displaced_closures;
 use el_syntax_text;
 use el_expr::*;
 use el_ir_ask;
+use el_field_read;
+use el_tuple_copy;
 
 fn has_child_rec_read(e: el::El, n: ir::Node) -> boolean {
   u = el_ir::unspan(n);
@@ -145,7 +145,7 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
       lname = if lname.contains("#b") { lname[0..lname.find("#b") ?? len(lname)] } else { lname };
       reads_link = false;
       for uf in upd! {
-        if el_ex_closure::mentions_name(e, uf, lname) { reads_link = true; }
+        if el_syntax_text::mentions_name(e, uf, lname) { reads_link = true; }
       }
       if !reads_link {
         uw = el_ex_into::update_writes(e, vars, ir::NdVar { n: v }, ar_rd, upd!, dest_var: v);
@@ -238,7 +238,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     src = x.code;
     pre: vector<ir::Node> = [];
     // (`name_maybe_absent_source`: a source not free to be read twice is named, at the statement.)
-    if !(el_ir::unspan(x.code) is NdVar) && !el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
+    if !(el_ir::unspan(x.code) is NdVar) && !el_field_read::repeatable_place(e, el_ir::unspan(x.code)) {
       sw = el_vars::work_ref(vars, el_types::without_deps(xbase));
       if !(el_ir::unspan(x.code) is NdCall && el_ir_ask::gives_away_its_store(e, x.code)) {
         el_vars::set_skip_free(vars, sw, "assign_struct_enum_link_var");
@@ -247,7 +247,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
       pre += [el_ir::v_set(sw, x.code)];
       src = ir::NdVar { n: sw };
     }
-    absent = el_ex_null::enum_null_test(e, vars, src, xbase) ?? el::cl(e, "OpRefIsNull", [src]);
+    absent = el_field_read::enum_null_test(e, vars, src, xbase) ?? el::cl(e, "OpRefIsNull", [src]);
     step = el_ir::v_if(absent, el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [src, ir::NdVar { n: v }, ir::NdInt { n: sed_kt }]));
     return ex(if len(pre) == 0 { step } else { ir::NdInsert { items: pre + [step] } }, ir::TyVoid);
   }
@@ -259,11 +259,11 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
 // Does the value `rhs` name the vector `v`, or one a `&` link shares its place with
 // (`value_may_read_vector_place`, `vector_link_partner_vars`)?
 pub fn reads_linked_place(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer) -> boolean {
-  if el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) {
+  if el_syntax_text::mentions_name(e, rhs, el_vars::name_of(vars, v)) {
     return true;
   }
   for vlp in vars.vec_link_pairs {
-    if vlp.a == v && el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, vlp.b)) {
+    if vlp.a == v && el_syntax_text::mentions_name(e, rhs, el_vars::name_of(vars, vlp.b)) {
       return true;
     }
   }
@@ -282,7 +282,7 @@ pub fn reads_answered_place(e: el::El, vars: el_vars::Vars, v: integer, rhs: int
     return el_ex_bind::runs_a_call(e, rhs);
   }
   for d in views {
-    if el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, d)) {
+    if el_syntax_text::mentions_name(e, rhs, el_vars::name_of(vars, d)) {
       return true;
     }
   }
@@ -367,7 +367,7 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
       if src == v {
         return ex(ir::NdInsert { items: [] }, ir::TyVoid);
       }
-      rec = el_ex_vector::append_row(e, vinner);
+      rec = el_ex_base::append_row(e, vinner);
       clear_ops: vector<ir::Node> = [el::cl(e, "OpClearVector", [ir::NdVar { n: v }])];
       fill = el_ex_link::refill_op(el_vars::tp(vars, v));
       if src >= 0 && len(el_types::deps(el_vars::tp(vars, src))) == 0 {
@@ -380,7 +380,7 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
         el::refuse(e, "a vector written through a `&` link of this element type");
         return ex(ir::NdNull, ir::TyVoid);
       }
-      ls = el_ex_literal::literal_store(e, vars, tmp, rows!);
+      ls = el_tuple_copy::literal_store(e, vars, tmp, rows!);
       ls += [el::cl(e, fill, [ir::NdVar { n: tmp }, x.code, ir::NdInt { n: rec }])] + clear_ops + [el::cl(e, fill, [ir::NdVar { n: v }, ir::NdVar { n: tmp }, ir::NdInt { n: rec }])];
       return ex(ir::NdInsert { items: ls }, ir::TyVoid);
     }
@@ -635,7 +635,7 @@ pub fn materialized_view(e: el::El, vars: el_vars::Vars, tmp: integer, rec_tp: i
   absent = nullable && (x.tp is TyOptional) && env_variable("LOFT_NO_LINK_ABSENT_WRITE") == null;
   ops: vector<ir::Node> = [];
   source = x.code;
-  if absent && !el_ex_name::reads_only_value(e, x.code) {
+  if absent && !el_field_read::reads_only_value(e, x.code) {
     held = el_vars::create_unique(vars, "amp_src", if lent { el_types::without_deps(x.tp) } else { x.tp });
     el_vars::set_defined(vars, held);
     if !lent {
@@ -650,7 +650,7 @@ pub fn materialized_view(e: el::El, vars: el_vars::Vars, tmp: integer, rec_tp: i
     el::cl(e, "OpCopyRecord", [source, ir::NdVar { n: tmp }, kt])
   ];
   if absent {
-    ops += [el_ir::v_if(el_ex_null::enum_null_test(e, vars, source, el_types::base(x.tp)) ?? el::cl(e, "OpRefIsNull", [source]), ir::NdNull, el_ir::v_block(make, ir::TyVoid, "materialized_amp_fill"))];
+    ops += [el_ir::v_if(el_field_read::enum_null_test(e, vars, source, el_types::base(x.tp)) ?? el::cl(e, "OpRefIsNull", [source]), ir::NdNull, el_ir::v_block(make, ir::TyVoid, "materialized_amp_fill"))];
   } else {
     ops += make;
   }
