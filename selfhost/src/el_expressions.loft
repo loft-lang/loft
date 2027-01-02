@@ -1933,7 +1933,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
       // (…and a join of a nullable local and a parameter, `if sub != null { sub } else { n }`: no
       // one borrow names both, so each arm is copied where it is present.)
-      if built == null && !was_null_tail && result is TyOptional && (el_ir_ask::body_tail(code) is NdIf || match el_ir_ask::body_tail(code) { NdBlock { block: mjb } => mjb[0].name == "match" || mjb[0].name == "scalar_match", _ => false }) {
+      if built == null && !was_null_tail && result is TyOptional && (el_ir_ask::body_tail(code) is NdIf || match el_ir_ask::body_tail(code) { NdBlock { block: mjb } => mjb[0].name == "ncc" || mjb[0].name == "match" || mjb[0].name == "scalar_match", _ => false }) {
         built = el_materialize::materialize_if_tail(e, vars, code, rb, result, mixed: true);
         if_copied = built != null;
       }

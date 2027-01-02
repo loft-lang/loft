@@ -11,6 +11,9 @@ work.
 **First, two programs that only loft in loft gets wrong:** the circle of calls in
 `O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner` (take your second cause out again, or give it its missing
 half), and `selfhost/tests/called_parsed_once_test.loft` on built tools.  `lang_construct_test.loft` is green by your own run.
+Two more came out of the same corpus jobs, and nobody has them: `selfhost/tests/called_layouts_test.loft`, where the call
+`lost_write_offers_place_return_fix_on_value_accessor` says something else than was recorded (the recorded text may be the old one), and
+`selfhost/tests/called_whole_test.loft`, the test that the store records can speak.  `store_records_test.loft` only ran out of its time.
 
 **Then the tree of files, and row 45 of `PORT_WORK.md`.**
 
