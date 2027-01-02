@@ -1789,6 +1789,11 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if answered != null {
     return ex(ir::NdReturn { inner: answered! }, ir::TyNever);
   }
+  // `@FR-F-Ret` (`ref_return`'s `AsIs`): an owned `"ncr"` / `"ncc"` / `"inline ref copy"` block
+  // (`return f2(p, k)!;`) borrows nothing of this frame and already holds its record.
+  if len(el_types::deps(v.tp)) == 0 && match x { NdBlock { block: irc_r } => irc_r[0].name == "ncr" || irc_r[0].name == "ncc" || irc_r[0].name == "inline ref copy", _ => false } {
+    return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+  }
   refuse_known(e, v.tp, "a `return` of a record that is not a literal: {el_ex_copy::tail_kind(e, vars, el_ir::v_block([v.code], v.tp, ""))}");
   ex(ir::NdNull, ir::TyNever)
 }
