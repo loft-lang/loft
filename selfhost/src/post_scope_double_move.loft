@@ -12,7 +12,6 @@ use type_hooks;
 use el;
 use el_ir;
 use own;
-use el_ex_base;
 use el_ex_instance;
 use lower;
 use diagnostics;
@@ -21,6 +20,7 @@ use scope_handoff;
 use scope_join_rewrite;
 use scope_lease_calls;
 use opt_lease;
+use el_type_text;
 
 // The type number an `OpCopyRecord` names beside its two flag bits (`keys::COPY_TP_MASK`), and
 // the bit that says the source is given away.
@@ -570,7 +570,7 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
     for p in w.found {
       earlier = if p.first.line == p.at.line { "earlier on this line" } else { "at line {p.first.line}" };
       nm = scope_fn::shown_name(f, p.v);
-      ty = el_ex_base::display_type_name(e, scope_fn::tp(f, p.v));
+      ty = el_type_text::display_type_name(e, scope_fn::tp(f, p.v));
       report(e, file, p.at, "`{nm}` is handed to a second owner here — a container or a copy already took ownership of it {earlier}, and each owner releases what it owns, so this one {ty} value is released TWICE");
       diagnostics::fix_last(e.diags, "build a second {ty} for the second container", "the two containers are meant to hold separate values — `{nm}` holds one", "move · @F106");
       diagnostics::fix_last(e.diags, "give the value to one container only", "the containers are meant to SHARE — then only one may own `{nm}`, and the other must read it from that one", "move · @F106");

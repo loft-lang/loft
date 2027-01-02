@@ -97,7 +97,7 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   }
   bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), arms!);
   bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
-  rba = attr_nr(el::def(e, e.context), "__retbuf");
+  rba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if rba >= 0 {
     e.b.data.definitions[e.context].returned = [el_types::with_deps(el::def(e, e.context).returned[0] ?? result, [rba])];
   }
@@ -136,7 +136,7 @@ pub fn materialize_whole_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb
     bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
   }
   bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
-  rba = attr_nr(el::def(e, e.context), "__retbuf");
+  rba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if rba >= 0 {
     e.b.data.definitions[e.context].returned = [el_types::with_deps(el::def(e, e.context).returned[0] ?? result, [rba])];
   }
@@ -238,7 +238,7 @@ pub fn materialize_join_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb:
   }
   bl_owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), vis_var_deps);
   bl.result = [if result is TyOptional { ir::TyOptional { inner: bl_owned } } else { bl_owned }];
-  rba = attr_nr(el::def(e, e.context), "__retbuf");
+  rba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if rba >= 0 {
     e.b.data.definitions[e.context].returned = [el_types::with_deps(cur_ret, [rba] + vis_attr_deps)];
   }
@@ -287,7 +287,7 @@ pub fn materialize_match_value(e: el::El, vars: el_vars::Vars, tail: ir::Node, r
     mb.result = [owned];
   }
   // (The result names the buffer it is delivered in, as a vector's does.)
-  rba = attr_nr(el::def(e, e.context), "__retbuf");
+  rba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if rba >= 0 {
     e.b.data.definitions[e.context].returned = [el_types::with_deps(el::def(e, e.context).returned[0] ?? result, [rba])];
   }
@@ -482,7 +482,7 @@ pub fn cursor_value_copied(e: el::El, vars: el_vars::Vars, n: ir::Node, result: 
   td = struct_ref(e, el_types::base(result));
   // (`__retbuf`, or what an earlier exit renamed it onto.)
   rb = el_ex_return::return_buffer(e, vars);
-  rba = if rb >= 0 { attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb)) } else { -1 };
+  rba = if rb >= 0 { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb)) } else { -1 };
   if td < 0 || rb < 0 || rba < 0 || el::def(e, e.context).def_type == el::DT_GENERIC || !shows_cursor_item(e, vars, n) {
     return null;
   }

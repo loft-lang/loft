@@ -12,6 +12,7 @@ use el_vars;
 use el_types;
 use el_convert;
 use el_ex_closure;
+use el_type_text;
 
 // `Parser::rebind_names`: the spelling `old` is bound under …
 fn rebind_spelling(vars: el_vars::Vars, old: integer) -> text {
@@ -97,7 +98,7 @@ pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::Typ
     return rebind_after_block(e, vars, old, t, tok);
   }
   // `@FR-B-Declare`: the written type is the binding's, and a width is part of it: a `u8` is no `integer`.
-  other_width = !plain && !amp && !el_types::is_unknown(t) && el_convert::source_type_name(e, el_vars::tp(vars, old)) != el_convert::source_type_name(e, t);
+  other_width = !plain && !amp && !el_types::is_unknown(t) && el_type_text::source_type_name(e, el_vars::tp(vars, old)) != el_type_text::source_type_name(e, t);
   if old == vars.loop_split.old {
     vars.loop_split.old = -1;
     if !el_types::is_unknown(t) && (other_width || el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t) || loop_split_unforced(e, vars, old)) {

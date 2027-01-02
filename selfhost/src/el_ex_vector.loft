@@ -60,6 +60,8 @@ use el_diag;
 use el_ex_copy;
 use el_ex_key_range;
 use el_ex_tuple;
+use el_type_text;
+use el_syntax_text;
 
 // The first field of record `d_nr` with no fixed width, as a path (`Self::first_unserialisable_field`),
 // or "": binary I/O writes and reads fixed-width records only.
@@ -337,9 +339,9 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     y = el_ex_assign::expression(e, vars, b[0]!);
     btypes += [y.tp];
     if !el_types::is_unknown(y.tp) && !(el_types::base(y.tp) is TyInteger) {
-      b_at = el_ex_null::node_start(e, b[0]!);
+      b_at = el_syntax_text::node_start(e, b[0]!);
       b_tok = if b_at > 0 { b_at } else { e.p.nodes[b[0]!].at };
-      b_ty = el_convert::source_type_name(e, y.tp);
+      b_ty = el_type_text::source_type_name(e, y.tp);
       if b#index == 0 {
         el::diag_error(e, b_tok, "Cannot index text with '{b_ty}' — an index must be an integer (`s[i]`, `s[i..]`, `s[i..j]`)");
       } else {
@@ -347,7 +349,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
       return ex(ir::NdNull, ir::TyText { dep: el_types::deps(x.tp) });
     }
-    bf = el_ex_null::node_start(e, b[0]!);
+    bf = el_syntax_text::node_start(e, b[0]!);
     el_convert::check_nullable_index(e, vars, b[0]!, bf, y.code, y.tp);
     // `@F97`: an end at its own text's `len` keeps that
     // lint's message; any other bound that counts characters is named by its end.
@@ -628,7 +630,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
       el::refuse(e, "a vector slice bound that is no integer");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    bf = el_ex_null::node_start(e, b[0]!);
+    bf = el_syntax_text::node_start(e, b[0]!);
     el_convert::check_nullable_index(e, vars, b[0]!, bf, y.code, y.tp);
     bounds += [y.code];
     btypes += [y.tp];
@@ -1336,7 +1338,7 @@ fn keyed_range_slice(e: el::El, vars: el_vars::Vars, n: integer, x: Ex, at: inte
   key_d = if el_d >= 0 { el_types::key_bearing_def(e, el_d) } else { -1 };
   for side in [lo, hi] {
     for k in side {
-      a = if key_d >= 0 && k#index < len(names) { attr_nr(el::def(e, key_d), names[k#index] ?? "") } else { -1 };
+      a = if key_d >= 0 && k#index < len(names) { el_types::attr_nr(el::def(e, key_d), names[k#index] ?? "") } else { -1 };
       kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
       sv_en = vars.expect_node;
       sv_et = ex(ir::NdNull, vars.expect);
@@ -1411,7 +1413,7 @@ fn not_indexed(e: el::El, t: ir::TypeT) -> text {
   } else if td_m >= 0 && (el::def(e, td_m).def_type == el::DT_STRUCT || el::def(e, td_m).def_type == el::DT_ENUM || el::def(e, td_m).def_type == el::DT_ENUM_VALUE) {
     "`{el::def(e, td_m).name}` cannot be indexed: `[…]` belongs to the built-in collections — give `{el::def(e, td_m).name}` a method that reads an element, and call it"
   } else if bt_m is TyInteger || bt_m is TyFloat || bt_m is TySingle || bt_m is TyBoolean || bt_m is TyCharacter {
-    "a value of type {el_convert::source_type_name(e, bt_m)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
+    "a value of type {el_type_text::source_type_name(e, bt_m)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
   } else { "" }
 }
 
@@ -1464,7 +1466,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   lx = ex(x.code, linked_vector(x.tp));
   // loft#2477: through a local — `x` may name a lifted call's field.
   x = lx;
-  if !keyed_kind(x.tp) && !(x.tp is TyText) && !(el_types::base(x.tp) is TyVector) && !(el_types::is_unknown(x.tp) && e.first_pass) && !(x.tp is TyNever) && !keyed_slice_value(e, x.tp) {
+  if !el_types::keyed_kind(x.tp) && !(x.tp is TyText) && !(el_types::base(x.tp) is TyVector) && !(el_types::is_unknown(x.tp) && e.first_pass) && !(x.tp is TyNever) && !keyed_slice_value(e, x.tp) {
     msg_m = not_indexed(e, x.tp);
     if msg_m != "" {
       for mk_e in keys {
@@ -1494,7 +1496,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     el::refuse(e, "an index that is a range, a key list or a limit");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if keyed_kind(x.tp) {
+  if el_types::keyed_kind(x.tp) {
     return keyed_index(e, vars, at, x, keys);
   }
   if len(keys) != 1 {
@@ -1506,12 +1508,12 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   if x.tp is TyText {
     i = el_ex_assign::expression(e, vars, keys[0]);
     if !el_types::is_unknown(i.tp) && !(el_types::base(i.tp) is TyInteger) {
-      kf0 = el_ex_null::node_start(e, keys[0]);
-      el::diag_error(e, if kf0 > 0 { kf0 } else { e.p.nodes[keys[0]].at }, "Cannot index text with '{el_convert::source_type_name(e, i.tp)}' — an index must be an integer (`s[i]`, `s[i..]`, `s[i..j]`)");
+      kf0 = el_syntax_text::node_start(e, keys[0]);
+      el::diag_error(e, if kf0 > 0 { kf0 } else { e.p.nodes[keys[0]].at }, "Cannot index text with '{el_type_text::source_type_name(e, i.tp)}' — an index must be an integer (`s[i]`, `s[i..]`, `s[i..j]`)");
       return ex(ir::NdNull, ir::TyCharacter);
     }
     el_length::warn_char_count_bound(e, vars, e.p.nodes[keys[0]].at, i.code, "a text index");
-    kf = el_ex_null::node_start(e, keys[0]);
+    kf = el_syntax_text::node_start(e, keys[0]);
     el_convert::check_nullable_index(e, vars, keys[0], kf, i.code, i.tp);
     warn_char_bound_index(e, vars, x.code, i.code, at, false);
     code = el::cl(e, "OpTextCharacter", [x.code, i.code]);
@@ -1549,7 +1551,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     } else if td >= 0 && (el::def(e, td).def_type == el::DT_STRUCT || el::def(e, td).def_type == el::DT_ENUM || el::def(e, td).def_type == el::DT_ENUM_VALUE) {
       "`{el::def(e, td).name}` cannot be indexed: `[…]` belongs to the built-in collections — give `{el::def(e, td).name}` a method that reads an element, and call it"
     } else if bt is TyInteger || bt is TyFloat || bt is TySingle || bt is TyBoolean || bt is TyCharacter {
-      "a value of type {el_convert::source_type_name(e, bt)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
+      "a value of type {el_type_text::source_type_name(e, bt)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
     } else { "" };
     if msg != "" {
       el::diag_error(e, -1, msg);
@@ -1588,18 +1590,18 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   number = ir::TyInteger { spec: el_ex_base::wide_spec() };
   if i.tp is TyNull {
     if !e.first_pass {
-      _ = el_convert::nstore_null_report(e, number, "the index", el_ex_null::node_start(e, keys[0]));
+      _ = el_convert::nstore_null_report(e, number, "the index", el_syntax_text::node_start(e, keys[0]));
     }
     i = ex(el_convert::null_of(e, number) ?? ir::NdNull, number);
   }
   if !el_types::is_unknown(i.tp) && !(el_types::base(i.tp) is TyInteger) {
     if !e.first_pass {
       cure = el_convert::enum_number_cure(e, i.tp, number);
-      el::error_past(e, el::past_node(e, keys[0]), "Invalid index type {el_convert::source_type_name(e, i.tp)} on vector{cure}");
+      el::error_past(e, el::past_node(e, keys[0]), "Invalid index type {el_type_text::source_type_name(e, i.tp)} on vector{cure}");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  kf = el_ex_null::node_start(e, keys[0]);
+  kf = el_syntax_text::node_start(e, keys[0]);
   el_convert::check_nullable_index(e, vars, keys[0], kf, i.code, i.tp);
   // A function value's element: its four-byte definition number, read as a function-valued
   // field is (`fn_ref_field_read`: the number, then the reference null beside it).
@@ -1799,8 +1801,8 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       if e.first_pass {
         continue;
       }
-      if el_d >= 0 && el_types::is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == struct_ref(e, el_types::peel_link(kx.tp)) {
-        ksd_n = el_ex_into::nullable_payload(e, el_d);
+      if el_d >= 0 && el_types::is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_types::nullable_payload(e, el_d) == struct_ref(e, el_types::peel_link(kx.tp)) {
+        ksd_n = el_types::nullable_payload(e, el_d);
         kx = el_ex_slot::record_item(e, vars, kx, ir::TyReference { n: ksd_n, dep: [] }, it#index);
         ksome_d = el::variant_of(e, el_d, "Some");
         ksome_kt = el::def(e, ksome_d).known_type;
@@ -1821,7 +1823,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       kx = el_ex_slot::record_item(e, vars, kx, ir::TyReference { n: el_d, dep: [] }, it#index);
       if struct_ref(e, el_types::base(kx.tp)) != el_d {
         if !el_types::is_unknown(kx.tp) {
-          el::diag_error(e, -1, "cannot store {el_convert::source_type_name(e, kx.tp)} elements in a vector<{el::def(e, el_d).name}>");
+          el::diag_error(e, -1, "cannot store {el_type_text::source_type_name(e, kx.tp)} elements in a vector<{el::def(e, el_d).name}>");
         }
         return null;
       }
@@ -1838,7 +1840,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
     // A literal of `S` onto the keyed member of a `vector<S?>` group, whose record is the tagged
     // `__nullable<S>` (`@FR-Col-Group`, `@FR-L-Null-Tag`): built as the present slot and copied
     // into the fresh element, as the vector member's append builds it (`parse_item`'s tagged arm).
-    if el_d >= 0 && sd != el_d && el_types::is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == sd {
+    if el_d >= 0 && sd != el_d && el_types::is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_types::nullable_payload(e, el_d) == sd {
       nb = el_ex_slot::nullable_some_literal(e, vars, el_d, it);
       if nb == null {
         return null;
@@ -1969,11 +1971,11 @@ pub fn clear_after_stage(vars: el_vars::Vars, clear: vector<ir::Node>, kops: vec
 // for any other literal.
 pub fn keyed_tail_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
   result = el::def(e, e.context).returned[0] ?? ir::TyVoid;
-  if !keyed_kind(el_types::base(result)) || el_ex_deliver_syntax::tail_syntax(e, vars.body) != n {
+  if !el_types::keyed_kind(el_types::base(result)) || el_ex_deliver_syntax::tail_syntax(e, vars.body) != n {
     // (…or a literal read where its position expects a keyed collection — an arm of a keyed
     // join (`arm_expect`), a keyed `??` default: `parse_vector` is handed that type.)
     et = el_types::base(vars.expect);
-    if vars.expect_node == n && keyed_kind(et) {
+    if vars.expect_node == n && el_types::keyed_kind(et) {
       return keyed_literal(e, vars, n, if vars.expect is TyOptional { ir::TyOptional { inner: el_types::without_deps(et) } } else { el_types::without_deps(et) });
     }
     return null;
@@ -2026,7 +2028,7 @@ pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct_in: ir::Type
 // A key of a type its field does not take, told where it is written; one that is unknown was told already.
 fn tell_key(e: el::El, n: integer, t: ir::TypeT) {
   if !el_types::is_unknown(el_types::base(t)) {
-    el::diag_error(e, el_ex_null::node_start(e, n), "Invalid index key");
+    el::diag_error(e, el_syntax_text::node_start(e, n), "Invalid index key");
   }
 }
 
@@ -2070,7 +2072,7 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
       args += [ir::NdInt { n: if len(hi) > 0 { 1 } else { 0 } }];
     }
     for k in side {
-      a = attr_nr(el::def(e, key_d), names[k#index] ?? "");
+      a = el_types::attr_nr(el::def(e, key_d), names[k#index] ?? "");
       kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
       kv = key_value(e, vars, k, kt);
       v = kv.code;
@@ -2116,11 +2118,11 @@ pub fn key_value(e: el::El, vars: el_vars::Vars, k: integer, kt: ir::TypeT) -> K
   // (A key that may be absent looks up nothing: told, and read as `τ?`, never stored into the field.)
   absent_key = (kx.tp is TyNull || kx.tp is TyOptional) && !(kt is TyOptional) && !el_types::is_unknown(kt);
   if absent_key && !e.first_pass {
-    k_at = el_ex_null::node_start(e, k);
+    k_at = el_syntax_text::node_start(e, k);
     if kx.tp is TyNull {
       _ = el_convert::nstore_null_report(e, kt, "the key", k_at, never_error: true);
     } else {
-      k_cure = el_convert::null_cure(e, vars, kx.code, "the key", el_convert::source_type_name(e, el_types::base(kx.tp)), false);
+      k_cure = el_convert::null_cure(e, vars, kx.code, "the key", el_type_text::source_type_name(e, el_types::base(kx.tp)), false);
       _ = el_convert::nstore_unwrap_report(e, el_types::base(kx.tp), kt, "the key", k_at, cure_for: k_cure, never_error: true);
     }
   }
@@ -2150,7 +2152,7 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
       }
       pk_d0 = el_types::key_bearing_def(e, el_d);
       for pk_e in keys {
-        pk_a0 = attr_nr(el::def(e, pk_d0), names[pk_e#index] ?? "");
+        pk_a0 = el_types::attr_nr(el::def(e, pk_d0), names[pk_e#index] ?? "");
         pk_kt0 = if pk_a0 < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, pk_d0).attributes[pk_a0]!.typedef[0] };
         sv_en1 = vars.expect_node;
         sv_et1 = ex(ir::NdNull, vars.expect);
@@ -2171,11 +2173,11 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
         _ = el_ex_assign::expression(e, vars, sk_e);
       }
       if !e.first_pass {
-        el::diag_error(e, at, "Too few key fields for `{el_convert::source_type_name(e, ct)}` — {len(keys)} given, {len(names)} declared");
+        el::diag_error(e, at, "Too few key fields for `{el_type_text::source_type_name(e, ct)}` — {len(keys)} given, {len(names)} declared");
       }
       return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
     }
-    el::mistake(e, at, "Too many key fields for `{el_convert::source_type_name(e, ct)}` — {len(keys)} given, {len(names)} declared");
+    el::mistake(e, at, "Too many key fields for `{el_type_text::source_type_name(e, ct)}` — {len(keys)} given, {len(names)} declared");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // `container_dep`: a lookup on a loft function's fresh collection binds it to a `__ref_p2_N`
@@ -2205,7 +2207,7 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   // (A `__nullable<S>` element's keys are `S`'s fields, `key_owner`.)
   key_d = el_types::key_bearing_def(e, el_d);
   for k in keys {
-    a = attr_nr(el::def(e, key_d), names[k#index]!);
+    a = el_types::attr_nr(el::def(e, key_d), names[k#index]!);
     kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
     // (A tuple key field written as a tuple literal, `x.tu[(2, "b")]`: its members are the key
     // values, each converted to its member's type, counted one by one — `OpGetRecord(c, tp, 2,
@@ -2309,7 +2311,7 @@ fn append_tuple_key(e: el::El, vars: el_vars::Vars, at: integer, k: integer, kt:
       _ = el_ex_assign::expression(e, vars, bti);
     }
     if !e.first_pass {
-      el::diag_error(e, at, "this collection keys on {el_convert::source_type_name(e, kt)} — a {len(tms)}-element tuple, but {len(titems)} were given");
+      el::diag_error(e, at, "this collection keys on {el_type_text::source_type_name(e, kt)} — a {len(tms)}-element tuple, but {len(titems)} were given");
     }
     return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
   }
@@ -2519,7 +2521,7 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
     // Bound to a name of its own first: `a = condition(e, a)!` leaked `a`'s old record on both
     // backends (loft#2669).
     if untyped_empty(a) || !el_types::is_unknown(a.tp) && !(el_types::base(a.tp) is TyBoolean) {
-      ca = el_ex_pattern::condition(e, vars, a, spelled, el_ex_null::node_start(e, l));
+      ca = el_ex_pattern::condition(e, vars, a, spelled, el_syntax_text::node_start(e, l));
       if ca == null {
         el::refuse(e, "a `&&` or `||` operand that is not a boolean: {el_types::type_kind(a.tp)}");
         return ex(ir::NdNull, ir::TyBoolean);
@@ -2527,7 +2529,7 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
       a = ca!;
     }
     if untyped_empty(b) || !el_types::is_unknown(b.tp) && !(el_types::base(b.tp) is TyBoolean) {
-      cb = el_ex_pattern::condition(e, vars, b, spelled, el_ex_null::node_start(e, r));
+      cb = el_ex_pattern::condition(e, vars, b, spelled, el_syntax_text::node_start(e, r));
       if cb == null {
         el::refuse(e, "a `&&` or `||` operand that is not a boolean: {el_types::type_kind(b.tp)}");
         return ex(ir::NdNull, ir::TyBoolean);
@@ -2741,7 +2743,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
           if e.first_pass {
             vars.amp_present = [ir::NdNull];
           } else {
-            ab_shown = el_ex_null::source_between(e, el_ex_null::node_start(e, amp_bang_pe), amp_bang_at);
+            ab_shown = el_syntax_text::source_between(e, el_syntax_text::node_start(e, amp_bang_pe), amp_bang_at);
             ab_pos = el::pos_at(e, amp_bang_at);
             vars.amp_present = [el::cl(e, "n_panic", [ir::NdText { s: "{ab_shown} is null" }, ir::NdText { s: el::site_file(e, ab_pos.file) }, ir::NdInt { n: el_ex_null::el_line(e, amp_bang_at) }])];
           }
@@ -2812,7 +2814,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       // (`formal/binding.md` D-bind-41).
       if vt is TyRefVar {
         vinner = match vt { TyRefVar { inner: vi } => vi, _ => ir::TyVoid };
-        if el_types::base(vinner) is TyVector || keyed_kind(el_types::base(vinner)) {
+        if el_types::base(vinner) is TyVector || el_types::keyed_kind(el_types::base(vinner)) {
           if el_types::base(vinner) is TyVector && !vars.amp_vectors.contains(lv) {
             vars.amp_vectors += [lv];
           }
@@ -2961,7 +2963,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     // A link to a KEYED local is its view the same way (`a = &h`: `a: hash<…>["h"] = h`), the
     // writes through it the collection's (`@FR-B-Ref-Uniform`).  A link to a keyed FIELD of a
     // local (`a = &b.h`) the same, its uses the field's (`Vars.field_links`).
-    if keyed_kind(el_types::base(a.tp)) && (!(a.tp is TyOptional) || a.code is NdVar || place_root(e, el_ir::unspan(a.code)) >= 0) && (a.code is NdVar || place_root(e, el_ir::unspan(a.code)) >= 0) && len(el_types::deps(a.tp)) > 0 {
+    if el_types::keyed_kind(el_types::base(a.tp)) && (!(a.tp is TyOptional) || a.code is NdVar || place_root(e, el_ir::unspan(a.code)) >= 0) && (a.code is NdVar || place_root(e, el_ir::unspan(a.code)) >= 0) && len(el_types::deps(a.tp)) > 0 {
       return ex(link_origin(e, vars, lv, a.code, a.tp), a.tp);
     }
     // A link to a FUNCTION-value local (`pd = &g`) is the local's slot the same way
@@ -3043,7 +3045,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       },
       _ => {}
     }
-    if !e.first_pass && !(a.code is NdVar) && amp_place_root(e, a.code) < 0 && !keyed_kind(el_types::base(a.tp)) {
+    if !e.first_pass && !(a.code is NdVar) && amp_place_root(e, a.code) < 0 && !el_types::keyed_kind(el_types::base(a.tp)) {
       el::diag_error(e, e.at, "`&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)");
       return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
     }
@@ -3058,14 +3060,14 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     // an append through it (`a = &h; a += [Row {…}]`) minted a `vector<Row>` Rust never has.
     // (Every other `τ` stays unknown for now: typed, a link to a function value took a road that
     // left later closures unregistered, try 3e4ddbdc3.)
-    return ex(ir::NdNull, if keyed_kind(el_types::base(a.tp)) { ir::TyRefVar { inner: a.tp } } else { ir::TyUnknown { n: 0 } });
+    return ex(ir::NdNull, if el_types::keyed_kind(el_types::base(a.tp)) { ir::TyRefVar { inner: a.tp } } else { ir::TyUnknown { n: 0 } });
   }
   x = el_ex_assign::expression(e, vars, n!);
   // `!` of a value with a `?` is the negation of its presence: a `boolean?` as it is, anything
   // else first converted to a boolean (`OpConvBoolFromRef`, `OpConvBoolFromInt`, …); one without a
   // `?` is refused (`@FR-E-Truthy`, @C69).  A text's presence is `OpConvBoolFromText`, a
   // collection's its being there (`OpVectorIsNull`, negated — the one test of both its absences).
-  if op == "!" && el_truth::refuse_present(e, vars, x.code, x.tp, "`!`", el_ex_null::node_start(e, n!)) {
+  if op == "!" && el_truth::refuse_present(e, vars, x.code, x.tp, "`!`", el_syntax_text::node_start(e, n!)) {
     return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
   if op == "!" && el_types::base(x.tp) is TyText {
@@ -3145,7 +3147,7 @@ pub fn check_known_operand(e: el::El, vars: el_vars::Vars, op_ex: Ex, syn_n: int
   // binding (such as a failed `par` worker's `_<b>_par<loop>`) was already diagnosed.
   if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !vars.vars[v].made && !el_vars::was_defined(vars, v) {
     saved_at = e.at;
-    st = el_ex_null::node_start(e, syn_n);
+    st = el_syntax_text::node_start(e, syn_n);
     e.at = if st > 0 { st } else { e.p.nodes[syn_n].at };
     el_diag::unknown_variable(e, vars, el_vars::name_of(vars, v), "`{el_vars::name_of(vars, v)}` is not declared");
     e.at = saved_at;
@@ -3194,7 +3196,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   match a.tp {
     // (A scalar link's read is its place's value with no absence of its own: `c + 1` on a
     // `c: &integer?` is an `integer`, as every other operator on a link has it.)
-    TyRefVar { inner } => { a = ex(a.code, if el_convert::plain_scalar(el_types::base(inner)) { el_types::base(inner) } else { inner }); },
+    TyRefVar { inner } => { a = ex(a.code, if el_types::plain_scalar(el_types::base(inner)) { el_types::base(inner) } else { inner }); },
     _ => {}
   }
   if el_types::base(a.tp) is TyText {
@@ -3250,7 +3252,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     fbb = el_types::base(fb.tp);
     if !(fbb is TyInteger) && !el_types::is_unknown(fbb) {
       if !e.first_pass {
-        el::diag_error(e, -1, "`+` joins a character only with text or another character, and adds an integer to its code point; a {display_type_name(e, fbb)} is neither — write \"{{c}}{{x}}\" to put them side by side");
+        el::diag_error(e, -1, "`+` joins a character only with text or another character, and adds an integer to its code point; a {el_type_text::display_type_name(e, fbb)} is neither — write \"{{c}}{{x}}\" to put them side by side");
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -3330,7 +3332,7 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
       how = el_types::mixed_int_concat_how(elm, pelm);
       if how != "" {
         if !e.first_pass {
-          el::diag_error(e, -1, "cannot concatenate `{el_convert::source_type_name(e, el_types::peel_link(a.tp))}` with `{el_convert::source_type_name(e, el_types::peel_link(p.tp))}` — {how}, and a concatenation copies element BYTES, so the copied values would be wrong.  Append element by element instead, which converts each value: `for x in <source> {{ <dest> += [x]; }}` — with the checked cast inside the brackets if that step narrows (`[(x as u8?) ?? 0]`)");
+          el::diag_error(e, -1, "cannot concatenate `{el_type_text::source_type_name(e, el_types::peel_link(a.tp))}` with `{el_type_text::source_type_name(e, el_types::peel_link(p.tp))}` — {how}, and a concatenation copies element BYTES, so the copied values would be wrong.  Append element by element instead, which converts each value: `for x in <source> {{ <dest> += [x]; }}` — with the checked cast inside the brackets if that step narrows (`[(x as u8?) ?? 0]`)");
         }
         continue;
       }
@@ -3338,7 +3340,7 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
         continue;
       }
       if !e.first_pass {
-        el::diag_error(e, -1, el_types::unlike_concat(el_convert::source_type_name(e, el_types::peel_link(a.tp)), el_convert::source_type_name(e, el_types::peel_link(p.tp))));
+        el::diag_error(e, -1, el_types::unlike_concat(el_type_text::source_type_name(e, el_types::peel_link(a.tp)), el_type_text::source_type_name(e, el_types::peel_link(p.tp))));
       }
     }
   }
@@ -3726,8 +3728,8 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
   };
   if !repeatable {
     held = -1;
-    if heap_def(dispatch_tp) >= 0 || dispatch_tp is TyVector || (keyed_kind(dispatch_tp) && !(dispatch_tp is TyVector)) {
-      w_tp = if dispatch_tp is TyVector || keyed_kind(dispatch_tp) { dispatch_tp } else { el_types::without_deps(dispatch_tp) };
+    if heap_def(dispatch_tp) >= 0 || dispatch_tp is TyVector || (el_types::keyed_kind(dispatch_tp) && !(dispatch_tp is TyVector)) {
+      w_tp = if dispatch_tp is TyVector || el_types::keyed_kind(dispatch_tp) { dispatch_tp } else { el_types::without_deps(dispatch_tp) };
       held = el_vars::work_ref(vars, w_tp);
       el_vars::mark_inline(vars, held, "append_concat_operand");
     } else {

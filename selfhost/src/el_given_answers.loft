@@ -14,7 +14,6 @@
 use diagnostics;
 use el;
 use el_closure_flow;
-use el_convert;
 use el_dispatch;
 use el_types;
 use ir;
@@ -23,6 +22,7 @@ use scope_closure_copy;
 use scope_closure_keeps;
 use scope_made_closures;
 use scope_fn;
+use el_type_text;
 
 // How a message says whose closure is given, and the way out.
 struct GivenName {
@@ -94,8 +94,8 @@ fn calls_it(e: el::El, f: text, tp: ir::TypeT) -> text {
   match el_types::base(tp) {
     TyFunction { args, result } => {
       names = [for a in args { "{"abcdefghijklmnopqrstuvwxyz"[a#index % 26] ?? 'z'}{[for _i in 0..a#index / 26 { "a" }].join("")}" }];
-      written = [for a in args { "{names[a#index]!}: {el_convert::source_type_name(e, a)}" }];
-      answers = if el_types::base(result) is TyVoid { "" } else { " -> {el_convert::source_type_name(e, result)}" };
+      written = [for a in args { "{names[a#index]!}: {el_type_text::source_type_name(e, a)}" }];
+      answers = if el_types::base(result) is TyVoid { "" } else { " -> {el_type_text::source_type_name(e, result)}" };
       "`fn({written.join(", ")}){answers} {{ {f}({names.join(", ")}) }}`"
     },
     _ => "fn() {{ {f}() }}"

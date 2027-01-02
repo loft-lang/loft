@@ -32,6 +32,7 @@ use el_ex_substitute;
 use el_ex_literal;
 use el_ex_vector;
 use ir_vr_shape;
+use el_type_text;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -370,7 +371,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
           // first bytes as its integer.  A tuple element reaches its worker in the boxed spelling
           // (`__tuple<…>`, `@FR-T-Record`) on either side; `is_equal` before the conversions an
           // ordinary argument gets (`can_convert`).
-          el::diag_error(e, -1, "par worker '{el::def(e, d).name[2..]}': its first parameter '{p0_name}' receives the loop element, but expected {el_convert::source_type_name(e, p0_tp)}, got {el_convert::source_type_name(e, elem)}");
+          el::diag_error(e, -1, "par worker '{el::def(e, d).name[2..]}': its first parameter '{p0_name}' receives the loop element, but expected {el_type_text::source_type_name(e, p0_tp)}, got {el_type_text::source_type_name(e, elem)}");
           worker_invalid = true;
         }
       }
@@ -919,7 +920,7 @@ fn report_bad_worker_head(e: el::El, vars: el_vars::Vars, worker: integer, elem_
       },
       _ => {}
     }
-    if !el_types::is_unknown(elem) { el::mistake(e, w_at, "Parallel method call (form 2) requires a struct element type, not {el_convert::source_type_name(e, elem)}"); }
+    if !el_types::is_unknown(elem) { el::mistake(e, w_at, "Parallel method call (form 2) requires a struct element type, not {el_type_text::source_type_name(e, elem)}"); }
     return;
   }
   match e.p.nodes[worker] {
@@ -1099,7 +1100,7 @@ fn lane(ret: ir::TypeT) -> Lane {
     // (`is_dbref`: a vector, a keyed collection and a struct enum ride the ref lane too.)
     TyVector { inner: _ } => Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 },
     TyEnum { n: _, is_ref } => if is_ref { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 } } else { none },
-    _ => if el_ex_base::keyed_kind(shape) { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 } } else { none }
+    _ => if el_types::keyed_kind(shape) { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 } } else { none }
   }
 }
 
@@ -1187,7 +1188,7 @@ fn supported_extra_type(e: el::El, tp: ir::TypeT) -> boolean {
     TyVector { inner: _ } => true,
     TyFunction { args: _ } => true,
     TyTuple { elems: _ } => extra_arg_bytes(b) <= 64,
-    _ => el_ex_base::keyed_kind(b)
+    _ => el_types::keyed_kind(b)
   }
 }
 
@@ -1218,7 +1219,7 @@ fn is_dbref_extra(tp: ir::TypeT) -> boolean {
     TyReference { n: _ } => true,
     TyVector { inner: _ } => true,
     TyEnum { n: _, is_ref } => is_ref,
-    _ => el_ex_base::keyed_kind(tp)
+    _ => el_types::keyed_kind(tp)
   }
 }
 

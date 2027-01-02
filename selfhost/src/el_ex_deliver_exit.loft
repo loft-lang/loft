@@ -594,7 +594,7 @@ pub fn fill_buffer_at_exits(e: el::El, vars: el_vars::Vars, code: ir::Node) -> i
     bl.result = [answers_buffer_type(at, bl.result[0] ?? ir::TyVoid)];
   }
   ret = def.returned[0] ?? ir::TyVoid;
-  attr = attr_nr(def, el_vars::name_of(vars, buf));
+  attr = el_types::attr_nr(def, el_vars::name_of(vars, buf));
   if attr >= 0 && len(el_types::deps(ret)) == 0 {
     e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, [attr])];
   }
@@ -799,7 +799,7 @@ pub fn capture_tail_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   }
   bl.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [tail]), el::cl(e, "OpNullRefSentinel", []), copy);
   d = e.context;
-  ba = attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
+  ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
   ret = el::def(e, d).returned[0];
   if ba >= 0 && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -843,7 +843,7 @@ pub fn ncc_capture_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: inte
   nb.result = [owned];
   bl.operators[-1] = el_ir::respan(bl.operators[-1]!, ir::NdBlock { block: [nb] });
   d = e.context;
-  ba = attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
+  ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
   ret = el::def(e, d).returned[0];
   if ba >= 0 && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -920,7 +920,7 @@ pub fn capture_if_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   ni = el_ir::v_if(cond, arms[0]!, arms[1]!);
   bl.operators[-1] = if returned { ir::NdReturn { inner: ni } } else { ni };
   d = e.context;
-  ba = attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
+  ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
   ret = el::def(e, d).returned[0];
   if ba >= 0 && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -1092,7 +1092,7 @@ fn build_literal_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer,
 // The buffer a literal exit may be built into: the unpromoted `__retbuf` (`rbuf`), or the one only
 // chain exits renamed (`el_ex_link::chain_buffer`); -1 where the body took it for its own.
 pub fn exit_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rbuf: integer) -> integer {
-  if attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
+  if el_types::attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
     return rbuf;
   }
   match code {
@@ -1490,7 +1490,7 @@ pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
         bl.result = [el_types::without_deps(el_types::base(result))];
       }
       d = e.context;
-      ba = attr_nr(el::def(e, d), "__retbuf");
+      ba = el_types::attr_nr(el::def(e, d), "__retbuf");
       ret = el::def(e, d).returned[0];
       if ba >= 0 && !el_types::deps(ret).contains(ba) {
         e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -1514,7 +1514,7 @@ pub fn checked_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     NdCall { def_nr, args } => if el_walk::native_here(e, def_nr) || el_ex_text_return::forwards_foreign_store(e, def_nr, 0) { -1 } else { match el_ir::unspan(args[-1] ?? ir::NdNull) { NdVar { n } => n, _ => -1 } },
     _ => -1
   };
-  ba = attr_nr(el::def(e, e.context), "__retbuf");
+  ba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if held < 0 || own < 0 || ba < 0 || vars.vars[own]!.argument || !starts_with(el_vars::label(vars, own), "__ref_") {
     return null;
   }
@@ -1707,7 +1707,7 @@ pub fn template_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: intege
   if !join {
     bl.operators[-1] = el_ex_deliver_arms::vector_arms_into(e, vars, bl.operators[-1]!, rb, row, consumed);
   }
-  delivered = ir::TyVector { inner: elem, dep: [attr_nr(el::def(e, e.context), "__retbuf")] };
+  delivered = ir::TyVector { inner: elem, dep: [el_types::attr_nr(el::def(e, e.context), "__retbuf")] };
   e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: delivered } } else { delivered }];
   ir::NdBlock { block: [bl] }
 }

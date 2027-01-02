@@ -72,6 +72,8 @@ use el_ex_tuple;
 use el_held_args;
 use scope_ask;
 use scope_inline_returns;
+use el_type_text;
+use el_syntax_text;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -145,7 +147,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
           _ = el_diag::check_visibility(e, "variant", tvd, -1, at);
         }
         if (el::def(e, exp_inst).returned[0] ?? ir::TyVoid) == ir::TyEnum { n: exp_inst, is_ref: false, dep: [] } {
-          ta = attr_nr(el::def(e, exp_inst), name);
+          ta = el_types::attr_nr(el::def(e, exp_inst), name);
           if ta >= 0 {
             tval = el::def(e, exp_inst).attributes[ta]!.value[0];
             return ex(if e.first_pass { tval } else { ir::NdSpan { pos: el::pos_at(e, at), inner: tval } }, ir::TyEnum { n: exp_inst, is_ref: false, dep: [] });
@@ -247,7 +249,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
         enum_recv = true;
       }
     }
-    fa = if fd >= 0 && (enum_recv || el_ex_object::literal_def(e, fd)) { attr_nr(el::def(e, fd), name) } else { -1 };
+    fa = if fd >= 0 && (enum_recv || el_ex_object::literal_def(e, fd)) { el_types::attr_nr(el::def(e, fd), name) } else { -1 };
     if fa >= 0 && el_types::base(el::def(e, fd).attributes[fa]!.typedef[0] ?? ir::TyVoid) is TyFunction {
       read = member(e, vars, at, re, name, [], false, kept: false);
       if el_types::is_unknown(read.tp) {
@@ -283,7 +285,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       }
     }
     hd = if (hx.tp is TyOptional) && !is_idx_recv { -1 } else { struct_ref(e, el_types::base(hx.tp)) };
-    ha = if hd >= 0 && el_ex_object::literal_def(e, hd) { attr_nr(el::def(e, hd), name) } else { -1 };
+    ha = if hd >= 0 && el_ex_object::literal_def(e, hd) { el_types::attr_nr(el::def(e, hd), name) } else { -1 };
     hft = if ha >= 0 { el::def(e, hd).attributes[ha]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
     if ha >= 0 && el_types::base(hft) is TyFunction {
       note_function_read(e, vars, hd, ha, at);
@@ -300,7 +302,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     SName { name: en, member: em, made: emade } => {
       ed = if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::qualifier_def(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 };
       if ed >= 0 && el::def(e, ed).def_type == el::DT_ENUM && (el::def(e, ed).returned[0]) == ir::TyEnum { n: ed, is_ref: false, dep: [] } {
-        a = attr_nr(el::def(e, ed), name);
+        a = el_types::attr_nr(el::def(e, ed), name);
         if a >= 0 {
           pe_refused = em != "" && el::use_exists(e, en) && el_diag::check_qualified_visibility(e, el::get_source(e, en), en, em, at);
           if !pe_refused {
@@ -375,7 +377,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     f = enum_field(e, vars, ex(x.code, rt), ed, name);
     // (`@FR-L-FieldCall`: a variant's closure field, as a struct's, is called where it is read.)
     fvd = first_variant_with(e, ed, name);
-    if fvd >= 0 { note_function_read(e, vars, fvd, attr_nr(el::def(e, fvd), name), at); }
+    if fvd >= 0 { note_function_read(e, vars, fvd, el_types::attr_nr(el::def(e, fvd), name), at); }
     if kept && !call && !e.first_pass && at != vars.field_place_at && el_types::base(f.tp) is TyFunction && fvd >= 0 && el_ex_object::fn_field_split(e, fvd, name) {
       el::diag_error(e, -1, "the closure in field `{name}` can only be called where it is read (`.{name}(…)`): kept, returned, yielded or passed on, it would outlive the record the struct holds it in — call it here, or pass the struct itself");
     }
@@ -386,13 +388,13 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // represents it — a fn-ref's `i32`, a tuple's `__tuple<…>` (loft#1500, loft#1498).
   if d < 0 && !call && (el_types::base(rt) is TyFunction) {
     if !e.first_pass {
-      el::diag_error(e, -1, "Unknown field {el_convert::source_type_name(e, el_types::base(rt))}.{name}");
+      el::diag_error(e, -1, "Unknown field {el_type_text::source_type_name(e, el_types::base(rt))}.{name}");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if d < 0 && foreign_member_cure(x.tp, name) != "" {
     if !e.first_pass {
-      el::diag_error(e, -1, "Unknown field {el_convert::source_type_name(e, el_types::base(x.tp))}.{name} — {foreign_member_cure(x.tp, name)}");
+      el::diag_error(e, -1, "Unknown field {el_type_text::source_type_name(e, el_types::base(x.tp))}.{name} — {foreign_member_cure(x.tp, name)}");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -412,7 +414,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     }
     // (`$.n` in a generic struct's own declaration reads the template's field, which each
     // instance closes: `field_default`, `field_check`.)
-    tfa = if d >= 0 && d == e.context && el::def(e, d).def_type == el::DT_TYPE_TEMPLATE { attr_nr(el::def(e, d), name) } else { -1 };
+    tfa = if d >= 0 && d == e.context && el::def(e, d).def_type == el::DT_TYPE_TEMPLATE { el_types::attr_nr(el::def(e, d), name) } else { -1 };
     if tfa >= 0 {
       return ex(field_get(e, d, tfa, x.code) ?? ir::NdNull, el::def(e, d).attributes[tfa]!.typedef[0] ?? ir::TyVoid);
     }
@@ -429,7 +431,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   def = el::def(e, d);
-  a = attr_nr(def, name);
+  a = el_types::attr_nr(def, name);
   // (`$.x` naming a field declared later does not resolve on the first pass — Rust's diagnostics
   // are silent there — and does on the second.)
   if a < 0 && e.first_pass && d == e.context && el_ir::unspan(x.code) == ir::NdVar { n: 0 } {
@@ -562,7 +564,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
 fn first_variant_with(e: el::El, ed: integer, name: text) -> integer {
   for a in el::def(e, ed).attributes {
     v = el::variant_of(e, ed, a.name);
-    if v >= 0 && attr_nr(el::def(e, v), name) >= 0 {
+    if v >= 0 && el_types::attr_nr(el::def(e, v), name) >= 0 {
       return v;
     }
   }
@@ -590,11 +592,11 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       continue;
     }
     total += 1;
-    fa = attr_nr(el::def(e, v), name);
+    fa = el_types::attr_nr(el::def(e, v), name);
     if fa >= 0 && found < 0 {
       found = v;
     }
-    if fa >= 0 && found >= 0 && el_types::without_deps(el::def(e, v).attributes[fa]!.typedef[0]) == el_types::without_deps(el::def(e, found).attributes[attr_nr(el::def(e, found), name)]!.typedef[0]) {
+    if fa >= 0 && found >= 0 && el_types::without_deps(el::def(e, v).attributes[fa]!.typedef[0]) == el_types::without_deps(el::def(e, found).attributes[el_types::attr_nr(el::def(e, found), name)]!.typedef[0]) {
       owning += [v];
     }
   }
@@ -602,7 +604,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     el::refuse(e, "a field no variant of the enum declares");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  fa = attr_nr(el::def(e, found), name);
+  fa = el_types::attr_nr(el::def(e, found), name);
   _ = el_diag::check_visibility(e, "field", found, fa, e.at);
   e.read_record = found;
   e.read_member = fa;
@@ -694,7 +696,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
         owning = proven_vs;
         offsets = poffs;
         found = owning[0]!;
-        fa = attr_nr(el::def(e, found), name);
+        fa = el_types::attr_nr(el::def(e, found), name);
         partial = false;
       }
     }
@@ -721,7 +723,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     if el_ex_report::same_place(e, pv.place, place) || el_ex_report::same_place(e, pv.place, raw_place) {
       for v in owning {
         if variant_ord(e, v) == pv.disc {
-          return ex(field_get(e, v, attr_nr(el::def(e, v), name), place) ?? ir::NdNull, t);
+          return ex(field_get(e, v, el_types::attr_nr(el::def(e, v), name), place) ?? ir::NdNull, t);
         }
       }
     }
@@ -732,7 +734,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   for oi in 0..groups {
     o = offsets[groups - 1 - oi]!;
     vs = [for v in owning if field_position(e, v, name) == o { v }];
-    arm = field_get(e, vs[0]!, attr_nr(el::def(e, vs[0]!), name), place) ?? ir::NdNull;
+    arm = field_get(e, vs[0]!, el_types::attr_nr(el::def(e, vs[0]!), name), place) ?? ir::NdNull;
     chain = if !partial && oi == 0 { arm } else { el_ir::v_if(tag_in(e, place, vs), arm, chain) };
   }
   ex(el_ir::v_block([chain], t, "variant field"), t)
@@ -1074,7 +1076,7 @@ pub fn builds_into(e: el::El, vars: el_vars::Vars, local: integer, rhs: integer?
     return false;
   }
   t = el_types::base(el_vars::tp(vars, local));
-  if t is TyVector || !keyed_kind(t) {
+  if t is TyVector || !el_types::keyed_kind(t) {
     return false;
   }
   match e.p.nodes[rhs!] { SVecLit => true, SComprehension => true, SRepeat => true, SStructLit => true, _ => false }
@@ -1337,9 +1339,9 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, cname);
   ca = -1;
   if !e.first_pass && e.closure_var >= 0 && e.closure_rec >= 0 && len([for c in e.captures if c.name == cname && el_types::base(c.tp) is TyFunction { 1 }]) > 0 {
-    ca = attr_nr(el::def(e, e.closure_rec), cslot);
+    ca = el_types::attr_nr(el::def(e, e.closure_rec), cslot);
   }
-  if ca < 0 || attr_nr(el::def(e, e.closure_rec), "{cslot}__clos") < 0 {
+  if ca < 0 || el_types::attr_nr(el::def(e, e.closure_rec), "{cslot}__clos") < 0 {
     return call_ref_at(e, vars, v, args);
   }
   // (A captured function answering a record or a vector that borrows none of its parameters —
@@ -1380,7 +1382,7 @@ fn fn_value_arg_refused(e: el::El, vars: el_vars::Vars, x: Ex, pt: ir::TypeT, nr
   }
   callee = fn_value_name(vars, v);
   shown = if callee == "" { "a function value" } else { callee };
-  el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}{el_convert::present_list_cure(e, x.tp, pt)}");
+  el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}{el_convert::present_list_cure(e, x.tp, pt)}");
   true
 }
 
@@ -1446,7 +1448,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     x = el_ex_literal::read_against(e, vars, ae!, pts[len(given)] ?? ir::TyVoid);
     vars.enum_hint = keep_ref_hint;
     vars.lambda_node = -1;
-    if el_ex_literal::is_empty_literal(x.code) && (lpt is TyVector || el_ex_base::keyed_kind(lpt)) && !el_types::is_unknown(lpt) {
+    if el_ex_literal::is_empty_literal(x.code) && (lpt is TyVector || el_types::keyed_kind(lpt)) && !el_types::is_unknown(lpt) {
       eblk = el_ex_literal::empty_literal_to(e, vars, lpt);
       etp = match el_ir::unspan(eblk) { NdBlock { block: ebb } => ebb[0].result[0] ?? el_types::without_deps(lpt), _ => el_types::without_deps(lpt) };
       x = ex(eblk, etp);
@@ -1564,7 +1566,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   if !e.first_pass && len(list) != len(pts) {
     counted = fn_value_name(vars, v);
     if counted == "" {
-      el::diag_error(e, -1, "a function value of type {el_convert::source_type_name(e, ft)} expects {len(pts)} argument(s), got {len(list)}");
+      el::diag_error(e, -1, "a function value of type {el_type_text::source_type_name(e, ft)} expects {len(pts)} argument(s), got {len(list)}");
     } else {
       el::diag_error(e, -1, "Function reference '{counted}' expects {len(pts)} argument(s), got {len(list)}");
     }
@@ -1577,7 +1579,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   for g in given {
     gpt = pts[g#index] ?? ir::TyVoid;
     gconst = ((fconsts >> g#index) & 1) != 0;
-    gat = if g#index < len(args) { match e.p.nodes[args[g#index]!] { SArg { at: gsa, e: gse } => if gse != null { el_ex_null::node_start(e, gse!) } else { gsa }, _ => el_ex_null::node_start(e, args[g#index]!) } } else { e.at };
+    gat = if g#index < len(args) { match e.p.nodes[args[g#index]!] { SArg { at: gsa, e: gse } => if gse != null { el_syntax_text::node_start(e, gse!) } else { gsa }, _ => el_syntax_text::node_start(e, args[g#index]!) } } else { e.at };
     el_diag::report_const_fnref_argument(e, vars, fnref_callee, g#index, gpt, gconst, g.code, gat);
     if el_types::base(gpt) is TyRefVar && !gconst {
       _ = el_binder_refusal::refuse_binder_link(e, vars, match el_ir::unspan(g.code) { NdVar { n: gv } => gv, _ => -1 }, "arg", -1, callee: fnref_callee);
@@ -1783,7 +1785,7 @@ fn names_fn_constant(e: el::El, vars: el_vars::Vars, source: integer, name: text
 #long "inherited"
 // The token argument `i` of a call begins at, or -1.
 fn handed_at(e: el::El, args: vector<integer>, i: integer) -> integer {
-  if i < len(args) { el_ex_null::node_start(e, el_ex_name::unwrap_sarg(e, args[i])) } else { -1 }
+  if i < len(args) { el_syntax_text::node_start(e, el_ex_name::unwrap_sarg(e, args[i])) } else { -1 }
 }
 
 fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer?, args: vector<integer>) -> Ex {
@@ -1974,7 +1976,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         if an != "" && len(given_names) == 0 {
           // (A qualified call names its library's one function of that name.)
           nhd = if hd >= 0 && fset < 0 { hd } else { -1 };
-          np = if nhd >= 0 { attr_nr(el::def(e, nhd), an) } else { -1 };
+          np = if nhd >= 0 { el_types::attr_nr(el::def(e, nhd), an) } else { -1 };
           if !fill_named_gap(e, vars, nhd, np, list, types, built) {
             if named_wrongly(e, nhd, fset < 0, an, np, len(list), aat) {
               _ = el_ex_assign::expression(e, vars, ae!);
@@ -1994,7 +1996,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         if len(named_fit) > 0 {
           if an != "" {
             hd = el_ex_named::hint(e, named_fit, an);
-            slot = if hd < 0 { slot } else { attr_nr(el::def(e, hd), an) };
+            slot = if hd < 0 { slot } else { el_types::attr_nr(el::def(e, hd), an) };
             sofar = [for pt in types if (given_names[pt#index] ?? "") == "" { pt }];
           } else if len(named_fit) == 1 {
             hd = named_fit[0]!;
@@ -2271,7 +2273,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
     // (No definition took `next` and its argument is no cursor: say what `next` steps.)
     if name == "next" && len(list) == 1 && len(types) == 1 && !el_types::is_unknown(first) && !(el_types::base(first) is TyNever) {
-      el::diag_error(e, -1, "`next` steps a cursor — a generator, or a type with `operator next` — and `{el_convert::source_type_name(e, el_types::base(first))}` is neither");
+      el::diag_error(e, -1, "`next` steps a cursor — a generator, or a type with `operator next` — and `{el_type_text::source_type_name(e, el_types::base(first))}` is neither");
       return ex(ir::NdNull, ir::TyNever);
     }
     // `@FR-Op-Name`: `plus(a, b)` names an operator of its first argument, reached by its form.
@@ -2329,7 +2331,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       nullable_arg = true;
     }
   }
-  wrap = transparent && nullable_arg && el_convert::plain_scalar(ct);
+  wrap = transparent && nullable_arg && el_types::plain_scalar(ct);
   if e.first_pass {
     p1_ret = if wrap { ir::TyOptional { inner: ct } } else { ct };
     note_unsettled_call(e, vars, d, list, types, p1_ret);
@@ -2557,12 +2559,12 @@ fn parse_unfillable_in(e: el::El, t: ir::TypeT, seen: &vector<integer>) -> text 
       continue;
     }
     if el_types::holds_bare_function(ftp) {
-      tn = display_type_name(e, ftp);
+      tn = el_type_text::display_type_name(e, ftp);
       return "record `{rn}` has no default: field `{at.name}: {tn}` is a function with no default — add `{at.name}: {tn} = <function>`";
     }
     // A field of an enum that has no default, with no `= <variant>` of its own.
     if match ftp { TyEnum { n: fen } => el_default::declared_enum(e, fen) && el_default::default_variant(e, fen, stored: true) < 0, _ => false } {
-      tn = display_type_name(e, ftp);
+      tn = el_type_text::display_type_name(e, ftp);
       return "record `{rn}` has no default: field `{at.name}: {tn}` is an enum with no default — add `{at.name}: {tn} = <variant>`, or make it `{tn}?` (defaults null)";
     }
     why = parse_unfillable_in(e, ftp, seen);
@@ -2651,7 +2653,7 @@ fn variant_field_call(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, name: 
   }
   whole = el::def(e, d).def_type != el::DT_ENUM_VALUE;
   vd = if whole { first_variant_with(e, d, name) } else { d };
-  fa = if vd >= 0 { attr_nr(el::def(e, vd), name) } else { -1 };
+  fa = if vd >= 0 { el_types::attr_nr(el::def(e, vd), name) } else { -1 };
   if fa < 0 {
     return null;
   }
@@ -2804,7 +2806,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // `@FR-L-FieldCall` — a function field of a record any expression makes (`(s as T).f()`,
   // `T { … }.f()`), where the type has no method of that name.
   fd = if x.tp is TyOptional { -1 } else { struct_ref(e, el_types::base(x.tp)) };
-  fa = if fd >= 0 && el_ex_object::literal_def(e, fd) { attr_nr(el::def(e, fd), name) } else { -1 };
+  fa = if fd >= 0 && el_ex_object::literal_def(e, fd) { el_types::attr_nr(el::def(e, fd), name) } else { -1 };
   if fa >= 0 && find_fn(e, name, x.tp) < 0 {
     ftp = el::def(e, fd).attributes[fa]!.typedef[0] ?? ir::TyVoid;
     if el_types::base(ftp) is TyFunction {
@@ -2875,7 +2877,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         // A named argument of a method the name alone selects, as a free call's: at or after
         // the position reached, the parameters it skips taking their defaults.
         if an != "" && len(mnames) == 0 {
-          mnp = if mnamed_hd >= 0 { attr_nr(el::def(e, mnamed_hd), an) } else { -1 };
+          mnp = if mnamed_hd >= 0 { el_types::attr_nr(el::def(e, mnamed_hd), an) } else { -1 };
           if !fill_named_gap(e, vars, mnamed_hd, mnp, list, types, built) {
             if named_wrongly(e, mnamed_hd, mset < 0, an, mnp, len(list), aat) {
               _ = el_ex_assign::expression(e, vars, ae!);
@@ -2896,7 +2898,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
           hint_nr = set_hint;
           if an != "" {
             hint_nr = el_ex_named::hint(e, mfit, an);
-            mslot = if hint_nr < 0 { mslot } else { attr_nr(el::def(e, hint_nr), an) };
+            mslot = if hint_nr < 0 { mslot } else { el_types::attr_nr(el::def(e, hint_nr), an) };
             msofar = [for mt in types if (mnames[mt#index] ?? "") == "" { mt }];
           } else if len(mfit) == 1 {
             hint_nr = mfit[0]!;
@@ -3133,14 +3135,14 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       } else if el_ex_loop::nullable_collection_refusal(e, match x.tp { TyRefVar { inner: pri2 } => pri2, _ => x.tp }, "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
         return ex(ir::NdNull, ir::TyNever);
       } else if fcure != "" {
-        el::diag_error(e, at, "Unknown field {el_convert::source_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
+        el::diag_error(e, at, "Unknown field {el_type_text::source_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
       } else if tvd >= 0 {
         tvn = el::def(e, tvd).name;
         hi = tvn.find("#");
         tv_short = if hi != null { tvn[0..hi!] } else { tvn };
         el::diag_error(e, at, "generic type {tv_short}: field access requires a concrete type");
       } else if !(el_types::base(x.tp) is TyNever) {
-        tname = el_convert::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
+        tname = el_type_text::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
         lcure = el_auto_use::unloaded_method(e, tname, name);
         free = if lcure == "" { free_function_hint(e, x.tp, name) } else { "" };
         if lcure != "" || free != "" {
@@ -3203,7 +3205,7 @@ pub fn note_unsettled_call(e: el::El, vars: el_vars::Vars, c: integer, args: vec
     t = el_types::base(types[a#index] ?? ir::TyVoid);
     is_heap = t is TyReference || t is TyVector || match t { TyEnum { is_ref } => is_ref, _ => false };
     is_param = match el_ir::unspan(a) {
-      NdVar { n: av } => av >= 0 && av < len(vars.vars) && attr_nr(el::def(e, e.context), el_vars::name_of(vars, av)) >= 0,
+      NdVar { n: av } => av >= 0 && av < len(vars.vars) && el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, av)) >= 0,
       _ => false
     };
     if is_heap && !is_param {
@@ -3690,7 +3692,7 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
           el::diag_error(e, -1, "missing argument for parameter '{ka.name}' of `{el_dispatch::original_name(el::def(e, d).name)}` — the call supplies too few arguments (add it, or give the parameter a default `= …`)");
         }
         kbt = el_types::without_deps(kpt);
-        list += [if el_convert::plain_scalar(kbt) { el_ex_object::to_default(e, kbt) } else { ir::NdNull }];
+        list += [if el_types::plain_scalar(kbt) { el_ex_object::to_default(e, kbt) } else { ir::NdNull }];
         types += [kbt];
       }
     } else if !gap_constant(kv) {
@@ -3733,7 +3735,7 @@ pub fn reorder_named_args(e: el::El, d: integer, pos_base: integer, args: vector
           prefix += [a];
         } else {
           seen_named = true;
-          np = attr_nr(el::def(e, d), an);
+          np = el_types::attr_nr(el::def(e, d), an);
           if np < pos_base + len(prefix) || slots.contains(np) {
             return args;
           }
@@ -3771,7 +3773,7 @@ pub fn reorder_named_args(e: el::El, d: integer, pos_base: integer, args: vector
 // What a name read as a field of a `t` is instead: its method, or a function that takes a `t` first;
 // "" for a name nothing declares.
 fn member_is_no_field(e: el::El, t: ir::TypeT, name: text) -> text {
-  shown = el_convert::source_type_name(e, t);
+  shown = el_type_text::source_type_name(e, t);
   m = find_fn(e, name, t);
   if m >= 0 && starts_with(el::def(e, m).name, "t_") { return "Expect call of method {shown}.{name}"; }
   hint = free_function_hint(e, t, name);
@@ -3783,7 +3785,7 @@ fn unknown_member(e: el::El, at: integer, t: ir::TypeT, name: text) {
   held = el_types::base(el_types::peel_link(t));
   d = el_ex_substitute::type_def_nr(e, held);
   like = if d < 0 { "" } else { diagnostics::suggest_similar_capped(name, [for a in el::def(e, d).attributes if !a.name.starts_with("_") && !a.name.starts_with("#") { a.name }]) };
-  shown = el_convert::source_type_name(e, held);
+  shown = el_type_text::source_type_name(e, held);
   // (A call's place is the dot before the name, which the name follows.)
   from = if at < 0 { e.at } else { at };
   tok = el::name_tok(e, from, name);

@@ -342,7 +342,7 @@ pub fn keyed_link_write(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::Type
       _ => []
     };
     for knm in names {
-      ka = attr_nr(def, knm);
+      ka = el_types::attr_nr(def, knm);
       if ka >= 0 && !keys.contains(ka) {
         keys += [ka];
       }

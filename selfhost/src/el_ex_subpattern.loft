@@ -15,12 +15,12 @@ use el_types;
 use el_convert;
 use el_ex_assign;
 use el_ex_call;
-use el_ex_into;
 use el_ex_match;
 use el_ex_pattern;
 use el_ex_operator;
 use diagnostics;
 use el_ex_slot;
+use el_type_text;
 
 // What a pattern below the arm adds to it: its own test, the tests its fields add, its bindings
 // and the names they took.  The two kinds of test are apart because a field asks its
@@ -71,7 +71,7 @@ pub fn payload_enum(e: el::El, t: ir::TypeT) -> integer {
 // its use counts, so both passes read the pattern the same way.
 fn record_def(e: el::El, t: ir::TypeT) -> integer {
   if el_types::is_nullable_wrapper(e, t) {
-    return el_ex_into::nullable_payload(e, el_types::struct_enum_def(t));
+    return el_types::nullable_payload(e, el_types::struct_enum_def(t));
   }
   sr = struct_ref(e, el_types::base(t));
   if sr >= 0 {
@@ -204,7 +204,7 @@ pub fn sub_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, 
   }
   // A number, a text, a boolean or a character: one read of it, tested against each alternative
   // in turn (`@FR-P-Alt`).
-  if !el_convert::plain_scalar(el_types::base(ft)) && !(el_types::base(ft) is TyText) && !plain && !(e.first_pass && el_types::is_unknown(el_types::base(ft))) {
+  if !el_types::plain_scalar(el_types::base(ft)) && !(el_types::base(ft) is TyText) && !plain && !(e.first_pass && el_types::is_unknown(el_types::base(ft))) {
     el::refuse(e, "a pattern of this form over a value of this type: {syn_kind(e, pn)} over {el_types::type_kind(ft)}");
     return null;
   }
@@ -392,7 +392,7 @@ fn nested_slice(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft:
       return r;
     }
     if !e.first_pass {
-      el::diag_error(e, e.p.nodes[pn].at, "a slice pattern `[…]` takes a vector apart, and this value is {el_convert::source_type_name(e, ft)}");
+      el::diag_error(e, e.p.nodes[pn].at, "a slice pattern `[…]` takes a vector apart, and this value is {el_type_text::source_type_name(e, ft)}");
     }
     r.test = ir::NdBoolean { b: false };
     return r;
@@ -501,7 +501,7 @@ pub fn refuse_capital_name(e: el::El, pn: integer, t: ir::TypeT, what: text) {
   if en >= 0 {
     el::diag_error(e, e.p.nodes[pn].at, "'{name}' is not a variant of {el::def(e, en).name}");
   } else {
-    el::diag_error(e, e.p.nodes[pn].at, "'{name}' is not a variant — this {what} is {el_convert::source_type_name(e, t)}, which has no variants; a binding is lower_case");
+    el::diag_error(e, e.p.nodes[pn].at, "'{name}' is not a variant — this {what} is {el_type_text::source_type_name(e, t)}, which has no variants; a binding is lower_case");
   }
 }
 

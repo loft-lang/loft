@@ -46,11 +46,11 @@ use el_diag;
 use el_name_style;
 use el_ex_instance;
 use el_ex_literal;
-use el_ex_null;
 use el_length;
 use el_definitions;
 use el_def_fields;
 use el_ex_substitute;
+use el_syntax_text;
 
 // `Parser::parse_constant`, `const NAME = value;`: a definition of its own (`DefType::Constant`),
 // positioned where the parser stands on the `;`, typed by its value and holding the value's code,
@@ -173,7 +173,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   // once — the value stays unconverted, as at a declared local's store.)
   if !e.first_pass && declared != null && el_convert::narrowing_int(el_types::base(x.tp), el_types::base(declared!)) {
     prev_at = e.at;
-    e.at = el_ex_null::node_start(e, value!);
+    e.at = el_syntax_text::node_start(e, value!);
     nx = el_convert::convert_store(e, vars, x.code, x.tp, declared!);
     e.at = prev_at;
     if nx == null {
@@ -956,7 +956,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
             rt = r!;
             if ret_amp {
               rb = el_types::base(rt);
-              if el_convert::plain_scalar(rb) || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
+              if el_types::plain_scalar(rb) || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
                 rt = ir::TyRefVar { inner: rt };
               }
             }
@@ -1035,7 +1035,7 @@ fn iface_default_ret_type(e: el::El, ret: integer?, ret_amp: boolean) -> ir::Typ
   }
   if ret_amp {
     rb0 = el_types::base(rt_parsed!);
-    if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
+    if el_types::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
       return ir::TyRefVar { inner: rt_parsed! };
     }
     return rt_parsed!;

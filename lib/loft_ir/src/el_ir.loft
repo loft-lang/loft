@@ -588,3 +588,28 @@ fn names_no_var(n: ir::Node) -> boolean {
 pub fn projection_op(nm: text) -> boolean {
   nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpRefFromChildRec"
 }
+
+// Two expressions alike but for their source positions.
+pub fn same_expression(a: ir::Node, b: ir::Node) -> boolean {
+  match a {
+    NdSpan { inner } => same_expression(inner, b),
+    _ => match b {
+      NdSpan { inner } => same_expression(a, inner),
+      NdCall { def_nr: db, args: bs } => match a {
+        NdCall { def_nr: da, args: as_ } => {
+          if da != db || len(as_) != len(bs) {
+            return false;
+          }
+          for x in as_ {
+            if !same_expression(x, bs[x#index] ?? ir::NdNull) {
+              return false;
+            }
+          }
+          true
+        },
+        _ => false
+      },
+      _ => a == b
+    }
+  }
+}

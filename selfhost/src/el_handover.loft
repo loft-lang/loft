@@ -13,10 +13,10 @@ use ir;
 use el;
 use el_ir;
 use el_types;
-use el_convert;
 use el_schema;
 use el_ex_base;
 use el_ex_name;
+use el_type_text;
 
 // The row of a value of a type variable, which each instance of the generic function settles.
 const PENDING = -2147483640;
@@ -30,19 +30,19 @@ fn operator_of(name: text) -> text {
 // The row of a value of type `tp`, or -1 where it has none, which is told at token `at` (-1: here).
 fn row_of(e: el::El, name: text, tp: ir::TypeT, at: integer) -> integer {
   held = el_types::peel_link(tp);
-  given = el_convert::source_type_name(e, held);
+  given = el_type_text::source_type_name(e, held);
   // `peel_link` reads through a `?`, so whether the value may be absent is asked of `tp`.
   if el_types::link_nullable(tp) {
-    el::diag_error(e, at, "`{name}` takes a value that is there, and this `{el_convert::source_type_name(e, tp)}` may be null — test it first, or read it with `!`");
+    el::diag_error(e, at, "`{name}` takes a value that is there, and this `{el_type_text::source_type_name(e, tp)}` may be null — test it first, or read it with `!`");
     return -1;
   }
   row = match held {
     TyReference { n } => el::def(e, n).known_type,
     TyEnum { n, is_ref } => if is_ref { el::def(e, n).known_type } else { -1 },
     TyVector { inner } => el_ex_base::vector_store(e, inner, el_types::elem_name(e, inner)),
-    _ => if el_ex_base::keyed_kind(held) { el_schema::keyed_type(e, held) } else { -1 }
+    _ => if el_types::keyed_kind(held) { el_schema::keyed_type(e, held) } else { -1 }
   };
-  handed = match held { TyReference { } => true, TyEnum { is_ref } => is_ref, TyVector { } => true, _ => el_ex_base::keyed_kind(held) };
+  handed = match held { TyReference { } => true, TyEnum { is_ref } => is_ref, TyVector { } => true, _ => el_types::keyed_kind(held) };
   if !handed {
     el::diag_error(e, at, "`{name}` takes a record or a collection, and a `{given}` is neither — put it in a record");
   } else if row < 0 || row == el_schema::NO_TYPE {
@@ -58,7 +58,7 @@ pub fn call(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::Typ
     return el_ex_base::ex(ir::NdNull, ir::TyVoid);
   }
   if !(el_types::base(el_types::peel_link(types[0]!)) is TyInteger) {
-    el::diag_error(e, tag_at, "the tag of `{name}` is an integer, not `{el_convert::source_type_name(e, types[0]!)}`");
+    el::diag_error(e, tag_at, "the tag of `{name}` is an integer, not `{el_type_text::source_type_name(e, types[0]!)}`");
     return el_ex_base::ex(ir::NdNull, ir::TyVoid);
   }
   op = el::def_nr(e, operator_of(name));

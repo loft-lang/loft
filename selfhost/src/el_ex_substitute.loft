@@ -1101,7 +1101,7 @@ fn view_lifetime_param(t: ir::TypeT) -> boolean {
     TyVector { inner: _ } => true,
     TyEnum { is_ref } => is_ref,
     TyUnknown { n: _ } => true,
-    _ => keyed_kind(b)
+    _ => el_types::keyed_kind(b)
   }
 }
 

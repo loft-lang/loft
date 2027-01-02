@@ -35,7 +35,6 @@ use scope_pure;
 use el_ex_object;
 use el_ex_member;
 use el_ex_call;
-use el_ex_null;
 use el_handover;
 use el_ex_return;
 use el_ex_match;
@@ -61,6 +60,8 @@ use diagnostics;
 use el_ex_report;
 use el_ex_is_fields;
 use el_ex_subpattern;
+use el_type_text;
+use el_syntax_text;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -263,7 +264,7 @@ pub fn type_name_value(e: el::El, t: ir::TypeT) -> Ex {
   if el_types::names_type_var(e, t) {
     return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, pending_type(t)] }, text_t);
   }
-  ex(ir::NdText { s: display_type_name(e, t) }, text_t)
+  ex(ir::NdText { s: el_type_text::display_type_name(e, t) }, text_t)
 }
 
 pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? = null) -> Ex {
@@ -296,12 +297,12 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
     if el_types::names_type_var(e, aft!) {
       return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, pending_type(aft!)] }, text_t);
     }
-    return ex(ir::NdText { s: display_type_name(e, aft!) }, text_t);
+    return ex(ir::NdText { s: el_type_text::display_type_name(e, aft!) }, text_t);
   }
   tv_holder = -1;
   for bv in e.bound_vars {
     if bv.spelling == plain_name && sty_assoc == "" {
-      return ex(ir::NdText { s: if e.first_pass { "" } else { display_type_name(e, bv.tp) } }, text_t);
+      return ex(ir::NdText { s: if e.first_pass { "" } else { el_type_text::display_type_name(e, bv.tp) } }, text_t);
     }
   }
   for tv in e.type_vars {
@@ -336,7 +337,7 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
   if el_types::names_type_var(e, t) {
     return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, pending_type(t)] }, text_t);
   }
-  ex(ir::NdText { s: display_type_name(e, t) }, text_t)
+  ex(ir::NdText { s: el_type_text::display_type_name(e, t) }, text_t)
 }
 
 // `Parser::parse_size`: `sizeof(…)` is the packed size of a type, decided as Rust's lexer
@@ -535,7 +536,7 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
   ft = el::def(e, vd).attributes[a]!.typedef[0];
   is_text = el_types::base(ft) is TyText;
   heap = match el_types::base(ft) { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false };
-  keyed_cap = keyed_kind(el_types::base(ft));
+  keyed_cap = el_types::keyed_kind(el_types::base(ft));
   if keyed_cap {
     ft = el_types::without_deps(ft);
   }
@@ -544,7 +545,7 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
     el::diag_error(e, -1, "the closure in field `{field_name}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{field_name}: _` and call it as `.{field_name}(…)` on the matched value");
     return null;
   }
-  if !el_convert::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) && !is_text && !heap && !keyed_cap && !(el_types::base(ft) is TyTuple) && !(el_types::base(ft) is TyFunction) {
+  if !el_types::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) && !is_text && !heap && !keyed_cap && !(el_types::base(ft) is TyTuple) && !(el_types::base(ft) is TyFunction) {
     refuse_known(e, ft, "an `is` capture of a field of this type: {el_types::type_kind(ft)}");
     return null;
   }
@@ -663,7 +664,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   }
   if en < 0 || (captures && (sd < 0 || len(first_caps) == 0)) {
     if en < 0 && !el_types::is_unknown(stp) {
-      el::mistake(e, e.at, "'is' requires an enum type, got {el_convert::source_type_name(e, stp)}");
+      el::mistake(e, e.at, "'is' requires an enum type, got {el_type_text::source_type_name(e, stp)}");
       return ex(ir::NdNull, ir::TyBoolean);
     }
     refuse_known(e, stp, "an `is` on this subject, or with captures: {el_types::type_kind(stp)}");
@@ -683,7 +684,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
     if aq != "" && !is_qualifier(e, en, en_name, en_base, aq, avn2) {
       return ex(ir::NdNull, ir::TyBoolean);
     }
-    a = attr_nr(el::def(e, en), avn2);
+    a = el_types::attr_nr(el::def(e, en), avn2);
     if a < 0 {
       if !e.first_pass {
         el::diag_error(e, e.at, "'{avn2}' is not a variant of {en_name}");
@@ -758,7 +759,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
       ci1 = f_raw.find(":");
       fld = if ci1 != null { f_raw[0..ci1!] } else { f_raw };
       f = if ci1 != null { f_raw[ci1! + 1..] } else { f_raw };
-      a0 = attr_nr(el::def(e, r0.vd), fld);
+      a0 = el_types::attr_nr(el::def(e, r0.vd), fld);
       if a0 < 1 {
         if !e.first_pass {
           el::diag_error(e, e.at, "variant {el::def(e, r0.vd).name} has no field '{fld}'");
@@ -810,7 +811,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
       ci2 = f2_raw.find(":");
       fld2 = if ci2 != null { f2_raw[0..ci2!] } else { f2_raw };
       f2 = if ci2 != null { f2_raw[ci2! + 1..] } else { f2_raw };
-      a2 = attr_nr(el::def(e, ref_vd), fld2);
+      a2 = el_types::attr_nr(el::def(e, ref_vd), fld2);
       if a2 < 1 {
         if !e.first_pass {
           el::diag_error(e, e.at, "variant {el::def(e, ref_vd).name} has no field '{fld2}'");
@@ -854,7 +855,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
           had_multi_err = true;
           continue;
         }
-        sa3 = attr_nr(el::def(e, ra3.vd), sf);
+        sa3 = el_types::attr_nr(el::def(e, ra3.vd), sf);
         if sa3 < 1 {
           if !e.first_pass {
             el::diag_error(e, e.at, "variant {el::def(e, ra3.vd).name} has no field '{sf}'");
@@ -868,7 +869,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
           return ex(ir::NdNull, ir::TyBoolean);
         }
         if !e.first_pass && !el_types::is_equal(e, el_types::without_deps(sfr3!.tp), el_types::without_deps(slot_tps[sf#index]!)) {
-          el::diag_error(e, e.at, "field `{sf}` has type `{el_convert::source_type_name(e, slot_tps[sf#index]!)}` in `{el::def(e, ref_vd).name}` but `{el_convert::source_type_name(e, sfr3!.tp)}` in `{el::def(e, ra3.vd).name}`");
+          el::diag_error(e, e.at, "field `{sf}` has type `{el_type_text::source_type_name(e, slot_tps[sf#index]!)}` in `{el::def(e, ref_vd).name}` but `{el_type_text::source_type_name(e, sfr3!.tp)}` in `{el::def(e, ra3.vd).name}`");
           had_multi_err = true;
         }
       }
@@ -882,7 +883,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
         ca = resolved[ci]!;
         cstmts: vector<ir::Node> = [];
         for csf in slot_names {
-          csa = attr_nr(el::def(e, ca.vd), csf);
+          csa = el_types::attr_nr(el::def(e, ca.vd), csf);
           cfr = is_field_read(e, vars, ca.vd, csa, stable);
           if cfr != null {
             cstmts += [el_ir::v_set(slot_vars[csf#index]!, cfr!.code)];
@@ -925,7 +926,7 @@ pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
         }
         bl = block[0]!;
         rt = bl.result[0] ?? ir::TyVoid;
-        if bl.name == "tvfield" && len(bl.operators) >= 3 && (!(rt is TyOptional) || el_types::base(rt) is TyVector || keyed_kind(el_types::base(rt))) {
+        if bl.name == "tvfield" && len(bl.operators) >= 3 && (!(rt is TyOptional) || el_types::base(rt) is TyVector || el_types::keyed_kind(el_types::base(rt))) {
           at = el_ir::unspan(bl.operators[2]!);
         } else {
           return false;
@@ -1142,7 +1143,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     _ = el_diag::check_visibility(e, "variant", d, -1, e.at);
     pd = el::def(e, d).parent;
     if (el::def(e, pd).returned[0]) == ir::TyEnum { n: pd, is_ref: false, dep: [] } {
-      a = attr_nr(el::def(e, pd), name);
+      a = el_types::attr_nr(el::def(e, pd), name);
       if a >= 0 {
         val = el::def(e, pd).attributes[a]!.value[0];
         return ex(val, ir::TyEnum { n: pd, is_ref: false, dep: [] });
@@ -1469,14 +1470,14 @@ fn overload_as_value(e: el::El, vars: el_vars::Vars, set: integer, name: text) -
       fvt = el_types::function_value_type(e, m);
       match fvt {
         TyFunction { args: sargs, result: sret } => {
-          aparts = [for st in sargs { el_ex_base::display_type_name(e, st) }];
-          sigs += ["{name}({join(aparts, \", \")}) -> {el_ex_base::display_type_name(e, sret)}"];
+          aparts = [for st in sargs { el_type_text::display_type_name(e, st) }];
+          sigs += ["{name}({join(aparts, \", \")}) -> {el_type_text::display_type_name(e, sret)}"];
         },
         _ => {}
       }
     }
     why = if el_types::base(hint) is TyFunction {
-      "none of its definitions is the `{el_ex_base::display_type_name(e, hint)}` expected here"
+      "none of its definitions is the `{el_type_text::display_type_name(e, hint)}` expected here"
     } else {
       "nothing here says which one is meant"
     };
@@ -1674,7 +1675,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           cr.tp = ir::TyOptional { inner: cr.tp };
         }
         if cr.tp is TyOptional {
-          ca = attr_nr(el::def(e, e.closure_rec), cslot);
+          ca = el_types::attr_nr(el::def(e, e.closure_rec), cslot);
           in_cell = ca >= 0 && el_cell::cell_of(e, el::def(e, e.closure_rec).attributes[ca]!.typedef[0] ?? ir::TyVoid) >= 0;
           if el_ex_proof::capture_proven(e, vars, c, in_cell, cr.code) {
             e.capture_proven += [el_ir::unspan(cr.code)];
@@ -1689,7 +1690,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // default), a bare name no variable or definition takes is that field of the record `$`
   // (`Var(0)`) — `n: integer assert(n > 0)`.
   if v < 0 && e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) && el::def_nr(e, name) < 0 && el::named_fn(e, name) < 0 {
-    sfa = attr_nr(el::def(e, e.context), name);
+    sfa = el_types::attr_nr(el::def(e, e.context), name);
     if sfa >= 0 && el_vars::count(vars) > 0 && el_vars::name_of(vars, 0) == "$" {
       sft = el::def(e, e.context).attributes[sfa]!.typedef[0] ?? ir::TyVoid;
       if e.first_pass {
@@ -1730,7 +1731,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   }
   match t {
     TyRefVar { inner } => {
-      if el_convert::plain_scalar(inner) {
+      if el_types::plain_scalar(inner) {
         return ex(ir::NdVar { n: v }, inner);
       }
     },
@@ -1776,7 +1777,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
 pub fn unit_variant(e: el::El, vars: el_vars::Vars, en: integer, vd: integer) -> Ex {
   ret = ir::TyEnum { n: en, is_ref: true, dep: [] };
   if e.first_pass || el::def(e, vd).known_type == el_schema::NO_TYPE {
-    a = attr_nr(el::def(e, en), el::def(e, vd).name);
+    a = el_types::attr_nr(el::def(e, en), el::def(e, vd).name);
     return ex(if a < 0 { ir::NdNull } else { el::def(e, en).attributes[a]!.value[0] }, ret);
   }
   w = el_vars::work_ref(vars, ret);
@@ -1947,7 +1948,7 @@ pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, typ
     p0 = el_types::peel_link(types[0]!);
     is_rec0 = el_convert::struct_enum(p0) || match p0 { TyReference { n: cd0 } => cd0 >= 0 && !starts_with(el::def(e, cd0).name, "__tuple<"), _ => false };
     if !is_rec0 {
-      el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p0)} has no fields to read");
+      el::diag_error(e, -1, "field_value needs a record — {el_type_text::source_type_name(e, p0)} has no fields to read");
       return ex(ir::NdNull, ret_fv);
     }
     path_stride = match el_types::peel_link(types[1]!) {
@@ -1963,7 +1964,7 @@ pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, typ
     };
     path_form = path_stride != 0;
     if !path_form && !(el_types::peel_link(types[1]!) is TyInteger) {
-      el::mistake(e, e.at, "field_value takes a position or a path of positions — {el_convert::source_type_name(e, types[1]!)} is neither");
+      el::mistake(e, e.at, "field_value takes a position or a path of positions — {el_type_text::source_type_name(e, types[1]!)} is neither");
       return ex(ir::NdNull, ret_fv);
     }
     fname = if path_form { "n_reflect_field_path" } else { "n_reflect_field" };
@@ -2012,7 +2013,7 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
     p0 = el_types::peel_link(a0.tp);
     is_rec0 = el_convert::struct_enum(p0) || match p0 { TyReference { n: cd0 } => cd0 >= 0 && !starts_with(el::def(e, cd0).name, "__tuple<"), _ => false };
     if !is_rec0 {
-      el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p0)} has no fields to read");
+      el::diag_error(e, -1, "field_value needs a record — {el_type_text::source_type_name(e, p0)} has no fields to read");
       return ex(ir::NdNull, ret_fv);
     }
     path_stride = match el_types::peel_link(a1.tp) {
@@ -2028,7 +2029,7 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
     };
     path_form = path_stride != 0;
     if !path_form && !(el_types::peel_link(a1.tp) is TyInteger) {
-      el::mistake(e, e.at, "field_value takes a position or a path of positions — {el_convert::source_type_name(e, a1.tp)} is neither");
+      el::mistake(e, e.at, "field_value takes a position or a path of positions — {el_type_text::source_type_name(e, a1.tp)} is neither");
       return ex(ir::NdNull, ret_fv);
     }
     fname = if path_form { "n_reflect_field_path" } else { "n_reflect_field" };
@@ -2059,7 +2060,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
           if el_types::names_type_var(e, tp) {
             return el_ir::respan(n, ir::NdCall { def_nr: 0, args: [ra[0]!, pending_type(tp)] });
           }
-          return el_ir::respan(n, ir::NdText { s: display_type_name(e, tp) });
+          return el_ir::respan(n, ir::NdText { s: el_type_text::display_type_name(e, tp) });
         }
       }
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).name == "n_reflect_type" && len(ra) == 3 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483644 } {
@@ -2085,7 +2086,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
           is_rec3 = el_convert::struct_enum(p3) || match p3 { TyReference { n: cd3 } => cd3 >= 0 && !starts_with(el::def(e, cd3).name, "__tuple<"), _ => false };
           if !is_rec3 {
             if !e.first_pass {
-              el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p3)} has no fields to read");
+              el::diag_error(e, -1, "field_value needs a record — {el_type_text::source_type_name(e, p3)} has no fields to read");
             }
             return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + 65535 }] });
           }
@@ -2146,7 +2147,7 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
-        a = attr_nr(def, fname);
+        a = el_types::attr_nr(def, fname);
         if a < 0 || fe == null {
           el::refuse(e, "a field the generic type does not declare: `{fname}`");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2179,7 +2180,7 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   if base != null {
     // `@FR-E-Record` — the base is reduced before the field values written ahead of it.
     bx = el_ex_proof::update_base(e, vars, opened, base!);
-    bat_tok = el_ex_null::node_start(e, base!);
+    bat_tok = el_syntax_text::node_start(e, base!);
     if bat_tok <= 0 {
       bat_tok = e.p.nodes[base!].at;
     }
@@ -2229,7 +2230,7 @@ pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT, all: 
 // attribute's element reference — a `vector<T>?` through `base` (loft#1209), a `&vector<T>`
 // because the capture holds its pointee (`@FR-L-CapRef`).
 pub fn closure_capture_read(e: el::El, vars: el_vars::Vars, rec: integer, cvar: integer, cslot: text, cap_tp: ir::TypeT) -> Ex {
-  a = attr_nr(el::def(e, rec), cslot);
+  a = el_types::attr_nr(el::def(e, rec), cslot);
   got = if a < 0 { null } else { field_get(e, rec, a, ir::NdVar { n: cvar }) };
   if got == null {
     el::refuse(e, "a captured local with no field in its closure record");
@@ -2247,11 +2248,11 @@ pub fn closure_capture_read(e: el::El, vars: el_vars::Vars, rec: integer, cvar: 
   if el_types::base(cat) is TyTuple {
     return ex(got!, el_types::with_deps(cat, [cvar]));
   }
-  if el_ex_closure::record_type(e, cap_tp) || el_convert::struct_enum(el_types::base(cap_tp)) || el_types::base(cap_tp) is TyVector || keyed_kind(el_types::base(cap_tp)) {
+  if el_ex_closure::record_type(e, cap_tp) || el_convert::struct_enum(el_types::base(cap_tp)) || el_types::base(cap_tp) is TyVector || el_types::keyed_kind(el_types::base(cap_tp)) {
     if cap_tp is TyOptional {
       return ex(got!, el_types::with_deps(el_types::without_deps(el_types::base(cap_tp)), [cvar]));
     }
-    if keyed_kind(el_types::base(cap_tp)) || el_types::base(cap_tp) is TyVector {
+    if el_types::keyed_kind(el_types::base(cap_tp)) || el_types::base(cap_tp) is TyVector {
       return ex(got!, el_types::with_deps(cap_tp, [cvar]));
     }
     return ex(got!, el_types::with_deps(el_types::without_deps(cap_tp), [cvar]));
@@ -2367,7 +2368,7 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   // from a vector value (`OpFillKeyed`, loft#1159) or replaced from a keyed one
   // (`OpReplaceKeyed`); `[]` only releases it.  A value reading the record it is written into
   // is staged in a vector of its own first, as the vector arm above stages it.
-  if keyed_kind(fb) && !(fb is TyVector) {
+  if el_types::keyed_kind(fb) && !(fb is TyVector) {
     knr = el_schema::keyed_type(e, fb);
     rd = el_ir::unspan(read);
     // An append files each record by its key into what the field holds: a vector value as the
@@ -2478,7 +2479,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
           fname = match el_ir::unspan(fbk[0].operators[0]!) { NdText { s: fnm } => fnm, _ => "" };
           fval = fbk[0].operators[1]!;
           ftp = fbk[0].result[0] ?? ir::TyVoid;
-          a = attr_nr(def, fname);
+          a = el_types::attr_nr(def, fname);
           if a >= 0 {
             at = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
             fpos = field_position(e, cd, fname);
@@ -2497,7 +2498,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                   erow = el_ex_vector::append_row(e, vin);
                   list += [el::cl(e, "OpReplaceVector", [vto, fval, ir::NdInt { n: erow }])];
                 }
-              } else if keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
+              } else if el_types::keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
                 list += open_keyed_field_write(e, def.known_type, r, a, fpos, at, fval, ftp, true);
               } else if el_types::is_pointer(at) {
                 list += [el::cl(e, "OpSetDbRef", [r, ir::NdInt { n: fpos }, if ftp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { fval }])];
@@ -2528,7 +2529,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 conv_s = stored(e, vars, ex(fval, ftp), at) ?? fval;
                 list += [el_ex_object::set_field(e, cd, a, r, conv_s)];
               }
-            } else if keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
+            } else if el_types::keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
               list += open_keyed_field_write(e, def.known_type, r, a, fpos, at, fval, ftp, false, grouped: linked.contains(fpos));
             } else if el_types::is_nullable_wrapper(e, at) {
               nsed1 = el_types::struct_enum_def(at);
@@ -2605,7 +2606,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
 // (`@FR-F-Ret`).  Any other answer, a call's among them, is handed up as the template has it, and the
 // result's type names no buffer.
 pub fn promote_monomorph_record_return(e: el::El, d: integer) {
-  rba = attr_nr(el::def(e, d), "__retbuf");
+  rba = el_types::attr_nr(el::def(e, d), "__retbuf");
   if rba < 0 {
     return;
   }

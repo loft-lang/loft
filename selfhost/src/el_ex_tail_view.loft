@@ -197,7 +197,7 @@ pub fn bind_value(e: el::El, vars: el_vars::Vars, value: ir::Node, result: ir::T
   if td < 0 || buf < 0 {
     return null;
   }
-  ba = attr_nr(el::def(e, d), el_vars::name_of(vars, buf));
+  ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, buf));
   ret = el::def(e, d).returned[0];
   if ba >= 0 && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -218,7 +218,7 @@ pub fn bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::Typ
   if td < 0 || buf < 0 || len(bl.operators) == 0 {
     return null;
   }
-  ba = attr_nr(el::def(e, d), el_vars::name_of(vars, buf));
+  ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, buf));
   ret = el::def(e, d).returned[0];
   if ba >= 0 && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -268,7 +268,7 @@ pub fn ls_views_local(e: el::El, vars: el_vars::Vars, ls: vector<integer>) -> bo
   // rebind, `cur = cur.next` — views a record reached through its own field, which may be any
   // store this frame frees; a mint's self-dep is its ownership marker.)
   for sv in ls {
-    if sv >= 0 && sv < len(vars.vars) && attr_nr(el::def(e, e.context), el_vars::name_of(vars, sv)) < 0 && !var_is_mint(vars, sv) && el_types::deps(el_vars::tp(vars, sv)).contains(sv) {
+    if sv >= 0 && sv < len(vars.vars) && el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, sv)) < 0 && !var_is_mint(vars, sv) && el_types::deps(el_vars::tp(vars, sv)).contains(sv) {
       return true;
     }
   }
@@ -284,7 +284,7 @@ pub fn ls_views_local(e: el::El, vars: el_vars::Vars, ls: vector<integer>) -> bo
     // (A vector local borrows its own `__vdb_N` store from Rust's first pass on; this port mints
     // that store on the second, so on the first a vector local with no borrow yet stands for it.)
     // (A keyed local bound from a call's collection likewise.)
-    if e.first_pass && !vars.vars[v].argument && (el_types::base(el_vars::tp(vars, v)) is TyVector || el_ex_base::keyed_kind(el_types::base(el_vars::tp(vars, v)))) && len(el_types::deps(el_vars::tp(vars, v))) == 0 {
+    if e.first_pass && !vars.vars[v].argument && (el_types::base(el_vars::tp(vars, v)) is TyVector || el_types::keyed_kind(el_types::base(el_vars::tp(vars, v)))) && len(el_types::deps(el_vars::tp(vars, v))) == 0 {
       return true;
     }
     for d in el_types::deps(el_vars::tp(vars, v)) {
@@ -297,7 +297,7 @@ pub fn ls_views_local(e: el::El, vars: el_vars::Vars, ls: vector<integer>) -> bo
       if el_vars::is_owned_join(vars, d) && env_variable("LOFT_NO_OWNED_JOIN_RETURN") == null {
         continue;
       }
-      if attr_nr(el::def(e, e.context), el_vars::name_of(vars, d)) < 0 {
+      if el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, d)) < 0 {
         return true;
       }
       work += [d];
@@ -313,7 +313,7 @@ pub fn ls_views_local(e: el::El, vars: el_vars::Vars, ls: vector<integer>) -> bo
 // (loft#2515).
 pub fn ls_can_be_record_buffer(e: el::El, vars: el_vars::Vars, ls: vector<integer>, ret: ir::TypeT) -> boolean {
   for v in ls {
-    if v < 0 || v >= len(vars.vars) || attr_nr(el::def(e, e.context), el_vars::name_of(vars, v)) >= 0 {
+    if v < 0 || v >= len(vars.vars) || el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v)) >= 0 {
       continue;
     }
     if el_types::is_collection(el_vars::tp(vars, v)) || (len(env_variable("LOFT_NO_RET_CONTAINER_COPY")) == 0 && el_retpromo::work_ref_of_another_record(e, vars, v, ret)) {
@@ -574,8 +574,8 @@ pub fn syntax_returns(e: el::El, n: integer) -> boolean {
 pub fn keyed_owned_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdIf { cond: _, t, f } => keyed_owned_leaves(e, vars, t) && keyed_owned_leaves(e, vars, f),
-    NdBlock { block } => if block[0].name == "Vector" { keyed_kind(block[0].result[0] ?? ir::TyVoid) } else { len(block[0].operators) > 0 && keyed_owned_leaves(e, vars, el_ir::last(block[0].operators)) },
-    NdVar { n: lv } => lv >= 0 && lv < len(vars.vars) && (!vars.vars[lv]!.argument || !hidden_param(e, vars, lv)) && keyed_kind(el_types::base(el_vars::tp(vars, lv))),
+    NdBlock { block } => if block[0].name == "Vector" { el_types::keyed_kind(block[0].result[0] ?? ir::TyVoid) } else { len(block[0].operators) > 0 && keyed_owned_leaves(e, vars, el_ir::last(block[0].operators)) },
+    NdVar { n: lv } => lv >= 0 && lv < len(vars.vars) && (!vars.vars[lv]!.argument || !hidden_param(e, vars, lv)) && el_types::keyed_kind(el_types::base(el_vars::tp(vars, lv))),
     _ => false
   }
 }
@@ -822,7 +822,7 @@ pub fn view_tail_of_answer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
     return null;
   }
   enum_result = el_types::struct_enum_def(result) >= 0;
-  unrenamed = attr_nr(el::def(e, d), "__retbuf") >= 0;
+  unrenamed = el_types::attr_nr(el::def(e, d), "__retbuf") >= 0;
   // `read_through_enum_slot` (`@FR-L-Null-Which`): an `E?` slot read off a CALL's record is not
   // read twice (tag, then value) off the call — the call is named once, in a work ref minted
   // before this road's own, and the slot re-read off the name (`enum_slot_read_named`).  A
@@ -852,7 +852,7 @@ pub fn view_tail_of_answer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
         el_trace::retpromo(e, vars, w, "Bind");
       }
       el_vars::unregister_work_ref(vars, w);
-      ba = attr_nr(el::def(e, d), el_vars::name_of(vars, el_ex_return::return_buffer(e, vars)));
+      ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, el_ex_return::return_buffer(e, vars)));
       ret = el::def(e, d).returned[0];
       if ba >= 0 && !el_types::deps(ret).contains(ba) {
         e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];

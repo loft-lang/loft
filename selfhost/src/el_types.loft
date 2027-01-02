@@ -2429,3 +2429,55 @@ pub fn is_nullable_wrapper(e: el::El, t: ir::TypeT?) -> boolean {
     _ => false
   }
 }
+
+// `nullable_payload_struct`: the struct a `__nullable<S>` holds in its `Some`, or -1.
+pub fn nullable_payload(e: el::El, syn: integer) -> integer {
+  some_d = el::variant_of(e, syn, "Some");
+  if some_d < 0 {
+    return -1;
+  }
+  for a in el::def(e, some_d).attributes {
+    if a.name == "payload" {
+      return match a.typedef[0] ?? ir::TyVoid { TyReference { n } => n, _ => -1 };
+    }
+  }
+  -1
+}
+
+pub fn keyed_kind(t: ir::TypeT) -> boolean {
+  match base(t) {
+    TyHash { n: _ } => true,
+    TySorted { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    _ => false
+  }
+}
+
+// `IntegerSpec::signed32`, the type an integer literal answers.
+pub fn i32_spec() -> ir::IntegerSpec {
+  ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 }
+}
+
+// `Data::attr`: the attribute of that name, or -1.
+pub fn attr_nr(def: ir::Definition, name: text) -> integer {
+  for a in def.attributes {
+    if a.name == name {
+      return a#index;
+    }
+  }
+  -1
+}
+
+// A scalar the elaboration converts: no record, text, collection or nullable spelling.
+pub fn plain_scalar(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyBoolean => true,
+    _ => false
+  }
+}

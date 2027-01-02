@@ -16,13 +16,13 @@
 // another file.
 
 use el;
-use el_diag;
 use el_rows;
 use binds;
 use per_file;
 use ir;
 use syntax::*;
 use lex;
+use el_own_files;
 
 // An item the walk reads: its file's source times `AT`, plus its node in that file.
 pub const AT = 4294967296;
@@ -347,7 +347,7 @@ fn placed_partners(e: el::El) -> vector<el::PlacedMark> {
     s = el::def(e, m.d).source;
     if !asked.contains(s) {
       asked += [s];
-      reached = el_diag::reached_from(e, s);
+      reached = el_own_files::reached_from(e, s);
       if len([for l in e.placed.lone_sources if reached.contains(l) { 1 }]) > 0 {
         back += [s];
       }
@@ -482,7 +482,7 @@ pub fn rank(e: el::El) {
       }
     }
     if !known {
-      reach_of += [WalkReach { source: s, reached: el_diag::reached_from(e, s) + [s] }];
+      reach_of += [WalkReach { source: s, reached: el_own_files::reached_from(e, s) + [s] }];
     }
   }
   edges: vector<vector<integer>> = [];

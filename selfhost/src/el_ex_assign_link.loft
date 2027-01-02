@@ -34,6 +34,7 @@ use el_ex_into;
 use el_ex_assign;
 use el_ex_slot;
 use el_displaced_closures;
+use el_syntax_text;
 
 fn has_child_rec_read(e: el::El, n: ir::Node) -> boolean {
   u = el_ir::unspan(n);
@@ -150,7 +151,7 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
           return ex(ir::NdNull, ir::TyNever);
         }
         bx = el_ex_assign::expression(e, vars, ub);
-        bat = el_ex_null::node_start(e, ub);
+        bat = el_syntax_text::node_start(e, ub);
         if el_ex_into::judge_update_base(e, ar_rd, bx.tp, if bat > 0 { bat } else { e.p.nodes[ub].at }) == null {
           return ex(ir::NdNull, ir::TyNever);
         }
@@ -425,7 +426,7 @@ pub fn link_literal_first_pass(e: el::El, vars: el_vars::Vars, v: integer, d: in
 
 fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, rhs: integer) -> Ex {
   syn = el_types::struct_enum_def(vb);
-  sd = el_ex_into::nullable_payload(e, syn);
+  sd = el_types::nullable_payload(e, syn);
   if e.first_pass {
     match e.p.nodes[rhs] {
       SStructLit { fields: nlf } => if el_ex_into::literal_of(e, rhs, sd) {

@@ -53,6 +53,8 @@ use el_ex_slot;
 use el_ex_assign_link;
 use el_ex_generic;
 use el_ex_name;
+use el_type_text;
+use el_syntax_text;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).
@@ -117,7 +119,7 @@ fn vector_element_row(e: el::El, t: ir::TypeT) -> integer {
 
 // The first token of the element that syntax node `n` writes.
 fn element_start(e: el::El, n: integer) -> integer {
-  first = el_ex_null::node_start(e, n);
+  first = el_syntax_text::node_start(e, n);
   if first > 0 { first } else { e.p.nodes[n].at }
 }
 
@@ -257,7 +259,7 @@ pub fn vector_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decla
 pub fn read_against(e: el::El, vars: el_vars::Vars, n: integer, want: ir::TypeT) -> Ex {
   wb = el_types::base(want);
   target = el_ex_format::interpolation_target(e, want) >= 0;
-  collection = wb is TyVector || keyed_kind(wb);
+  collection = wb is TyVector || el_types::keyed_kind(wb);
   hinted = match e.p.nodes[n] {
     SVecLit { items } => len(items) > 0 && collection,
     SComprehension => collection,
@@ -271,7 +273,7 @@ pub fn read_against(e: el::El, vars: el_vars::Vars, n: integer, want: ir::TypeT)
   }
   if e.p.nodes[n] is SVecLit {
     match wb {
-      TyVector { inner } => if el_convert::plain_scalar(el_types::base(inner)) { return vector_value(e, vars, n, elem: inner).x; },
+      TyVector { inner } => if el_types::plain_scalar(el_types::base(inner)) { return vector_value(e, vars, n, elem: inner).x; },
       _ => {}
     }
   }
@@ -576,7 +578,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
         if fe == null {
           continue;
         }
-        a = if d >= 0 { attr_nr(el::def(e, d), fname) } else { -1 };
+        a = if d >= 0 { el_types::attr_nr(el::def(e, d), fname) } else { -1 };
         at = if a >= 0 { el::def(e, d).attributes[a]!.typedef[0] } else { ir::TyVoid };
         vars.enum_hint = if el_types::enum_context(e, at) >= 0 { el_types::enum_context(e, at) } else { keep_fhint };
         // (A nullable field's literal fills it as the dense twin's does: no vector of its own.)
@@ -654,7 +656,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
           outer_en1 = vars.expect_node;
           outer_ex1 = ex(ir::NdNull, vars.expect);
           flc1 = el_ex_object::literal_context(e, at);
-          if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
+          if el_types::keyed_kind(el_types::base(at)) && !(at is TyOptional) {
             vars.expect_node = fe!;
             vars.expect = at;
           } else if !(flc1 is TyVoid) {
@@ -681,8 +683,8 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
           if d >= 0 && a >= 0 {
             ab1 = el_types::base(at);
             xb1 = el_types::base(fx_p1.tp);
-            a_st1 = el_convert::plain_scalar(ab1) || el_convert::plain_enum(ab1) || (ab1 is TyText);
-            x_st1 = el_convert::plain_scalar(xb1) || el_convert::plain_enum(xb1) || (xb1 is TyText);
+            a_st1 = el_types::plain_scalar(ab1) || el_convert::plain_enum(ab1) || (ab1 is TyText);
+            x_st1 = el_types::plain_scalar(xb1) || el_convert::plain_enum(xb1) || (xb1 is TyText);
             // (A flag is asked of any of them.)
             if a_st1 && x_st1 && !(ab1 is TyBoolean) && ((ab1 is TyText) != (xb1 is TyText) || (xb1 is TyBoolean) || (ab1 is TyCharacter) != (xb1 is TyCharacter) && (el_convert::plain_enum(ab1) || el_convert::plain_enum(xb1))) {
               el_convert::field_store_refusal(e, fx_p1.tp, at, "{el::def(e, d).name}.{fname}", el::past_node(e, fi));
@@ -760,7 +762,7 @@ pub fn name_fields(e: el::El, d: integer, fields: vector<integer>) {
   for f in fields {
     match e.p.nodes[f] {
       SFieldInit { name: fname, e: fe } => {
-        a = attr_nr(el::def(e, d), fname);
+        a = el_types::attr_nr(el::def(e, d), fname);
         if fe != null && a >= 0 {
           ft = el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid;
           name_anonymous(e, fe!, ft);
@@ -1005,7 +1007,7 @@ pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::Ty
     // eight-byte `OpSetInt` spilled over the members packed behind it.)
     narrow = match el_types::base(mt_el) { TyInteger { spec: ns } => el_types::narrow_width(ns) > 0 || ns.forced_size == 4, _ => false };
     // (A generator handle member is its 12-byte `DbRef`, `OpSetDbRef` through the field write.)
-    if struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_types::base(mt_el) is TyIterator || keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
+    if struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_types::base(mt_el) is TyIterator || el_types::keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
       ls += [el_ex_object::set_field(e, td, m#index, at, m_val)];
     } else {
       ls += [el::cl(e, el_ex_object::tuple_set_op(mt_el), [at, ir::NdInt { n: fs[m#index]!.position }, m_val])];
@@ -1056,7 +1058,7 @@ fn absent_element(e: el::El, xs: vector<Ex>) -> ir::TypeT {
     if t is TyOptional || tagged {
       absent = true;
     }
-    d = if tagged { ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(t)), dep: [] } } else { el_types::without_deps(el_types::base(t)) };
+    d = if tagged { ir::TyReference { n: el_types::nullable_payload(e, el_types::struct_enum_def(t)), dep: [] } } else { el_types::without_deps(el_types::base(t)) };
     pe = el_types::variant_parent(e, d);
     if pe >= 0 {
       d = ir::TyEnum { n: pe, is_ref: true, dep: [] };
@@ -1077,7 +1079,7 @@ fn absent_element(e: el::El, xs: vector<Ex>) -> ir::TypeT {
 // False where an item is no record of the slot, which is refused by name.
 fn absent_items(e: el::El, vars: el_vars::Vars, slot: ir::TypeT, elm: integer, items: vector<integer>, xs: vector<Ex>) -> boolean {
   syn = el_types::struct_enum_def(slot);
-  pay = el_ex_into::nullable_payload(e, syn);
+  pay = el_types::nullable_payload(e, syn);
   el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, syn, "Some"), dep: el_types::deps(el_vars::tp(vars, elm)) });
   for it in items {
     k = it#index;
@@ -1086,7 +1088,7 @@ fn absent_items(e: el::El, vars: el_vars::Vars, slot: ir::TypeT, elm: integer, i
       continue;
     }
     if !(tp is TyNull) && struct_ref(e, el_types::base(tp)) != pay {
-      el::diag_error(e, -1, "No common type {el_convert::source_type_name(e, tp)} for vector {el_convert::source_type_name(e, slot)}");
+      el::diag_error(e, -1, "No common type {el_type_text::source_type_name(e, tp)} for vector {el_type_text::source_type_name(e, slot)}");
       return false;
     }
     code = ir::NdInsert { items: [] };
@@ -1243,7 +1245,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // written through the fresh form of `emit_nullable_slot_write` — each as it is read, so
     // its work-refs are numbered with its own buffers.
     if tsyn >= 0 {
-      pay = el_ex_into::nullable_payload(e, tsyn);
+      pay = el_types::nullable_payload(e, tsyn);
       if el_ex_into::literal_of(e, it, pay) {
         nb = el_ex_slot::nullable_some_literal(e, vars, tsyn, it);
         if nb == null {
@@ -1652,7 +1654,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // is a real precision loss — the slot packs the discriminant byte, and the author asked for a
     // vector that holds a value, not its absence.  A `vector<E?>` element takes the typed null.
     if !e.first_pass && x.tp is TyNull && el_convert::plain_enum(in_t) {
-      enm = el_convert::source_type_name(e, in_t);
+      enm = el_type_text::source_type_name(e, in_t);
       el::diag_error(e, -1, "cannot store null elements in a vector<{enm}> (would lose precision); declare the element nullable (`vector<{enm}?>`), or cast each element explicitly with 'as {enm}'");
       conv += [x];
       continue;
@@ -1700,7 +1702,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       conv += [ex(if e.first_pass { x.code } else { el::cl(e, "OpNullRefSentinel", []) }, in_t)];
       continue;
     }
-    if el_convert::plain_scalar(in_t) || el_types::base(in_t) is TyText {
+    if el_types::plain_scalar(in_t) || el_types::base(in_t) is TyText {
       if x.tp is TyNull {
         nl = el_convert::null_of(e, el_types::base(in_t));
         if nl != null {
@@ -1716,7 +1718,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // element warns at every width, a narrow one too, and the store proceeds.
         if !e.first_pass && !(in_t is TyOptional) {
           ew = "element {raw_x#index} of this vector literal";
-          ecure = el_convert::null_cure(e, vars, x.code, ew, el_convert::source_type_name(e, el_types::base(x.tp)), false);
+          ecure = el_convert::null_cure(e, vars, x.code, ew, el_type_text::source_type_name(e, el_types::base(x.tp)), false);
           _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, if len(items) == len(xs) { el_ex_null::value_start(e, items[raw_x#index]!) } else { e.at }, cure_for: ecure, never_error: true);
         }
         conv += [ex(x.code, in_t)];
@@ -1809,7 +1811,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if !e.first_pass && el_ir::is_null(cx) && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::peel_link(x.tp)) && el_types::base(in_t) is TyInteger {
       // `@FR-Op-EnumNum`: a plain enum element in a vector of numbers asks for its `as`.
       el_tok = match e.p.nodes[n] { SVecLit { at: lt } => closing_bracket(e, lt) + 1, _ => -1 };
-      el::diag_error(e, el_tok, "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{el_convert::source_type_name(e, in_t)}>{el_convert::enum_number_cure(e, x.tp, in_t)}");
+      el::diag_error(e, el_tok, "cannot store {el_type_text::source_type_name(e, x.tp)} elements in a vector<{el_type_text::source_type_name(e, in_t)}>{el_convert::enum_number_cure(e, x.tp, in_t)}");
       cx = x.code;
     }
     if ((!e.first_pass && el_ir::is_null(cx)) || (e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(in_t) && !(in_t is TyOptional && el_types::base(x.tp) is TyInteger && el_types::base(in_t) is TyInteger) && el_convert::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null)) && (el_types::base(x.tp) is TyFloat || el_types::base(x.tp) is TySingle || el_types::base(x.tp) is TyInteger) && (el_types::base(in_t) is TyInteger || el_types::base(in_t) is TySingle) {
@@ -1819,8 +1821,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       if x.tp is TyFloat && el_types::base(in_t) is TySingle && !(in_t is TyOptional) {
         el::diag_error(e, el_tok2, "cannot store float elements in a vector<single> (would lose precision); write `single` literals with the `f` suffix (`[1.0f, 2.0f]`), or cast each element with 'as single'");
       } else {
-        in_written = el_convert::source_type_name(e, in_t);
-        el::diag_error(e, el_tok2, "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{in_written}> (would lose precision); cast each element explicitly with 'as {in_written}'");
+        in_written = el_type_text::source_type_name(e, in_t);
+        el::diag_error(e, el_tok2, "cannot store {el_type_text::source_type_name(e, x.tp)} elements in a vector<{in_written}> (would lose precision); cast each element explicitly with 'as {in_written}'");
       }
       cx = x.code;
     }
@@ -1841,16 +1843,16 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // (Two functions that differ are refused where the literal is first read: pass 2 reads its
     // items against the element pass 1 took from them, which would pass for a written type.)
     fn_differ = e.first_pass && el_types::is_unknown(elem_decl) && x.tp is TyFunction && in_t is TyFunction && !el_types::type_has_unresolved(x.tp) && !el_types::type_has_unresolved(in_t) && el_convert::convert_store(e, vars, x.code, x.tp, in_t, quiet: true) == null;
-    if fn_differ || (!e.first_pass && el_ir::is_null(cx) && el_types::is_unknown(elem_decl) && !keyed_kind(in_t)) {
-      el::error_past(e, el::past_node(e, n), "No common type {el_convert::source_type_name(e, x.tp)} for vector {el_convert::source_type_name(e, in_t)}");
+    if fn_differ || (!e.first_pass && el_ir::is_null(cx) && el_types::is_unknown(elem_decl) && !el_types::keyed_kind(in_t)) {
+      el::error_past(e, el::past_node(e, n), "No common type {el_type_text::source_type_name(e, x.tp)} for vector {el_type_text::source_type_name(e, in_t)}");
       return refused_build();
     }
     if !e.first_pass && el_ir::is_null(cx) {
-      if keyed_kind(in_t) {
+      if el_types::keyed_kind(in_t) {
         // @C114, loft#923: refuse a keyed collection as a vector element.
         el_ex_base::refuse_keyed_element(e, in_t, el::past_node(e, n));
       } else if !(x.tp is TyNever) && !(in_t is TyNull) {
-        el::error_past(e, el::past_node(e, n), "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{el_convert::source_type_name(e, in_t)}>{el_convert::enum_number_cure(e, x.tp, in_t)}");
+        el::error_past(e, el::past_node(e, n), "cannot store {el_type_text::source_type_name(e, x.tp)} elements in a vector<{el_type_text::source_type_name(e, in_t)}>{el_convert::enum_number_cure(e, x.tp, in_t)}");
       }
       return refused_build();
     }
@@ -1893,7 +1895,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // text element is evaluated into a `__ref_N` first, every call part of a record element into
   // a `__ref_p2_N` (its answer then copied into the new element).  A record part that is a call
   // reading the destination is staged whether or not the call may write it (loft#2335).
-  scalar_elem = el_convert::plain_scalar(el_types::base(in_t)) || el_types::base(in_t) is TyText;
+  scalar_elem = el_types::plain_scalar(el_types::base(in_t)) || el_types::base(in_t) is TyText;
   record_elem = struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || el_types::base(in_t) is TyVector;
   own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (len(recs) == 0 && (el_types::base(el_vars::tp(vars, v)) is TyRefVar))) && (may_read_vec_place(e, vars, v, xs, recs) || el_ex_assign_link::reads_answered_place(e, vars, v, n));
   // `literal_part_may_write_destination` (`@FR-E-Asgn-Compound`): a part that may WRITE the
@@ -2630,7 +2632,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     for x in xs {
       // A collection takes non-capturing fns only (@C116).
       if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, x.code) {
-        it_tok = if x#index < len(items) { el_ex_null::node_start(e, items[x#index]!) } else { e.at };
+        it_tok = if x#index < len(items) { el_syntax_text::node_start(e, items[x#index]!) } else { e.at };
         el::diag_error(e, it_tok, el_ex_object::CAPTURING_IN_COLLECTION);
         continue;
       }
@@ -3554,7 +3556,7 @@ pub fn answer_buffer(e: el::El, code: ir::Node) -> integer {
 // snapshot's (`member_snapshot`).
 pub fn stage_member_reads(e: el::El, vars: el_vars::Vars, place: ir::Node, in_t: ir::TypeT, xs: &vector<Ex>, count_at: integer) -> vector<ir::Node> {
   bt = el_types::base(in_t);
-  scalars = el_convert::plain_scalar(bt) || bt is TyText;
+  scalars = el_types::plain_scalar(bt) || bt is TyText;
   root = el_place_node::root_of(e, place);
   stage = false;
   carried = true;

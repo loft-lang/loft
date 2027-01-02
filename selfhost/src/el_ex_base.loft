@@ -30,13 +30,14 @@ use types;
 use el_buffer_exits;
 use own;
 use el_ex_substitute;
-use el_ex_null;
 use el_ex_tail_view;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_slot;
 use el_ex_call;
 use el_ex_member;
+use el_type_text;
+use el_syntax_text;
 
 // An expression's IR and type.
 pub struct Ex {
@@ -578,7 +579,7 @@ pub fn text_dest_call(e: el::El, d: integer) -> boolean {
 
 // A parameter the compiler added (a promoted return buffer, a text buffer).
 pub fn hidden_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
-  a = attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
+  a = el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
   a >= 0 && el::def(e, e.context).attributes[a].hidden
 }
 
@@ -596,7 +597,7 @@ pub fn hidden_ref_arg(vars: el_vars::Vars, args: vector<ir::Node>) -> integer {
 // `rename_onto` at a `return` statement: on pass 1 the rename is recorded with the flags it
 // changes, so the body's end can take it back (`Parser::mid_return_renames`).
 pub fn rename_onto_at_return(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
-  a = attr_nr(el::def(e, e.context), "__retbuf");
+  a = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if e.first_pass && a >= 0 && !starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") {
     e.mid_renames += [el::MidRename { fn_nr: e.context, local: v, attr: a, placeholder: rb, defined: el_vars::was_defined(vars, v), stack_allocated: vars.vars[v].stack_allocated, placeholder_skip_free: rb >= 0 && vars.vars[rb].skip_free }];
   }
@@ -689,7 +690,7 @@ pub fn unrename_block_locals(e: el::El) {
 fn take_back_rename(e: el::El, vars: el_vars::Vars, r: el::MidRename) -> boolean {
   d = r.fn_nr;
   name = el_vars::name_of(vars, r.local);
-  if attr_nr(el::def(e, d), name) != r.attr {
+  if el_types::attr_nr(el::def(e, d), name) != r.attr {
     return false;
   }
   e.b.data.definitions[d].attributes[r.attr].name = "__retbuf";
@@ -788,14 +789,14 @@ pub fn rename_onto(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
   // `ref_return` ran on the first pass, when the lambda had no buffer, and its delivery keeps
   // `__retbuf` — an early literal returned as built, a capture copied in.)
   if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
-    la = attr_nr(el::def(e, d), "__retbuf");
+    la = el_types::attr_nr(el::def(e, d), "__retbuf");
     lrt = el::def(e, d).returned[0];
     if la >= 0 && !el_types::deps(lrt).contains(la) {
       e.b.data.definitions[d].returned = [el_types::with_deps(lrt, el_types::deps(lrt) + [la])];
     }
     return;
   }
-  a = attr_nr(el::def(e, d), "__retbuf");
+  a = el_types::attr_nr(el::def(e, d), "__retbuf");
   // (`@FR-O-Borrow-Final`: a local pass 1 bound to a value it could not lower is not renamed
   // on pass 1 — the buffer is copied into, `Bind`, and pass 2 decides on its own body.)
   if el::unresolved_bind(e, v) {
@@ -1320,15 +1321,15 @@ pub fn cursor_vector_mismatch(e: el::El, x: Ex, to: ir::TypeT) -> boolean {
   want = el_types::base(to);
   if (want is TyIterator) && slice_value(x.code) {
     elem = match have { TyVector { inner } => inner, TyIterator { step } => step, _ => return false };
-    want_s = display_type_name(e, want);
-    el::diag_error(e, -1, "expected {want_s}, got vector<{display_type_name(e, elem)}>: a slice is a vector, and `v[a..b] as {want_s}` makes a cursor over it");
+    want_s = el_type_text::display_type_name(e, want);
+    el::diag_error(e, -1, "expected {want_s}, got vector<{el_type_text::display_type_name(e, elem)}>: a slice is a vector, and `v[a..b] as {want_s}` makes a cursor over it");
     return true;
   }
   if (have is TyIterator) && (want is TyVector) && !el_ir::is_null(x.code) && !(el_ir::unspan(x.code) is NdIter) {
     he = match have { TyIterator { step } => step, _ => ir::TyVoid };
     we = match want { TyVector { inner } => inner, _ => ir::TyVoid };
     if el_types::is_equal(e, he, we) || el_convert::converts(e, he, we) {
-      el::diag_error(e, -1, "expected {display_type_name(e, want)}, got {display_type_name(e, have)}: a cursor is no vector, and `[for x in it {{ x }}]` collects what it gives");
+      el::diag_error(e, -1, "expected {el_type_text::display_type_name(e, want)}, got {el_type_text::display_type_name(e, have)}: a cursor is no vector, and `[for x in it {{ x }}]` collects what it gives");
       return true;
     }
   }
@@ -1343,118 +1344,6 @@ pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node?
     return x.code;
   }
   el_convert::convert_store(e, vars, x.code, x.tp, to)
-}
-
-// `type_name_with`, named.
-// A type as its reader writes it: an integer by its source spelling, inside a collection or a
-// function type too (loft#1824); an instance of a generic struct as its template applied to its
-// arguments, never by its key, which no program can write (loft#2072); any other type by its name.
-pub fn display_type_name(e: el::El, t: ir::TypeT) -> text {
-  match t {
-    TyOptional { inner } => "{display_type_name(e, inner)}?",
-    TyUnknown { n: _ } => "unknown",
-    TyNull => "null",
-    TyVoid => "void",
-    TyNever => "never",
-    TyInteger { spec } => integer_spec_name(e, spec),
-    TyBoolean => "boolean",
-    TyFloat => "float",
-    TySingle => "single",
-    TyCharacter => "character",
-    TyText { dep: _ } => "text",
-    TyKeys => "keys",
-    TyEnum { n } => instance_display(e, n),
-    TyReference { n } => instance_display(e, n),
-    TyRefVar { inner } => "&{display_type_name(e, inner)}",
-    TyVector { inner } => "vector<{display_type_name(e, inner)}>",
-    TySorted { n } => "sorted<{el::def(e, n).name}>",
-    TyIndex { n } => "index<{el::def(e, n).name}>",
-    TyHash { n } => "hash<{el::def(e, n).name}>",
-    TyRoutine { n: _ } => "fn",
-    TyFunction { args, result, consts } => {
-      ps_d = join([for a in args { if ((consts >> a#index) & 1) == 1 { "const {display_type_name(e, a)}" } else { display_type_name(e, a) } }], ", ");
-      ret_ref_d = ((consts >> 32) & 1) == 1;
-      ret_const_d = ((consts >> 33) & 1) == 1;
-      res_d = if ret_ref_d { match result { TyRefVar { inner: rvi_d } => rvi_d, _ => result } } else { result };
-      pref_d = "{if ret_const_d { \"const \" } else { \"\" }}{if ret_ref_d { \"&\" } else { \"\" }}";
-      if result is TyVoid { "fn({ps_d})" } else { "fn({ps_d}) -> {pref_d}{display_type_name(e, res_d)}" }
-    },
-    TyIterator { step, keeps } => {
-      ks_d: vector<text> = [];
-      if (keeps & 1) != 0 { ks_d += ["#count"]; }
-      if (keeps & 16) != 0 { ks_d += ["#index"]; }
-      if (keeps & 2) != 0 { ks_d += ["#last"]; }
-      if (keeps & 4) != 0 { ks_d += ["#break"]; }
-      if (keeps & 8) != 0 { ks_d += ["#remove"]; }
-      if len(ks_d) == 0 {
-        "iterator<{display_type_name(e, step)}>"
-      } else {
-        ks_txt = join(ks_d, ", ");
-        "iterator<{display_type_name(e, step)}[{ks_txt}]>"
-      }
-    },
-    TyRewritten { inner } => display_type_name(e, inner),
-    TyRadix { n } => "spatial<{el::def(e, n).name}>",
-    TyTrie { n, key } => "trie<{el::def(e, n).name}[{key}]>",
-    TyTuple { elems } => "({join([for x in elems { display_type_name(e, x) }], ", ")})"
-  }
-}
-
-pub fn instance_display(e: el::El, n: integer) -> text {
-  d = el::def(e, n);
-  if d.instance_of < 0 {
-    return d.name;
-  }
-  "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { display_type_name(e, a) }], ", ")}>"
-}
-
-// An integer's source spelling: `integer` / `byte` for the templates (`IntegerSpec::
-// source_name`), a width alias by its range — never by width and sign alone (loft#1247) — else
-// an alias some source declares, else the range.
-pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
-  if s.forced_size == 0 {
-    if s.min == -2147483647 && (s.max == 2147483647 || s.max == 4294967295) {
-      return "integer";
-    }
-    if s.min == 0 && s.max == 256 {
-      return "byte";
-    }
-    a = integer_alias_any_source(e, s);
-    return if a != "" { a } else { "integer limit({s.min}, {s.max})" };
-  }
-  if s.min == 0 && s.max == 255 { return "u8"; }
-  if s.min == -128 && s.max == 127 { return "i8"; }
-  if s.min == 0 && s.max == 65535 { return "u16"; }
-  if s.min == -32768 && s.max == 32767 { return "i16"; }
-  if s.min == 0 && s.max == 4294967295 { return "u32"; }
-  if s.min <= -2147483647 && s.max == 2147483647 { return "i32"; }
-  a = integer_alias_any_source(e, s);
-  if a != "" { a } else { "integer limit({s.min}, {s.max})" }
-}
-
-// All sources.
-// The first type alias of exactly this range and width, the standard library's first; "" for
-// none.  The range and the width identify the type (a slot's not-null claim does not), the width
-// the alias's own `size(N)` where its range is plain (loft#1938); a user's alias is the fallback,
-// so a message names a spelling the reader can type back (loft#1641).
-pub fn integer_alias_any_source(e: el::El, s: ir::IntegerSpec) -> text {
-  for pass in [true, false] {
-    for d in e.b.data.definitions {
-      if d.def_type != el::DT_TYPE || (pass && d.source != el::STD_SOURCE) {
-        continue;
-      }
-      match el_types::base(d.returned[0] ?? ir::TyVoid) {
-        TyInteger { spec } => {
-          w = if spec.forced_size > 0 { spec.forced_size } else { d.forced_size };
-          if spec.min == s.min && spec.max == s.max && w == s.forced_size {
-            return d.name;
-          }
-        },
-        _ => {}
-      }
-    }
-  }
-  ""
 }
 
 // The node's variant name, for a refusal that says which form it is.
@@ -1707,31 +1596,6 @@ pub fn reads_through(e: el::El, n: ir::Node, place: ir::Node) -> boolean {
   }
 }
 
-// Two expressions alike but for their source positions.
-pub fn same_expression(a: ir::Node, b: ir::Node) -> boolean {
-  match a {
-    NdSpan { inner } => same_expression(inner, b),
-    _ => match b {
-      NdSpan { inner } => same_expression(a, inner),
-      NdCall { def_nr: db, args: bs } => match a {
-        NdCall { def_nr: da, args: as_ } => {
-          if da != db || len(as_) != len(bs) {
-            return false;
-          }
-          for x in as_ {
-            if !same_expression(x, bs[x#index] ?? ir::NdNull) {
-              return false;
-            }
-          }
-          true
-        },
-        _ => false
-      },
-      _ => a == b
-    }
-  }
-}
-
 // `Value::is_place_read` (`@FR-F-ParamRef`, `@FR-B-Ref-Lvalue`): a variable, a field or element
 // read off one, or a call answering a place (`-> &T`), so the read names a place of the caller.
 // A constant's element (`OpConstRef` at its root), a call's record and a literal's element are
@@ -1889,7 +1753,7 @@ pub fn leaning_choice_root(vars: el_vars::Vars, n: ir::Node) -> integer {
 // The first pass's `Bind` of a `return` in this function: the result names the buffer from here on.
 // (A function whose buffer is made between the passes owes the name until the second starts.)
 pub fn name_buffer_ahead(e: el::El) {
-  nba = attr_nr(el::def(e, e.context), "__retbuf");
+  nba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if nba < 0 {
     if !e.owed_buffer.contains(e.context) {
       e.owed_buffer += [e.context];
@@ -2068,16 +1932,6 @@ pub fn reads_field(n: ir::Node, rec: integer, pos: integer) -> boolean {
   }
 }
 
-// `Data::attr`: the attribute of that name, or -1.
-pub fn attr_nr(def: ir::Definition, name: text) -> integer {
-  for a in def.attributes {
-    if a.name == name {
-      return a#index;
-    }
-  }
-  -1
-}
-
 // `Parser::field_position`: a field's byte offset in its struct's store type — `u16::MAX`
 // while the struct has no type yet (the first pass).
 pub fn field_position(e: el::El, d: integer, name: text) -> integer {
@@ -2137,7 +1991,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
     kt = if e.first_pass || fd < 0 { 65535 } else { el::def(e, fd).known_type };
     return el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: kt }])]);
   }
-  if keyed_kind(ft) {
+  if el_types::keyed_kind(ft) {
     return el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, ft) } }]);
   }
   match ft {
@@ -2226,7 +2080,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
         ld = def.attributes[a]!.assigned_lambda_d_nr;
         split = !e.first_pass && ld != el::NONE && ld >= 0 && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE;
         fpos = match pos { NdInt { n: fpn } => fpn, _ => 0 };
-        half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else if !e.first_pass && attr_nr(def, "{def.attributes[a]!.name}__clos") >= 0 {
+        half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else if !e.first_pass && el_types::attr_nr(def, "{def.attributes[a]!.name}__clos") >= 0 {
           // loft#1869 — a closure record's captured function reads its closure half from the
           // `<name>__clos` capture beside it.
           el::cl(e, "OpGetDbRef", [r, ir::NdInt { n: field_position(e, d, "{def.attributes[a]!.name}__clos") }])
@@ -2298,7 +2152,7 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
         items += [sub_rd!];
       },
       _ => {
-        if keyed_kind(mt) {
+        if el_types::keyed_kind(mt) {
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, mt) } }])];
         } else if !e.first_pass && el_types::is_nullable_wrapper(e, mt) && el_ex_name::repeatable_place(e, el_ir::unspan(r)) {
           // An `S?` member is its tagged slot, read as the record or the absent one (`@FR-L-Null-Tag`).
@@ -2691,7 +2545,7 @@ pub fn retype_note(e: el::El, vars: el_vars::Vars) -> text {
   if vars.retype_var < 0 || len(vars.retype_from) == 0 || len(vars.retype_to) == 0 {
     return "";
   }
-  "`{el_vars::name_of(vars, vars.retype_var)}` is {display_type_name(e, vars.retype_from[0]!)}, the value {display_type_name(e, vars.retype_to[0]!)}"
+  "`{el_vars::name_of(vars, vars.retype_var)}` is {el_type_text::display_type_name(e, vars.retype_from[0]!)}, the value {el_type_text::display_type_name(e, vars.retype_to[0]!)}"
 }
 
 // One arm of a plain struct's match: its test (null where it always matches) and its code.
@@ -2997,7 +2851,7 @@ pub fn cursor_for_vector(e: el::El, x: Ex, result: ir::TypeT, at: integer) -> bo
     return false;
   }
   before = e.at;
-  e.at = el_ex_null::node_start(e, at);
+  e.at = el_syntax_text::node_start(e, at);
   told = cursor_vector_mismatch(e, x, result);
   e.at = before;
   told
@@ -3187,7 +3041,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
         }
       }
     }
-    if keyed_kind(t) {
+    if el_types::keyed_kind(t) {
       if !e.first_pass || declared {
         refuse_keyed_element(e, t, lit);
       }
@@ -3695,22 +3549,6 @@ pub fn refuse_keyed_element(e: el::El, t: ir::TypeT, past: integer) {
   el::error_past(e, past, "a `{kind}` cannot be a vector ELEMENT — a keyed collection has no element form anything can write, so `vector<{kind}<…>>` could only ever be declared and stay empty. Hold it in a struct and make a vector of THAT: the extra record is what the element would have been anyway.");
 }
 
-pub fn keyed_kind(t: ir::TypeT) -> boolean {
-  match el_types::base(t) {
-    TyHash { n: _ } => true,
-    TySorted { n: _ } => true,
-    TyIndex { n: _ } => true,
-    TyRadix { n: _ } => true,
-    TyTrie { n: _ } => true,
-    _ => false
-  }
-}
-
-// `IntegerSpec::signed32`, the type an integer literal answers.
-pub fn i32_spec() -> ir::IntegerSpec {
-  ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 }
-}
-
 // `Data::body_width32`: is definition `d`'s body under the 32-bit regime — written in a file
 // under it?  The standard library's are marked where they are read, or in the image they came
 // from.  (An instance keeps its template's position, and its template's answer.)
@@ -3754,7 +3592,7 @@ pub fn count_type(e: el::El) -> ir::TypeT {
   if el_types::regime32(e) {
     return ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 4 } };
   }
-  ir::TyInteger { spec: i32_spec() }
+  ir::TyInteger { spec: el_types::i32_spec() }
 }
 
 // `IntegerSpec::wide`, the type a 64-bit literal answers.
@@ -3946,7 +3784,7 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   // `parse_operators`' nullable vector arm: `a + b` over a `vector<T>?` has no defined result
   // for a null operand, so it is refused with the discharge that works.
   if written == "+" && len(types) == 2 && (types[0]! is TyOptional) && el_types::base(types[0]!) is TyVector {
-    el::diag_error(e, -1, "cannot concatenate a nullable `{el_convert::source_type_name(e, types[0]!)}` — discharge the `?` first (`(a ?? []) + (b ?? [])`), since a null operand has no defined result for a vector");
+    el::diag_error(e, -1, "cannot concatenate a nullable `{el_type_text::source_type_name(e, types[0]!)}` — discharge the `?` first (`(a ?? []) + (b ?? [])`), since a null operand has no defined result for a vector");
     return ex(ir::NdNull, types[0]!);
   }
   if len(types) == 2 || len(types) == 1 {
@@ -3957,7 +3795,7 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
       return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
     }
     cure = operator_cure(e, written, wt);
-    on = if len(wt) == 2 { "'{el_convert::source_type_name(e, wt[0]!)}' and '{el_convert::source_type_name(e, wt[1]!)}'" } else { "'{el_convert::source_type_name(e, wt[0]!)}'" };
+    on = if len(wt) == 2 { "'{el_type_text::source_type_name(e, wt[0]!)}' and '{el_type_text::source_type_name(e, wt[1]!)}'" } else { "'{el_type_text::source_type_name(e, wt[0]!)}'" };
     el::diag_error(e, -1, "No matching operator '{written}' on {on}{cure}");
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
@@ -4005,7 +3843,7 @@ pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
 fn cure_spelling(e: el::El, t: ir::TypeT, order: boolean) -> text {
   b = el_types::base(el_types::unlink(t));
   pe = if order { el_types::variant_parent(e, b) } else { -1 };
-  el_convert::source_type_name(e, if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else { b })
+  el_type_text::source_type_name(e, if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else { b })
 }
 
 // `@FR-Op-Mark`: the type has a method of the operator's name, written without `operator`.
@@ -4023,10 +3861,10 @@ fn unmarked_method(e: el::El, spelled: text, types: vector<ir::TypeT>) -> boolea
   if len(takes) != 2 {
     return false;
   }
-  t = el_convert::source_type_name(e, recv);
+  t = el_type_text::source_type_name(e, recv);
   given = el_types::base(types[1]!);
-  answers = if el_types::is_equal(e, el_types::base(el_types::unlink(takes[1]!)), given) { el_convert::source_type_name(e, el::def(e, m).returned[0] ?? ir::TyVoid) } else { "…" };
-  el::diag_error(e, -1, "`{t}` has a method `{form}`, but `{spelled}` reaches only one written with `operator`: declare it `operator {form}(self: {t}, other: {el_convert::source_type_name(e, given)}) -> {answers}`");
+  answers = if el_types::is_equal(e, el_types::base(el_types::unlink(takes[1]!)), given) { el_type_text::source_type_name(e, el::def(e, m).returned[0] ?? ir::TyVoid) } else { "…" };
+  el::diag_error(e, -1, "`{t}` has a method `{form}`, but `{spelled}` reaches only one written with `operator`: declare it `operator {form}(self: {t}, other: {el_type_text::source_type_name(e, given)}) -> {answers}`");
   true
 }
 
@@ -4280,7 +4118,7 @@ pub fn record_loop_source_places(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   if is_loop_source_place(e, u) {
     lv = vars.active_loops[-1]!;
     for lsp in vars.loop_source_places {
-      if lsp.lv == lv && same_expression(lsp.place, u) {
+      if lsp.lv == lv && el_ir::same_expression(lsp.place, u) {
         return;
       }
     }

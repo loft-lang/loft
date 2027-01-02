@@ -60,6 +60,8 @@ use el_ex_tuple;
 use el_ex_vector;
 use el_ex_substitute;
 use el_ex_slot;
+use el_type_text;
+use el_syntax_text;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -85,7 +87,7 @@ pub fn unique_elm_type(e: el::El, assign: ir::TypeT, was: integer, dep: vector<i
 #long "inherited"
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
-  ft0 = el_types::base(def.attributes[attr_nr(def, fname)]!.typedef[0]);
+  ft0 = el_types::base(def.attributes[el_types::attr_nr(def, fname)]!.typedef[0]);
   inner0 = match ft0 { TyVector { inner: vi0 } => vi0, _ => ir::TyReference { n: el_types::keyed_elem(ft0), dep: [] } };
   prev_fv_eh = vars.enum_hint;
   prev_fv_wlo = vars.wide_lit_ok;
@@ -143,7 +145,7 @@ fn left_by_the_attempt(e: el::El, vars: el_vars::Vars, items: vector<integer>, x
 fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
   // A `vector<T>?` field is built as its dense twin.
-  ft = el_types::base(def.attributes[attr_nr(def, fname)]!.typedef[0]);
+  ft = el_types::base(def.attributes[el_types::attr_nr(def, fname)]!.typedef[0]);
   keyed = !(ft is TyVector);
   inner = match ft { TyVector { inner: vi } => vi, _ => ir::TyReference { n: el_types::keyed_elem(ft), dep: [] } };
   items: vector<integer> = [];
@@ -261,7 +263,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     // An item of a `vector<S?>` field (`parse_item`'s tagged arms, as `vector_build` has them).
     if el_types::is_nullable_wrapper(e, inner) {
       tsyn = el_types::struct_enum_def(inner);
-      pay = el_ex_into::nullable_payload(e, tsyn);
+      pay = el_types::nullable_payload(e, tsyn);
       tat = ir::NdVar { n: elm };
       steps: vector<ir::Node> = [];
       if el_ex_into::literal_of(e, it, pay) {
@@ -458,16 +460,16 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     in_ad = el_types::adopted(e, inner);
     el_convert::refuse_narrow_item(e, vars, x.code, x.tp, in_ad);
     if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, in_ad, x.tp) {
-      if (el_convert::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && x.tp is TyNull {
+      if (el_types::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && x.tp is TyNull {
         fnl = el_convert::null_of(e, el_types::base(in_ad));
         if fnl != null {
           x = ex(if e.first_pass { x.code } else { fnl! }, in_ad);
         }
       } else if in_ad is TyOptional && el_types::struct_enum_def(el_types::base(in_ad)) >= 0 && (x.tp is TyNull || match el_types::base(x.tp) { TyReference { n: vn } => el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == el_types::struct_enum_def(el_types::base(in_ad)), _ => false }) {
-      } else if (el_convert::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && el_types::is_equal(e, el_types::without_deps(el_types::base(in_ad)), el_types::without_deps(el_types::base(x.tp))) {
+      } else if (el_types::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && el_types::is_equal(e, el_types::without_deps(el_types::base(in_ad)), el_types::without_deps(el_types::base(x.tp))) {
         if !e.first_pass && el_types::peel_link(x.tp) is TyOptional && !(in_ad is TyOptional) {
           ew_fv = "element {it#index} of this vector literal";
-          ecure_fv = el_convert::null_cure(e, vars, x.code, ew_fv, el_convert::source_type_name(e, el_types::base(x.tp)), false);
+          ecure_fv = el_convert::null_cure(e, vars, x.code, ew_fv, el_type_text::source_type_name(e, el_types::base(x.tp)), false);
           _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_ad, ew_fv, e.at, cure_for: ecure_fv, never_error: true);
         }
         x = ex(x.code, in_ad);
@@ -477,7 +479,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         fcx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_ad) ?? ir::NdNull };
         e.nstore_what = prev_nwhat_fv;
         if !e.first_pass && el_ir::is_null(fcx) {
-          el::refuse(e, "a vector item of another type than the field's: {display_type_name(e, inner)} then {display_type_name(e, x.tp)}");
+          el::refuse(e, "a vector item of another type than the field's: {el_type_text::display_type_name(e, inner)} then {el_type_text::display_type_name(e, x.tp)}");
           return null;
         }
         x = ex(fcx, in_ad);
@@ -519,7 +521,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     xs = [];
   }
   froot = if !(r is NdVar) && !e.first_pass { place_root(e, r) } else { -1 };
-  plain_items = el_convert::plain_scalar(el_types::base(inner)) || el_types::base(inner) is TyText;
+  plain_items = el_types::plain_scalar(el_types::base(inner)) || el_types::base(inner) is TyText;
   if !e.first_pass && !keyed && plain_items && len(items) > 0 && el_ex_into::attempt_is_dropped(e, vars) {
     left_by_the_attempt(e, vars, items, xs, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), if (r is NdVar) { v } else { froot }, inner, elm);
   } else if froot >= 0 && !el_vars::is_compiler_generated(vars, froot) && plain_items {
@@ -709,7 +711,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
 // type `tp` inherits (loft#2731, `@FR-G-Type`), or `TyVoid` when `tp` names no generic instance.
 pub fn literal_context(e: el::El, tp: ir::TypeT) -> ir::TypeT {
   if el_types::is_nullable_wrapper(e, tp) {
-    pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(tp));
+    pay = el_types::nullable_payload(e, el_types::struct_enum_def(tp));
     if pay >= 0 && el::def(e, pay).instance_of >= 0 {
       return ir::TyOptional { inner: ir::TyReference { n: pay, dep: [] } };
     }
@@ -849,7 +851,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
-        a = attr_nr(el::def(e, d), fname);
+        a = el_types::attr_nr(el::def(e, d), fname);
         if a >= 0 && fe != null {
           prev_skip = e.discovery_skipped_lambda;
           e.discovery_skipped_lambda = false;
@@ -983,7 +985,7 @@ fn second_binding(e: el::El, d: integer, field: text, now: el_ex_generic::Bindin
         if bv != v || el_types::is_unknown(first) || first is TyNull || first is TyNever || el_types::any_names_type_var(e, [first]) { continue; }
         if el_types::is_equal(e, el_types::base(first), el_types::base(t)) || el_convert::converts(e, t, first) { return ""; }
         s = el_dispatch::type_var_spelling(el::def(e, v).name);
-        return "`{el::def(e, d).name} {{ … }}` binds {s} to {el_convert::source_type_name(e, first)} through `{by[b#index]!}` and to {el_convert::source_type_name(e, t)} through `{field}` — a type variable is one type in a literal; give `{field}` a value of the same type, or give the two fields a variable each";
+        return "`{el::def(e, d).name} {{ … }}` binds {s} to {el_type_text::source_type_name(e, first)} through `{by[b#index]!}` and to {el_type_text::source_type_name(e, t)} through `{field}` — a type variable is one type in a literal; give `{field}` a value of the same type, or give the two fields a variable each";
       }
     }
   }
@@ -1061,7 +1063,7 @@ pub fn dot_variant_object(e: el::El, vars: el_vars::Vars, sla: integer, name: te
   }
   vd = if dnr >= 0 && (el::def(e, dnr).returned[0] ?? ir::TyVoid) == ir::TyEnum { n: dnr, is_ref: true, dep: [] } { el::variant_of(e, dnr, member) } else { -1 };
   f0 = if len(fields) > 0 { match e.p.nodes[fields[0]!] { SFieldInit { name: fn0 } => fn0, _ => "" } } else { "" };
-  if vd < 0 || el::def(e, vd).def_type != el::DT_ENUM_VALUE || len(el::def(e, vd).attributes) == 0 || f0 == "" || attr_nr(el::def(e, vd), f0) < 0 {
+  if vd < 0 || el::def(e, vd).def_type != el::DT_ENUM_VALUE || len(el::def(e, vd).attributes) == 0 || f0 == "" || el_types::attr_nr(el::def(e, vd), f0) < 0 {
     if !e.first_pass {
       el::error_past(e, sla, "Expect token ;");
     }
@@ -1240,7 +1242,7 @@ pub fn unnamed_function(e: el::El, name: text, t: ir::TypeT) -> boolean {
   if e.first_pass || !el_types::holds_bare_function(t) {
     return false;
   }
-  tn = display_type_name(e, t);
+  tn = el_type_text::display_type_name(e, t);
   el::error_past(e, el::past_statement(e), "field `{name}: {tn}` is a function with no default — specify it in the constructor, or give it `= <function>`");
   true
 }
@@ -1626,7 +1628,7 @@ pub fn closure_lambda_at(e: el::El, vars: el_vars::Vars, n: integer) -> integer 
 // lambda per field; a union of lambdas and a record or collection capture are refused by name.
 #long "inherited"
 pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: text, r: ir::Node, ld: integer, val: ir::Node, ft: ir::TypeT, replaces: boolean) -> ir::Node? {
-  a = attr_nr(el::def(e, hd), fname);
+  a = el_types::attr_nr(el::def(e, hd), fname);
   if a < 0 || ld < 0 {
     return null;
   }
@@ -1825,11 +1827,11 @@ pub fn merge_closure_slots(e: el::El, into: integer, attrs: vector<ir::Attribute
         }
       }
     }
-    if beside != "" && attr_nr(el::def(e, into), beside) >= 0 {
+    if beside != "" && el_types::attr_nr(el::def(e, into), beside) >= 0 {
       placed += [per_file::FillSlot { own: fa.name, at: beside }];
       continue;
     }
-    at = attr_nr(el::def(e, into), fa.name);
+    at = el_types::attr_nr(el::def(e, into), fa.name);
     slot = fa.name;
     sf = el::slot_frame(e, into, fa.name);
     other_frame = at >= 0 && frame >= 0 && sf >= 0 && sf != frame && env_variable("LOFT_NO_FRAME_CAPTURE_SLOTS") == null;
@@ -1837,7 +1839,7 @@ pub fn merge_closure_slots(e: el::El, into: integer, attrs: vector<ir::Attribute
       slot = beside;
     } else if other_frame {
       framed = "f{frame}__{fa.name}";
-      fat = attr_nr(el::def(e, into), framed);
+      fat = el_types::attr_nr(el::def(e, into), framed);
       moved += [fa.name];
       if fat >= 0 && (el::def(e, into).attributes[fat]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
         moved_to += [framed];
@@ -1873,7 +1875,7 @@ pub fn merge_closure_slots(e: el::El, into: integer, attrs: vector<ir::Attribute
 // Is field `a` of struct `d` split into its function's number and a closure child record
 // (`fn_ref_field_is_split`: a capturing lambda was assigned to it — @PLN114's split layout)?
 pub fn fn_field_split(e: el::El, d: integer, name: text) -> boolean {
-  a = attr_nr(el::def(e, d), name);
+  a = el_types::attr_nr(el::def(e, d), name);
   if a < 0 {
     return false;
   }
@@ -2092,8 +2094,8 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     pen_fit = !el_convert::struct_enum(mt) && mt is TyEnum && ht is TyEnum && el_types::is_equal(e, mt, ht);
     vec_fit = ((m is TyOptional) || !(vts[m#index]! is TyOptional)) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
     // (A keyed member takes a vector of its records too, filled in by key: loft#1675.)
-    key_vec = keyed_kind(mt) && !(mt is TyVector) && match ht { TyVector { inner: khin } => el_types::is_unknown(khin) || struct_ref(e, el_types::base(khin)) == el_types::keyed_elem(mt), _ => false };
-    key_fit = ((m is TyOptional) || !(vts[m#index]! is TyOptional)) && keyed_kind(mt) && !(mt is TyVector) && ((ht is TyNull) || key_vec || el_types::is_equal(e, el_types::without_deps(mt), el_types::without_deps(ht)));
+    key_vec = el_types::keyed_kind(mt) && !(mt is TyVector) && match ht { TyVector { inner: khin } => el_types::is_unknown(khin) || struct_ref(e, el_types::base(khin)) == el_types::keyed_elem(mt), _ => false };
+    key_fit = ((m is TyOptional) || !(vts[m#index]! is TyOptional)) && el_types::keyed_kind(mt) && !(mt is TyVector) && ((ht is TyNull) || key_vec || el_types::is_equal(e, el_types::without_deps(mt), el_types::without_deps(ht)));
     fn_fit = mt is TyFunction && ht is TyFunction;
     iter_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyIterator && ht is TyIterator;
     fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || ptr_fit || rec_fit || sen_fit || pen_fit || vec_fit || key_fit || fn_fit || iter_fit;
@@ -2250,7 +2252,7 @@ pub fn set_field(e: el::El, d: integer, a: integer, r: ir::Node, val: ir::Node) 
     },
     _ => {}
   }
-  if keyed_kind(el_types::base(at.typedef[0])) && !(el_types::base(at.typedef[0]) is TyVector) {
+  if el_types::keyed_kind(el_types::base(at.typedef[0])) && !(el_types::base(at.typedef[0]) is TyVector) {
     kkt = el_schema::keyed_type(e, el_types::without_deps(el_types::base(at.typedef[0])));
     kf = el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: kkt }]);
     kempty = match el_ir::unspan(val) {
@@ -2450,14 +2452,14 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       bnm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
       bsd = struct_ref(e, el_types::base(bt));
       bol = el_schema::out_of_line(e, btd, pl#index) && bsd >= 0;
-      plain = (bt is TyText || el_convert::plain_scalar(bt)) && read_op(bt) != "";
+      plain = (bt is TyText || el_types::plain_scalar(bt)) && read_op(bt) != "";
       // (A vector member is copied out into the local's own store, as a whole-vector bind is
       // (`lower_vec_copy_bind`): `OpAppendVector(v, OpGetField(tmp, pos, vector), row)`.)
       // (One that may be absent stays absent, `OpReplaceVector`.)
       bvec = el_types::base(bt) is TyVector;
       biter = el_types::base(bt) is TyIterator;
       btag = el_types::is_nullable_wrapper(e, bt);
-      btag_sd = if btag { el_ex_into::nullable_payload(e, el_types::struct_enum_def(bt)) } else { -1 };
+      btag_sd = if btag { el_types::nullable_payload(e, el_types::struct_enum_def(bt)) } else { -1 };
       // (On the first pass the member is still the declared `P?`, not its tagged wrapper.)
       bdecl_opt = e.first_pass && bt is TyOptional && bsd >= 0 && !bol;
       // (A struct-enum member, `(s, f) = shape(2)`: its record copied out, as a struct's is.)
@@ -2467,7 +2469,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       bsen_pl = bsen >= 0;
       btup = bt is TyTuple;
       if bnm == "" {
-        if !(plain || bvec || el_convert::plain_scalar(el_types::base(bt)) || brec_pl || bsen_pl) {
+        if !(plain || bvec || el_types::plain_scalar(el_types::base(bt)) || brec_pl || bsen_pl) {
           el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -2519,7 +2521,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         bsteps += [bpw!];
         continue;
       }
-      bkeyed = keyed_kind(el_types::base(bt));
+      bkeyed = el_types::keyed_kind(el_types::base(bt));
       if !(plain || bvec || bkeyed || biter || bol || btup || (btag && btag_sd >= 0) || bdecl_opt || bsen >= 0 || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
         el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
         return ex(ir::NdNull, ir::TyVoid);
@@ -2536,7 +2538,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       el_vars::drop_use(vars, bv);
       // (A vector member is a bind of a vector like any other: its definitions stand from here.)
       if bvec && e.first_pass {
-        el_ex_bind::first_vector_bind(e, vars, bv, bt, el_ex_null::node_start(e, rhs!));
+        el_ex_bind::first_vector_bind(e, vars, bv, bt, el_syntax_text::node_start(e, rhs!));
       }
       el_vars::set_defined(vars, bv);
       if plain {
@@ -2700,7 +2702,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     srec_pl = struct_ref(e, etb) >= 0 && !(et is TyOptional);
     svec_pl = (etb is TyVector) && !(et is TyOptional);
     // (A plain enum member, `(c, n) = pick(8)`, is its byte, bound as a scalar is.)
-    if nm == "" && (el_convert::plain_scalar(etb) || (etb is TyText) || etb is TyFunction || srec_pl || svec_pl) {
+    if nm == "" && (el_types::plain_scalar(etb) || (etb is TyText) || etb is TyFunction || srec_pl || svec_pl) {
       px = el_ex_assign::expression(e, vars, pl);
       if e.first_pass {
         continue;
@@ -2756,7 +2758,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       steps += [pw!];
       continue;
     }
-    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || etb is TyTuple || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb) || etb is TyFunction || etb is TyIterator || match etb { TyEnum { is_ref: dper } => !dper, _ => false }) {
+    if nm == "" || !(el_types::plain_scalar(etb) || etb is TyText || etb is TyTuple || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb) || etb is TyFunction || etb is TyIterator || match etb { TyEnum { is_ref: dper } => !dper, _ => false }) {
       el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -2765,7 +2767,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     if (etb is TyVector) && e.first_pass {
-      el_ex_bind::first_vector_bind(e, vars, v, etb, el_ex_null::node_start(e, rhs!));
+      el_ex_bind::first_vector_bind(e, vars, v, etb, el_syntax_text::node_start(e, rhs!));
     }
     el_vars::set_defined(vars, v);
     // A declared local takes the member as its `=` does — converted, a narrow one checked
@@ -2773,7 +2775,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     // type its author declared.
     if vars.annotated.contains(v) && !(el_vars::tp(vars, v) == et) && !(el_types::base(et) is TyText && el_types::is_equal(e, el_vars::tp(vars, v), et)) {
       dt = el_vars::tp(vars, v);
-      if !el_convert::plain_scalar(el_types::base(dt)) {
+      if !el_types::plain_scalar(el_types::base(dt)) {
         el::refuse(e, "a destructure into a declared local of another type");
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -2821,14 +2823,14 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     read = if declared_scalar && constant { match el_ir::unspan(x.code) { NdTuple { items } => items[i]!, _ => ir::NdNull } } else if member != null { member!.code } else { ir::NdTupleGet { var: tmp, idx: i } };
     // A member binds as its own type binds (@C64, @C65): a collection read off an owned tuple
     // local is copied, anything else is read where it lives.
-    if ((owned_base && el_types::is_collection(etb) && !keyed_kind(etb)) || (named_tuple && etb is TyTuple)) && !e.first_pass {
+    if ((owned_base && el_types::is_collection(etb) && !el_types::keyed_kind(etb)) || (named_tuple && etb is TyTuple)) && !e.first_pass {
       ocp = el_ex_tuple::member_owned_copy(e, vars, tmp, read, et);
       if ocp != null {
         read = ocp!.code;
         _ = el_vars::change_var_type(e, vars, v, ocp!.tp);
       }
     }
-    if !e.first_pass && keyed_kind(etb) {
+    if !e.first_pass && el_types::keyed_kind(etb) {
       steps += keyed_member_bind(e, vars, v, ir::NdTupleGet { var: tmp, idx: i }, et);
       continue;
     }

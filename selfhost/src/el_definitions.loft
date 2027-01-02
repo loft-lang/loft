@@ -85,6 +85,7 @@ use el_ex_substitute;
 use abstract_alias;
 use el_ex_return;
 use el_link_records;
+use el_type_text;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -229,7 +230,7 @@ fn settle_swept_returns(e: el::El, stubbed: vector<integer>) {
       named = match ret { TyOptional { inner } => inner, _ => ret };
     }
     df = el::def(e, d);
-    if df.def_type != el::DT_FUNCTION || df.rust != "" || df.returned_ref || !takes_ret_buffer(e, named) || el_ex_base::attr_nr(df, "__retbuf") >= 0 {
+    if df.def_type != el::DT_FUNCTION || df.rust != "" || df.returned_ref || !takes_ret_buffer(e, named) || el_types::attr_nr(df, "__retbuf") >= 0 {
       continue;
     }
     a = el::attribute("__retbuf", el_types::without_deps(named));
@@ -626,7 +627,7 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
               for id_fg in 0..len(e.b.data.definitions) {
                 if el::def(e, id_fg).instance_of == fgs.fn_nr && len(el::def(e, id_fg).instance_args) == len(fgs_tps) {
                   fgs_binds = [for tpi in 0..len(fgs_tps) { el_types::TypeBinding { holder: fgs_tps[tpi]!, bound: e.b.data.definitions[id_fg]!.instance_args[tpi]! } }];
-                  fgs_ia = el_ex_base::attr_nr(el::def(e, id_fg), fgs_anm);
+                  fgs_ia = el_types::attr_nr(el::def(e, id_fg), fgs_anm);
                   if fgs_ia >= 0 {
                     e.b.data.definitions[id_fg].attributes[fgs_ia].typedef = [el_schema::close_open(e, ra_fg!, fgs_binds)];
                   }
@@ -654,7 +655,7 @@ fn settle_forward_return(e: el::El, f: integer, stub: integer, inst: integer) {
   if rr != null {
     e.b.data.definitions[f].returned = [rr!];
   }
-  buf = el_ex_base::attr_nr(el::def(e, f), "__retbuf");
+  buf = el_types::attr_nr(el::def(e, f), "__retbuf");
   if buf >= 0 {
     rb = rewrite_unknown(e.b.data.definitions[f]!.attributes[buf]!.typedef[0] ?? ir::TyVoid, stub, e.b.data.definitions[inst]!.returned[0] ?? ir::TyVoid);
     if rb != null {
@@ -1367,7 +1368,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               rtd = -2;
             }
             if !rok && !e.first_pass && len(bad_els) > 0 {
-              bad_nm = el_convert::source_type_name(e, bad_els[0]!);
+              bad_nm = el_type_text::source_type_name(e, bad_els[0]!);
               el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "a `&` reference tuple cannot hold a `{bad_nm}` element — a nullable, fn-ref or nested-tuple element has no record form the reference can address; take the tuple by value and return a new one, or use a struct");
             } else if rtd == -1 && rok {
               e.pending_param_stubs = saved_pps;
@@ -1408,7 +1409,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           // (A function's name, declared above, is a number each call site replays; one declared
           // below is hoisted, `forward_call`, and names no parameter.)
           names_fn = el_types::base(t!) is TyFunction && e.p.nodes[init!] is SName;
-          heap_default = !names_fn && !el_convert::plain_scalar(el_types::base(t!)) && !(el_types::base(t!) is TyText) && !(el_types::base(t!) is TyTuple) && !(el_types::base(t!) is TyEnum && match el_types::base(t!) { TyEnum { is_ref } => !is_ref, _ => false });
+          heap_default = !names_fn && !el_types::plain_scalar(el_types::base(t!)) && !(el_types::base(t!) is TyText) && !(el_types::base(t!) is TyTuple) && !(el_types::base(t!) is TyEnum && match el_types::base(t!) { TyEnum { is_ref } => !is_ref, _ => false });
           // (A value of the type variable itself is replayed as the plain name it is.)
           if match el_types::base(t!) { TyReference { n: hvn } => el_types::is_type_var_placeholder(e, hvn), _ => false } && !el_def_fields::builds_value(e, init!) {
             heap_default = false;
@@ -1760,7 +1761,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           return "";
         }
         rt = if rtd0 < 0 { t! } else if t! is TyOptional { ir::TyOptional { inner: ir::TyReference { n: rtd0, dep: [] } } } else { ir::TyReference { n: rtd0, dep: [] } };
-      } else if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
+      } else if el_types::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
         rt = ir::TyRefVar { inner: t! };
       } else {
         rt = t!;
@@ -1948,7 +1949,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       d = e.context;
       // (The header sweep reserves none for a result whose type is declared further down: the body
       // sweep does, so a caller read after this body hands its buffer over on this pass too.)
-      if swept < 0 || el_ex_base::attr_nr(el::def(e, d), "__retbuf") < 0 {
+      if swept < 0 || el_types::attr_nr(el::def(e, d), "__retbuf") < 0 {
         a = el::attribute("__retbuf", el_types::without_deps(rp));
         a.hidden = true;
         a.name_made = true;
@@ -1995,7 +1996,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     vars.start_ret_deps = el_types::deps(e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid);
     // (The return buffer the first pass held back from the result is named before the body.)
     if !e.first_pass && e.owed_buffer.contains(e.context) {
-      oba = el_ex_base::attr_nr(el::def(e, e.context), "__retbuf");
+      oba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
       oret = e.b.data.definitions[e.context]!.returned[0] ?? ir::TyVoid;
       if oba >= 0 && !el_types::deps(oret).contains(oba) {
         e.b.data.definitions[e.context].returned = [el_types::with_deps(oret, el_types::deps(oret) + [oba])];
@@ -2116,7 +2117,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       if el_convert::struct_enum(ib) || (ib is TyReference) && !starts_with(el::def(e, match ib { TyReference { n: rdn } => rdn, _ => 0 }).name, "__tuple<") {
         ds: vector<integer> = [];
         for tv in el_types::deps(vars.tail_tp[0] ?? ir::TyVoid) {
-          pa = if tv >= 0 && tv < len(vars.vars) && vars.vars[tv]!.argument { el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, tv)) } else { -1 };
+          pa = if tv >= 0 && tv < len(vars.vars) && vars.vars[tv]!.argument { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, tv)) } else { -1 };
           if pa >= 0 && !ds.contains(pa) {
             ds += [pa];
           }
@@ -2460,11 +2461,11 @@ fn c_binding(e: el::El, d: integer, name: text, args: vector<text>, at: integer)
     if !starts_with(pa.name, "__") && !starts_with(pa.name, "#") {
       pt = pa.typedef[0] ?? ir::TyVoid;
       params += [pt];
-      names += [el_ex_base::display_type_name(e, pt)];
+      names += [el_type_text::display_type_name(e, pt)];
     }
   }
   ret = el::def(e, d).returned[0] ?? ir::TyVoid;
-  for problem in c_signature::check(sig, params, names, ret, el_ex_base::display_type_name(e, ret), name == "c_twin") {
+  for problem in c_signature::check(sig, params, names, ret, el_type_text::display_type_name(e, ret), name == "c_twin") {
     el::diag_error(e, at, "#c \"{symbol}\": {problem}");
   }
 }
@@ -2493,7 +2494,7 @@ fn widen_captured_fn_halves(e: el::El, vars: el_vars::Vars) {
         continue;
       }
       slot = half[..size(half) - 6];
-      if el_ex_base::attr_nr(el::def(e, rec), slot) < 0 {
+      if el_types::attr_nr(el::def(e, rec), slot) < 0 {
         continue;
       }
       v = el_rebind::var_by_own_name(vars, captured_by_slot(e, lam, slot));
@@ -2571,7 +2572,7 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
       }
       atp = el_types::base(a.typedef[0] ?? ir::TyVoid);
       v = el_rebind::var_by_own_name(vars, a.name);
-      if atp is TyFunction && v >= 0 && vars.vars[v]!.argument && el_ex_base::attr_nr(el::def(e, rec), "{a.name}__clos") >= 0 {
+      if atp is TyFunction && v >= 0 && vars.vars[v]!.argument && el_types::attr_nr(el::def(e, rec), "{a.name}__clos") >= 0 {
         fr = el::made_nr(e, "__fn_record");
         if fr < 0 {
           fr = el::add_made_def(e, "__fn_record", ir::Position { ..el::def(e, rec).position }, el::DT_STRUCT);
@@ -2616,7 +2617,7 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
         continue;
       }
       base = cname[0..len(cname) - 6];
-      if el_ex_base::attr_nr(el::def(e, rec), base) < 0 {
+      if el_types::attr_nr(el::def(e, rec), base) < 0 {
         continue;
       }
       v_nr = el_rebind::var_by_own_name(vars, base);
@@ -3406,7 +3407,7 @@ pub fn add_made_fn(e: el::El, key: text, name: text, arguments: vector<Argument>
 fn answered_by_form(name: text, receiver: ir::TypeT) -> boolean {
   t = el_types::base(el_types::peel_link(receiver));
   if name == "map" || name == "filter" || name == "reduce" {
-    return t is TyIterator || el_ex_base::keyed_kind(t);
+    return t is TyIterator || el_types::keyed_kind(t);
   }
   name == "len" && t is TyIndex
 }
@@ -3553,7 +3554,7 @@ fn withdraw_written_text_buffers(e: el::El, vars: el_vars::Vars, d: integer) {
     if v < 0 || !(el_vars::tp(vars, v) is TyRefVar) {
       continue;
     }
-    a = el_ex_base::attr_nr(el::def(e, d), sb.name);
+    a = el_types::attr_nr(el::def(e, d), sb.name);
     if a < 0 {
       continue;
     }

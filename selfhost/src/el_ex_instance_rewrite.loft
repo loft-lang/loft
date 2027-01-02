@@ -17,7 +17,6 @@ use fold;
 use el_vars;
 use el_types;
 use el_schema;
-use el_convert;
 use frame;
 use el_length;
 use el_par;
@@ -85,7 +84,7 @@ pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
   if nullable_form(e, bound) {
     return true;
   }
-  if bound is TyOptional && !el_convert::plain_scalar(b) && !(b is TyText) && !(b is TyEnum) {
+  if bound is TyOptional && !el_types::plain_scalar(b) && !(b is TyText) && !(b is TyEnum) {
     return false;
   }
   el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && (struct_ref(e, b) >= 0 || match b { TyReference { n: vdn } => vdn > 0 && el::def(e, vdn).def_type == el::DT_ENUM_VALUE && len(el::def(e, vdn).attributes) > 0, _ => false })) || b is TyVector || b is TyTuple || b is TyFunction
@@ -748,7 +747,7 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
     ai = a#index;
     // (A keyed parameter beside a view of this frame's own store: the return is owned, so every
     // leaf is.)
-    if !a.hidden && ai < len(vars.vars) && vars.vars[ai].argument && (el_types::base(el_vars::tp(vars, ai)) is TyVector || (views && keyed_kind(el_types::base(el_vars::tp(vars, ai))))) && yields_var(bl.operators, ai) {
+    if !a.hidden && ai < len(vars.vars) && vars.vars[ai].argument && (el_types::base(el_vars::tp(vars, ai)) is TyVector || (views && el_types::keyed_kind(el_types::base(el_vars::tp(vars, ai))))) && yields_var(bl.operators, ai) {
       yielded += [ai];
     }
   }

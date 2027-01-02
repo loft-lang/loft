@@ -25,7 +25,6 @@ use own;
 use el_ex_assign;
 use el_ex_call;
 use el_ex_format;
-use el_ex_null;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_for;
@@ -47,6 +46,7 @@ use el_ex_object;
 use el_ex_proof;
 use el_diag;
 use el_ex_builtin;
+use el_syntax_text;
 
 // `parse_key`'s partial-key test: fewer keys than an ordered collection of several keys has.
 fn partial_key(ct: ir::TypeT, keys: vector<integer>) -> boolean {
@@ -62,7 +62,7 @@ fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRa
       }
       rv = match e.p.nodes[be!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
       rd = if rv < 0 || (el_types::unlink(el_vars::tp(vars, rv)) is TyOptional) { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
-      fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
+      fa = if rd < 0 { -1 } else { el_types::attr_nr(el::def(e, rd), fname) };
       if fa < 0 || len(el::def(e, rd).attributes[fa]!.typedef) == 0 {
         return null;
       }
@@ -194,7 +194,7 @@ fn declared_answer(e: el::El, n: integer) -> ir::TypeT {
         return ir::TyVoid;
       }
       sd = struct_ref(e, declared_answer(e, be!));
-      fa = if sd < 0 { -1 } else { attr_nr(el::def(e, sd), name) };
+      fa = if sd < 0 { -1 } else { el_types::attr_nr(el::def(e, sd), name) };
       if fa < 0 { ir::TyVoid } else { el::def(e, sd).attributes[fa]!.typedef[0] ?? ir::TyVoid }
     },
     _ => ir::TyVoid
@@ -250,7 +250,7 @@ fn field_path_type(e: el::El, vars: el_vars::Vars, n: integer) -> ir::TypeT {
     },
     SMember { e: be, name: fname, call: _ } => {
       d = if be == null { -1 } else { struct_ref(e, el_types::base(field_path_type(e, vars, be!))) };
-      a = if d < 0 { -1 } else { attr_nr(el::def(e, d), fname) };
+      a = if d < 0 { -1 } else { el_types::attr_nr(el::def(e, d), fname) };
       if a < 0 { ir::TyVoid } else { el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid }
     },
     _ => ir::TyVoid
@@ -301,7 +301,7 @@ fn bounds(e: el::El, vars: el_vars::Vars, ct: ir::TypeT, el_d: integer, keys: ve
   names = el_types::key_names(ct);
   key_d = if el_d < 0 { -1 } else { el_types::key_bearing_def(e, el_d) };
   for k in keys {
-    a = if key_d < 0 { -1 } else { attr_nr(el::def(e, key_d), names[k#index] ?? "") };
+    a = if key_d < 0 { -1 } else { el_types::attr_nr(el::def(e, key_d), names[k#index] ?? "") };
     kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
     if kt is TyTuple {
       el::refuse(e, "a key range over a tuple key");
@@ -309,7 +309,7 @@ fn bounds(e: el::El, vars: el_vars::Vars, ct: ir::TypeT, el_d: integer, keys: ve
     }
     kv = el_ex_vector::key_value(e, vars, k, kt);
     if kv.code == null {
-      el::diag_error(e, el_ex_null::node_start(e, k), "Invalid index key");
+      el::diag_error(e, el_syntax_text::node_start(e, k), "Invalid index key");
     }
     out += [kv.code ?? ir::NdNull];
   }

@@ -21,7 +21,6 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_base;
 use ir_vr_shape;
 use el_trace;
 use call_groups;
@@ -145,7 +144,7 @@ fn flow_local(e: el::El, vars: el_vars::Vars, w: AnswerWalk, from: integer, n: i
   w.stood += [LocalStep { var: n, step: to }];
   edge(w, from, to, callee, slot);
   df = el::def(e, w.flow.caller);
-  a = el_ex_base::attr_nr(df, el_vars::name_of(vars, n));
+  a = el_types::attr_nr(df, el_vars::name_of(vars, n));
   if a >= 0 && !df.attributes[a]!.hidden {
     w.flow.params += [el::AnswerParam { step: to, param: a }];
   }
@@ -361,7 +360,7 @@ fn answers_the_buffer(e: el::El, vars: el_vars::Vars, df: ir::Definition, v: ir:
     NdInsert { items } => len(items) > 0 && answers_the_buffer(e, vars, df, items[-1]!),
     NdIf { t, f } => answers_the_buffer(e, vars, df, t) && answers_the_buffer(e, vars, df, f),
     NdVar { n } => {
-      a = if n >= 0 && n < len(vars.vars) { el_ex_base::attr_nr(df, el_vars::name_of(vars, n)) } else { -1 };
+      a = if n >= 0 && n < len(vars.vars) { el_types::attr_nr(df, el_vars::name_of(vars, n)) } else { -1 };
       a >= 0 && df.attributes[a]!.hidden && len(el_types::deps(vars.vars[n]!.type_def[0] ?? ir::TyVoid)) == 0
     },
     NdCall { def_nr } => def_nr >= 0 && el::def(e, def_nr).name == "OpNullRefSentinel",

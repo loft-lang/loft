@@ -37,6 +37,8 @@ use el_ex_iter_attr;
 use el_ex_literal;
 use el_ex_substitute;
 use el_ex_pattern;
+use el_type_text;
+use el_syntax_text;
 
 // `Parser::literal_walk` (`@FR-R-LiteralWalk`): a `for` over a literal of 1 to 16 scalar items
 // walks them without the vector — each item into its own `_lit_N` before the loop, the index
@@ -281,7 +283,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   // its variant number without an `as` — refused at the range, naming the cure.
   if !open && el_types::base(l.tp) is TyInteger && !(h.tp is TyOptional) && el_convert::plain_enum(el_types::base(h.tp)) {
     if !e.first_pass {
-      el::diag_error(e, e.p.nodes[source].at, "a range of `{el_convert::source_type_name(e, el_types::base(l.tp))}` ends at a `{el_convert::source_type_name(e, el_types::base(h.tp))}`{el_convert::enum_number_cure(e, h.tp, l.tp)}");
+      el::diag_error(e, e.p.nodes[source].at, "a range of `{el_type_text::source_type_name(e, el_types::base(l.tp))}` ends at a `{el_type_text::source_type_name(e, el_types::base(h.tp))}`{el_convert::enum_number_cure(e, h.tp, l.tp)}");
     }
     return null;
   }
@@ -598,7 +600,7 @@ pub fn fields_for(e: el::El, vars: el_vars::Vars, h: ForHead, name: text) -> Ex 
   if sd < 0 {
     if !e.first_pass {
       if sv >= 0 && !el_types::is_unknown(el_vars::tp(vars, sv)) {
-        el::diag_error(e, -1, "#fields requires a struct variable, got {el_convert::source_type_name(e, el_vars::tp(vars, sv))}");
+        el::diag_error(e, -1, "#fields requires a struct variable, got {el_type_text::source_type_name(e, el_vars::tp(vars, sv))}");
         return ex(ir::NdNull, ir::TyVoid);
       }
       el::refuse(e, "a `#fields` walk of something other than a struct local");
@@ -733,7 +735,7 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, binds
                   } else {
                     el_types::peel_link(el_schema::close_open(e, ir::TyReference { n: holder, dep: [] }, binds))
                   };
-                  el::diag_error(e, -1, "#fields requires a struct variable, got {el_convert::source_type_name(e, concrete_f)}");
+                  el::diag_error(e, -1, "#fields requires a struct variable, got {el_type_text::source_type_name(e, concrete_f)}");
                 }
                 return ir::NdNull;
               }
@@ -876,7 +878,7 @@ pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node
   c = el_ex_assign::expression(e, vars, filter!);
   vars.capture_ok = false;
   el_ex_if::refuse_negated_captures(e, vars, filter!);
-  t = el_ex_pattern::condition(e, vars, c, "the filter of a loop", el_ex_null::node_start(e, filter!));
+  t = el_ex_pattern::condition(e, vars, c, "the filter of a loop", el_syntax_text::node_start(e, filter!));
   if t == null {
     el::refuse(e, "a `for` filter that is not a boolean: {el_types::type_kind(c.tp)}");
     return null;
@@ -964,7 +966,7 @@ pub fn check_loop_source_write(e: el::El, vars: el_vars::Vars, at: integer, to: 
     return;
   }
   ft_base = el_types::base(el_types::peel_link(f_type));
-  if op != "=" && (ft_base is TyVector || keyed_kind(ft_base)) {
+  if op != "=" && (ft_base is TyVector || el_types::keyed_kind(ft_base)) {
     return;
   }
   tgt = el_ir::unspan(to);
@@ -981,7 +983,7 @@ pub fn check_loop_source_write(e: el::El, vars: el_vars::Vars, at: integer, to: 
       matched = false;
       for _ in 0..32 {
         cu = el_ir::unspan(cur);
-        if same_expression(cu, tgt) {
+        if el_ir::same_expression(cu, tgt) {
           matched = true;
           break;
         }

@@ -9,8 +9,8 @@ use el;
 use el_ir;
 use el_types;
 use el_ex_base;
-use el_ex_null;
 use el_convert;
+use el_syntax_text;
 
 // `Parser::note_whole_division`: the operator at token `at` divided the values of `l` and `r`, and the division became
 // `x`.  Two constants that divide without a remainder lose nothing.
@@ -34,8 +34,8 @@ pub fn note_division(e: el::El, at: integer, l: integer, r: integer, x: el_ex_ba
   e.whole_divisions += [el::WholeDivision {
     at: el::pos_at(e, at),
     sign: at,
-    left: el_ex_null::source_between(e, el_ex_null::node_start(e, l), at),
-    right: el_ex_null::source_between(e, el_ex_null::node_start(e, r), el::after_node(e, r)),
+    left: el_syntax_text::source_between(e, el_syntax_text::node_start(e, l), at),
+    right: el_syntax_text::source_between(e, el_syntax_text::node_start(e, r), el::after_node(e, r)),
     nullable: x.tp is TyOptional
   }];
 }

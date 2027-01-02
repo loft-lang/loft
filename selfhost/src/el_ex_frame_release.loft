@@ -78,7 +78,7 @@ fn record_frame_release(e: el::El, vars: el_vars::Vars, d_nr: integer, rec: ir::
         }
       },
       _ => {
-        if keyed_kind(b) && !(b is TyVector) {
+        if el_types::keyed_kind(b) && !(b is TyVector) {
           field = el::cl(e, "OpGetField", [rec, ir::NdInt { n: at }, ir::NdInt { n: content }]);
           if !keyed_frame_release(e, vars, field, b, ops) {
             return false;
@@ -116,7 +116,7 @@ fn vector_frame_release(e: el::El, vars: el_vars::Vars, vec: ir::Node, elm: ir::
 pub fn keyed_frame_release(e: el::El, vars: el_vars::Vars, coll: ir::Node, coll_tp0: ir::TypeT, ops: vector<ir::Node>) -> boolean {
   ct = el_types::without_deps(el_types::base(coll_tp0));
   content = el_types::keyed_elem(ct);
-  if content < 0 || !(keyed_kind(ct) && !(ct is TyVector)) {
+  if content < 0 || !(el_types::keyed_kind(ct) && !(ct is TyVector)) {
     return false;
   }
   snap = if ct is TyHash { "n_hash_unsorted" } else if ct is TyRadix || ct is TyTrie { "n_radix_sorted" } else { "" };

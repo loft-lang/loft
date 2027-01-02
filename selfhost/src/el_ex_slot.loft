@@ -25,6 +25,7 @@ use el_ex_name;
 use el_ex_into;
 use el_ex_report;
 use scope_join_rewrite;
+use el_type_text;
 
 // `held_slot` (`@FR-E-Once`): a slot's write names its place once per step — the clear, the tag, the
 // payload.  A place whose address runs code (`v[next(c)] = x`, `at(h) = null`) runs it once: an index
@@ -83,7 +84,7 @@ fn nullable_slot_write_of(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref
     write = nullable_slot_write_of(e, vars, syn, held!, source, fresh);
     return ir::NdInsert { items: steps + [write] };
   }
-  sd = el_ex_into::nullable_payload(e, syn);
+  sd = el_types::nullable_payload(e, syn);
   homed = el_schema::payload_has_home(e, sd);
   kt = el::def(e, syn).known_type;
   some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
@@ -212,7 +213,7 @@ fn projected_root(e: el::El, n: ir::Node) -> integer {
 // `emit_nullable_slot_write` (@PLN25): `value` held in a work-ref, then written through
 // `nullable_slot_write_from`.
 pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, value: ir::Node, fresh: boolean = false) -> vector<ir::Node> {
-  sd = el_ex_into::nullable_payload(e, syn);
+  sd = el_types::nullable_payload(e, syn);
   // `@FR-H-Move` — a member of the temporary a tuple is converted through is a read with nothing to
   // run twice, and it names the record the write takes over: named by a stash, the converted tuple's
   // record kept its own release beside the slot's (loft#3524).  A tuple of the program keeps the
@@ -240,7 +241,7 @@ pub fn nullable_item_write(e: el::El, vars: el_vars::Vars, syn: integer, to: ir:
   if el_types::is_nullable_wrapper(e, given) && el_types::struct_enum_def(el_types::base(given)) == syn {
     return if e.first_pass { [] } else { [el::cl(e, "OpCopyRecord", [x.code, to, ir::NdInt { n: el::def(e, syn).known_type + 16384 }])] };
   }
-  if struct_ref(e, el_types::base(given)) != el_ex_into::nullable_payload(e, syn) {
+  if struct_ref(e, el_types::base(given)) != el_types::nullable_payload(e, syn) {
     return null;
   }
   return if e.first_pass { [] } else { nullable_slot_write(e, vars, syn, to, x.code, fresh: true) };
@@ -340,7 +341,7 @@ fn all_mints(vars: el_vars::Vars, holders: vector<integer>) -> boolean {
 // literal is built as the plain record it is instead: the write then moves that record, where a payload
 // read out of the wrapper stayed the wrapper's to release as well.  Null for anything else.
 fn plain_literal(e: el::El, vars: el_vars::Vars, syn: integer, value: ir::Node) -> ir::Node? {
-  sd = el_ex_into::nullable_payload(e, syn);
+  sd = el_types::nullable_payload(e, syn);
   ops = match el_ir::unspan(value) { NdBlock { block } => if block[0].name == "NullableSome" { block[0].operators } else { return null; }, _ => return null };
   if e.first_pass || len(ops) < 4 || !scope_join_rewrite::child_write_moves() || !el_types::owns_droppable(e, sd, []) {
     return null;
@@ -385,7 +386,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
     return ex(enum_slot_read(e, x.code, x.tp, vars), x.tp);
   }
   some_d = el::variant_of(e, syn, "Some");
-  sd = el_ex_into::nullable_payload(e, syn);
+  sd = el_types::nullable_payload(e, syn);
   // `@FR-N-Guard` — a variable that views the slot (a `for` over a `vector<S?>`) and that a guard
   // proved present reads as `S`; the read still asks the tag.
   proven = match el_ir::unspan(x.code) { NdVar { n: pv } => vars.present.contains(pv), _ => false };
@@ -436,7 +437,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
 
 // Is a value typed `at` a tagged `__nullable<S>` slot meeting a dense `S`?
 pub fn tagged_for_dense(e: el::El, at: ir::TypeT, to: ir::TypeT) -> boolean {
-  el_types::is_nullable_wrapper(e, at) && match to { TyReference { n } => n >= 0 && n == el_ex_into::nullable_payload(e, el_types::struct_enum_def(at)), _ => false }
+  el_types::is_nullable_wrapper(e, at) && match to { TyReference { n } => n >= 0 && n == el_types::nullable_payload(e, el_types::struct_enum_def(at)), _ => false }
 }
 
 // `convert`'s tagged source (`@FR-L-Null-Which`, `@FR-N-Store`): a tagged slot stored where a
@@ -466,7 +467,7 @@ pub fn record_item(e: el::El, vars: el_vars::Vars, raw: Ex, to: ir::TypeT, nth: 
     return x;
   }
   if !e.first_pass {
-    cure = el_convert::null_cure(e, vars, x.code, what, el_convert::source_type_name(e, el_types::base(x.tp)), false);
+    cure = el_convert::null_cure(e, vars, x.code, what, el_type_text::source_type_name(e, el_types::base(x.tp)), false);
     _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), to, what, e.at, cure_for: cure, never_error: true);
   }
   ex(x.code, el_types::base(x.tp))
@@ -602,7 +603,7 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
 // payload, or the absent record (`@FR-L-Null-Tag`).
 pub fn nullable_member_read(e: el::El, slot: ir::Node, wt: ir::TypeT) -> ir::Node {
   syn = el_types::struct_enum_def(wt);
-  sd = el_ex_into::nullable_payload(e, syn);
+  sd = el_types::nullable_payload(e, syn);
   some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
   nullable_pick(e, slot, el_schema::field_position(e, some_kt, "payload"), el::def(e, sd).known_type, homed: el_schema::payload_has_home(e, sd))
 }
@@ -623,7 +624,7 @@ pub fn nullable_pick(e: el::El, slot: ir::Node, payload_pos: integer, s_kt: inte
 // nothing and mints nothing.  Anything but a plain literal of `S` is refused by name.
 pub fn nullable_some_literal(e: el::El, vars: el_vars::Vars, syn: integer, node: integer) -> ir::Node? {
   some_d = el::variant_of(e, syn, "Some");
-  sd = el_ex_into::nullable_payload(e, syn);
+  sd = el_types::nullable_payload(e, syn);
   fields = match e.p.nodes[node] { SStructLit { fields: lf } => lf, _ => [] };
   el_ex_literal::name_fields(e, sd, fields);
   if e.first_pass {

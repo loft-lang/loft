@@ -40,7 +40,6 @@ use el_given_closure;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_store;
-use el_ex_null;
 use el_ex_operator;
 use el_ex_if;
 use el_ex_match;
@@ -57,7 +56,6 @@ use el_ex_vector;
 use el_ex_name;
 use el_ex_walk;
 use binds;
-use el_ex_into;
 use el_ex_bind;
 use opt_length;
 use el_ex_proof;
@@ -71,6 +69,8 @@ use el_ex_substitute;
 use el_ex_slot;
 use diagnostics;
 use el_ex_closure;
+use el_type_text;
+use el_syntax_text;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
@@ -115,7 +115,7 @@ fn collect_declared_defs(t: ir::TypeT, out: &vector<integer>) {
 // loft#2435: the pair may sit inside a former (`vector<Fill>`); the message names both declarations.
 // loft#1094: two definitions that render one name are told apart by where each is declared.
 pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT, ctx_s: text, sn_tok: integer) -> boolean {
-  if display_type_name(e, want_tp) != display_type_name(e, have_tp) {
+  if el_type_text::display_type_name(e, want_tp) != el_type_text::display_type_name(e, have_tp) {
     return false;
   }
   snp = same_named_pair(e, want_tp, have_tp);
@@ -126,7 +126,7 @@ pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT,
     want_nr = snp[0]!;
     // `@C101`: where one of the pair is the standard library's, the error adds the cure, write `std::X`.
     have_nr = snp[1]!;
-    want_s = display_type_name(e, want_tp);
+    want_s = el_type_text::display_type_name(e, want_tp);
     named_s = if want_nr == el_ex_substitute::type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
     former_s = if want_nr == el_ex_substitute::type_def_nr(e, want_tp) { "" } else { "`{want_s}` with " };
     std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
@@ -390,7 +390,7 @@ pub fn materialize_collection(e: el::El, vars: el_vars::Vars, code: ir::Node, t:
   param = el_types::without_deps(el_types::base(t));
   tmp = el_vars::create_unique(vars, "__blk_val", param);
   el_vars::set_defined(vars, tmp);
-  if keyed_kind(param) && !(param is TyVector) {
+  if el_types::keyed_kind(param) && !(param is TyVector) {
     if e.first_pass {
       return ex(code, el_vars::tp(vars, tmp));
     }
@@ -437,7 +437,7 @@ fn empty_arg_syntax(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> 
 // The first token of argument `i`, the call's own where the argument has no syntax.
 fn argument_at(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> integer {
   sn = argument_syntax(e, vars, i, pname);
-  if sn >= 0 { el_ex_null::node_start(e, sn) } else { e.at }
+  if sn >= 0 { el_syntax_text::node_start(e, sn) } else { e.at }
 }
 
 // `Parser::call` (loft#2146): an argument linked through a slot is stored back once the call
@@ -479,7 +479,7 @@ fn arg_start(e: el::El, sn: integer) -> integer {
     return -1;
   }
   xn = match e.p.nodes[sn] { SArg { e: ae } => ae ?? -1, _ => sn };
-  if xn >= 0 { el_ex_null::node_start(e, xn) } else { -1 }
+  if xn >= 0 { el_syntax_text::node_start(e, xn) } else { -1 }
 }
 
 pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>, callback: boolean = false) -> Ex? {
@@ -770,7 +770,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // parameter's hint — its `_vec_N` and `_elm_N` minted there.)
     // (An empty `[]` given a KEYED parameter is that collection, empty, in a `__kvb_N` of its own —
     // `parse_vector` under the parameter's keyed type, on both passes.)
-    if el_ex_literal::is_empty_literal(arg) && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) {
+    if el_ex_literal::is_empty_literal(arg) && el_types::keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) {
       if !starts_with(el::def(e, d).name, "i_") {
         kas = empty_arg_syntax(e, vars, a#index, a.name);
         if kas >= 0 {
@@ -859,7 +859,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           if !(p_inner is TyOptional) {
             cn_a = el_dispatch::original_name(def.name);
             what_a = "parameter {a#index + 1} of `{cn_a}`";
-            cure_a = if e.first_pass { "" } else { el_convert::null_cure(e, vars, arg, what_a, el_convert::source_type_name(e, ain), true) };
+            cure_a = if e.first_pass { "" } else { el_convert::null_cure(e, vars, arg, what_a, el_type_text::source_type_name(e, ain), true) };
             _ = el_convert::nstore_unwrap_report(e, ain, p_inner, what_a, argument_at(e, vars, a#index, a.name), cure_for: cure_a, code: arg);
           }
         },
@@ -907,7 +907,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           if !(pt is TyOptional) {
             cn_r = el_dispatch::original_name(def.name);
             what_r = "parameter {a#index + 1} of `{cn_r}`";
-            cure_r = if e.first_pass { "" } else { el_convert::null_cure(e, vars, arg, what_r, el_convert::source_type_name(e, rin), true) };
+            cure_r = if e.first_pass { "" } else { el_convert::null_cure(e, vars, arg, what_r, el_type_text::source_type_name(e, rin), true) };
             _ = el_convert::nstore_unwrap_report(e, rin, pt, what_r, argument_at(e, vars, a#index, a.name), cure_for: cure_r, code: arg);
           }
         },
@@ -949,7 +949,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     // `convert`'s tagged arm (`@FR-L-Null-Tag`): a `__nullable<S>` slot handed to an
     // `S?` parameter is read through its tag, so absence arrives as the reference null.
-    if el_types::is_nullable_wrapper(e, at) && pt is TyOptional && struct_ref(e, el_types::base(pt)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(at)) {
+    if el_types::is_nullable_wrapper(e, at) && pt is TyOptional && struct_ref(e, el_types::base(pt)) == el_types::nullable_payload(e, el_types::struct_enum_def(at)) {
       if e.first_pass {
         conv += [arg];
         continue;
@@ -1022,9 +1022,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         continue;
       }
       conv += [c!];
-    } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
+    } else if takes(e, pt, at) && !(el_types::plain_scalar(pt) && el_types::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && !(display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(el_types::base(pt)))) {
+    } else if !e.first_pass && !(el_type_text::display_type_name(e, pt) == el_type_text::display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(el_types::base(pt)))) {
       // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
@@ -1036,16 +1036,16 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
       conv += [arg];
-    } else if display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2 {
+    } else if el_type_text::display_type_name(e, pt) == el_type_text::display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2 {
       // (`validate_convert`: two different types that render alike — `vector<Fill>` against
       // `vector<Fill>` — are told apart by where each is declared, before the plain message.)
       if !e.first_pass {
         snp = same_named_pair(e, pt, at);
         want_nr = snp[0]!;
         have_nr = snp[1]!;
-        want_s = display_type_name(e, pt);
+        want_s = el_type_text::display_type_name(e, pt);
         named_s = if want_nr == el_ex_substitute::type_def_nr(e, pt) { want_s } else { el::def(e, want_nr).name };
         former_s = if want_nr == el_ex_substitute::type_def_nr(e, pt) { "" } else { "`{want_s}` with " };
         std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
@@ -1057,8 +1057,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         syn_sn = if a#index < len(call_arg_syn) { call_arg_syn[a#index]! } else { -1 };
         sn_tok = if syn_sn >= 0 {
           match e.p.nodes[syn_sn] {
-            SArg { e: sae, at: sat } => if sae != null { el_ex_null::node_start(e, sae!) } else { sat },
-            _ => el_ex_null::node_start(e, syn_sn)
+            SArg { e: sae, at: sat } => if sae != null { el_syntax_text::node_start(e, sae!) } else { sat },
+            _ => el_syntax_text::node_start(e, syn_sn)
           }
         } else {
           -1
@@ -1080,7 +1080,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         conv += [td_arg!];
       } else if !e.first_pass {
         if td_errs1 == td_errs0 {
-          el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{el_convert::present_list_cure(e, at, pt)}");
+          el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{el_convert::present_list_cure(e, at, pt)}");
         }
         conv += [arg];
       } else {
@@ -1098,7 +1098,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
       conv += [arg];
     } else if cursor_vector_mismatch(e, ex(arg, at), pt) {
       conv += [arg];
@@ -1106,7 +1106,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
     } else {
       if !e.first_pass && el_types::base(pt) is TyFunction && plain_kind(at) {
-        el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{el_convert::present_list_cure(e, at, pt)}{hidden_function(e, vars, arg)}");
+        el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{el_convert::present_list_cure(e, at, pt)}{hidden_function(e, vars, arg)}");
         return null;
       }
       refuse_known(e, at, "an argument converted to its parameter: {el_types::type_kind(at)} to {el_types::type_kind(pt)}");
@@ -1119,8 +1119,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         syn_n = if gk < len(call_arg_syn) { call_arg_syn[gk]! } else { -1 };
         arg_tok = if syn_n >= 0 {
           match e.p.nodes[syn_n] {
-            SArg { e: sae, at: sat } => if sae != null { el_ex_null::node_start(e, sae!) } else { sat },
-            _ => el_ex_null::node_start(e, syn_n)
+            SArg { e: sae, at: sat } => if sae != null { el_syntax_text::node_start(e, sae!) } else { sat },
+            _ => el_syntax_text::node_start(e, syn_n)
           }
         } else if call_site_tok >= 0 { call_site_tok } else { e.at };
         if gk == 0 && len(types) > 0 {
@@ -1162,7 +1162,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   }
   // loft#757: `store_persist_copy` of a collection reached through a field gets `persist-through-field`.
   if !e.first_pass && !callback && def.name == "n_store_persist_copy" && len(list) > 0 && !(el_ir::unspan(list[0]!) is NdVar) {
-    arg0_at = if len(vars.arg_syntax) > 0 { el_ex_null::node_start(e, vars.arg_syntax[0]!) } else { call_site_tok };
+    arg0_at = if len(vars.arg_syntax) > 0 { el_syntax_text::node_start(e, vars.arg_syntax[0]!) } else { call_site_tok };
     el::diag_advice(e, "persist-through-field", if arg0_at > 0 { arg0_at } else { call_site_tok }, "store_persist_copy writes the whole store this collection lives in, and a collection reached through a field shares its container's store — so the file is written for the container (with every sibling collection in it) and will not load back into a bare collection of this type");
   }
   if !callback {
@@ -1269,7 +1269,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   rb = el_types::base(ret);
   ref_enum = match rb { TyEnum { is_ref } => is_ref, _ => false };
   record = rb is TyReference || ref_enum;
-  if record || rb is TyVector || keyed_kind(rb) {
+  if record || rb is TyVector || el_types::keyed_kind(rb) {
     ds: vector<integer> = [];
     for i in el_types::deps(rb) {
       at = def.attributes[i];
@@ -1448,10 +1448,10 @@ pub fn store_text_view(e: el::El, v: ir::Node) -> boolean {
 fn fn_type_source(e: el::El, t: ir::TypeT) -> text {
   match el_types::base(t) {
     TyFunction { args, result, consts } => {
-      ps = join([for a in args { if ((consts >> a#index) & 1) == 1 { "const {display_type_name(e, a)}" } else { display_type_name(e, a) } }], ", ");
-      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {display_type_name(e, result)}" }
+      ps = join([for a in args { if ((consts >> a#index) & 1) == 1 { "const {el_type_text::display_type_name(e, a)}" } else { el_type_text::display_type_name(e, a) } }], ", ");
+      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {el_type_text::display_type_name(e, result)}" }
     },
-    _ => display_type_name(e, t)
+    _ => el_type_text::display_type_name(e, t)
   }
 }
 
@@ -1497,7 +1497,7 @@ pub fn takes(e: el::El, param: ir::TypeT, arg: ir::TypeT) -> boolean {
     TyReference { n } => {
       a = el_types::base(arg);
       nm = el::def(e, n).name;
-      (nm == "reference" && (keyed_kind(a) || a is TyReference)) || (nm == "sorted" && a is TySorted) || (nm == "hash" && a is TyHash) || (nm == "index" && a is TyIndex) || (nm == "spatial" && a is TyRadix) || (nm == "trie" && a is TyTrie)
+      (nm == "reference" && (el_types::keyed_kind(a) || a is TyReference)) || (nm == "sorted" && a is TySorted) || (nm == "hash" && a is TyHash) || (nm == "index" && a is TyIndex) || (nm == "spatial" && a is TyRadix) || (nm == "trie" && a is TyTrie)
     },
     _ => false
   }

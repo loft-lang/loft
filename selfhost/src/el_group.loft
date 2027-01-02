@@ -28,6 +28,7 @@ use el_convert;
 use el_diag;
 use binds;
 use el_group_several;
+use el_type_text;
 
 pub GROUP_WRITE = "group_write";
 pub GROUP_ELEM_WRITE = "group_elem_write";
@@ -531,7 +532,7 @@ pub fn null_elem_default(e: el::El, vars: el_vars::Vars, pb: ir::TypeT) -> Ex? {
     return null;
   }
   reason = el_diag::has_default_err(e, pb);
-  spelled = el_convert::source_type_name(e, pb);
+  spelled = el_type_text::source_type_name(e, pb);
   if reason != "" {
     el::diag_error(e, e.at, "`null` is stored into a `{spelled}` slot, which has no null and no default ({reason}) — write a value, or declare the slot `{spelled}?`");
     return null;

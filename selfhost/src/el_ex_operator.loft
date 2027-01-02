@@ -41,6 +41,7 @@ use el_ex_tuple;
 use el_ex_substitute;
 use el_ex_slot;
 use el_ex_report;
+use el_type_text;
 
 // `handle_operator` (Plan-07 1.B.1): on the second pass the fault-prone arithmetic — `+ - * / %`
 // and the shifts — is wrapped in the operator's position, where the lexer stood with the operator
@@ -432,7 +433,7 @@ fn trace_identity(e: el::El, op: text, code: ir::Node, l: ir::TypeT, r: ir::Type
     _ => "other"
   };
   at = el::pos_at(e, max(e.at, 0));
-  eprintln("[eq-identity] {at.file}:{at.line}  {kind}  {display_type_name(e, l)} {op} {display_type_name(e, r)}");
+  eprintln("[eq-identity] {at.file}:{at.line}  {kind}  {el_type_text::display_type_name(e, l)} {op} {el_type_text::display_type_name(e, r)}");
 }
 
 #long "inherited"
@@ -639,7 +640,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
     bv = el_types::base(el_types::peel_link(rhs.tp));
     // `content_eq_type`'s keyed arm: two keyed collections of one type by their records, at
     // the collection's own store type.
-    if keyed_kind(av) && !(av is TyOptional) && el_types::is_equal(e, av, bv) {
+    if el_types::keyed_kind(av) && !(av is TyOptional) && el_types::is_equal(e, av, bv) {
       if e.first_pass {
         return ex(ir::NdNull, ir::TyBoolean);
       }
@@ -672,7 +673,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
             mv = mixed_vector_eq(e, vars, op, lhs, rhs, ea, eb);
             if mv == null {
               // (Null only for a pair that needs an `as`: the program's error.)
-              el::diag_error(e, -1, "`{op}` compares the elements of a vector<{el_convert::source_type_name(e, ea)}> with those of a vector<{el_convert::source_type_name(e, eb)}>, which convert only with an explicit `as` — convert one side first");
+              el::diag_error(e, -1, "`{op}` compares the elements of a vector<{el_type_text::source_type_name(e, ea)}> with those of a vector<{el_type_text::source_type_name(e, eb)}>, which convert only with an explicit `as` — convert one side first");
               return ex(ir::NdNull, ir::TyBoolean);
             }
             return ex(mv!, ir::TyBoolean);
@@ -935,7 +936,7 @@ pub fn ordering_discriminant(e: el::El, variant: text) -> integer {
   if od < 0 {
     return 0;
   }
-  a = attr_nr(el::def(e, od), variant);
+  a = el_types::attr_nr(el::def(e, od), variant);
   if a < 0 {
     return 0;
   }

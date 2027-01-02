@@ -22,7 +22,6 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_convert;
 use el_ex_null;
 use own;
 use scope_fn;
@@ -41,7 +40,7 @@ pub struct Reads {
 // A value of this type holds no store, so nothing that yields it can keep a borrow.
 fn is_scalar_like(t: ir::TypeT) -> boolean {
   b = el_types::base(t);
-  b is TyVoid || b is TyNever || b is TyText || el_convert::plain_scalar(b) || match b { TyEnum { is_ref } => !is_ref, _ => false }
+  b is TyVoid || b is TyNever || b is TyText || el_types::plain_scalar(b) || match b { TyEnum { is_ref } => !is_ref, _ => false }
 }
 
 // Blocks whose operators are statements of their own: each is a full expression.

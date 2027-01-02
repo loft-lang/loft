@@ -402,7 +402,7 @@ pub fn report_callback_writes(e: el::El) {
     }
     item = def.attributes[slot]!;
     it = el_types::peel_link(item.typedef[0] ?? ir::TyVoid);
-    heap = heap_def(el_types::base(it)) >= 0 || el_types::base(it) is TyVector || keyed_kind(it);
+    heap = heap_def(el_types::base(it)) >= 0 || el_types::base(it) is TyVector || el_types::keyed_kind(it);
     writes: vector<integer> = [];
     if !heap || item.value_const || !el_ex_parallel::callee_writes_param(e, d, slot, writes) {
       continue;

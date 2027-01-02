@@ -261,7 +261,7 @@ pub fn member_append(e: el::El, vars: el_vars::Vars, target: integer, rhs: integ
   mt = named_member_type(e, vars, root, target);
   bmt = el_types::base(mt);
   elm = match bmt { TyVector { inner } => inner, _ => ir::TyVoid };
-  keyed = keyed_kind(bmt) && !(bmt is TyVector);
+  keyed = el_types::keyed_kind(bmt) && !(bmt is TyVector);
   if !(bmt is TyVector) && !keyed || el_types::is_unknown(elm) {
     return null;
   }

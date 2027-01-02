@@ -11,10 +11,10 @@
 use ir;
 use el;
 use el_types;
-use el_convert;
 use el_definitions;
 use diagnostics;
 use el_dispatch;
+use el_type_text;
 
 // The table's names not built yet, and the form each will back.
 fn form_not_built(name: text) -> text {
@@ -141,7 +141,7 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
   // `@FR-Op-Shape` — `self` is the operand itself, not a `&` link to it.
   linked = match el_types::base(first) { TyRefVar { inner } => inner, _ => ir::TyVoid };
   if named_def(linked) >= 0 {
-    plain = el_convert::source_type_name(e, linked);
+    plain = el_type_text::source_type_name(e, linked);
     el::diag_error(e, at, "`operator {name}` takes `self` as the operand itself, not a `&` link to it: write `self: {plain}` — `operator {name}(self: {plain}, …)`");
     return;
   }
@@ -186,7 +186,7 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
     what = if name == "compare" { "order" } else { "arithmetic" };
     // (`@FR-Op-Home`, @C206: the one built-in `self` a definition may take, named.)
     pair = if len(visible) == 2 && name != "negate" { if name == "plus" && el_types::base(first) is TyText { ", and a text's `+` appends any value" } else { "; a built-in `self` takes a definition only where the other operand is a struct or enum of this package" } } else { "" };
-    el::diag_error(e, at, "`operator {name}` defines `{symbol}` for a type of its own package, and `{el_convert::source_type_name(e, first)}` is not one; a built-in type already has its {what}{pair}");
+    el::diag_error(e, at, "`operator {name}` defines `{symbol}` for a type of its own package, and `{el_type_text::source_type_name(e, first)}` is not one; a built-in type already has its {what}{pair}");
     return;
   }
   if el::def(e, own).source != el::def(e, e.context).source {
@@ -294,7 +294,7 @@ pub fn snake_case(name: text) -> text {
 pub fn conversion_name(e: el::El, tp: ir::TypeT) -> text {
   b = el_types::base(tp);
   match b {
-    TyInteger { spec: _ } => if el_convert::source_type_name(e, b) == "integer" { "integer" } else { "" },
+    TyInteger { spec: _ } => if el_type_text::source_type_name(e, b) == "integer" { "integer" } else { "" },
     TyFloat => "float",
     TySingle => "single",
     TyText { dep: _ } => "text",
@@ -317,10 +317,10 @@ pub fn conversion_name(e: el::El, tp: ir::TypeT) -> text {
 fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: vector<el_definitions::Argument>, result: ir::TypeT) {
   visible = [for a in arguments if !a.name.starts_with("__") { a }];
   named = conversion_name(e, result);
-  rn = el_convert::source_type_name(e, result);
+  rn = el_type_text::source_type_name(e, result);
   // `@FR-Op-Conv` with `@FR-I-Narrow` (C26): a narrowed integer has no conversion of its own.
   if named == "" && el_types::base(result) is TyInteger {
-    sn = if len(visible) > 0 { el_convert::source_type_name(e, visible[0]!.typedef) } else { "S" };
+    sn = if len(visible) > 0 { el_type_text::source_type_name(e, visible[0]!.typedef) } else { "S" };
     el::diag_error(e, at, "`operator {name}` answers `{rn}`, a narrowed integer, which has no conversion of its own: declare `operator to_integer(self: {sn}) -> i64`, and `x as {rn}` converts through it, then narrows (`as {rn}?` gives the value or null)");
     return;
   }
@@ -341,7 +341,7 @@ fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: ve
   fd = named_def(first);
   rd = named_def(result);
   if !(fd >= 0 && el::def(e, fd).source == here) && !(rd >= 0 && el::def(e, rd).source == here) {
-    el::diag_error(e, at, "`operator {name}` converts `{el_convert::source_type_name(e, first)}` to `{rn}`, and neither is a type of this package: a conversion is defined with the type it converts from or into");
+    el::diag_error(e, at, "`operator {name}` converts `{el_type_text::source_type_name(e, first)}` to `{rn}`, and neither is a type of this package: a conversion is defined with the type it converts from or into");
   }
 }
 

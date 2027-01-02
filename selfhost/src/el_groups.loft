@@ -5,7 +5,6 @@
 // are two routes to the same records, and the declaration is the only place that shows it.
 use el;
 use el_dispatch;
-use el_ex_base;
 use el_types;
 use ir;
 use syntax::*;
@@ -28,7 +27,7 @@ fn element(tp: ir::TypeT) -> integer {
   t = el_types::base(tp);
   match t {
     TyVector { inner } => match el_types::base(inner) { TyReference { n } => n, _ => -1 },
-    _ => if el_ex_base::keyed_kind(t) { el_types::keyed_elem(t) } else { -1 }
+    _ => if el_types::keyed_kind(t) { el_types::keyed_elem(t) } else { -1 }
   }
 }
 
@@ -44,7 +43,7 @@ fn groups(e: el::El, d: integer, routes: const vector<text>, names: const vector
     for n in names {
       if n == a.name { route = routes[n#index]!; }
     }
-    m = Member { attr: a#index, name: a.name, route: route, keyed: el_ex_base::keyed_kind(el_types::base(tp)) };
+    m = Member { attr: a#index, name: a.name, route: route, keyed: el_types::keyed_kind(el_types::base(tp)) };
     at = -1;
     for g in out {
       if g.elem == of { at = g#index; }

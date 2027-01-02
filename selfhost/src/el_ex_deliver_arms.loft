@@ -104,7 +104,7 @@ pub fn merge_arm_params(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   d = e.context;
   for ap in arm_params(n, []) + projection_params(e, vars, n, []) {
     if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) {
-      apa = attr_nr(el::def(e, d), el_vars::name_of(vars, ap));
+      apa = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, ap));
       aret = el::def(e, d).returned[0] ?? ir::TyVoid;
       if apa >= 0 && !el_types::deps(aret).contains(apa) {
         e.b.data.definitions[d].returned = [el_types::with_deps(aret, el_types::deps(aret) + [apa])];
@@ -473,7 +473,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       // The first pass merges the parameter (`MergeAttr`) — what a function parsed before this
       // one's second pass reads — and the second, the tail copied, borrows the buffer alone.
       cret = el::def(e, d).returned[0] ?? ir::TyVoid;
-      cqa = attr_nr(el::def(e, d), el_vars::name_of(vars, cq));
+      cqa = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, cq));
       cnew = el_types::with_deps(cret, if e.first_pass { [cqa] } else { [ba] });
       e.b.data.definitions[d].returned = [cnew];
       if e.first_pass {
@@ -521,7 +521,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   nts = el_ex_deliver_syntax::tail_syntax(e, vars.body);
   ncc_syn = nts >= 0 && el_ex_deliver_syntax::syntax_coalesce_arm(e, vars, nts);
   // (A `??` whose default is a call builds that answer into the buffer: `branch_call_ref`.)
-  if e.first_pass && !(result is TyOptional) && ba >= 0 && nts >= 0 && match e.p.nodes[nts] { SBin { op: nop } => nop == "??", _ => false } && attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
+  if e.first_pass && !(result is TyOptional) && ba >= 0 && nts >= 0 && match e.p.nodes[nts] { SBin { op: nop } => nop == "??", _ => false } && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
     cref = branch_call_ref(e, vars, tail);
     if cref >= 0 {
       merge_arm_params(e, vars, tail);
@@ -688,12 +688,12 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       }
       // loft#1098: one arm's local is renamed onto the buffer; every other is `Bind`, copied into it,
       // so no arm hands back a store that neither side frees.
-      if shaped && !bound && attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
+      if shaped && !bound && el_types::attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
         rename_onto(e, vars, rb, lf);
       } else {
         el_trace::retpromo(e, vars, lf, "Bind");
         // (`Bind`: the buffer joins what the result borrows on this pass already.)
-        bba = attr_nr(el::def(e, d), "__retbuf");
+        bba = el_types::attr_nr(el::def(e, d), "__retbuf");
         bret = el::def(e, d).returned[0] ?? ir::TyVoid;
         if bba >= 0 && !el_types::deps(bret).contains(bba) {
           e.b.data.definitions[d].returned = [el_types::with_deps(bret, el_types::deps(bret) + [bba])];
@@ -705,7 +705,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     // `MergeAttr`, before pass 2's per-arm copy prunes it back to the buffer.)
     for ap in arm_params(ptail, []) {
       if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) {
-        apa = attr_nr(el::def(e, d), el_vars::name_of(vars, ap));
+        apa = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, ap));
         aret = el::def(e, d).returned[0] ?? ir::TyVoid;
         if apa >= 0 && !el_types::deps(aret).contains(apa) {
           e.b.data.definitions[d].returned = [el_types::with_deps(aret, el_types::deps(aret) + [apa])];
@@ -746,7 +746,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       tret = el::def(e, d).returned[0];
       tpds = el_types::deps(tret);
       for tv in tds {
-        ta = attr_nr(el::def(e, d), el_vars::name_of(vars, tv));
+        ta = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, tv));
         if ta >= 0 && !tpds.contains(ta) {
           tpds += [ta];
         }
@@ -782,7 +782,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     if e.first_pass {
       pds = el_types::deps(ret);
       for pl in pleaves! {
-        pa = attr_nr(el::def(e, d), el_vars::name_of(vars, pl));
+        pa = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, pl));
         if pa >= 0 && !pds.contains(pa) {
           pds += [pa];
         }
