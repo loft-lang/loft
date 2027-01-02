@@ -879,14 +879,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   discharged = false;
   // `convert`'s tagged arm (`@FR-L-Null-Tag`, `@FR-L-Null-Which`): a `__nullable<S>` tail of a
   // non-slot return (`-> S?`, `-> S`, `-> &S`) is read through its tag, absence the reference null sentinel.
-  if context == "return from block" && len(l) > 0 && el_types::is_nullable_wrapper(e, t) && !el_types::is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(t)) {
+  if context == "return from block" && len(l) > 0 && is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(t)) {
     rx = el_ex_slot::read_through_tag(e, vars, ex(l[-1] ?? ir::NdNull, t));
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     l = l[..-1] + [rx!.code];
     t = rx!.tp;
-  } else if context == "return from block" && len(l) > 0 && (t is TyOptional) && !(result is TyOptional) && !el_types::is_nullable_wrapper(e, t) && !el_types::is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(t)) == el_types::struct_enum_def(result) {
+  } else if context == "return from block" && len(l) > 0 && (t is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(t)) == el_types::struct_enum_def(result) {
     esnode = el_ex_slot::enum_slot_read(e, l[-1] ?? ir::NdNull, t, vars);
     l = l[..-1] + [esnode];
   }
@@ -1034,7 +1034,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       stmt_arm = vars.stmt_construct && (t is TyVoid || result is TyVoid);
       tuple_join_ok = (el_types::base(t) is TyTuple && el_types::base(result) is TyTuple && el_ex_if::join_tuple_arms(e, result, t) != null) || el_ex_if::widens_record(e, result, t);
       vec_empty_ok = el_types::base(result) is TyVector && el_ex_literal::syntax_tail_empty(e, n);
-      nullable_slot_join = (el_types::is_nullable_wrapper(e, result) != el_types::is_nullable_wrapper(e, t)) && struct_ref(e, el_types::base(if el_types::is_nullable_wrapper(e, result) { t } else { result })) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(if el_types::is_nullable_wrapper(e, result) { result } else { t }));
+      nullable_slot_join = (is_nullable_wrapper(e, result) != is_nullable_wrapper(e, t)) && struct_ref(e, el_types::base(if is_nullable_wrapper(e, result) { t } else { result })) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(if is_nullable_wrapper(e, result) { result } else { t }));
       if !(t is TyNull || t is TyNever || el_types::is_unknown(t) || el_ex_if::ends_in_halt(e, l[-1]!) || el_ex_match::sibling_variants(e, t, result) || num_widen || (el_types::base(t) is TyRefVar) || (el_types::base(result) is TyRefVar) || stmt_arm || tuple_join_ok || vec_empty_ok || nullable_slot_join) {
         ca = el_truth::convert_joined(e, vars, l[-1]!, t, result, "this arm", el_truth::tail_start(e, n));
         if ca != null {
@@ -1501,7 +1501,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SBin { at, op, l, r } => el_ex_binary::binary(e, vars, at, op, l, r),
     SUnary { op, e: ue } => el_ex_vector::unary(e, vars, op, ue),
     SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
-    SStructLit { at: sla, name, member, via: slv, fields, base } => if n == vars.expect_node && el_types::is_nullable_wrapper(e, vars.expect) && el_ex_into::literal_of(e, n, el_ex_into::nullable_payload(e, el_types::struct_enum_def(vars.expect))) {
+    SStructLit { at: sla, name, member, via: slv, fields, base } => if n == vars.expect_node && is_nullable_wrapper(e, vars.expect) && el_ex_into::literal_of(e, n, el_ex_into::nullable_payload(e, el_types::struct_enum_def(vars.expect))) {
       slot_syn = el_types::struct_enum_def(vars.expect);
       vars.expect_node = -1;
       some = el_ex_slot::nullable_some_literal(e, vars, slot_syn, n);
@@ -2731,7 +2731,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           }
           nops = match el_ir::unspan(nb.x.code) { NdBlock { block: nbb } => nbb[0].operators, _ => [] };
           if len(nops) == 0 {
-            el::refuse(e, "a vector literal appended to a tuple member of this element type: {el_types::type_kind(app_inner)}");
+            el::refuse(e, "a vector literal appended to a tuple member of this element type: {type_kind(app_inner)}");
             return ex(ir::NdNull, ir::TyVoid);
           }
           el_vars::in_use(vars, tvar, true);
@@ -3177,7 +3177,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     if !el_types::is_unknown(x.tp) && !(el_types::peel_link(el_types::base(x.tp)) is TyText) {
       if !el_convert::refuse_link_apart(e, vars, v, x.tp, rhs!) {
-        refuse_known(e, x.tp, "a text link given a value of this type: {el_types::type_kind(x.tp)}");
+        refuse_known(e, x.tp, "a text link given a value of this type: {type_kind(x.tp)}");
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3282,7 +3282,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // field `N?` — names the child's record, absent where none: the link keeps its type.)
     child = calls(e, el_ir::unspan(x.code), "OpRefFromChildRec") && match x.tp { TyOptional { inner: ci } => struct_ref(e, el_types::base(ci)) >= 0 && struct_ref(e, el_types::base(ci)) == struct_ref(e, el_types::base(cur)), _ => false };
     if !e.first_pass && !child && !el_types::is_equal(e, el_types::without_deps(cur), el_types::without_deps(to)) {
-      refuse_known(e, x.tp, "a link re-pointed at a place of another type: {el_types::type_kind(x.tp)}");
+      refuse_known(e, x.tp, "a link re-pointed at a place of another type: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     if x.tp is TyRefVar {
@@ -3317,7 +3317,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     x = if e.first_pass && !is_senum && el_ex_into::literal_of(e, rhs!, link_rd) { el_ex_assign_link::link_literal_first_pass(e, vars, v, link_rd, rhs!) } else { expression(e, vars, rhs!) };
     // A field or an element held in line answers its slot: the value is read behind its tag
     // (`@FR-L-Null-Tag`), so an absent one empties the place.
-    if link_inner is TyOptional && el_types::is_nullable_wrapper(e, x.tp) {
+    if link_inner is TyOptional && el_ex_base::is_nullable_wrapper(e, x.tp) {
       x = el_ex_slot::read_through_tag(e, vars, x) ?? x;
     }
     if el_types::base(x.tp) is TyTuple && starts_with(el::def(e, link_rd).name, "__tuple<") {
@@ -3420,7 +3420,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     vars.expect_node = -1;
     vars.expect = ir::TyVoid;
     if kx.tp is TyNull {
-      el::refuse(e, "a `null` written through a `&` link to a place of this type: {el_types::type_kind(kinner)}");
+      el::refuse(e, "a `null` written through a `&` link to a place of this type: {type_kind(kinner)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     if e.first_pass {
@@ -3446,7 +3446,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     li = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => ir::TyVoid };
     nl = el_convert::null_of(e, el_types::base(li));
     if !(li is TyOptional) || nl == null {
-      el::refuse(e, "a `null` written through a `&` link to a place of this type: {el_types::type_kind(li)}");
+      el::refuse(e, "a `null` written through a `&` link to a place of this type: {type_kind(li)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     return ex(el_ir::v_set(v, if e.first_pass { ir::NdNull } else { el_convert::guard_range(e, nl!, li, ir::TyNull, true) }), ir::TyVoid);
@@ -3842,7 +3842,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // `@FR-L-Null-Which`: a local spells `S?` as the pointer, so a tagged slot (a field, a vector
   // element) bound to one is read through its tag here, on both passes; a `&` keeps the slot.
-  if op == "=" && el_types::is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
+  if op == "=" && is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
     kept_deps = el_types::deps(x.tp);
     rx = el_ex_slot::read_through_tag(e, vars, x);
     if rx == null {
@@ -3852,7 +3852,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // A capture a guard proved present links the record the slot holds, as `&u!` does: pass 1 met it
   // as a variable, whose type is the record's.
-  if op == "=" && amp_rhs && v >= 0 && el_types::is_nullable_wrapper(e, x.tp) {
+  if op == "=" && amp_rhs && v >= 0 && is_nullable_wrapper(e, x.tp) {
     hx = el_ex_slot::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
     x = ex(hx.code, if hx.tp is TyOptional { el_types::base(hx.tp) } else { hx.tp });
   }
@@ -3861,7 +3861,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // (…and a struct enum's `E?` field slot bound to a local is the pointer too,
   // `read_through_enum_slot`.)
-  if op == "=" && !el_types::is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
+  if op == "=" && !is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
     snode = el_ex_slot::enum_slot_read(e, x.code, x.tp, vars);
     stp = match el_ir::unspan(snode) {
       NdBlock { block: esb } => if esb[0].name == "enum_slot_read_named" && len(el_types::deps(esb[0].result[0] ?? ir::TyVoid)) > 0 { el_types::with_deps(x.tp, el_types::deps(esb[0].result[0]!)) } else { x.tp },
@@ -4238,7 +4238,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         }
         e.nstore_what = prev_lw;
         if w == null {
-          refuse_known(e, x.tp, "a write through a link its type converts: {el_types::type_kind(x.tp)} to {el_types::type_kind(inner)}");
+          refuse_known(e, x.tp, "a write through a link its type converts: {type_kind(x.tp)} to {type_kind(inner)}");
           return ex(ir::NdNull, ir::TyVoid);
         }
         return ex(el_ir::v_set(v, w!), ir::TyVoid);

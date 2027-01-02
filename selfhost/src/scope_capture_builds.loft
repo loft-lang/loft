@@ -25,7 +25,7 @@ use scope_capture_life;
 pub fn no_capture_builds() -> scope_state::CaptureBuilds {
   scope_state::CaptureBuilds {
     backing: [], backings_at_builds: [], built_backing: [], join_bound_builds: [], reassigned_after_build: [],
-    rebuilt_in_loop: [], records_built_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], never_built: [], stays_beside_a_leaver: [], named_when_displaced: [], handed_at_rebind: [], branch_shared: [], assigned: [],
+    rebuilt_in_loop: [], records_built_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], never_built: [], stays_beside_a_leaver: [], branch_shared: [], assigned: [],
     built_conditionally: [], adopted: [], relayed: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], branch_bound: [], exit_hands: [], pass_hosts: []
   }
 }

@@ -10,7 +10,6 @@
 // Any unhandled construct calls `refuse` by name rather than approximating: the scan runs on,
 // and the function is reported `unscoped: <fn>: <the first refusal>`.
 
-use scope_displaced_owner;
 use ir;
 use ir_pass_tree;
 use own;
@@ -234,12 +233,6 @@ pub fn scan_inner(s: scope_state::Scopes, b: ir::Bundle, val: ir::Node, f: ir::F
       set = scope_scan_set::scan_set(s, b, ov, inner, f);
       for t in fresh_t {
         scope_state::unput(s.ncc_bound, t);
-      }
-      if !scope_fn::is_null(scope_fn::unspan(inner)) {
-        ahead = scope_displaced_owner::hand_over_at_rebind(s, b, f, scope_state::mapped(s, ov));
-        if len(ahead) > 0 {
-          return ir::NdInsert { items: ahead + [set] };
-        }
       }
       // A FIRST bind of a call whose arguments were hoisted is bound as the call itself, its
       // preamble run first, so the bind copies or adopts the call's answer (loft#2638).
@@ -912,24 +905,11 @@ fn scan_call(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<
         }
         return ir::NdInsert { items: ops };
       }
-      // loft#3736 — the store stays with the frame, so the record owns nothing yet.
-      keeps = scope_fn::has(s.capture_build_backing.named_when_displaced, rec * 65536 + c);
-      none_at = if keeps { scope_capture_names::record_slot_pos(s, b, f, rec, c, "__own") } else { -1 };
-      if none_at >= 0 {
-        ops: vector<ir::Node> = [];
-        ls: vector<ir::Node> = [];
-        post: vector<ir::Node> = [];
-        scope_args::scan_args(s, b, args, f, d_nr, ops, ls, post);
-        ops += [ir::NdCall { def_nr: d_nr, args: ls }];
-        ops += post;
-        ops += [scope_displaced_owner::own_slot_gets(s, rec, none_at, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
-        return ir::NdInsert { items: ops };
-      }
       // A capture with an owner witness and no owner-slot hand-off: clear the witness once
       // the closure record takes its store (`@FR-O-Witness`), at the write itself, for a record
       // built in place in a struct's field is no `Set` of a fn-ref local (loft#1867).
       cw = scope_state::get(s.owner_witness, scope_state::mapped(s, c));
-      if scope_fn::fn_label(f, scope_state::mapped(s, rec)).starts_with("___clos_") && cw >= 0 && !keeps && !borrows_beside_a_leaver(s, f, rec, c)
+      if scope_fn::fn_label(f, scope_state::mapped(s, rec)).starts_with("___clos_") && cw >= 0 && !borrows_beside_a_leaver(s, f, rec, c)
         && !witness_keeps_the_store(s, b, f, c) {
         ops: vector<ir::Node> = [];
         ls: vector<ir::Node> = [];

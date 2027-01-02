@@ -91,7 +91,7 @@ pub fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Nod
     return ex(ir::NdNull, ir::TyVoid);
   }
   if struct_ref(e, el_types::base(c.tp)) < 0 && el_types::struct_enum_def(el_types::base(c.tp)) < 0 {
-    el::refuse(e, "a compound assignment to a record place whose operator answers no record: {el_types::type_kind(c.tp)}");
+    el::refuse(e, "a compound assignment to a record place whose operator answers no record: {type_kind(c.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   pb_def = if struct_ref(e, pb) >= 0 { struct_ref(e, pb) } else { el_types::struct_enum_def(pb) };
@@ -421,7 +421,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       srec = el_schema::content_type(e, selem);
     }
     if slo < 0 || shi < 0 || srec < 0 || !is_scalar(selem) {
-      el::refuse(e, "a slice appended to a vector of this element type: {el_types::type_kind(selem)}");
+      el::refuse(e, "a slice appended to a vector of this element type: {type_kind(selem)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     el_vars::drop_use(vars, v);
@@ -618,7 +618,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
   }
   if !el_ex_call::scalar(sv) || sv is TyVoid {
-    el::refuse(e, "a compound assignment to a local of this type: {el_types::type_kind(sv)}");
+    el::refuse(e, "a compound assignment to a local of this type: {type_kind(sv)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   // `@FR-E-Asgn-Compound` step 4: `v op= x` computes `v op x` by `@FR-E-Op`, the operator
@@ -647,7 +647,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
   }
   if !(vt is TyRefVar) && !declared && r.tp is TyOptional && !el_vars::change_var_type(e, vars, v, r.tp) {
-    el::refuse(e, "a compound assignment whose value does not fit the local: {el_types::type_kind(r.tp)}");
+    el::refuse(e, "a compound assignment whose value does not fit the local: {type_kind(r.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   // The composed value takes the slot's range (`guard_compound_range`): a link steps the slot

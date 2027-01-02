@@ -3679,10 +3679,6 @@ pub fn owner_slot_handoff(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function
   for x in scope_handles::sorted(buffers) {
     temps += [x];
   }
-  // loft#3736 — the field is written again while the local still names the store: the frame's.
-  if scope_fn::has(s.capture_build_backing.named_when_displaced, rec_v * 65536 + c) {
-    return null;
-  }
   w = scope_state::get(s.owner_witness, c);
   if w < 0 && len(temps) == 0 {
     return null;

@@ -669,16 +669,16 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     }
     // (A keyed collection in a field is held and linked the same way.)
     // (So is a struct enum in a field — its inline record, dense or `E?` slot.)
-    senum_opt_slot = at is TyOptional && inner is TyOptional && el_types::struct_enum_def(el_types::base(at)) >= 0 && !el_types::is_nullable_wrapper(e, at) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(inner));
+    senum_opt_slot = at is TyOptional && inner is TyOptional && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, at) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(inner));
     // (And a record element at an index loft cannot prove in range, `rep(v[nxt(k)])`: read as
     // `S?`, it is the same record place — Rust's general road links it, with the nullable-store
     // warning the call already gives.)
-    opt_record = at is TyOptional && !(inner is TyOptional) && !el_types::is_nullable_wrapper(e, at) && struct_ref(e, el_types::base(at)) >= 0 && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
+    opt_record = at is TyOptional && !(inner is TyOptional) && !is_nullable_wrapper(e, at) && struct_ref(e, el_types::base(at)) >= 0 && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
     // (And a nullable record place handed to a `&S?` parameter, `zap(t.left, …)`: the slot
     // matches, the work ref holds what the place holds.)
     opt_both = at is TyOptional && inner is TyOptional && base_same;
     // (And a collection of such an element, `add(xs[nxt(k)].es)`.)
-    opt_list = at is TyOptional && base_same && !el_types::is_nullable_wrapper(e, at) && (el_types::base(at) is TyVector || keyed_kind(el_types::base(at)));
+    opt_list = at is TyOptional && base_same && !is_nullable_wrapper(e, at) && (el_types::base(at) is TyVector || keyed_kind(el_types::base(at)));
     if (same || senum_opt_slot || opt_record || opt_both || opt_list) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
       // (Typed as the place's read with its `?` peeled: `convert` peels a nullable source
       // before it reaches the link arm, so the work ref is `ref(S)["t"]`, never `…?`.)
@@ -802,7 +802,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     return null;
   }
   if !el_types::is_equal(e, el_types::base(inner), el_types::base(at)) {
-    refuse_known(e, at, "a `&` argument of another type: {el_types::type_kind(at)} to {el_types::type_kind(inner)}");
+    refuse_known(e, at, "a `&` argument of another type: {type_kind(at)} to {type_kind(inner)}");
     return null;
   }
   // `@FR-N-Guard` — handed to a `&` parameter, the local may be written by the callee: what was
@@ -2447,7 +2447,7 @@ pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, 
   }
   def = el::def(e, e.context);
   ret = def.returned[0] ?? ir::TyVoid;
-  slot = el_types::is_nullable_wrapper(e, ret);
+  slot = el_ex_base::is_nullable_wrapper(e, ret);
   ret_base = el_types::base(ret);
   is_rec_or_enum = (ret_base is TyReference) || (match ret_base { TyEnum { is_ref } => is_ref, _ => false });
   if !def.returned_ref || def.returned_const || (!slot && !(ret is TyOptional)) || (!slot && !is_rec_or_enum) {

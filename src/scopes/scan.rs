@@ -138,14 +138,6 @@ impl Scopes<'_> {
             .collect();
         buffers.sort_unstable();
         temps.extend(buffers);
-        // loft#3736 — the field is written again while the local still names the store: the frame's.
-        if self
-            .capture_build_backing
-            .named_when_displaced
-            .contains(&(rec, c))
-        {
-            return None;
-        }
         let witness = self.owner_witness.get(&c).copied();
         if witness.is_none() && temps.is_empty() {
             return None;
@@ -273,7 +265,7 @@ impl Scopes<'_> {
 
     /// The byte position of the slot of record local `rec` that holds capture `c`, or of the one
     /// beside it that `suffix` names.
-    pub(super) fn record_slot_pos(
+    fn record_slot_pos(
         &self,
         function: &Function,
         data: &Data,
@@ -534,16 +526,6 @@ impl Scopes<'_> {
                 let set = self.scan_set(*ov, value, function, data);
                 for t in fresh {
                     self.ncc_bound.remove(&t);
-                }
-                let mut ahead = if matches!(value.unspan(), Value::Null) {
-                    Vec::new()
-                } else {
-                    let c = *self.var_mapping.get(ov).unwrap_or(ov);
-                    self.hand_over_at_rebind(function, data, c)
-                };
-                if !ahead.is_empty() {
-                    ahead.push(set);
-                    return Value::Insert(ahead);
                 }
                 // A FIRST bind of a call whose arguments were hoisted (`{ INSERT <literals>; f(…) }`, `scan_args`)
                 // is bound as the call itself, its preamble run first: the bind arm reads the
@@ -1165,25 +1147,6 @@ impl Scopes<'_> {
                     }
                     return Value::Insert(ops);
                 }
-                // loft#3736 — the store stays with the frame, so the record owns nothing yet.
-                if *d_nr == data.def_nr("OpSetDbRef")
-                    && let (Some(Value::Var(rec)), Some(Value::Var(c))) = (
-                        args.first().map(Value::unspan),
-                        args.get(2).map(Value::unspan),
-                    )
-                    && self
-                        .capture_build_backing
-                        .named_when_displaced
-                        .contains(&(*rec, *c))
-                    && let Some(own) = self.record_slot_pos(function, data, *rec, *c, "__own")
-                {
-                    let (mut ops, ls, postamble) = self.scan_args(args, function, data, *d_nr);
-                    ops.push(Value::Call(*d_nr, ls));
-                    ops.extend(postamble);
-                    let none = Value::Call(data.def_nr("OpNullRefSentinel"), vec![]);
-                    ops.push(super::displaced_owner::own_slot_gets(*rec, own, none, data));
-                    return Value::Insert(ops);
-                }
                 // `@FR-L-CapOwn`, `@FR-O-Witness` — a capture written into a closure record hands
                 // the local's store to the record: the witness stops naming it, so a later
                 // reassignment of the local does not free what the record holds.  Here, at the
@@ -1202,7 +1165,6 @@ impl Scopes<'_> {
                     && !matches!(function.tp(*rec).base(), Type::Reference(r, _)
                         if self.capture_build_backing.stays_beside_a_leaver.contains(&(*r, *c)))
                     && !self.witness_keeps_the_store(function, data, *c)
-                    && !self.capture_build_backing.named_when_displaced.contains(&(*rec, *c))
                 {
                     let (mut ops, ls, postamble) = self.scan_args(args, function, data, *d_nr);
                     ops.push(Value::Call(*d_nr, ls));

@@ -829,7 +829,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       felem0 = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
       frec0 = element_content(e, felem0);
       if frec0 < 0 {
-        el::refuse(e, "a function returning a vector of this element type: {el_types::type_kind(felem0)}");
+        el::refuse(e, "a function returning a vector of this element type: {type_kind(felem0)}");
         return code;
       }
       if bound_from_call(code, vb0) {
@@ -1793,7 +1793,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     frw = match tail { NdCall { args: fca2 } => match el_ir::unspan(fca2[-1]!) { NdVar { n: frn2 } => frn2, _ => -1 }, _ => -1 };
     frec = element_content(e, elem);
     if frec < 0 {
-      el::refuse(e, "a function returning a vector of this element type: {el_types::type_kind(elem)}");
+      el::refuse(e, "a function returning a vector of this element type: {type_kind(elem)}");
       return code;
     }
     if bound_from_call(code, rb) {
@@ -1811,7 +1811,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   } else if local >= 0 || field_tail || blk_val_v >= 0 || tuple_tail >= 0 || cview || tsubj >= 0 || reduce_tail || ncr_loc >= 0 {
     rec = element_content(e, elem);
     if rec < 0 {
-      el::refuse(e, "a function returning a vector of this element type: {el_types::type_kind(elem)}");
+      el::refuse(e, "a function returning a vector of this element type: {type_kind(elem)}");
       return code;
     }
     own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);

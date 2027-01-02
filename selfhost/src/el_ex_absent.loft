@@ -375,7 +375,7 @@ pub fn member_pushes(e: el::El, vars: el_vars::Vars, tvar: integer, tix: integer
   for ax in axs {
     asv = stored(e, vars, ax, app_inner);
     if asv == null {
-      refuse_known(e, ax.tp, "an item appended to a tuple member of another type: {el_types::type_kind(ax.tp)}");
+      refuse_known(e, ax.tp, "an item appended to a tuple member of another type: {type_kind(ax.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     if el_types::base(app_inner) is TyText {

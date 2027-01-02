@@ -691,11 +691,6 @@ pub(crate) struct CaptureBuilds {
     /// `(record, capture)`: a record that stays in the frame over a local that another record,
     /// which may leave, captured too (`scopes::capture_adoption::stays_beside_a_leaver`).
     pub(crate) stays_beside_a_leaver: crate::fxhash::FxHashSet<(u32, u16)>,
-    /// loft#3736 — the `(record local, capture)` pairs whose store the frame keeps, because a write
-    /// of the closure's field finds the local still naming it (`displaced_owner`).
-    pub(crate) named_when_displaced: crate::fxhash::FxHashSet<(u16, u16)>,
-    /// Those among them that take the store over where the local is given another value.
-    pub(crate) handed_at_rebind: crate::fxhash::FxHashSet<(u16, u16)>,
     /// Those of them that borrow because a name of the frame holds them beside a call's closure
     /// (`scopes::mixed_names`).
     pub(crate) named_beside_a_call: crate::fxhash::FxHashSet<u32>,

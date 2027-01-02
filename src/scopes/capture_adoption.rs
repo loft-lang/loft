@@ -322,7 +322,6 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
             let own = OwnBuilds {
                 handed,
                 took: super::pass_handover::taken_by(&code, vars, data),
-                owns: super::displaced_owner::released_with_record(data, vars, &code, database),
             };
             patch_statement_lists(&mut code, &mut |list| {
                 ops.patch(list, data, vars, database, &plain, &own);
@@ -351,8 +350,6 @@ struct OwnBuilds {
     handed: HashSet<u16>,
     /// loft#2961 — what each record local took from the frame (`pass_handover::taken_by`).
     took: HashMap<u16, Vec<(u16, u16)>>,
-    /// loft#3736 — the owner slots that end with each record (`displaced_owner`).
-    owns: HashMap<u16, Vec<(i32, Type)>>,
 }
 
 impl ReleaseOps {
@@ -518,15 +515,13 @@ impl ReleaseOps {
                     && matches!(vars.tp(w).base(), Type::Reference(x, _) if *x == r)
             })
             .fold(cascade, |rest, w| {
-                let emptied = super::pass_handover::give_back(
-                    v_set(w, Value::Call(self.null_ref, Vec::new())),
-                    own.took.get(&w),
-                    data,
-                );
-                let ends = own.owns.get(&w).map_or(&[][..], Vec::as_slice);
                 v_if(
                     Value::Call(self.eq_ref, vec![Value::Var(t), Value::Var(w)]),
-                    super::displaced_owner::end_slots(t, ends, emptied, data),
+                    super::pass_handover::give_back(
+                        v_set(w, Value::Call(self.null_ref, Vec::new())),
+                        own.took.get(&w),
+                        data,
+                    ),
                     rest,
                 )
             })
@@ -2557,10 +2552,6 @@ fn adopted_store_key(
         u16::MAX,
         (u32::from(record_local) << 16) | (a as u32 & 0xFFFF),
     );
-    // loft#3736 — a copy the build took is a store no other record holds.
-    if super::capture_builds::captured_a_copy(data, function, builds, record_local, record, a) {
-        return unique;
-    }
     let capture =
         super::capture_builds::captured_local(data, function, builds, record_local, record, a);
     // `@FR-L-CapOne` — a capture the loop re-assigns still names ONE store between two of its
@@ -3163,9 +3154,6 @@ pub(crate) fn field_host_builds(
             });
         }
     });
-    let owns_a_copy = |w: u16| {
-        (lives.captured(w).iter()).any(|&c| super::capture_builds::copied_for_a_build(function, c))
-    };
     host_of
         .into_iter()
         .map(|(w, h, field, tp)| HandedBuild {
@@ -3175,14 +3163,9 @@ pub(crate) fn field_host_builds(
             field,
             tp,
             leaves: function.is_argument(h) || leaving.contains(&h),
-            // (A copy the build took is the record's own, wherever the frame made it.)
-            outlived: lives.outlive(w, &follow_on(&held_in, h)) && !owns_a_copy(w),
+            outlived: lives.outlive(w, &follow_on(&held_in, h)),
             captured: lives.captured(w),
-            outlived_by: {
-                let mut by = lives.outlived_by(w, &follow_on(&held_in, h));
-                by.retain(|&c| !super::capture_builds::copied_for_a_build(function, c));
-                by
-            },
+            outlived_by: lives.outlived_by(w, &follow_on(&held_in, h)),
             repeated: lives.rebuilt_in_a_loop(w, h),
             rebuilt: whole.contains(&w) && lives.rebuilt_in_a_loop(w, h),
             each_pass: lives.built_in_a_loop(w) && follow_on(&kept_in, h).len() == 1,

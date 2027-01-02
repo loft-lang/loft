@@ -812,7 +812,7 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT, params: vector<tex
     return true;
   }
   // (A nullable record field, `p: P? = mk(6)`, takes the record a call answers.)
-  if el_types::is_nullable_wrapper(e, t) && e.p.nodes[init] is SCall {
+  if el_ex_base::is_nullable_wrapper(e, t) && e.p.nodes[init] is SCall {
     return true;
   }
   match t {
@@ -1489,7 +1489,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   }
   if !plain || (slot && !unit_variant) {
     if !e.first_pass {
-      el::refuse(e, "a field default of this kind: {el_types::type_kind(x.tp)}");
+      el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
     }
     // (The first pass still registers the field: a refused default is no reason to drop it.)
     return if e.first_pass { ir::NdNull } else { null };
@@ -1574,7 +1574,7 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
     // (A record, a list or a value of a type variable is read off the record in place; one that is
     // built is a function's to answer, `dollar_hoists`.)
     if !(el_convert::plain_scalar(hb) || el_convert::plain_enum(hb) || hb is TyText || nested_tup || hb is TyReference || hb is TyVector || el_convert::struct_enum(hb) || el_ex_base::keyed_kind(hb)) {
-      el::refuse(e, "a field default of this kind: {el_types::type_kind(x.tp)}");
+      el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
       return if e.first_pass { ir::NdNull } else { null };
     }
     if nested_tup && e.first_pass {

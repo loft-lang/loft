@@ -184,7 +184,7 @@ fn shown(e: el::El, tp: ir::TypeT) -> text {
   match el_types::base(tp) {
     TyReference { n } => el::def(e, n).name,
     TyEnum { n } => el::def(e, n).name,
-    _ => el_types::type_kind(tp)
+    _ => el_ex_base::type_kind(tp)
   }
 }
 

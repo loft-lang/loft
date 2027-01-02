@@ -562,8 +562,7 @@ pub fn handed_host_builds(o: scope_state::Ops, b: ir::Bundle, f: ir::Function, c
   for hb in hosts {
     again = rebuilt_in_a_loop(lives, hb.record_local, hb.host);
     captured = captured_by(lives, hb.record_local);
-    // (A copy the build took is the record's own, wherever the frame made it.)
-    outlived_by = [for c in outlived_captures(lives, hb.record_local, follow_on(copies + reached, hb.host)) if !copied_for_a_build(f, c) { c }];
+    outlived_by = outlived_captures(lives, hb.record_local, follow_on(copies + reached, hb.host));
     out += [HandedBuild { record_local: hb.record_local, host: hb.host, handed: scope_fn::has(handed, hb.host), field: hb.field, tp: hb.tp, leaves: scope_fn::is_argument(f, hb.host) || scope_fn::has(sources, hb.host), outlived: len(outlived_by) == len(captured), captured: captured, outlived_by: outlived_by, repeated: again, rebuilt: again && scope_fn::has(whole, hb.record_local), each_pass: built_in_a_loop(lives, hb.record_local) && len(follow_on(kept_in, hb.host)) == 1 }];
   }
   out
@@ -1011,26 +1010,6 @@ pub fn capture_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer)
     }
   }
   nm
-}
-
-// Is captured local `c` a copy that a closure build took for its record
-// (`scope_loop_captures::copy`)?  Named as what it copies, and the record's to release: the frame
-// has no free of it.
-pub fn copied_for_a_build(f: ir::Function, c: integer) -> boolean {
-  nm = scope_fn::fn_label(f, c);
-  env_variable("LOFT_NO_DISPLACED_OWNER_RELEASE") == null && scope_fn::is_skip_free(f, c) && scope_fn::is_captured(f, c) && nm != "" && !nm.starts_with("_")
-}
-
-// Did the build of `record_local` put such a copy in slot `a`?  `captured_local` answers the
-// program's own local of that name.
-pub fn captured_a_copy(b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, record_local: integer, record: integer, a: integer) -> boolean {
-  nm = capture_name(b, f, record, a);
-  for p in scope_state::list_of(builds.adopted, record_local) {
-    if copied_for_a_build(f, p / 65536) && goes_by(f, p / 65536, nm) {
-      return true;
-    }
-  }
-  false
 }
 
 // loft#3140, `@FR-L-CapOwn` — the local whose value slot `a` of the closure record in

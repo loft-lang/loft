@@ -178,7 +178,7 @@ fn guard_place_key(t: ir::TypeT) -> text {
   match b {
     TyReference { n } => "R{n}",
     TyEnum { n } => "E{n}",
-    _ => el_types::type_kind(b)
+    _ => el_ex_base::type_kind(b)
   }
 }
 

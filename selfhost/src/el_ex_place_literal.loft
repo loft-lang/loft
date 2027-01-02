@@ -473,7 +473,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
     if !(iel is TyVoid) && el_types::is_equal(e, iel, inner) {
       rec0 = el_ex_vector::append_row(e, inner);
       if rec0 < 0 {
-        el::refuse(e, "a vector field of this element type bound whole: {el_types::type_kind(inner)}");
+        el::refuse(e, "a vector field of this element type bound whole: {type_kind(inner)}");
         return ex(ir::NdNull, ir::TyVoid);
       }
       tmp0 = el_vars::create_unique(vars, "__p287_tmp", ir::TyVector { inner: inner, dep: [] });
@@ -523,7 +523,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
   // The row `OpAppendVector` copies by is Rust's `append_elem_tp`: a narrow integer at its width.
   rec = el_ex_vector::append_row(e, inner);
   if rec < 0 {
-    el::refuse(e, "a vector field of this element type bound whole: {el_types::type_kind(inner)}");
+    el::refuse(e, "a vector field of this element type bound whole: {type_kind(inner)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   rt = ir::NdInt { n: rec };

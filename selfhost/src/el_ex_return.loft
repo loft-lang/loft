@@ -105,7 +105,7 @@ fn convert_scalar_tuple_return(e: el::El, vars: el_vars::Vars, code: ir::Node, s
           stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional || el_types::type_var(e, wm) >= 0) { wfull } else { wm })
         };
         if mc == null {
-          refuse_known(e, hm, "a `return` tuple member its declared type converts: {el_types::type_kind(hm)} to {el_types::type_kind(wm)}");
+          refuse_known(e, hm, "a `return` tuple member its declared type converts: {type_kind(hm)} to {type_kind(wm)}");
           return null;
         }
         conv += [mc!];
@@ -232,7 +232,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     // `convert`'s tagged arm (`@FR-L-Null-Tag`, `@FR-L-Null-Which`) at a `return`, as at a body's
     // tail: a `__nullable<S>` value leaving for a non-slot return (`-> S?`, `-> S`, `-> &S`) is
     // read through its tag, absence the reference null sentinel (`return h.a;` with `a: R?`).
-    if el_types::is_nullable_wrapper(e, v.tp) && !el_types::is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
+    if is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
       tagged = el_ex_slot::read_through_tag(e, vars, v);
       if tagged == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -247,7 +247,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       if !e.first_pass && el_ir::unspan(v.code) is NdIf && !picks_from_local(e, vars, v.code) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-    } else if (v.tp is TyOptional) && !(result is TyOptional && el_ex_link::enum_slot_form(e, result, el::def(e, e.context).returned_ref, el::def(e, e.context).returned_const)) && !el_types::is_nullable_wrapper(e, v.tp) && !el_types::is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
+    } else if (v.tp is TyOptional) && !(result is TyOptional && el_ex_link::enum_slot_form(e, result, el::def(e, e.context).returned_ref, el::def(e, e.context).returned_const)) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
       // (An `E?` member under an `E?` result too: absent where its slot is empty, `@FR-L-Null-Which`.)
       slot_read = el_ex_slot::enum_slot_read(e, v.code, v.tp, vars);
       whole = slot_read == v.code;
@@ -299,7 +299,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       if v.tp is TyNull {
         return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
       }
-      if el_types::is_nullable_wrapper(e, result) || el_ex_link::enum_slot_form(e, result, true, el::def(e, e.context).returned_const) {
+      if is_nullable_wrapper(e, result) || el_ex_link::enum_slot_form(e, result, true, el::def(e, e.context).returned_const) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       rc = el_convert::convert_store(e, vars, v.code, v.tp, result);
@@ -1067,7 +1067,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       }
     }
     if (!el_ex_call::scalar(el_types::base(result)) && !scalar_tuple) || result is TyVoid {
-      el::refuse(e, "a `return` with a value of this type: {el_types::type_kind(result)}");
+      el::refuse(e, "a `return` with a value of this type: {type_kind(result)}");
       return ex(ir::NdNull, ir::TyNever);
     }
     // (A `return null` under a plain enum's `?` is the enum's null, `OpConvEnumFromNull` of its
@@ -1092,7 +1092,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
         el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-      refuse_known(e, v.tp, "a `return` value its declared type converts: {el_types::type_kind(v.tp)} to {el_types::type_kind(result)}");
+      refuse_known(e, v.tp, "a `return` value its declared type converts: {type_kind(v.tp)} to {type_kind(result)}");
       return ex(ir::NdNull, ir::TyNever);
     }
     return ex(ir::NdReturn { inner: rc! }, ir::TyNever);

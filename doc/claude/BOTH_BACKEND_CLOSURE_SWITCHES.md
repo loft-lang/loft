@@ -383,8 +383,3 @@ loop into the branch's temporary without releasing what an earlier pass left the
 **`LOFT_NO_OUTLIVED_CLOSURE_REFUSAL=1`** (`@C220`, a refusal, BOTH backends) compiles a call that puts a closure in a
 struct or a `&` closure which outlives the one it calls (`src/scopes/outlived_closures.rs`).  The program then reads a
 released store.  Guard: `L-CapOwn/3402-a-struct-that-outlives-the-closure-it-calls-refused.loft`.
-
-**`LOFT_NO_DISPLACED_OWNER_RELEASE=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves behind what the owner slot
-of a closure holds when another closure is written over it, and lets the closures of one field share a captured struct that
-gets another value (`src/scopes/displaced_owner.rs`).  The program then leaks a store per replaced closure, or frees one
-twice.  Guard: `L-CapOwn/3736-a-closure-written-over-in-a-field-lets-go-of-what-it-captured.loft`.

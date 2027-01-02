@@ -450,10 +450,6 @@ fn yield_to_owner_slot(b: ir::Bundle, f: ir::Function, builds: scope_state::Capt
 // `(NONE, record_local << 16 | a)` that groups with nothing; as `capture * 2^32 + second`.
 fn adopted_store_key(b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, record_local: integer, record: integer, a: integer) -> integer {
   unique = scope_fn::NONE * 4294967296 + record_local * 65536 + a % 65536;
-  // loft#3736 — a copy the build took is a store no other record holds.
-  if scope_capture_life::captured_a_copy(b, f, builds, record_local, record, a) {
-    return unique;
-  }
   capture = scope_capture_life::captured_local(b, f, builds, record_local, record, a);
   if capture < 0 || (scope_fn::has(builds.rebuilt_in_loop, capture) && env_variable("LOFT_NO_LOOP_CAPTURE_GROUP") != null) {
     return unique;

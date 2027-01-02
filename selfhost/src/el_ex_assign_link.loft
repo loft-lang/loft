@@ -121,10 +121,10 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
     return null;
   }
   vb = el_types::base(el_types::peel_link(vt));
-  if op == "=" && el_types::is_nullable_wrapper(e, vb) {
+  if op == "=" && is_nullable_wrapper(e, vb) {
     return assign_nullable_link_var(e, vars, v, vb, rhs);
   }
-  if op == "=" && el_convert::struct_enum(vb) && !el_types::is_nullable_wrapper(e, vb) {
+  if op == "=" && el_convert::struct_enum(vb) && !is_nullable_wrapper(e, vb) {
     return assign_struct_enum_link_var(e, vars, v, vt, vb, rhs);
   }
   ar_rd = if struct_ref(e, vb) >= 0 { struct_ref(e, vb) } else if el_types::variant_parent(e, vb) >= 0 { match vb { TyReference { n: avn } => avn, _ => -1 } } else { -1 };
@@ -338,7 +338,7 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
         }
         return ex(el_ex_vector::slice_into_linked(e, vars, v, ex(el_ir::unspan(xs.code), xs.tp)) ?? ir::NdNull, ir::TyVoid);
       }
-      el::refuse(e, "a slice written to a linked vector that is not a vector slice: {el_types::type_kind(xs.tp)}");
+      el::refuse(e, "a slice written to a linked vector that is not a vector slice: {type_kind(xs.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     saved_en = vars.expect_node;
@@ -455,7 +455,7 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
   if nx_nl.tp is TyNull {
     return ex(el_ex_slot::nullable_set_null(e, vars, syn, ir::NdVar { n: v }), ir::TyVoid);
   }
-  if el_types::is_nullable_wrapper(e, nx_nl.tp) {
+  if is_nullable_wrapper(e, nx_nl.tp) {
     rs = el_ex_slot::read_through_tag(e, vars, nx_nl);
     if rs == null {
       return ex(ir::NdNull, ir::TyVoid);

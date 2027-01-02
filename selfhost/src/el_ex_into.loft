@@ -1303,7 +1303,7 @@ pub fn stage_self_reads(e: el::El, vars: el_vars::Vars, code: ir::Node, coll: in
 // store's free while the call runs, which is not carried), -1 for anything else.
 pub fn keyed_source(e: el::El, x: Ex, to: ir::TypeT) -> integer {
   xb = el_types::base(x.tp);
-  if !keyed_kind(xb) || el_types::type_kind(xb) != el_types::type_kind(to) || el_types::keyed_elem(xb) != el_types::keyed_elem(to) {
+  if !keyed_kind(xb) || type_kind(xb) != type_kind(to) || el_types::keyed_elem(xb) != el_types::keyed_elem(to) {
     return -1;
   }
   xc = el_ir::unspan(x.code);
@@ -1952,7 +1952,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             found += [fname];
             continue;
           }
-          refuse_known(e, kx.tp, "a keyed field written from something other than a place, a fresh call or a vector: {el_types::type_kind(kx.tp)}");
+          refuse_known(e, kx.tp, "a keyed field written from something other than a place, a fresh call or a vector: {type_kind(kx.tp)}");
           return null;
         }
         // A struct-enum field (`enum-big`): its four-byte header zeroed where the literal names
@@ -1963,7 +1963,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         // own and copied into the field (`parse_some_payload_object`).
         // Given `null`, the slot is set absent; given any other `S`, it is written from it
         // (`emit_nullable_slot_write`).
-        if sed >= 0 && el_types::is_nullable_wrapper(e, at) {
+        if sed >= 0 && is_nullable_wrapper(e, at) {
           pos = ir::NdInt { n: field_position(e, d, fname) };
           kt = ir::NdInt { n: el::def(e, sed).known_type };
           slot_ref = el::cl(e, "OpGetField", [r, pos, kt]);
@@ -1992,7 +1992,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
                 return null;
               }
-              refuse_known(e, x.tp, "a nullable record field given {el_types::type_kind(x.tp)}");
+              refuse_known(e, x.tp, "a nullable record field given {type_kind(x.tp)}");
               return null;
             }
           }
@@ -2082,7 +2082,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             } else if el_ex_match::struct_enum_of(e, el_types::base(x.tp)) == sed {
               list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [x.code, el::cl(e, "OpGetField", [r, pos, kt]), kt])];
             } else {
-              refuse_known(e, x.tp, "a struct-enum field given a value of this type: {el_types::type_kind(x.tp)}");
+              refuse_known(e, x.tp, "a struct-enum field given a value of this type: {type_kind(x.tp)}");
               return null;
             }
             found += [fname];
@@ -2319,7 +2319,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           fc = x.code;
         }
         // (The first pass reads a field declared `S?` before its slot type is made.)
-        if fc == null && e.first_pass && el_types::is_nullable_wrapper(e, x.tp) && struct_ref(e, el_types::base(at)) == nullable_payload(e, el_types::struct_enum_def(x.tp)) {
+        if fc == null && e.first_pass && is_nullable_wrapper(e, x.tp) && struct_ref(e, el_types::base(at)) == nullable_payload(e, el_types::struct_enum_def(x.tp)) {
           fc = ir::NdNull;
         }
         if fc == null {
@@ -2822,7 +2822,7 @@ pub fn linked_offsets(e: el::El, d: integer) -> vector<integer> {
 // `Data::slot_value_type`: the `S?` a value has that is read from a slot typed `__nullable<S>`;
 // any other type is answered as it is (`@FR-L-Null`).
 pub fn slot_value_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
-  if !(t is TyEnum) || !el_types::is_nullable_wrapper(e, t) || env_variable("LOFT_NO_LAMBDA_ANSWERS_VALUE") != null {
+  if !(t is TyEnum) || !is_nullable_wrapper(e, t) || env_variable("LOFT_NO_LAMBDA_ANSWERS_VALUE") != null {
     return t;
   }
   sd = nullable_payload(e, el_types::struct_enum_def(t));
@@ -3223,7 +3223,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
       }
     }
   }
-  from_tag = el_types::is_nullable_wrapper(e, x.tp);
+  from_tag = is_nullable_wrapper(e, x.tp);
   if from_tag {
     rt = el_ex_slot::read_through_tag(e, vars, x);
     if rt == null {
@@ -3685,7 +3685,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       if is_dflt && el_types::base(ft) is TyText {
         tc = el_ex_call::call_args(e, vars, hd, pre_c, pre_t);
         if tc == null {
-          el::refuse(e, "a hoisted field default of this type: {el_types::type_kind(ft)}");
+          el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
         if base == 0 {
@@ -3696,13 +3696,13 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       }
       // `@FR-L-Null-Tag`: a nullable record field's default is the dense record, written with its
       // tag as the value of a field the literal names is.
-      if is_dflt && el_types::is_nullable_wrapper(e, ft) {
+      if is_dflt && is_nullable_wrapper(e, ft) {
         if e.first_pass {
           return [];
         }
         nc = el_ex_call::call_args(e, vars, hd, pre_c, pre_t);
         if nc == null {
-          el::refuse(e, "a hoisted field default of this type: {el_types::type_kind(ft)}");
+          el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
         nsyn = el_types::struct_enum_def(el_types::base(ft));
@@ -3718,14 +3718,14 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         if btd < 0 {
           tfs = el_ex_object::tuple_field_set(e, vars, match ft { TyTuple { elems: fte } => fte, _ => [] }, r, pos, ir::NdCall { def_nr: hd, args: pre_c }, ft, "tuple_field_set");
           if tfs == null {
-            el::refuse(e, "a hoisted field default of this type: {el_types::type_kind(ft)}");
+            el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
             return null;
           }
           return [tfs!];
         }
         rkt = el::def(e, btd).known_type;
         if rkt < 0 {
-          el::refuse(e, "a hoisted field default of this type: {el_types::type_kind(ft)}");
+          el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
         // (The function's own store goes with the copy, but for a tuple whose member has a hook.)
@@ -3760,7 +3760,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           return [];
         }
         if hvt < 0 || hrow < 0 {
-          el::refuse(e, "a hoisted field default of this type: {el_types::type_kind(ft)}");
+          el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
         // (The buffer is a vector that is there, whatever the function may answer.)
@@ -3774,7 +3774,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       if is_dflt && keyed_kind(ft) {
         hkkt = el_schema::keyed_type(e, el_types::base(ft));
         if hkkt < 0 || hkkt == el_schema::NO_TYPE {
-          el::refuse(e, "a hoisted field default of this type: {el_types::type_kind(ft)}");
+          el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
         return [
@@ -3819,7 +3819,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       NdNull => {},
       _ => {
         if !e.first_pass {
-          el::refuse(e, "the default of a child field: {el_types::type_kind(ft)}");
+          el::refuse(e, "the default of a child field: {type_kind(ft)}");
           return null;
         }
       }
@@ -3828,7 +3828,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   }
   // An omitted `S?` field (`__nullable<S>`, @PLN25 E2a.4) is absent: the record's zero-init is
   // discriminant 0.
-  if el_types::is_nullable_wrapper(e, ft) {
+  if is_nullable_wrapper(e, ft) {
     return [];
   }
   if el_types::is_collection(ft) {
@@ -4236,7 +4236,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     rec = fr[1]!;
   }
   if rec < 0 || vk < 0 {
-    el::refuse(e, "a vector field of this element type written from a vector place: {el_types::type_kind(inner)}");
+    el::refuse(e, "a vector field of this element type written from a vector place: {type_kind(inner)}");
     return null;
   }
   place = el::cl(e, "OpGetField", [r, ir::NdInt { n: field_position(e, d, fname) }, ir::NdInt { n: vk }]);
@@ -4704,11 +4704,11 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
             out += [el::cl(e, "OpClearKeyed", [kplace, ir::NdInt { n: knr }]), el::cl(e, "OpFillKeyed", [r, kx.code, ir::NdInt { n: knr }, ir::NdInt { n: def.known_type }, ir::NdInt { n: a }])];
             continue;
           }
-          refuse_known(e, kx.tp, "a keyed field written from something other than a place, a fresh call or a vector: {el_types::type_kind(kx.tp)}");
+          refuse_known(e, kx.tp, "a keyed field written from something other than a place, a fresh call or a vector: {type_kind(kx.tp)}");
           return null;
         }
         sed = el_types::struct_enum_def(at);
-        if sed >= 0 && el_types::is_nullable_wrapper(e, at) {
+        if sed >= 0 && is_nullable_wrapper(e, at) {
           skt = ir::NdInt { n: el::def(e, sed).known_type };
           slot_ref = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, skt]);
           if literal_of(e, fe!, nullable_payload(e, sed)) {
@@ -4728,7 +4728,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
             } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
               return null;
             } else {
-              refuse_known(e, nx.tp, "a nullable record field given {el_types::type_kind(nx.tp)}");
+              refuse_known(e, nx.tp, "a nullable record field given {type_kind(nx.tp)}");
               return null;
             }
           }

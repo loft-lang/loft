@@ -1457,6 +1457,13 @@ pub fn integer_alias_any_source(e: el::El, s: ir::IntegerSpec) -> text {
   ""
 }
 
+// A type's variant name, for a refusal that says which operands it met.
+pub fn type_kind(t: ir::TypeT) -> text {
+  s = "{t}";
+  cut = s.find(" ") ?? len(s);
+  s[0..cut]
+}
+
 // The node's variant name, for a refusal that says which form it is.
 pub fn syn_kind(e: el::El, n: integer) -> text {
   s = "{e.p.nodes[n]}";
@@ -2068,6 +2075,20 @@ pub fn reads_field(n: ir::Node, rec: integer, pos: integer) -> boolean {
   }
 }
 
+// `Data::is_nullable_wrapper`: the synthetic `__nullable<S>` an embedded `S?` slot is stored as —
+// the spelling of `τ?` that is not `TyOptional`, so a "may this be absent?" test that matched only
+// `TyOptional` would call a nullable type non-null (loft#1123).
+pub fn is_nullable_wrapper(e: el::El, t: ir::TypeT?) -> boolean {
+  if t == null {
+    return false;
+  }
+  match el_types::base(t!) {
+    TyEnum { n } => n >= 0 && starts_with(el::def(e, n).name, "__nullable<"),
+    TyReference { n } => n >= 0 && starts_with(el::def(e, n).name, "__nullable<"),
+    _ => false
+  }
+}
+
 // `Data::attr`: the attribute of that name, or -1.
 pub fn attr_nr(def: ir::Definition, name: text) -> integer {
   for a in def.attributes {
@@ -2300,7 +2321,7 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
       _ => {
         if keyed_kind(mt) {
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, mt) } }])];
-        } else if !e.first_pass && el_types::is_nullable_wrapper(e, mt) && el_ex_name::repeatable_place(e, el_ir::unspan(r)) {
+        } else if !e.first_pass && is_nullable_wrapper(e, mt) && el_ex_name::repeatable_place(e, el_ir::unspan(r)) {
           // An `S?` member is its tagged slot, read as the record or the absent one (`@FR-L-Null-Tag`).
           items += [el_ex_slot::nullable_member_read(e, el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }]), mt)];
         } else if el_types::struct_enum_def(mt) >= 0 && !(ta.typedef[0] is TyOptional) {
@@ -3193,7 +3214,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
       }
       return null;
     }
-    el::refuse(e, "a vector of this element type: {el_types::type_kind(t)}");
+    el::refuse(e, "a vector of this element type: {type_kind(t)}");
     return null;
   }
   // (An empty `[]` of a narrow or four-byte element numbers nothing yet: its rows come at the
@@ -3963,7 +3984,7 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   }
   kinds = "";
   for t in types {
-    kinds += if t#index > 0 { ", {el_types::type_kind(t)}" } else { el_types::type_kind(t) };
+    kinds += if t#index > 0 { ", {type_kind(t)}" } else { type_kind(t) };
   }
   el::refuse(e, "an operator with no builtin candidate: {op} on {kinds}");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })

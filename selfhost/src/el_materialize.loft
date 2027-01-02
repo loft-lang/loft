@@ -302,7 +302,7 @@ fn copied_by_leaf(e: el::El, vars: el_vars::Vars, ab: ir::Block) -> boolean {
     return false;
   }
   bound = match el_ir::unspan(ab.operators[0]!) { NdSet { var } => el_vars::tp(vars, var), _ => ir::TyVoid };
-  if bound is TyVoid || el_types::is_nullable_wrapper(e, bound) {
+  if bound is TyVoid || is_nullable_wrapper(e, bound) {
     return false;
   }
   last = el_ir::unspan(el_ir::last(ab.operators));

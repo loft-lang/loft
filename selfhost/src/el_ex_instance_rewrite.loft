@@ -95,7 +95,7 @@ pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
 // setter — a tagged record (`@FR-L-Null-Tag`), an enum's record, a link word (`@FR-L-OutOfLine`), a
 // vector?
 pub fn nullable_form(e: el::El, t: ir::TypeT) -> boolean {
-  el_types::is_nullable_wrapper(e, t) || (t is TyOptional && match el_types::base(t) { TyEnum { is_ref } => is_ref, TyReference { n: _ } => true, TyVector { inner: _ } => true, _ => false })
+  is_nullable_wrapper(e, t) || (t is TyOptional && match el_types::base(t) { TyEnum { is_ref } => is_ref, TyReference { n: _ } => true, TyVector { inner: _ } => true, _ => false })
 }
 
 // `Parser::nullable_element_write`: `value`, a `τ?`, into `slot`, the element of type `elem` — as
@@ -106,9 +106,9 @@ pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, s
   b = el_types::base(elem);
   bd = match b { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   kt = if bd >= 0 { el::def(e, bd).known_type } else { el_schema::NO_TYPE };
-  if el_types::is_nullable_wrapper(e, elem) {
+  if is_nullable_wrapper(e, elem) {
     // An element handed on as it is stored (a slice's) is copied as it is.
-    stored = match el_ir::unspan(value) { NdVar { n: vv } => el_types::is_nullable_wrapper(e, el_vars::tp(vars, vv)), _ => false };
+    stored = match el_ir::unspan(value) { NdVar { n: vv } => is_nullable_wrapper(e, el_vars::tp(vars, vv)), _ => false };
     if stored {
       return [el::cl(e, "OpCopyRecord", [value, slot, ir::NdInt { n: kt + (if fresh { 16384 } else { 0 }) }])];
     }

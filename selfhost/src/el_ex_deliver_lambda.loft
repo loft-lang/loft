@@ -348,7 +348,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   elem = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
   rec = el_ex_deliver::element_content(e, elem);
   if rec < 0 {
-    el::refuse(e, "a lambda returning a vector of this element type: {el_types::type_kind(elem)}");
+    el::refuse(e, "a lambda returning a vector of this element type: {type_kind(elem)}");
     return code;
   }
   b = ir::NdVar { n: rb };

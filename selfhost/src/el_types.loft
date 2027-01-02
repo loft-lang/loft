@@ -649,7 +649,7 @@ pub fn written_tuple(e: el::El, t: ir::TypeT) -> ir::TypeT {
 
 // A tuple's member type as the source writes it: a stored `S?` is the tagged slot
 // `__nullable<S>` (`@FR-L-Null-Tag`), which a reader of the member asks for by `S?`.
-fn untagged(e: el::El, t: ir::TypeT) -> ir::TypeT {
+pub fn untagged(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => ir::TyTuple { elems: [for m in elems { untagged(e, m) }] },
     TyEnum { n } => if n >= 0 && starts_with(el::def(e, n).name, "__nullable<") { element_value_type(e, t) } else { t },
@@ -2407,25 +2407,4 @@ pub fn variant_parent(e: el::El, t: ir::TypeT) -> integer {
 // `LOFT_NO_LIST_PART_ANSWER_COPY=1` publishes the borrow.
 pub fn lists_answered_whole(ret: ir::TypeT) -> boolean {
   (base(ret) is TyVector) && env_variable("LOFT_NO_LIST_PART_ANSWER_COPY") == null
-}
-
-// A type's variant name, for a refusal that says which operands it met.
-pub fn type_kind(t: ir::TypeT) -> text {
-  s = "{t}";
-  cut = s.find(" ") ?? len(s);
-  s[0..cut]
-}
-
-// `Data::is_nullable_wrapper`: the synthetic `__nullable<S>` an embedded `S?` slot is stored as —
-// the spelling of `τ?` that is not `TyOptional`, so a "may this be absent?" test that matched only
-// `TyOptional` would call a nullable type non-null (loft#1123).
-pub fn is_nullable_wrapper(e: el::El, t: ir::TypeT?) -> boolean {
-  if t == null {
-    return false;
-  }
-  match base(t!) {
-    TyEnum { n } => n >= 0 && starts_with(el::def(e, n).name, "__nullable<"),
-    TyReference { n } => n >= 0 && starts_with(el::def(e, n).name, "__nullable<"),
-    _ => false
-  }
 }

@@ -8,7 +8,6 @@
 // `detach_staying_record_backings` once borrow verdicts settle in the cascades).  Part of the
 // scope and lifetime tracker (`@I60`).
 
-use scope_displaced_owner;
 use ir;
 use type_hooks;
 use scope_fn;
@@ -87,10 +86,7 @@ struct Rebound {
   op_conv_bool_ref: integer,
   op_free_ref: integer,
   op_free_distinct: integer,
-  op_child_rec: integer,
-  op_copy_record: integer,
-  // The pairs whose owner slot may hold what the local still names (`owned_while_named`).
-  named: vector<integer>
+  op_child_rec: integer
 }
 
 fn same_slot(a: Slot, b: Slot) -> boolean {
@@ -263,9 +259,7 @@ fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_stat
     op_conv_bool_ref: scope_fn::def_nr(b, "OpConvBoolFromRef"),
     op_free_ref: ops.free_ref,
     op_free_distinct: ops.free_if_distinct,
-    op_child_rec: scope_fn::def_nr(b, "OpChildRec"),
-    op_copy_record: ops.copy_record,
-    named: []
+    op_child_rec: scope_fn::def_nr(b, "OpChildRec")
   };
   rebound_walk(code, code, f, ops, rebound, rb);
   // (By the captured local's number: the releases are written in the order of these lists.)
@@ -423,31 +417,6 @@ fn remint_of(op: ir::Node, database: integer, is_null: integer) -> integer {
   -1
 }
 
-// The local whose record `op` copies aside into `__disp_N`, for the hook of the value that the next
-// mint displaces (`if OpConvBoolFromRef(b) { OpDatabase(__disp_N, …); OpCopyRecord(b, …) }`), -1 for
-// none.
-fn set_aside(op: ir::Node, rb: Rebound) -> integer {
-  match scope_fn::unspan(op) {
-    NdIf { cond, t } => match scope_fn::unspan(cond) {
-      NdCall { args: asked } => match scope_fn::unspan(t) {
-        NdInsert { items } => if len(items) > 0 && len(asked) > 0 {
-          match scope_fn::unspan(items[-1]!) {
-            NdCall { def_nr, args } => if def_nr == rb.op_copy_record && len(args) > 0 {
-              a = ir_pass_tree::var_of(asked[0]!) ?? -1;
-              return if (ir_pass_tree::var_of(args[0]!) ?? -1) == a { a } else { -1 };
-            },
-            _ => {}
-          }
-        },
-        _ => {}
-      },
-      _ => {}
-    },
-    _ => {}
-  }
-  -1
-}
-
 fn detach_if_held(bk: integer, s: Slot, c: integer, rb: Rebound) -> ir::Node {
   same = ir::NdCall { def_nr: rb.op_distinct, args: [ir::NdVar { n: bk }, slot_read(s, rb)] };
   detach: ir::Node = ir::NdSet { var: bk, inner: ir::NdCall { def_nr: rb.op_null_sentinel, args: [] } };
@@ -533,18 +502,9 @@ fn insert_in_loops_detach(n: ir::Node, in_loop: boolean, rb: Rebound, held_by: v
 
 fn expand_detach_ops(ops: vector<ir::Node>, rb: Rebound, held_by: vector<HeldBacking>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
-  // A value with a `drop` is copied aside ahead of the mint, for the hook of what the mint displaces.
-  // A store that goes to a record is not displaced, so the let-go comes before that copy
-  // (`@FR-H-Drop`).
-  let_go = -1;
   for op in ops {
-    aside = set_aside(op, rb);
-    bk = if aside >= 0 { aside } else { remint_of(op, rb.op_database, rb.op_is_null) };
-    done = aside < 0 && bk >= 0 && bk == let_go;
+    bk = remint_of(op, rb.op_database, rb.op_is_null);
     if bk >= 0 {
-      let_go = aside;
-    }
-    if bk >= 0 && !done {
       for h in held_by {
         if h.bk == bk {
           for p in h.pairs {
@@ -559,9 +519,6 @@ fn expand_detach_ops(ops: vector<ir::Node>, rb: Rebound, held_by: vector<HeldBac
   out
 }
 
-// The capture slots a build statement writes.  A slot of a field's record with an owner slot beside it
-// is left out: the store goes with the displaced record (`scope_displaced_owner`), except for the
-// pairs `rb.named`.
 fn slots_written_by(op: ir::Node, rb: Rebound) -> vector<SlotLocal> {
   u = scope_fn::unspan(op);
   build: ir::Node? = null;
@@ -580,23 +537,10 @@ fn slots_written_by(op: ir::Node, rb: Rebound) -> vector<SlotLocal> {
   out: vector<SlotLocal> = [];
   if build != null {
     written_by_build(build!, rb, out);
-    if u is NdBlock && env_variable("LOFT_NO_DISPLACED_OWNER_RELEASE") == null {
-      return [for p in out if !goes_with_the_record(p, rb) { p }];
-    }
   } else if u is not NdBlock && env_variable("LOFT_NO_ARGUMENT_REBUILD_RELEASE") == null {
     builds_in_value(u, rb, out);
   }
   out
-}
-
-// Read by the capture's own slot or by the owner slot the witness fills.
-fn goes_with_the_record(p: SlotLocal, rb: Rebound) -> boolean {
-  for o in rb.owners {
-    if o.record == p.s.record && (o.c == p.c || o.off == p.s.off) && !scope_fn::has(rb.named, o.record * 65536 + o.c) {
-      return true;
-    }
-  }
-  false
 }
 
 fn written_by_build(build: ir::Node, rb: Rebound, out: vector<SlotLocal>) {
@@ -1475,7 +1419,6 @@ pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<bo
     rb = facts!;
     code = d_body.code[0]!;
     code = detach_held_backing(code, rb);
-    rb.named = scope_displaced_owner::owned_while_named(b, ops, i, d_body.variables, code);
     code = release_on_rebuild(b, d_body.variables.variables, code, false, rb);
     code = release_confined_at_end(d_body.variables.variables, code, rb, b, ops);
     leaving = leaving_records(code, d_body.variables, rb);
