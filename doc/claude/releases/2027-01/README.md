@@ -17,11 +17,22 @@ held up by it.
 
 | # | State on 2027-01-01 | What ends it |
 |---|---|---|
-| 1. Nothing got worse | Six open regressions: #3651, #3687, #3712, #3734, #3736 and #3777; those of #3441, #3710, #3749, #3756, #3757, #3775, #3779 and #3787 are cured on the line.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | The six cured; the examples of the open issues were run on `2026.12.0`: 87 of 104 have the same fault there, 8 are refused there |
+| 1. Nothing got worse | Six open regressions at the start: #3651, #3687, #3712, #3734, #3736 and #3777 (of #3736 all but one form is cured on the line); those of #3441, #3710, #3749, #3756, #3757, #3775, #3779 and #3787 are cured on the line.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | The six cured; the examples of the open issues were run on `2026.12.0`: 87 of 104 have the same fault there, 8 are refused there |
 | 2. Every check is green | The nightly on `main` has red jobs, and `integration-ready` too; each has a holder | The release gate on the candidate |
 | 3. An old bug in the three cases | The cures are on the line, both halves | They are in the release |
 | 4. The known bugs are told | Not begun | The release text, last |
-| 5. The list is fixed at the start | Not started: the start is the merge of the next pull request | Its commit is written here |
+| 5. The list is fixed at the start | Started on 2027-01-02 at `269683071f`, the merge of pull request #3792 | The list is fixed: see § The list |
+
+## The list
+
+Fixed at the start.  The release waits for these and for nothing else:
+
+- the six regressions above.  The last form of #3736 (a captured struct that is written and replaced, and its closure built, each on
+  some passes of a loop only) is refused at compile time, once a count shows that no test, library or game uses it;
+- a red step of the release gate, and a row of the checklist that finds something wrong.
+
+A regression that is found later joins the list, and so does a bug of criterion 3.  #3793, which came with the pull request and was
+cured in it, never reached a release.
 
 ## The order
 

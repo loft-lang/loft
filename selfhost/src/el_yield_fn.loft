@@ -212,7 +212,7 @@ fn capture_copy(e: el::El, vars: el_vars::Vars, c: integer, tp: ir::TypeT) -> Ca
     },
     _ => {}
   }
-  if el_ex_base::keyed_kind(owned) {
+  if el_types::keyed_kind(owned) {
     kt = el_schema::keyed_type(e, owned);
     if kt < 0 {
       return null;

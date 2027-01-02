@@ -10,8 +10,6 @@
 
 use ir;
 use scope_fn;
-use opt_names;
-use own;
 use scope_join_rewrite;
 use scope_tuple_members;
 use scope_branches;

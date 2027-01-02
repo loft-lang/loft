@@ -16,7 +16,6 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_dispatch;
-use el_ex_base;
 use el_ex_member;
 
 // The name of a parameter the call left out, filled with its default: no parameter is called so.
@@ -56,7 +55,7 @@ fn places(e: el::El, d: integer, names: vector<text>) -> vector<integer> {
   def = el::def(e, d);
   given = len([for n in names if n == "" { 1 }]);
   for n in names {
-    at = if n == "" { n#index } else { el_ex_base::attr_nr(def, n) };
+    at = if n == "" { n#index } else { el_types::attr_nr(def, n) };
     if at < 0 || at >= len(def.attributes) || (n != "" && at < given) || slots.contains(at) || def.attributes[at]!.hidden {
       return [];
     }
@@ -96,7 +95,7 @@ pub fn hint(e: el::El, fit: vector<integer>, name: text) -> integer {
 
 fn parameter(e: el::El, d: integer, name: text) -> ir::TypeT {
   def = el::def(e, d);
-  at = el_ex_base::attr_nr(def, name);
+  at = el_types::attr_nr(def, name);
   if at < 0 { ir::TyVoid } else { def.attributes[at]!.typedef[0] ?? ir::TyVoid }
 }
 

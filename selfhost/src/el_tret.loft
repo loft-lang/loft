@@ -14,7 +14,6 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_expressions;
 use el_ex_base;
 use el_buffers;
 use own;

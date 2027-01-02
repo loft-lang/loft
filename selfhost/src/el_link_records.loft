@@ -18,14 +18,13 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_convert;
 use el_ex_if;
-use el_ex_object;
 use el_group;
 use el_group_several;
 use el_schema;
 use el_walk_places;
 use el_captured_slot;
+use el_type_text;
 
 // `LinkBind::same_struct`: do two binds name a list of one struct?  Its lists of one element type are
 // one group.
@@ -476,7 +475,7 @@ fn list_named(e: el::El, bind: el::LinkBind) -> text {
     return "a list that is no struct's";
   }
   tp = if el::def(e, bind.def).def_type == el::DT_ENUM { ir::TyEnum { n: bind.def, is_ref: true, dep: [] } } else { ir::TyReference { n: bind.def, dep: [] } };
-  "a list of `{el_convert::source_type_name(e, tp)}`"
+  "a list of `{el_type_text::source_type_name(e, tp)}`"
 }
 
 // `Parser::captured_links`: what the lambda entered here knows of its capture `c`, a link of this body
@@ -549,7 +548,7 @@ pub fn add_link_slots(e: el::El) {
       for l in e.links_bound_again {
         again = again || (l.ctx == e.context && l.name == a.name);
       }
-      if !again || a.hidden || el_ex_base::attr_nr(el::def(e, rec), "{a.name}{LINK_SLOT}") >= 0 {
+      if !again || a.hidden || el_types::attr_nr(el::def(e, rec), "{a.name}{LINK_SLOT}") >= 0 {
         continue;
       }
       slot = el::attribute("{a.name}{LINK_SLOT}", a.typedef[0] ?? ir::TyVoid);

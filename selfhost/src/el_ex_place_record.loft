@@ -22,6 +22,7 @@ use el_ex_link;
 use el_place_node;
 use el_displaced_closures;
 use el_ex_place_type;
+use el_expr::*;
 
 // `@FR-G-Mono`, `@FR-L-Null-Tag` — `v[i] = x` over a template's `vector<T?>`: `x` is stored as the
 // `T?` it is, at the row of the element's holder, and each instance says how the slot holds it

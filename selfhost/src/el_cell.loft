@@ -25,6 +25,7 @@ use el_ex_place;
 use el_ex_vector;
 use el_place_write;
 use el_self;
+use el_expr::*;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
 // bounds (`integer` and `integer not null` share one cell), a text without its borrows, a plain
@@ -32,7 +33,7 @@ use el_self;
 pub fn value_type(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner } => ir::TyOptional { inner: value_type(inner) },
-    TyInteger { spec } => if spec.forced_size == 0 && byte_width(spec, true) == 8 { ir::TyInteger { spec: if spec.max == 4294967295 { wide_spec() } else { i32_spec() } } } else { t },
+    TyInteger { spec } => if spec.forced_size == 0 && byte_width(spec, true) == 8 { ir::TyInteger { spec: if spec.max == 4294967295 { wide_spec() } else { el_types::i32_spec() } } } else { t },
     TyText { dep: _ } => ir::TyText { dep: [] },
     TyEnum { n, is_ref, dep: _ } => ir::TyEnum { n: n, is_ref: is_ref, dep: [] },
     TyReference { n, dep: _ } => ir::TyReference { n: n, dep: [] },
@@ -312,7 +313,7 @@ fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
         return if e.first_pass { Place { place: ir::NdNull, cd: -2, v: -1 } } else { null };
       }
       cslot = el_captured_slot::capture_slot(e, e.context, e.closure_rec, name);
-      a = attr_nr(el::def(e, e.closure_rec), cslot);
+      a = el_types::attr_nr(el::def(e, e.closure_rec), cslot);
       if a < 0 {
         return null;
       }
@@ -465,7 +466,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
   if narrow_opt_int {
     vars.assign_seam = true;
   }
-  conv: ir::Node? = if (el_types::base(vt) is TyText && el_types::base(x.tp) is TyText) { val } else if x.tp is TyNull && vt is TyOptional { el_convert::null_of(e, el_types::without_deps(el_types::base(vt))) } else if narrow_opt_int { el_convert::convert_store(e, vars, val, x.tp, vt) } else if vt is TyOptional && el_convert::plain_scalar(el_types::base(vt)) && el_types::is_equal(e, el_types::base(vt), el_types::base(x.tp)) { val } else { el_convert::convert_store(e, vars, val, x.tp, vt) };
+  conv: ir::Node? = if (el_types::base(vt) is TyText && el_types::base(x.tp) is TyText) { val } else if x.tp is TyNull && vt is TyOptional { el_convert::null_of(e, el_types::without_deps(el_types::base(vt))) } else if narrow_opt_int { el_convert::convert_store(e, vars, val, x.tp, vt) } else if vt is TyOptional && el_types::plain_scalar(el_types::base(vt)) && el_types::is_equal(e, el_types::base(vt), el_types::base(x.tp)) { val } else { el_convert::convert_store(e, vars, val, x.tp, vt) };
   if narrow_opt_int && c.v < 0 && conv != null && !e.first_pass && match el_ir::unspan(conv!) { NdBlock { block: cb } => cb[0].name == "dn4cast", _ => false } {
     conv = el_convert::convert_store(e, vars, val, x.tp, vt);
   }

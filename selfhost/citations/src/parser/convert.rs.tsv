@@ -32,3 +32,5 @@ registered	@FR-R-CursorPlain	the rewrite is not in the port: src/cursor_plain.rs
 registered	@FR-L-Narrow-Spare	The range the numbers of a list read from a text are held to is named by the list's wrapper in the port's cast elaboration.	selfhost/src/el_ex_cast.loft
 registered	@FR-H-Move	A member moved out of the tuple a conversion holds is the port's `tuple_convert`.	selfhost/src/el_ex_closure.loft
 registered	@FR-E-Report	The port silences the reads a condition asks about where it reads the condition.	selfhost/src/el_ex_report.loft
+port	selfhost/src/el_expr.loft
+port	selfhost/src/el_default.loft

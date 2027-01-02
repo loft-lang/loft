@@ -6,23 +6,23 @@
 use diagnostics;
 use el;
 use el_ask_registry;
-use el_def_package;
 use manifest_judge;
 use registry_list;
+use el_package_files;
 
 // Something on this machine answers dependency `name` where the resolution looks: a package or a
 // file of that name in a library directory, beside the project, or a cached release.
 fn answered(e: el::El, root: text, name: text) -> boolean {
-  dirs = ["{root}/lib", el_def_package::script_dir(root), "{el_def_package::home_dir()}/.loft/lib"];
+  dirs = ["{root}/lib", el_package_files::script_dir(root), "{el_package_files::home_dir()}/.loft/lib"];
   dirs += [for d in e.flag_lib_dirs { d }];
   dirs += [for d in e.lib_dirs { d }];
-  dirs += el_def_package::search_dirs("LOFT_LIB");
+  dirs += el_package_files::search_dirs("LOFT_LIB");
   for d in dirs {
     if d != "" && (exists("{d}/{name}") || exists("{d}/{name}.loft")) {
       return true;
     }
   }
-  len(el_def_package::cached_versions(name)) > 0
+  len(el_package_files::cached_versions(name)) > 0
 }
 
 // `Parser::judge_own_manifest`: the manifest of the package the program lies in, held against the
@@ -34,8 +34,8 @@ pub fn judge_own(e: el::El) {
   if e.default || e.entry == "" || e.for_a_user {
     return;
   }
-  root = el_def_package::package_root(el::absolute(e.entry));
-  if root == "" || root.starts_with("{el_def_package::home_dir()}/.loft/registry/") {
+  root = el_package_files::package_root(el::absolute(e.entry));
+  if root == "" || root.starts_with("{el_package_files::home_dir()}/.loft/registry/") {
     return;
   }
   toml = "{root}/loft.toml";
@@ -47,7 +47,7 @@ pub fn judge_own(e: el::El) {
   if len(open) == 0 {
     return;
   }
-  raw = el_ask_registry::index_text(e.registry.kept, "{el_def_package::registry_dir()}/index.json");
+  raw = el_ask_registry::index_text(e.registry.kept, "{el_package_files::registry_dir()}/index.json");
   index = registry_list::index_packages(raw);
   if index == null {
     return;

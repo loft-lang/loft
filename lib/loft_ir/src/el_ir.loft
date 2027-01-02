@@ -588,3 +588,124 @@ fn names_no_var(n: ir::Node) -> boolean {
 pub fn projection_op(nm: text) -> boolean {
   nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpRefFromChildRec"
 }
+
+// Two expressions alike but for their source positions.
+pub fn same_expression(a: ir::Node, b: ir::Node) -> boolean {
+  match a {
+    NdSpan { inner } => same_expression(inner, b),
+    _ => match b {
+      NdSpan { inner } => same_expression(a, inner),
+      NdCall { def_nr: db, args: bs } => match a {
+        NdCall { def_nr: da, args: as_ } => {
+          if da != db || len(as_) != len(bs) {
+            return false;
+          }
+          for x in as_ {
+            if !same_expression(x, bs[x#index] ?? ir::NdNull) {
+              return false;
+            }
+          }
+          true
+        },
+        _ => false
+      },
+      _ => a == b
+    }
+  }
+}
+
+pub fn has_return(n: ir::Node) -> boolean {
+  if n is NdReturn {
+    return true;
+  }
+  for c in children(n) {
+    if has_return(c) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn kids_equal_unspanned(a: ir::Node, b: ir::Node) -> boolean {
+  ka = children(a);
+  kb = children(b);
+  if len(ka) != len(kb) {
+    return false;
+  }
+  for x in ka {
+    if !nodes_equal_unspanned(x, kb[x#index]!) {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn nodes_equal_unspanned(a: ir::Node, b: ir::Node) -> boolean {
+  ua = unspan(a);
+  ub = unspan(b);
+  match ua {
+    NdNull => ub is NdNull,
+    NdInt { n: na } => match ub { NdInt { n: nb } => na == nb, _ => false },
+    NdLong { n: na } => match ub { NdLong { n: nb } => na == nb, _ => false },
+    NdFloat { f: fa } => match ub { NdFloat { f: fb } => fa == fb, _ => false },
+    NdSingle { f: fa } => match ub { NdSingle { f: fb } => fa == fb, _ => false },
+    NdBoolean { b: ba } => match ub { NdBoolean { b: bb } => ba == bb, _ => false },
+    NdText { s: sa } => match ub { NdText { s: sb } => sa == sb, _ => false },
+    NdVar { n: va } => match ub { NdVar { n: vb } => va == vb, _ => false },
+    NdTupleGet { var: va, idx: ia } => match ub { NdTupleGet { var: vb, idx: ib } => va == vb && ia == ib, _ => false },
+    NdSet { var: va, inner: ia } => match ub { NdSet { var: vb, inner: ib } => va == vb && nodes_equal_unspanned(ia, ib), _ => false },
+    NdIf { cond: ca, t: ta, f: fa } => match ub {
+      NdIf { cond: cb, t: tb, f: fb } => nodes_equal_unspanned(ca, cb) && nodes_equal_unspanned(ta, tb) && nodes_equal_unspanned(fa, fb),
+      _ => false
+    },
+    NdInsert { items: ia } => match ub {
+      NdInsert { items: ib } => {
+        if len(ia) != len(ib) { return false; }
+        for x in ia { if !nodes_equal_unspanned(x, ib[x#index]!) { return false; } }
+        true
+      },
+      _ => false
+    },
+    NdBlock { block: ba } => match ub {
+      NdBlock { block: bb } => {
+        if len(ba) != len(bb) { return false; }
+        if len(ba) == 0 { return true; }
+        if ba[0]!.name != bb[0]!.name || len(ba[0]!.operators) != len(bb[0]!.operators) { return false; }
+        for x in ba[0]!.operators { if !nodes_equal_unspanned(x, bb[0]!.operators[x#index]!) { return false; } }
+        true
+      },
+      _ => false
+    },
+    NdCall { def_nr: da, args: aa } => match ub {
+      NdCall { def_nr: db, args: ab } => {
+        if da != db || len(aa) != len(ab) {
+          return false;
+        }
+        for x in aa {
+          if !nodes_equal_unspanned(x, ab[x#index]!) {
+            return false;
+          }
+        }
+        true
+      },
+      _ => false
+    },
+    NdCallRef { var: va } => match ub { NdCallRef { var: vb } => va == vb && kids_equal_unspanned(ua, ub), _ => false },
+    NdLoop { block: ba } => match ub { NdLoop { block: bb } => ba[0]!.name == bb[0]!.name && kids_equal_unspanned(ua, ub), _ => false },
+    NdTuple => ub is NdTuple && kids_equal_unspanned(ua, ub),
+    NdDrop => ub is NdDrop && kids_equal_unspanned(ua, ub),
+    NdReturn => ub is NdReturn && kids_equal_unspanned(ua, ub),
+    NdYield => ub is NdYield && kids_equal_unspanned(ua, ub),
+    NdParallel => ub is NdParallel && kids_equal_unspanned(ua, ub),
+    NdTuplePut { var: va, idx: ia } => match ub { NdTuplePut { var: vb, idx: ib } => va == vb && ia == ib && kids_equal_unspanned(ua, ub), _ => false },
+    NdEnum { ord: oa, tp: ta } => match ub { NdEnum { ord: ob, tp: tb } => oa == ob && ta == tb, _ => false },
+    NdFnRef { def_nr: da, var: va } => match ub { NdFnRef { def_nr: db, var: vb } => da == db && va == vb, _ => false },
+    NdFnRefDnr { n: na } => match ub { NdFnRefDnr { n: nb } => na == nb, _ => false },
+    NdLine { n: na } => match ub { NdLine { n: nb } => na == nb, _ => false },
+    NdBreak { n: na } => match ub { NdBreak { n: nb } => na == nb, _ => false },
+    NdContinue { n: na } => match ub { NdContinue { n: nb } => na == nb, _ => false },
+    NdRawExpr { s: sa } => match ub { NdRawExpr { s: sb } => sa == sb, _ => false },
+    // (A keyed iterator is compared nowhere, and a position is taken off both.)
+    _ => false
+  }
+}

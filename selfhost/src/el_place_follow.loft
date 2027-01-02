@@ -306,7 +306,7 @@ pub fn key_types(e: el::El, row: integer) -> vector<ir::TypeT> {
   }
   out: vector<ir::TypeT> = [];
   for nr in nrs {
-    at = el_ex_base::attr_nr(el::def(e, of), members[nr]?.name ?? "");
+    at = el_types::attr_nr(el::def(e, of), members[nr]?.name ?? "");
     if at < 0 {
       return none;
     }
@@ -621,7 +621,7 @@ fn meet(e: el::El, p: IndexedPlace, follow: el_walk_rec::FollowPlace, body: Foll
           n = here#index;
           wanted = level.keys[n]!;
           if known_key(here) && known_key(wanted) {
-            if !el_walk_places::nodes_equal_unspanned(here, wanted) {
+            if !el_ir::nodes_equal_unspanned(here, wanted) {
               return apart();
             }
             continue;

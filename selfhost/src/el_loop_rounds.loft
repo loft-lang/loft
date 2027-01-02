@@ -7,15 +7,15 @@ use el;
 use ir;
 use el_ir;
 use el_vars;
-use el_ex_base;
+use el_types;
 
 // `@FR-F-Bound` — `#bound e` is checked (`Parser::loop_bound_check`): `e` is read once, before the
 // loop, into a counter's limit, and every round adds one where the body starts; past the limit
 // the round fails as `assert(false, …)` does at the loop's line.  The self-host has no shipped
 // tier, so it always checks.
 pub fn bound_check(e: el::El, vars: el_vars::Vars, at: integer, bound: ir::Node, body: integer) {
-  limit = el_vars::create_unique(vars, "bound", ir::TyInteger { spec: el_ex_base::i32_spec() });
-  rounds = el_vars::create_unique(vars, "rounds", ir::TyInteger { spec: el_ex_base::i32_spec() });
+  limit = el_vars::create_unique(vars, "bound", ir::TyInteger { spec: el_types::i32_spec() });
+  rounds = el_vars::create_unique(vars, "rounds", ir::TyInteger { spec: el_types::i32_spec() });
   vars.bound_before = [el_ir::v_set(limit, bound), el_ir::v_set(rounds, ir::NdInt { n: 0 })];
   fail = mark_fail(e, at, "this loop ran past its `#bound`");
   step = el::cl(e, "OpAddInt", [ir::NdVar { n: rounds }, ir::NdInt { n: 1 }]);
@@ -43,7 +43,7 @@ pub fn loop_mark_shipped(e: el::El, at: integer, expr: ir::Node) -> ir::Node {
 // the round fails as `assert(false, …)` does at the loop's line.  The self-host has no shipped
 // tier, so it always checks.
 pub fn decreases_check(e: el::El, vars: el_vars::Vars, at: integer, measure: ir::Node, body: integer) {
-  tp = ir::TyInteger { spec: el_ex_base::i32_spec() };
+  tp = ir::TyInteger { spec: el_types::i32_spec() };
   before_round = el_vars::create_unique(vars, "measure", tp);
   now = el_vars::create_unique(vars, "measured", tp);
   started = el_vars::create_unique(vars, "measuring", ir::TyBoolean);

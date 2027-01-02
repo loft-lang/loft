@@ -4,9 +4,8 @@
 // @F16 — Functions & declarations, part: whom the coding standard's warnings reach
 // (@PLN244).  A package is held to the standard once its declared `loft` floor is
 // the loft that states it; a file in no package, or in one with no floor, always is.
-use el_definitions;
-use el_def_package;
 use manifest_judge;
+use el_package_files;
 
 // `cs_census::MARKERS_SINCE`: the first loft that reads the deviation markers (`#long`,
 // `@FR-F-Mark`).
@@ -16,10 +15,10 @@ pub MARKERS_SINCE = "2026.12.20261212";
 // `f` — it is in no package, its package declares no `loft` floor, or that floor is
 // `MARKERS_SINCE` or later (`@FR-F-Long`, `@FR-F-Unread`).
 pub fn package_meets_standard(f: text) -> boolean {
-  root = el_def_package::package_root(f);
+  root = el_package_files::package_root(f);
   if root == "" {
     return true;
   }
-  floor = el_def_package::toml_unquote(el_def_package::toml_raw("{root}/loft.toml", "[package]", 0, "loft"));
+  floor = el_package_files::toml_unquote(el_package_files::toml_raw("{root}/loft.toml", "[package]", 0, "loft"));
   trim(floor) == "" || manifest_judge::floor_reaches(floor, MARKERS_SINCE)
 }

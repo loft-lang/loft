@@ -7,14 +7,12 @@ use diagnostics;
 use ir;
 use el;
 use el_ir;
-use el_types;
-use el_ex_base;
-use el_ex_null;
-use el_convert;
+use el_syntax_text;
+use el_expr;
 
 // `Parser::note_whole_division`: the operator at token `at` divided the values of `l` and `r`, and the division became
 // `x`.  Two constants that divide without a remainder lose nothing.
-pub fn note_division(e: el::El, at: integer, l: integer, r: integer, x: el_ex_base::Ex) {
+pub fn note_division(e: el::El, at: integer, l: integer, r: integer, x: el_expr::Ex) {
   if e.first_pass { return; }
   // A 32-bit file keeps the answer of an operation in 32 bits.
   divided = match el_ir::unspan(x.code) {
@@ -28,14 +26,14 @@ pub fn note_division(e: el::El, at: integer, l: integer, r: integer, x: el_ex_ba
     },
     _ => return
   };
-  over = el_convert::const_int(e, sides[0]!);
-  by = el_convert::const_int(e, sides[1]!);
+  over = el_expr::const_int(e, sides[0]!);
+  by = el_expr::const_int(e, sides[1]!);
   if over != null && by != null && by! != 0 && (over! % by!)! == 0 { return; }
   e.whole_divisions += [el::WholeDivision {
     at: el::pos_at(e, at),
     sign: at,
-    left: el_ex_null::source_between(e, el_ex_null::node_start(e, l), at),
-    right: el_ex_null::source_between(e, el_ex_null::node_start(e, r), el::after_node(e, r)),
+    left: el_syntax_text::source_between(e, el_syntax_text::node_start(e, l), at),
+    right: el_syntax_text::source_between(e, el_syntax_text::node_start(e, r), el::after_node(e, r)),
     nullable: x.tp is TyOptional
   }];
 }

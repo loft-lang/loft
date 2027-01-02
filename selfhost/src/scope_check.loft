@@ -13,14 +13,12 @@
 
 use gen_facts;
 use ir;
-use el_ir;
 use scope_call_writes;
 use scope_displaced_closure;
 use scope_pass_handover;
 use scope_returned_build;
 use scope_fn;
 use scope_copy_events;
-use ir_pass_tree;
 use scope_scan_set;
 use scope_phase;
 use scope_wrapper;
@@ -32,7 +30,6 @@ use scope_pure;
 use scope_pure_reuse;
 use scope_variants;
 use scope_answer_copies;
-use binds;
 use own;
 use scope_value_struct;
 use scope_capture_adoption;

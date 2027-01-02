@@ -17,7 +17,6 @@ use scope_get_free_vars;
 use scope_drops;
 use binds;
 use own;
-use opt_names;
 use ir_pass_tree;
 use scope_capture_adoption;
 use scope_handles;

@@ -17,8 +17,6 @@
 // lifetime tracker (`@I60`).
 
 use ir;
-use binds;
-use el_ir;
 use ir_pass_tree;
 use scope_fn;
 use scope_held_places;

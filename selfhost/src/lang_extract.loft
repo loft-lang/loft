@@ -8,12 +8,12 @@
 // None is offered where that would not be the same program: a `return`, a `yield`, or a jump out of the
 // statements, and a local that is a link to a caller's.
 use el;
-use el_ex_base;
 use el_length;
 use el_types;
 use ir;
 use lang_names;
 use syntax::*;
+use el_type_text;
 
 pub struct Extract {
   pub made: text,
@@ -215,7 +215,7 @@ pub fn function(e: el::El, lines: const vector<text>, name: text, first: integer
   // One that is answered and not surely written is answered as it was.
   ins = [for v in f.needs if vars[v]!.argument || before.writes.contains(v) { v }];
   for v in ins + outs { if el_types::base(vars[v]!.type_def[0] ?? ir::TyVoid) is TyRefVar { return null; } }
-  typed = fn(v: integer) -> text { el_ex_base::display_type_name(e, vars[v]!.type_def[0] ?? ir::TyVoid) };
+  typed = fn(v: integer) -> text { el_type_text::display_type_name(e, vars[v]!.type_def[0] ?? ir::TyVoid) };
   l = lines[first - 1]!;
   pad = l[0..l.size() - l.trim_start().size()];
   rebound = [for v in ins if f.writes.contains(v) { "{pad}{vars[v]!.name} = {vars[v]!.name}_in;\n" }].join("");

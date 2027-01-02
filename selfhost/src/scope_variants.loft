@@ -30,7 +30,6 @@ use binds;
 use scope_fn;
 use ir_pass_tree;
 use ir_type_deps;
-use ir_buffer_guards;
 use ir_vr_shape;
 use ir_loop_records;
 use ir_ctor_literal;

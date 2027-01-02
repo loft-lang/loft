@@ -19,6 +19,7 @@ use el_ex_into;
 use el_types;
 use el_read_ahead;
 use upgrade_names;
+use el_default;
 
 pub fn synth_upgrade_drain(e: el::El) {
   // A default whose value the first pass could not read yet (`P.parse(…)`) was laid out as a
@@ -95,7 +96,7 @@ fn computed_defaults(e: el::El) -> vector<Computed> {
       continue;
     }
     for a in d.attributes {
-      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
+      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_default::fold_declared_default(e, a.value[0]!) == null {
         out += [Computed { owner: d#index, attr: a#index }];
       }
     }

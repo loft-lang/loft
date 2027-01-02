@@ -26,7 +26,6 @@ use scope_capture_binds;
 use scope_fn;
 use scope_move_elide;
 use scope_view_walk;
-use vp_census;
 use scope_ask;
 use scope_state;
 

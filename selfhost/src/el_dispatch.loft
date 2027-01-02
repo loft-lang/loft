@@ -20,8 +20,6 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use el_expressions;
-use el_ex_object;
 use el_ex_member;
 use el_ex_named;
 use el_ex_generic;
@@ -33,6 +31,8 @@ use el_diag;
 use el_ex_substitute;
 use el_ex_instance;
 use own;
+use el_type_text;
+use el_expr;
 
 // `identity` for an OPEN instance, bound to another template's variable: that variable is spelled by
 // its placeholder's name, `U#2`, alone (`i_3U#2_n_hole`) or as a tuple's member (`__tuple<integer,T#4>`).
@@ -321,42 +321,6 @@ pub fn declared(e: el::El, d: integer) -> text {
   } else {
     "{el::source_label(e, df.source)}::{df.name}"
   }
-}
-
-// `Data::builtin_left_operand` (`@FR-Op-Home`, @C206): the right operand's type when an operator of
-// `form` on `params` (its visible parameters, `self` first) has a built-in `self` beside a struct
-// or enum of THIS source, so only that source can write the pair; -1 for any other definition.  A
-// struct declared below is still its stub on the first pass.  A text's `+` appends any value
-// (`@FR-F-Render`): no exception, and `@FR-Op-Home` refuses it.
-pub fn builtin_left_operand(e: el::El, form: text, params: vector<ir::TypeT>) -> integer {
-  if e.source == el::STD_SOURCE || len(params) != 2 {
-    return -1;
-  }
-  if form != "compare" && form != "plus" && form != "minus" && form != "times" && form != "divided_by" && form != "remainder" {
-    return -1;
-  }
-  builtin = match el_types::base(params[0]!) {
-    TyInteger => true,
-    TyFloat => true,
-    TySingle => true,
-    TyBoolean => true,
-    TyCharacter => true,
-    TyText => form != "plus",
-    _ => false
-  };
-  if !builtin {
-    return -1;
-  }
-  d = match el_types::base(params[1]!) {
-    TyReference { n } => n,
-    TyEnum { n } => n,
-    TyUnknown { n } => n,
-    _ => -1
-  };
-  if d < 0 || d >= len(e.b.data.definitions) {
-    return -1;
-  }
-  if el::def(e, el::method_family(e, d)).source == e.source { d } else { -1 }
 }
 
 // `Data::builtin_left_operator` (`@FR-Op-Home`, @C206, `@FR-Op-Left`): the definition a built-in
@@ -749,7 +713,7 @@ pub fn enum_fn(e: el::El) {
       continue;
     }
     en = match el::def(e, recv).returned[0] ?? ir::TyVoid { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
-    name = source_name(d.name);
+    name = el_type_text::source_name(d.name);
     if en < 0 || enum_answers(e, name, en) || has_attribute(el::def(e, en), name) {
       continue;
     }
@@ -847,7 +811,7 @@ fn join_enum_lattice_sets(e: el::El) {
     if en < 0 {
       continue;
     }
-    name = source_name(d.name);
+    name = el_type_text::source_name(d.name);
     g = -1;
     for x in groups {
       if x.name == name && x.en == en {
@@ -1137,54 +1101,8 @@ pub fn file_has_pending_fn(e: el::El, name: text) -> boolean {
   if declared == 0 {
     return false;
   }
-  reached = len([for d in e.b.data.definitions if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.position.file == e.file && source_name(d.name) == name { 1 }]);
+  reached = len([for d in e.b.data.definitions if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.position.file == e.file && el_type_text::source_name(d.name) == name { 1 }]);
   declared > reached
-}
-
-// The name of a definition key as a message shows it: an operator's without the mark of its key.
-pub fn original_name(key: text) -> text {
-  r = source_name(key);
-  if r.starts_with("#") { r[1..] } else { r }
-}
-
-// The name a definition key was written as (`source_name_of_key`), by which one is found and made:
-// a method's or a free overload's rest, an instance key's template key read again.  An operator's
-// keeps its mark (`#drop`): the dispatcher of a hook written on a variant is found by it.
-fn source_name(key: text) -> text {
-  k = key;
-  for _step in 0..len(key) {
-    if k.starts_with("n_") {
-      at = k.find("@");
-      return if at != null { k[2..at!] } else { k[2..] };
-    }
-    if !(k.starts_with("t_") || k.starts_with("f_") || k.starts_with("i_")) {
-      break;
-    }
-    body = k[2..];
-    digits = 0;
-    #decreases len(body) - digits
-    while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
-      digits += 1;
-    }
-    if digits == 0 {
-      break;
-    }
-    rest = body[digits + (body[0..digits] as integer ?? 0)..];
-    if rest.starts_with("#g") {
-      us = rest.find("_");
-      if us != null {
-        return rest[us! + 1..];
-      }
-    }
-    if !rest.starts_with("_") {
-      break;
-    }
-    if !k.starts_with("i_") {
-      return rest[1..];
-    }
-    k = rest[1..];
-  }
-  if len(k) > 2 { k[2..] } else { k }
 }
 
 // `Data::user_facing_name` (tests/scripts/850, tests/lib/dupmethod_a): `Type.name` for a method
@@ -1506,7 +1424,7 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   } else if el_types::base(p) is TyBoolean && !arg_nullable && !el_types::is_unknown(a) {
     // `@FR-E-Truthy`: only a value with a `?` becomes a `boolean` by itself.
     return -1;
-  } else if el_convert::converts(e, a, p) || el_types::base(p) is TyBoolean && (a is TyReference || a is TyVector || el_ex_base::keyed_kind(a) || el_convert::struct_enum(a)) {
+  } else if el_convert::converts(e, a, p) || el_types::base(p) is TyBoolean && (a is TyReference || a is TyVector || el_types::keyed_kind(a) || el_convert::struct_enum(a)) {
     // (`@FR-C-Only`: a character and a number are no such pair.)
     CONVERTED
   } else {
@@ -1743,10 +1661,10 @@ pub fn check_instance_shapes(e: el::El, types: vector<ir::TypeT>, past: integer)
   for t in types {
     part = undeclarable_part(e, t, false, seen);
     if part != null {
-      if el_ex_base::keyed_kind(part!) {
+      if el_types::keyed_kind(part!) {
         el_ex_base::refuse_keyed_element(e, part!, past);
       } else {
-        el::error_past(e, past, el_diag::nullable_tuple_refusal(el_convert::source_type_name(e, part!)));
+        el::error_past(e, past, el_diag::nullable_tuple_refusal(el_type_text::source_type_name(e, part!)));
       }
       return false;
     }
@@ -1785,7 +1703,7 @@ fn undeclarable_part(e: el::El, t: ir::TypeT, stored: boolean, seen: &vector<int
       return undeclarable_part(e, inner, stored, seen);
     },
     TyRefVar { inner } => return undeclarable_part(e, inner, stored, seen),
-    TyVector { inner } => return if el_ex_base::keyed_kind(inner) { inner } else { undeclarable_part(e, inner, true, seen) },
+    TyVector { inner } => return if el_types::keyed_kind(inner) { inner } else { undeclarable_part(e, inner, true, seen) },
     TyTuple { elems } => {
       for m in elems {
         part = undeclarable_part(e, m, stored, seen);
@@ -2802,7 +2720,7 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
     return type_var_spelling(el::def(e, tv).name);
   }
   match t {
-    TyInteger { spec } => el_ex_base::integer_spec_name(e, spec),
+    TyInteger { spec } => el_type_text::integer_spec_name(e, spec),
     TyOptional { inner } => "{source_type_name(e, inner)}?",
     TyRefVar { inner } => "&{source_type_name(e, inner)}",
     TyVector { inner } => "vector<{source_type_name(e, inner)}>",
@@ -2813,7 +2731,7 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
       if d.instance_of >= 0 {
         "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { source_type_name(e, a) }], ", ")}>"
       } else {
-        el_ex_base::display_type_name(e, t)
+        el_type_text::display_type_name(e, t)
       }
     },
     TyEnum { n } => {
@@ -2821,7 +2739,7 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
       if d.instance_of >= 0 {
         "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { source_type_name(e, a) }], ", ")}>"
       } else {
-        el_ex_base::display_type_name(e, t)
+        el_type_text::display_type_name(e, t)
       }
     },
     // As `Type::render` writes the source spelling: a descending key takes a `-`; `hash` and
@@ -2830,7 +2748,7 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
     TyIndex { n: xn, keys: xk } => "index<{el::def(e, xn).name}[{join([for k in xk { if k.asc { k.name } else { "-{k.name}" } }], ", ")}]>",
     TyHash { n: hn } => "hash<{el::def(e, hn).name}[{join(el_types::key_names(t), ", ")}]>",
     TyRadix { n: rn } => "spatial<{el::def(e, rn).name}[{join(el_types::key_names(t), ", ")}]>",
-    _ => el_ex_base::display_type_name(e, t)
+    _ => el_type_text::display_type_name(e, t)
   }
 }
 
@@ -3097,7 +3015,7 @@ pub fn file_of_member(e: el::El, d: integer, none: integer) -> integer {
 // `@FR-G-Select` (`Parser::defer_set_call`): inside a template body (`DT_GENERIC`), a call to an
 // overload set whose routed arguments mention a type variable is stamped `"tvselect"` so each
 // instance re-selects at its concrete argument types.
-pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, selected: integer, names: vector<text> = []) -> el_ex_base::Ex? {
+pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, selected: integer, names: vector<text> = []) -> el_expr::Ex? {
   if selected < 0 || e.context < 0 || el::def(e, e.context).def_type != el::DT_GENERIC || el::def(e, selected).name.contains("#g") || !el_types::any_names_type_var(e, routed(types)) {
     return null;
   }
@@ -3120,20 +3038,20 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
   }
   ret0 = el_types::without_deps(ret);
   if e.first_pass {
-    return el_ex_base::ex(ir::NdNull, ret0);
+    return el_expr::ex(ir::NdNull, ret0);
   }
   ops: vector<ir::Node> = [
     file_member(e, source, selected),
     file_member(e, e.source, e.context),
     ir::NdText { s: name }
   ] + [for v in list { el_ir::v_block([v], types[v#index] ?? ir::TyVoid, "tvselectarg") }] + (if len(names) == 0 { [] } else { [el_ir::v_block([for n in names { ir::NdText { s: n } }], ir::TyVoid, "tvselectnames")] });
-  el_ex_base::ex(el_ir::v_block(ops, ret0, "tvselect"), ret0)
+  el_expr::ex(el_ir::v_block(ops, ret0, "tvselect"), ret0)
 }
 
 // Does the program (anything outside the stdlib prelude) declare a function or generic named `name`?
 pub fn program_declares_fn(e: el::El, name: text) -> boolean {
   for d in e.b.data.definitions {
-    if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.source != el::STD_SOURCE && source_name(d.name) == name {
+    if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.source != el::STD_SOURCE && el_type_text::source_name(d.name) == name {
       return true;
     }
   }
@@ -3715,12 +3633,12 @@ pub fn refuse_uncovered_variants(e: el::El, dispatcher: integer, at: integer) {
   if en < 0 {
     return;
   }
-  name = source_name(dd.name);
+  name = el_type_text::source_name(dd.name);
   enum_name = el::def(e, en).name;
   impls: vector<integer> = [];
   implemented: vector<integer> = [];
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || d.synthetic != "" || source_name(d.name) != name {
+    if d.def_type != el::DT_FUNCTION || d.synthetic != "" || el_type_text::source_name(d.name) != name {
       continue;
     }
     v = receiver_def_nr(e, d#index);
@@ -3808,7 +3726,7 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
       ret_const = true;
     }
   }
-  name = source_name(el::def(e, from).name);
+  name = el_type_text::source_name(el::def(e, from).name);
   if ret_mismatch {
     if mismatch_nr >= 0 {
       a_ps = [for a in el::def(e, from).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ");

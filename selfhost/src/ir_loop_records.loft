@@ -12,7 +12,6 @@
 
 use ir;
 use scope_fn;
-use cgen_types;
 use own;
 use binds;
 use types;

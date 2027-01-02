@@ -9,60 +9,36 @@
 use diagnostics;
 use el_absence;
 use el_ex_base::*;
-use el_vp_census;
 use ir;
 use syntax::*;
-use lex;
 use el;
 use el_ir;
-use fold;
 use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use frame;
-use el_length;
-use el_par;
-use el_definitions;
-use el_dispatch;
-use el_trace;
 use own;
-use el_expressions;
 use el_ex_assign;
 use el_ex_place_literal;
-use el_ex_object;
-use el_closure_flow;
-use el_ex_member;
-use el_ex_generic;
-use el_ex_store;
 use el_ex_null;
 use el_ex_operator;
 use el_ex_if;
-use el_ex_match;
-use el_ex_loop;
-use el_ex_link;
-use el_head_cells;
 use el_ex_format;
-use el_diag;
 use el_ex_literal;
-use el_ex_for;
 use el_ex_vector;
 use el_ex_name;
-use el_ex_walk;
 use binds;
 use el_ex_into;
-use el_ex_bind;
-use opt_length;
 use el_ex_proof;
-use el_walk_replace;
-use el_compare;
-use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
 use el_self;
 use el_fraction;
 use el_ex_deliver_syntax;
 use el_ex_report;
+use el_type_text;
+use el_syntax_text;
+use el_expr::*;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
@@ -206,7 +182,7 @@ pub fn no_left_value(e: el::El, l: integer, op: text) {
 // A shift by a constant outside 0..=63 asserts a result that there is none of; a `??` after it says
 // what to answer instead.  An amount only known as the program runs answers null (@C80).
 fn shift_in_range(e: el::El, by: ir::Node, past: integer) {
-  amt = el_convert::const_int(e, by) ?? return;
+  amt = el_expr::const_int(e, by) ?? return;
   if (amt >= 0 && amt <= 63) || e.p.src[past] is QuestQuest {
     return;
   }
@@ -228,10 +204,10 @@ pub fn refuse_defaulted_divisor(e: el::El, op: text, l: integer, r: integer, sig
   if mark < 0 {
     return;
   }
-  right_at = el_ex_null::node_start(e, r);
-  owner = el_ex_null::source_between(e, el_ex_null::node_start(e, under), mark);
-  left = el_ex_null::source_between(e, el_ex_null::node_start(e, l), sign);
-  right = el_ex_null::source_between(e, right_at, mark);
+  right_at = el_syntax_text::node_start(e, r);
+  owner = el_syntax_text::source_between(e, el_syntax_text::node_start(e, under), mark);
+  left = el_syntax_text::source_between(e, el_syntax_text::node_start(e, l), sign);
+  right = el_syntax_text::source_between(e, right_at, mark);
   div = op[0..1];
   known = owner != "a value" && left != "a value" && right != "a value";
   quotient = if known { "({left} {div} {right})?" } else { "(a {div} b)?" };
@@ -329,13 +305,13 @@ pub fn identity_compare(e: el::El, vars: el_vars::Vars, op_at: integer, op: text
   }
   lp = el_types::peel_link(a.tp);
   rp = el_types::peel_link(b.tp);
-  l_heap = lp is TyReference || lp is TyVector || keyed_kind(lp) || el_types::struct_enum_def(lp) >= 0;
-  r_heap = rp is TyReference || rp is TyVector || keyed_kind(rp) || el_types::struct_enum_def(rp) >= 0;
+  l_heap = lp is TyReference || lp is TyVector || el_types::keyed_kind(lp) || el_types::struct_enum_def(lp) >= 0;
+  r_heap = rp is TyReference || rp is TyVector || el_types::keyed_kind(rp) || el_types::struct_enum_def(rp) >= 0;
   if !l_heap || !r_heap {
     sc = if l_heap { rp } else { lp };
-    el::diag_error(e, op_at, "`&a {op} &b` asks whether two names are one record, and `{el_convert::source_type_name(e, sc)}` is a value held in place, not a record — compare the values with `a {op} b`");
+    el::diag_error(e, op_at, "`&a {op} &b` asks whether two names are one record, and `{el_type_text::source_type_name(e, sc)}` is a value held in place, not a record — compare the values with `a {op} b`");
   } else if !el_types::is_equal(e, lp, rp) {
-    el::diag_error(e, op_at, "`&a {op} &b` compares two places of one type, not a `{el_convert::source_type_name(e, lp)}` and a `{el_convert::source_type_name(e, rp)}`");
+    el::diag_error(e, op_at, "`&a {op} &b` compares two places of one type, not a `{el_type_text::source_type_name(e, lp)}` and a `{el_type_text::source_type_name(e, rp)}`");
   }
   ex(code, ir::TyBoolean)
 }
@@ -363,7 +339,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
   b = el_types::base(x.tp);
   record = is_record(e, b);
   boxed = if struct_ref(e, b) >= 0 && starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<") { struct_ref(e, b) } else { -1 };
-  vec = b is TyVector || keyed_kind(b);
+  vec = b is TyVector || el_types::keyed_kind(b);
   // A text is tested by its own truth (`OpConvBoolFromText`), held as read.
   txt = b is TyText;
   // A struct enum is tested by its own null test (`null_test`'s enum arm), as `!` tests it.
@@ -374,8 +350,8 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if !record && !vec && !txt && !senum && !el_convert::plain_scalar(b) && !(b is TyTuple) && !(b is TyFunction) && !el_convert::plain_enum(b) {
-    el::refuse(e, "a `??` that returns, breaks or continues, over this type: {display_type_name(e, b)}");
+  if !record && !vec && !txt && !senum && !el_types::plain_scalar(b) && !(b is TyTuple) && !(b is TyFunction) && !el_convert::plain_enum(b) {
+    el::refuse(e, "a `??` that returns, breaks or continues, over this type: {el_type_text::display_type_name(e, b)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if e.first_pass {
@@ -409,7 +385,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
     check = match subject { NdVar { n: btv } => el_ex_operator::record_tuple_not_null(e, vars, btv, boxed), _ => null };
   }
   if check == null {
-    el::refuse(e, "a `??` that returns, breaks or continues, over this type: {display_type_name(e, b)}");
+    el::refuse(e, "a `??` that returns, breaks or continues, over this type: {el_type_text::display_type_name(e, b)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   test = el_ir::v_if(el::cl(e, "OpNot", [check!]), j.code, ir::NdNull);
@@ -449,7 +425,7 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
     TyTuple { elems } => match el_ir::unspan(subject) {
       NdVar { n: tv } => {
         // (A tuple or a keyed list inside it is taken into a name first, so that its members can be asked.)
-        if len([for tm in elems if (el_types::base(tm) is TyTuple) || keyed_kind(el_types::base(tm)) { 1 }]) > 0 {
+        if len([for tm in elems if (el_types::base(tm) is TyTuple) || el_types::keyed_kind(el_types::base(tm)) { 1 }]) > 0 {
           return el_ex_operator::tuple_not_null(e, vars, tv, elems);
         }
         acc: ir::Node? = null;
@@ -504,7 +480,7 @@ fn always_there(e: el::El, l: integer, code: ir::Node) -> text {
   if match el_ir::unspan(code) { NdBlock { block } => block[0].name == "ncr", _ => false } {
     return "an absent value has already stopped or left before it";
   }
-  match e.p.nodes[el_ex_base::unparen(e, l)] {
+  match e.p.nodes[el_syntax_text::unparen(e, l)] {
     SStructLit => "a value that is written out is always there",
     _ => ""
   }
@@ -531,7 +507,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // pass 1 leaves a vector literal or comprehension's code as `NdNull`, so mark it `"Vector"`
   // here to mint the same view holder `__ncc_N` as pass 2.
   if e.first_pass && el_ir::unspan(x.code) is NdNull && el_types::base(x.tp) is TyVector {
-    ul = el_ex_base::unparen(e, l);
+    ul = el_syntax_text::unparen(e, l);
     if (e.p.nodes[ul] is SVecLit && el_ex_place_literal::vec_lit_len(e, ul) > 0) || e.p.nodes[ul] is SComprehension || match e.p.nodes[ul] { SBin { op: uop } => uop == "+", _ => false } {
       x = ex(el_ir::v_block([ir::NdNull], x.tp, "Vector"), x.tp);
     }
@@ -543,7 +519,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   if el_ex_null::is_existing_tuple(e, x.tp) && el_ex_null::tuple_subject_is_held(e, x.code) {
     if !e.first_pass {
-      el::diag_error(e, e.p.nodes[r].at, "`??` has nothing to discharge — `{el_convert::source_type_name(e, x.tp)}` is a tuple that EXISTS, and only a tuple read out of range is absent.  Discharge the member you mean (`t.0 ?? d`)");
+      el::diag_error(e, e.p.nodes[r].at, "`??` has nothing to discharge — `{el_type_text::source_type_name(e, x.tp)}` is a tuple that EXISTS, and only a tuple read out of range is absent.  Discharge the member you mean (`t.0 ?? d`)");
     }
     _ = el_ex_assign::expression(e, vars, r);
     return ex(x.code, x.tp);
@@ -631,13 +607,13 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     } else { -1 },
     _ => -1
   };
-  kdef = match e.p.nodes[r] { SVecLit { items: kits } => if len(kits) > 0 && keyed_kind(el_types::base(x.tp)) { el_ex_vector::keyed_literal(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { null }, _ => null };
+  kdef = match e.p.nodes[r] { SVecLit { items: kits } => if len(kits) > 0 && el_types::keyed_kind(el_types::base(x.tp)) { el_ex_vector::keyed_literal(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { null }, _ => null };
   d = if kdef != null { kdef! } else { match e.p.nodes[r] {
     SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_literal::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
     // (A tuple literal is read against the subject's members: `v[1] ?? (0, [])`.)
     STupleLit { at: _ } => if el_types::base(x.tp) is TyTuple { tuple_default(e, vars, r, el_types::base(x.tp)) } else { el_ex_assign::expression(e, vars, r) },
     // (…and so is a comprehension, a template string or a branch, against the subject's type.)
-    _ => if keyed_kind(el_types::base(x.tp)) || el_ex_format::interpolation_target(e, el_types::base(x.tp)) >= 0 { el_ex_literal::read_against(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { el_ex_assign::expression(e, vars, r) }
+    _ => if el_types::keyed_kind(el_types::base(x.tp)) || el_ex_format::interpolation_target(e, el_types::base(x.tp)) >= 0 { el_ex_literal::read_against(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { el_ex_assign::expression(e, vars, r) }
   } };
   vars.enum_hint = prev_ceh;
   // (The first pass builds a literal default's value into a `_vec_N` whose code it leaves out;
@@ -679,7 +655,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   // A keyed subject's `[]` is that collection, empty, in a `__kvb_N` of its own (`parse_vector`'s
   // keyed arm against the subject's type): nulled at the head, given its store.
-  if el_ex_literal::is_empty_literal(d.code) && keyed_kind(el_types::base(x.tp)) && !(el_types::base(x.tp) is TyVector) {
+  if el_ex_literal::is_empty_literal(d.code) && el_types::keyed_kind(el_types::base(x.tp)) && !(el_types::base(x.tp) is TyVector) {
     kct = el_types::without_deps(el_types::base(x.tp));
     kvb = el_vars::create_unique(vars, "_kvb", kct);
     // (`parse_vector`'s keyed arm mints the literal's element too, on both passes.)
@@ -710,7 +686,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   vars.coalesce_is_bind = is_bind_coalesce || (e.first_pass && vars.bind_rhs && (coalesce_ends(e, vars.expect_node, l) || coalesce_ends(e, vars.copy_into, l)));
   vars.coalesce_past = el::past_node(e, r);
-  cw = el_ex_null::coalesce_with(e, vars, x, d, el_ex_null::node_start(e, r));
+  cw = el_ex_null::coalesce_with(e, vars, x, d, el_syntax_text::node_start(e, r));
   if warned_diag >= 0 && warned_diag < len(e.diags.entries) {
     ncc_v = match el_ir::unspan(cw.code) {
       NdBlock { block } => if len(block) > 0 && block[0].name == "ncc" && len(block[0].operators) > 0 {
@@ -1308,7 +1284,7 @@ fn ordering_of_a_nullable(e: el::El, at: integer, op: text, lt: ir::TypeT, rt: i
     return;
   }
   side = if lo && ro { "both operands" } else if lo { "the left operand" } else { "the right operand" };
-  nm = el_convert::source_type_name(e, if lo { lt } else { rt });
+  nm = el_type_text::source_type_name(e, if lo { lt } else { rt });
   el::diag_past(e, diagnostics::DG_WARNING, "ordering-of-a-nullable", at, "{side} of this `{op}` may be null (`{nm}`), and a null orders below every value, so the test answers for a missing value as for the lowest one");
 }
 
@@ -1317,7 +1293,7 @@ fn ordering_of_a_nullable(e: el::El, at: integer, op: text, lt: ir::TypeT, rt: i
 // Null for any other pair of operands.
 fn slot_literal(e: el::El, vars: el_vars::Vars, op: text, lt: ir::TypeT, r: integer) -> Ex? {
   syn = if op == "==" || op == "!=" { match lt { TyEnum { n } => if el_types::is_nullable_wrapper(e, lt) { n } else { -1 }, _ => -1 } } else { -1 };
-  if syn < 0 || !el_ex_into::literal_of(e, r, el_ex_into::nullable_payload(e, syn)) {
+  if syn < 0 || !el_ex_into::literal_of(e, r, el_types::nullable_payload(e, syn)) {
     return null;
   }
   some = el_ex_slot::nullable_some_literal(e, vars, syn, r);

@@ -7,7 +7,6 @@
 use syntax::*;
 use ir;
 use el;
-use el_ir;
 use el_vars;
 use el_types;
 use el_definitions;

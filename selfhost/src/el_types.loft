@@ -10,6 +10,7 @@ use narrow;
 use type_names;
 use el_ir;
 use type_key;
+use opt_lease;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
 // marker (`Deps::is_pointer_marker`).
@@ -649,7 +650,7 @@ pub fn written_tuple(e: el::El, t: ir::TypeT) -> ir::TypeT {
 
 // A tuple's member type as the source writes it: a stored `S?` is the tagged slot
 // `__nullable<S>` (`@FR-L-Null-Tag`), which a reader of the member asks for by `S?`.
-fn untagged(e: el::El, t: ir::TypeT) -> ir::TypeT {
+pub fn untagged(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => ir::TyTuple { elems: [for m in elems { untagged(e, m) }] },
     TyEnum { n } => if n >= 0 && starts_with(el::def(e, n).name, "__nullable<") { element_value_type(e, t) } else { t },
@@ -2428,4 +2429,85 @@ pub fn is_nullable_wrapper(e: el::El, t: ir::TypeT?) -> boolean {
     TyReference { n } => n >= 0 && starts_with(el::def(e, n).name, "__nullable<"),
     _ => false
   }
+}
+
+// `nullable_payload_struct`: the struct a `__nullable<S>` holds in its `Some`, or -1.
+pub fn nullable_payload(e: el::El, syn: integer) -> integer {
+  some_d = el::variant_of(e, syn, "Some");
+  if some_d < 0 {
+    return -1;
+  }
+  for a in el::def(e, some_d).attributes {
+    if a.name == "payload" {
+      return match a.typedef[0] ?? ir::TyVoid { TyReference { n } => n, _ => -1 };
+    }
+  }
+  -1
+}
+
+pub fn keyed_kind(t: ir::TypeT) -> boolean {
+  match base(t) {
+    TyHash { n: _ } => true,
+    TySorted { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    _ => false
+  }
+}
+
+// `IntegerSpec::signed32`, the type an integer literal answers.
+pub fn i32_spec() -> ir::IntegerSpec {
+  ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 }
+}
+
+// `Data::attr`: the attribute of that name, or -1.
+pub fn attr_nr(def: ir::Definition, name: text) -> integer {
+  for a in def.attributes {
+    if a.name == name {
+      return a#index;
+    }
+  }
+  -1
+}
+
+// A scalar the elaboration converts: no record, text, collection or nullable spelling.
+pub fn plain_scalar(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyBoolean => true,
+    _ => false
+  }
+}
+
+// `Stores::position`: a field's byte offset in store type `t`, `u16::MAX` when it has none.
+pub fn field_position(e: el::El, t: integer, name: text) -> integer {
+  match e.b.types[t].parts[0] {
+    PtStruct { fields } => for f in fields {
+      if f.name == name {
+        return f.position;
+      }
+    },
+    PtEnumValue { fields } => for f in fields {
+      if f.name == name {
+        return f.position;
+      }
+    },
+    _ => {}
+  }
+  el::NO_TYPE
+}
+
+// `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
+// copy takes a lease (its type, or a member's, declares `operator copy`).
+pub fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
+  hd = match base(tp) {
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  hd >= 0 && opt_lease::leases_whole(e.b, hd)
 }

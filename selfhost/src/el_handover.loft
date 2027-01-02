@@ -13,10 +13,11 @@ use ir;
 use el;
 use el_ir;
 use el_types;
-use el_convert;
 use el_schema;
 use el_ex_base;
 use el_ex_name;
+use el_type_text;
+use el_expr;
 
 // The row of a value of a type variable, which each instance of the generic function settles.
 const PENDING = -2147483640;
@@ -30,22 +31,22 @@ fn operator_of(name: text) -> text {
 // The row of a value of type `tp`, or -1 where it has none, which is told at token `at` (-1: here).
 fn row_of(e: el::El, name: text, tp: ir::TypeT, at: integer) -> integer {
   held = el_types::peel_link(tp);
-  given = el_convert::source_type_name(e, held);
+  given = el_type_text::source_type_name(e, held);
   // `peel_link` reads through a `?`, so whether the value may be absent is asked of `tp`.
   if el_types::link_nullable(tp) {
-    el::diag_error(e, at, "`{name}` takes a value that is there, and this `{el_convert::source_type_name(e, tp)}` may be null — test it first, or read it with `!`");
+    el::diag_error(e, at, "`{name}` takes a value that is there, and this `{el_type_text::source_type_name(e, tp)}` may be null — test it first, or read it with `!`");
     return -1;
   }
   row = match held {
     TyReference { n } => el::def(e, n).known_type,
     TyEnum { n, is_ref } => if is_ref { el::def(e, n).known_type } else { -1 },
     TyVector { inner } => el_ex_base::vector_store(e, inner, el_types::elem_name(e, inner)),
-    _ => if el_ex_base::keyed_kind(held) { el_schema::keyed_type(e, held) } else { -1 }
+    _ => if el_types::keyed_kind(held) { el_schema::keyed_type(e, held) } else { -1 }
   };
-  handed = match held { TyReference { } => true, TyEnum { is_ref } => is_ref, TyVector { } => true, _ => el_ex_base::keyed_kind(held) };
+  handed = match held { TyReference { } => true, TyEnum { is_ref } => is_ref, TyVector { } => true, _ => el_types::keyed_kind(held) };
   if !handed {
     el::diag_error(e, at, "`{name}` takes a record or a collection, and a `{given}` is neither — put it in a record");
-  } else if row < 0 || row == el_schema::NO_TYPE {
+  } else if row < 0 || row == el::NO_TYPE {
     el::refuse(e, "a `{name}` of a value of this type: {given}");
     return -1;
   }
@@ -53,31 +54,31 @@ fn row_of(e: el::El, name: text, tp: ir::TypeT, at: integer) -> integer {
 }
 
 // The call `name(list[0], list[1])`, its two arguments standing at tokens `tag_at` and `value_at`.
-pub fn call(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, tag_at: integer, value_at: integer) -> el_ex_base::Ex {
+pub fn call(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, tag_at: integer, value_at: integer) -> el_expr::Ex {
   if e.first_pass {
-    return el_ex_base::ex(ir::NdNull, ir::TyVoid);
+    return el_expr::ex(ir::NdNull, ir::TyVoid);
   }
   if !(el_types::base(el_types::peel_link(types[0]!)) is TyInteger) {
-    el::diag_error(e, tag_at, "the tag of `{name}` is an integer, not `{el_convert::source_type_name(e, types[0]!)}`");
-    return el_ex_base::ex(ir::NdNull, ir::TyVoid);
+    el::diag_error(e, tag_at, "the tag of `{name}` is an integer, not `{el_type_text::source_type_name(e, types[0]!)}`");
+    return el_expr::ex(ir::NdNull, ir::TyVoid);
   }
   op = el::def_nr(e, operator_of(name));
   if el_types::names_type_var(e, types[1]!) {
-    return el_ex_base::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: PENDING }, el_ex_name::pending_type(types[1]!)] }, ir::TyVoid);
+    return el_expr::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: PENDING }, el_ex_name::pending_type(types[1]!)] }, ir::TyVoid);
   }
   row = row_of(e, name, types[1]!, value_at);
   if row < 0 {
-    return el_ex_base::ex(ir::NdNull, ir::TyVoid);
+    return el_expr::ex(ir::NdNull, ir::TyVoid);
   }
-  el_ex_base::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: row }] }, ir::TyVoid)
+  el_expr::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: row }] }, ir::TyVoid)
 }
 
 // A call left to the instance, whose value is of type `tp` there; null where `args` is no such call.
 pub fn settled(e: el::El, def_nr: integer, args: vector<ir::Node>, tp: ir::TypeT) -> ir::Node? {
   op = el::def(e, def_nr).name;
   name = if op == "OpDeliver" { "deliver" } else if op == "OpExpose" { "expose" } else { "release" };
-  row = if e.first_pass { el_schema::NO_TYPE } else { row_of(e, name, tp, -1) };
-  ir::NdCall { def_nr: def_nr, args: [args[0]!, args[1]!, ir::NdInt { n: if row < 0 { el_schema::NO_TYPE } else { row } }] }
+  row = if e.first_pass { el::NO_TYPE } else { row_of(e, name, tp, -1) };
+  ir::NdCall { def_nr: def_nr, args: [args[0]!, args[1]!, ir::NdInt { n: if row < 0 { el::NO_TYPE } else { row } }] }
 }
 
 pub fn is_pending(args: vector<ir::Node>) -> boolean {

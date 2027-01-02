@@ -9,7 +9,10 @@ use ir;
 use syntax::*;
 use scope_fn;
 use ir_pass_tree;
-use el_ex_member;
+use el_ir;
+use el_types;
+use scope_ask;
+use scope_inline_returns;
 
 // Notes the assignment of `v` that `code` holds, its value found under the statement's wrappers.
 pub fn note_bind(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) {
@@ -255,7 +258,7 @@ fn renamed_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, at: ArmAt) -> ir::No
   }
   given: vector<ir::Node> = [];
   values_given(n, w, given);
-  if len(given) != 1 || (lambda_of(e, given[0]!) == -1 && !el_ex_member::answers_own_closure(e, vars, given[0]!)) {
+  if len(given) != 1 || (lambda_of(e, given[0]!) == -1 && !answers_own_closure(e, vars, given[0]!)) {
     return n;
   }
   name = el_vars::add_variable(vars, "arm closure of {at.spelling}:{at.nr}", el_vars::tp(vars, w), el_vars::Written);
@@ -428,7 +431,7 @@ fn lambda_of(e: el::El, n: ir::Node) -> integer {
 
 // Is `n` a call whose closure is the caller's (`@FR-L-CapOwn`)?
 fn own_call(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
-  env_variable("LOFT_NO_DISPLACED_CLOSURE_RELEASE") == null && el_ex_member::answers_own_closure(e, vars, n)
+  env_variable("LOFT_NO_DISPLACED_CLOSURE_RELEASE") == null && answers_own_closure(e, vars, n)
 }
 
 // Adds the capturing lambdas `n` answers in an arm of a branch, -1 for a call's closure; is every
@@ -497,4 +500,38 @@ fn named_arms(e: el::El, vars: el_vars::Vars, at: ArmAt, n: ir::Node, in_arm: bo
 fn named_tail(e: el::El, vars: el_vars::Vars, at: ArmAt, ops: vector<ir::Node>, in_arm: boolean) -> vector<ir::Node> {
   last = len(ops) - 1;
   [for i in 0..len(ops) { if i == last { named_arms(e, vars, at, ops[i]!, in_arm) } else { ops[i]! } }]
+}
+
+// `scope_inline_returns::value_may_carry`, read of a body still being built.
+pub fn may_carry_fn(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  here = match n {
+    NdVar { n: x } => scope_inline_returns::may_carry(e.b, el_vars::tp(vars, x), []),
+    NdCall { def_nr } => scope_inline_returns::may_carry(e.b, el::def(e, def_nr).returned[0] ?? ir::TyVoid, []),
+    NdFnRef { var } => var != scope_fn::NONE,
+    NdCallRef { var } => match el_types::base(el_vars::tp(vars, var)) {
+      TyFunction { result } => scope_inline_returns::may_carry(e.b, result, []),
+      _ => true
+    },
+    _ => false
+  };
+  here || len([for c in scope_fn::children(n) if may_carry_fn(e, vars, c) { 1 }]) > 0
+}
+
+// `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry
+// one but at a parameter the callee owns?  Then the closure it answers, if any, is the caller's (`scope_displaced_closure`).
+pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
+  through = scope_fn::value_call(call);
+  if through >= 0 {
+    return !scope_fn::given_answer_refusal_off() && through < len(vars.vars) && scope_inline_returns::answers_a_function(el_vars::tp(vars, through));
+  }
+  match el_ir::unspan(call) {
+    NdCall { def_nr, args } => {
+      d = el::def(e, def_nr);
+      if d.def_type != el::DT_FUNCTION || ir_pass_tree::is_operator(d) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
+        return false;
+      }
+      len([for a in args if !scope_ask::takes_closure(e.b, def_nr, a#index) && may_carry_fn(e, vars, a) { 1 }]) == 0
+    },
+    _ => false
+  }
 }
