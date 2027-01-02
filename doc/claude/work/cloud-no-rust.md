@@ -33,12 +33,10 @@ with your cures in them.
 day.  The other agents leave `scope_*` alone, with one exception: a cure of a regression for the January release may still change a
 few lines there.  Where such a cure meets your cut, I carry it over in the join.  The issues and the tree of files below come after it.
 
-**The list of the scope cut, `SCOPE_CUT.md`, is joined.**  After the tree of files, the issues that touch no `scope_*` file, in this
-order, both halves each, offered together: issue #3780 (`:j` writes an enum value without fields as a bare name, which
-is no JSON), issue #3781 (`:j` in a generic bounded by `Printable` is refused), issue #3345 (a refused constant
-gives a second, untrue error at each use), issue #3782 (the error for printing a companion type names a bound that can not be
-written), issue #3786 (the `if` of a `for` takes a loop variable for a `&` parameter: the rule refuses it and loft
-in loft does too, so only the Rust changes).  Claim each before you begin.
+**After the scope cut, ahead of the tree of files: issue #3347**, both halves.  A bind whose `if` has a part of a record in one
+arm and a literal in the other leaves the literal with its hidden buffer, so the buffer runs the drop hook one pass late and for
+the wrong record.  Run its program on today's loft first; the answer may have changed since it was filed.  It answers wrong and
+says nothing, and it is one of the five oldest issues without a cure.  Then the tree of files, and row 45 of `PORT_WORK.md`.
 
 **Your cure of the copied program is joined**, and the next integration pass builds the tools from it: measure the writing of
 `tools/fmt/fmt.loft` on those, and say whether it is back at what it took before the cut.  The cause is wider than your file: naming a
