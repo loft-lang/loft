@@ -10,6 +10,19 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A choice whose arms differ in who owns the value has one owner (loft#3349)
+
+`(H-FreeTwice)`, `(H-Move)`, `(H-Drop)`, both halves; loft#3347, loft#3356 and loft#3797 to loft#3800 are the same fault.
+`b = if c { find(k) ?? d } else { d }` keeps what the call found in a holder of the compiler, and the other arm lends.
+#3291 let the name take such holders over only where no arm lends.  `name_discharged_arms` now gives each such arm
+a name where an arm lends or the value goes into a slot, `bind_kinds` counts a local that an arm made a view as viewed, a
+check's holder keeps its record where the name releases nothing, and the witness takes the literal with a hook that
+an arm built.  `mixed_null_spellings` compared the types of two arms with what they depend on, so `S?` out of a field and
+`S?` out of a local of the arm were two kinds and the record was read at the wrong offset; it compares the types alone.
+An answer `S?` out of such a choice no longer releases what it hands back (`free_vars` asked for a bare record type).
+A census of 3,640 programs (who takes the value, two arms out of ten, with and without a hook) found them; what is
+left of it is loft#3772.  Switches: `BOTH_BACKEND_COALESCE_SWITCHES.md`.
+
 ### A displaced closure releases what its owner slot holds (loft#3736)
 
 `(L-CapOwn)`, both halves.  A frame that replaces a closure record it built skips that record's cascade, since the captures

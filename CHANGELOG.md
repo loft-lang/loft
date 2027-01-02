@@ -1439,6 +1439,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A choice between something you hold and something just made is released once.**  `b = if c { find(k) ?? d } else { d }`
+followed by `b = made(4)` freed a record twice, and so did a field given `if c { find(k) ?? S { … } } else { … }` and a function
+that answers such a choice, whose caller could read another record (loft#3349, loft#3356, loft#3797, loft#3800).
+`b: S? = if c { o.part } else { f = made(200); f }` read a wrong number (loft#3798), and a name given `if c { d } else { null }`
+left its next record behind (loft#3799).  With an `operator drop`, a literal beside a part of a record ran its hook one pass
+of the loop late (loft#3347).
+
 **A closure written again into a struct's field lets go of what the old one held.**  In `for i in 0..3 { h.f = fn() { p.n + i };
 p = P { n: i }; }` every `P` that the replaced closures had captured stayed in memory, and two such writes one after the
 other freed the value twice and stopped the program.  The `drop` of a captured struct ran twice where a later closure took

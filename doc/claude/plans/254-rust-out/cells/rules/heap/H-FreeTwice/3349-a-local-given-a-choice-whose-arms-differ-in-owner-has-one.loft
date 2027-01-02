@@ -1,0 +1,211 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3349, loft#3356, loft#3797, loft#3798, loft#3799, loft#3800, `@FR-H-FreeTwice`, `@FR-H-Move` — a name or a
+// field given a choice has one owner for what it holds, whichever arm was taken.  One arm lends (a local, a
+// parameter, a part of a record, nothing at all), the other builds a record and keeps it in a holder the
+// compiler makes: for a `??`, for a check (`find(k)!`), for a literal, for a name of the arm.  The holder and the
+// name both released that record, or neither did; a nullable name read a record of the one kind as the other.
+//
+// Axes it MOVES: the arm that builds (a `??` with a local, a call or a check behind it, a check, a literal, a name
+// of the arm), the arm that lends (a local, a part, a parameter, null), and who takes the value (a local bound
+// again, a nullable local, a local bound again in a loop, a field, the answer of a function).
+// Axes it HOLDS FIXED: one record with a list and a number, no hook (`H-Drop/3347-…` has one), two calls of each.
+//
+// Every number is worked out by hand: `made(k)`, `find(k)` and `{ n: k }` hold `k`, and -7 stands for null.
+//
+// Cross-backend; `main` runs every test so the leak gate reads the file.
+//
+// @falsified-at: 269683071 — interpret exit 1 -> 0, native exit 1 -> 0
+// CHANNEL: the re-free report and the leak check; the numbers for the nullable name and for the answer.
+// ARMED: no instrument beyond the LOFT_LEAK_CHECK=1 of every suite run.  `LOFT_NO_ARM_JOIN_NAME=1` leaves the arms
+//   of a choice their own holders (the local, the loop and the field); `LOFT_NO_VIEW_CHOICE_WITNESS=1` gives a name
+//   that one arm made a view no owner (the nullable local); `LOFT_PLAIN_LITERAL_HOOKS_ONLY=1` reads the payload of a
+//   literal out of its wrapper (the written field); `LOFT_NCR_MOVES_INTO_VIEW=1` hands a check's record to a name
+//   that releases nothing (the answer beside a check).
+// WITNESS: the control stops with "a store was freed twice" in the first test.
+// HOLDS: a check alone, beside a local or a part (`check_or_local`, `part_or_check`), is right on both builds.
+
+struct S { v: vector<integer>, n: integer }
+struct O { opt: S?, s: S }
+
+fn find(k: integer) -> S? { if k < 0 { return null; } S { v: [k], n: k } }
+fn made(k: integer) -> S { S { v: [k], n: k } }
+fn outer() -> O { O { opt: made(60), s: made(61) } }
+fn num(s: S?) -> integer { if s == null { -7 } else { s.n * 10 + len(s.v) } }
+fn same(what: text, got: text, want: text) { assert(got == want, "{what}: got {got}, want {want}"); }
+
+fn coalesce_local(c: boolean, k: integer) -> text {
+  d = made(2);
+  b = if c { find(k) ?? d } else { d };
+  r = num(b);
+  b = made(4);
+  "{r} {num(b)} {num(d)}"
+}
+fn coalesce_call(c: boolean, k: integer) -> text {
+  d = made(2);
+  b = if c { find(k) ?? made(3) } else { d };
+  r = num(b);
+  b = made(4);
+  "{r} {num(b)} {num(d)}"
+}
+fn coalesce_check(c: boolean, k: integer) -> text {
+  d = made(2);
+  b = if c { find(k) ?? find(3)! } else { d };
+  r = num(b);
+  b = made(4);
+  "{r} {num(b)} {num(d)}"
+}
+fn local_or_check(c: boolean, k: integer) -> text {
+  l = find(k);
+  b = if c { l ?? find(3)! } else { made(8) };
+  r = num(b);
+  b = made(4);
+  "{r} {num(b)} {num(l)}"
+}
+fn check_or_local(c: boolean) -> text {
+  d = made(2);
+  b = if c { find(3)! } else { d };
+  r = num(b);
+  b = made(4);
+  "{r} {num(b)} {num(d)}"
+}
+fn part_or_check(c: boolean) -> text {
+  o = outer();
+  b = if c { o.s } else { find(3)! };
+  r = num(b);
+  b = made(4);
+  "{r} {num(b)} {num(o.s)}"
+}
+
+fn test_a_local_bound_again() {
+  for k in [-1, 6] {
+    found = if k < 0 { -7 } else { 61 };
+    same("local behind ??, {k}", coalesce_local(true, k), "{if k < 0 { 21 } else { 61 }} 41 21");
+    same("local, other arm", coalesce_local(false, k), "21 41 21");
+    same("call behind ??, {k}", coalesce_call(true, k), "{if k < 0 { 31 } else { 61 }} 41 21");
+    same("call, other arm", coalesce_call(false, k), "21 41 21");
+    same("check behind ??, {k}", coalesce_check(true, k), "{if k < 0 { 31 } else { 61 }} 41 21");
+    same("check, other arm", coalesce_check(false, k), "21 41 21");
+    same("local ahead of ??, {k}", local_or_check(true, k), "{if k < 0 { 31 } else { 61 }} 41 {found}");
+    same("local ahead, other arm", local_or_check(false, k), "81 41 {found}");
+  }
+  same("check", check_or_local(true), "31 41 21");
+  same("no check", check_or_local(false), "21 41 21");
+  same("part", part_or_check(true), "611 41 611");
+  same("no part", part_or_check(false), "31 41 611");
+}
+
+fn local_or_null(c: boolean) -> text {
+  d = made(2);
+  b: S? = if c { d } else { null };
+  r = num(b);
+  b = made(4);
+  "{r} {num(b)} {num(d)}"
+}
+fn part_or_named(c: boolean) -> text {
+  o = outer();
+  b: S? = if c { o.opt } else { f = made(200); f };
+  "{num(b)} {num(o.opt)}"
+}
+fn part_or_literal(c: boolean) -> text {
+  o = outer();
+  b: S? = if c { o.opt } else { S { v: [5], n: 5 } };
+  r = num(b);
+  b = made(4);
+  "{r} {num(b)} {num(o.opt)}"
+}
+
+fn test_a_nullable_local() {
+  same("local", local_or_null(true), "21 41 21");
+  same("null", local_or_null(false), "-7 41 21");
+  same("part", part_or_named(true), "601 601");
+  same("a name of the arm", part_or_named(false), "2001 601");
+  same("part beside a literal", part_or_literal(true), "601 41 601");
+  same("literal", part_or_literal(false), "51 41 601");
+}
+
+fn literal_or_check(c: boolean) -> text {
+  b: S? = made(5);
+  t = "";
+  for i in 0..3 {
+    b = if c { S { v: [i], n: 100 + i } } else { find(200 + i)! };
+    t += "{num(b)} ";
+  }
+  x = made(9);
+  "{t}{num(b)} {num(x)}"
+}
+fn check_or_coalesce(c: boolean) -> text {
+  d = made(2);
+  b = made(5);
+  t = "";
+  for i in 0..3 {
+    b = if c { find(100 + i)! } else { find(i - 1) ?? made(50) };
+    t += "{num(b)} ";
+  }
+  "{t}{num(b)} {num(d)}"
+}
+
+fn test_a_local_bound_again_in_a_loop() {
+  same("literal", literal_or_check(true), "1001 1011 1021 1021 91");
+  same("check beside a literal", literal_or_check(false), "2001 2011 2021 2021 91");
+  same("check", check_or_coalesce(true), "1001 1011 1021 1021 21");
+  same("?? beside a check", check_or_coalesce(false), "501 1 11 11 21");
+}
+
+fn in_a_field(c: boolean, k: integer) -> text {
+  h = O { opt: if c { find(k) ?? S { v: [8], n: 8 } } else { S { v: [7], n: 7 } }, s: made(1) };
+  r = num(h.opt);
+  h.opt = if c { find(k) ?? made(3) } else { h.s };
+  "{r} {num(h.opt)} {num(h.s)}"
+}
+
+fn written(c: boolean, k: integer) -> text {
+  h = O { opt: made(5), s: made(1) };
+  h.opt = if c { find(k) ?? S { v: [8], n: 8 } } else { S { v: [7], n: 7 } };
+  x = made(9);
+  "{num(h.opt)} {num(x)} {num(h.s)}"
+}
+
+fn test_a_field() {
+  same("default", in_a_field(true, -1), "81 31 11");
+  same("found", in_a_field(true, 4), "41 41 11");
+  same("other arm", in_a_field(false, 4), "71 11 11");
+  same("written, default", written(true, -1), "81 91 11");
+  same("written, found", written(true, 4), "41 91 11");
+  same("written, other arm", written(false, 4), "71 91 11");
+}
+
+fn chosen(c: boolean, d: S, l: S?) -> S? { if c { d } else { l ?? made(200) } }
+
+fn beside_a_check(c: boolean, k: integer, d: S) -> S? { if c { find(k) ?? d } else { find(200)! } }
+
+fn test_an_answer_beside_a_check() {
+  d = made(2);
+  same("found", "{num(beside_a_check(true, 6, d))} {num(d)}", "61 21");
+  same("parameter", "{num(beside_a_check(true, -1, d))} {num(d)}", "21 21");
+  same("checked", "{num(beside_a_check(false, 6, d))} {num(d)}", "2001 21");
+}
+
+fn test_the_answer_of_a_function() {
+  d = made(2);
+  l = made(3);
+  r = chosen(true, d, l);
+  x = made(9);
+  same("parameter", "{num(r)} {num(x)} {num(d)}", "21 91 21");
+  r = chosen(false, d, l);
+  y = made(9);
+  same("present", "{num(r)} {num(y)} {num(l)}", "31 91 31");
+  r = chosen(false, d, null);
+  z = made(9);
+  same("made", "{num(r)} {num(z)} {num(d)}", "2001 91 21");
+}
+
+fn main() {
+  test_a_local_bound_again();
+  test_a_nullable_local();
+  test_a_local_bound_again_in_a_loop();
+  test_a_field();
+  test_the_answer_of_a_function();
+  test_an_answer_beside_a_check();
+}
