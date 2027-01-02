@@ -395,7 +395,7 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
 // `Parser::inline_nullable_slot`: `t` is the tagged `__nullable<S>` an inline `S?` slot is
 // stored as.
 fn inline_slot(e: el::El, t: ir::TypeT) -> boolean {
-  match el_types::unlink(t) { TyEnum { n: _, is_ref } => is_ref && is_nullable_wrapper(e, t), _ => false }
+  match el_types::unlink(t) { TyEnum { n: _, is_ref } => is_ref && el_types::is_nullable_wrapper(e, t), _ => false }
 }
 
 // `a op b`.  A comparison with `null` owns the null of the place it asks about: the reads on the
@@ -603,13 +603,13 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
   if op == "==" || op == "!=" {
     lhs = a;
     rhs = b;
-    if is_nullable_wrapper(e, lhs.tp) {
+    if el_types::is_nullable_wrapper(e, lhs.tp) {
       ra = el_ex_slot::read_through_tag(e, vars, lhs);
       if ra != null {
         lhs = ra!;
       }
     }
-    if is_nullable_wrapper(e, rhs.tp) {
+    if el_types::is_nullable_wrapper(e, rhs.tp) {
       rb = el_ex_slot::read_through_tag(e, vars, rhs);
       if rb != null {
         rhs = rb!;
@@ -682,7 +682,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
           }
           row = el_schema::content_type(e, ir::TyVector { inner: ea, dep: [] });
           if row < 0 {
-            el::refuse(e, "a comparison of vectors of this element type: {type_kind(ea)}");
+            el::refuse(e, "a comparison of vectors of this element type: {el_types::type_kind(ea)}");
             return ex(ir::NdNull, ir::TyBoolean);
           }
           return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: row }]), ir::TyBoolean);

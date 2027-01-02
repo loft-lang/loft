@@ -37,7 +37,7 @@ fn has_truth(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -> b
     return false;
   }
   read = el_types::peel_link(tp);
-  if el_types::link_nullable(tp) || is_nullable_wrapper(e, read) || read is TyBoolean || read is TyNull || read is TyNever || read is TyVoid || el_types::is_unknown(read) {
+  if el_types::link_nullable(tp) || el_types::is_nullable_wrapper(e, read) || read is TyBoolean || read is TyNull || read is TyNever || read is TyVoid || el_types::is_unknown(read) {
     return true;
   }
   bare = el_ir::unspan(code);

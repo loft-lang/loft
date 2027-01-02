@@ -276,7 +276,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       SMember { at: ma, e: mre, name: mn } => if of_call { member(e, vars, ma, mre, mn, [], false, true) } else { el_ex_assign::expression(e, vars, re!) },
       _ => el_ex_assign::expression(e, vars, re!)
     };
-    if is_idx_recv && is_nullable_wrapper(e, hx.tp) {
+    if is_idx_recv && el_types::is_nullable_wrapper(e, hx.tp) {
       rth = el_ex_slot::read_through_tag(e, vars, hx);
       if rth != null {
         hx = rth!;
@@ -339,7 +339,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // A field of an `S?` slot is read through its tag: absent reads as the null `S?`.
   // (A guard's proof is of the slot — the receiver as it was written, before the tag's read.)
   slot_code = x.code;
-  if is_nullable_wrapper(e, x.tp) {
+  if el_types::is_nullable_wrapper(e, x.tp) {
     rx = el_ex_slot::read_through_tag(e, vars, x);
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -416,7 +416,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     if tfa >= 0 {
       return ex(field_get(e, d, tfa, x.code) ?? ir::NdNull, el::def(e, d).attributes[tfa]!.typedef[0] ?? ir::TyVoid);
     }
-    kind = if d >= 0 { "`{el::def(e, d).name}`, {el::def_type_name(el::def(e, d).def_type)}" } else { type_kind(x.tp) };
+    kind = if d >= 0 { "`{el::def(e, d).name}`, {el::def_type_name(el::def(e, d).def_type)}" } else { el_types::type_kind(x.tp) };
     held = el_types::base(rt);
     if !call && (held is TyInteger || held is TyFloat || held is TySingle || held is TyBoolean || held is TyCharacter || held is TyText || held is TyVector) {
       if !e.first_pass {
@@ -539,7 +539,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // keeps the `τ?` its first-pass read gave it, a block tail reads `τ`.)
   proven = match el_ir::unspan(slot_code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(el_ex_report::silence_all(e, bare(slot_code))) };
   // A tagged `S?` slot spells its own absence (`wrap_projection_nullable`, `@FR-N-Opt`: `has_null`).
-  if rt is TyOptional && !(t is TyOptional) && !proven && !is_nullable_wrapper(e, t) && !(el_types::base(t) is TyFunction || el_types::base(t) is TyTuple) {
+  if rt is TyOptional && !(t is TyOptional) && !proven && !el_types::is_nullable_wrapper(e, t) && !(el_types::base(t) is TyFunction || el_types::base(t) is TyTuple) {
     t = ir::TyOptional { inner: t };
   }
   held = hold_member_of_temp(e, vars, ex(code, t), x.tp);
@@ -1501,7 +1501,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       continue;
     }
     if c == null {
-      refuse_known(e, x.tp, "an argument to a function value of another type: {type_kind(x.tp)} for {type_kind(pt)}");
+      refuse_known(e, x.tp, "an argument to a function value of another type: {el_types::type_kind(x.tp)} for {el_types::type_kind(pt)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     list += [el_ex_call::copy_constant_fn_value_arg(e, vars, c!, x.tp, pt, len(list) < 32 && (fconsts >> len(list)) & 1 == 1, -1)];
@@ -2458,7 +2458,7 @@ pub fn null_transparent(e: el::El, vars: el_vars::Vars, call: ir::Node, types: v
     test = el_convert::convert(e, vars, ir::NdVar { n: held }, el_types::base(el_vars::tp(vars, held)), ir::TyBoolean, false);
     nl = el_convert::null_of(e, ret);
     if test == null || nl == null {
-      el::refuse(e, "a null-transparent call of this type: {type_kind(ret)}");
+      el::refuse(e, "a null-transparent call of this type: {el_types::type_kind(ret)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     inner = el_ir::v_if(test!, inner, nl!);
@@ -2614,7 +2614,7 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
   if !(arg.tp is TyText) {
     c = el_convert::convert(e, vars, arg.code, arg.tp, ir::TyText { dep: [] }, false);
     if c == null {
-      el::refuse(e, "a `T.parse` argument that does not convert to text: {type_kind(arg.tp)}");
+      el::refuse(e, "a `T.parse` argument that does not convert to text: {el_types::type_kind(arg.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     text_code = c!;
@@ -2800,7 +2800,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       x = sv!;
     }
   }
-  orig_opt = x.tp is TyOptional || is_nullable_wrapper(e, x.tp);
+  orig_opt = x.tp is TyOptional || el_types::is_nullable_wrapper(e, x.tp);
   // `@FR-L-FieldCall` — a function field of a record any expression makes (`(s as T).f()`,
   // `T { … }.f()`), where the type has no method of that name.
   fd = if x.tp is TyOptional { -1 } else { struct_ref(e, el_types::base(x.tp)) };
@@ -3171,7 +3171,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // `@FR-N-Chain`: a method on a receiver that may be absent may answer absent too — unless a
   // guard proved the receiver present here (`@FR-N-Guard`).
   proven = match el_ir::unspan(x.code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(el_ex_report::silence_all(e, bare(x.code))) };
-  if (orig_opt || x.tp is TyOptional || is_nullable_wrapper(e, x.tp)) && !proven && chain_lifts(e, c.tp) {
+  if (orig_opt || x.tp is TyOptional || el_types::is_nullable_wrapper(e, x.tp)) && !proven && chain_lifts(e, c.tp) {
     c.tp = ir::TyOptional { inner: c.tp };
   }
   if e.first_pass {
@@ -3224,7 +3224,7 @@ pub fn chain_lifts(e: el::El, t: ir::TypeT) -> boolean {
     TyNull => false,
     TyUnknown { n: _ } => false,
     TyRewritten { inner: _ } => false,
-    _ => !(el_types::base(t) is TyFunction) && !(el_types::base(t) is TyTuple) && !is_nullable_wrapper(e, t)
+    _ => !(el_types::base(t) is TyFunction) && !(el_types::base(t) is TyTuple) && !el_types::is_nullable_wrapper(e, t)
   }
 }
 
@@ -3564,7 +3564,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
     }
     pops = el_ex_loop::step_operands(e, step);
     if len(pops) == 0 {
-      el::refuse(e, "a `peek` of a cursor of this element type: {type_kind(step)}");
+      el::refuse(e, "a `peek` of a cursor of this element type: {el_types::type_kind(step)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     ptp = step;
@@ -3578,7 +3578,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
   }
   ops = el_ex_loop::step_operands(e, step);
   if len(ops) == 0 {
-    el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
+    el::refuse(e, "a `next` of a generator of this element type: {el_types::type_kind(step)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if step is TyTuple {
@@ -3587,7 +3587,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
     for m in members {
       mn = el_convert::null_of(e, el_types::base(m));
       if mn == null {
-        el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
+        el::refuse(e, "a `next` of a generator of this element type: {el_types::type_kind(step)}");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       nulls += [mn!];
