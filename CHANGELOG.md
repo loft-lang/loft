@@ -1439,6 +1439,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A generic takes the tuple a function answers as it is written.**  `[1, 2].map(z)`, with `fn z(k: integer) -> (R?, integer)`,
+was refused with a message that named one type twice, and so was `z` given to a generic of your own.  And `f: fn(T) -> (A, B)`
+takes a function whose tuple holds a text or a record again; "cannot tell what A and B is" was the answer to both (#3712).
+
 **A list of functions takes every operation a list has.**  `f.insert(0, g)` put another function of the list in the new
 place, `f.reverse()` mixed up the items or stopped the program, and a slice, `f[0] = f[2]!`, `f[0] = if c { g } else { h }`
 and `[for … { g }]` stopped it too or did not compile.  They now move and write whole items, in a generic function too.
