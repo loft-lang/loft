@@ -13,7 +13,6 @@ use el_types;
 use el_schema;
 use el_convert;
 use el_length;
-use el_dispatch;
 use el_ex_assign;
 use el_ex_object;
 use el_ex_null;
@@ -26,6 +25,7 @@ use el_ex_pattern;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_overloads;
 
 // `Parser::literal_walk` (`@FR-R-LiteralWalk`): a `for` over a literal of 1 to 16 scalar items
 // walks them without the vector — each item into its own `_lit_N` before the loop, the index
@@ -253,7 +253,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     // (Which enum, not only "an enum": any two enums share the shape.)
     ehd = match el_types::base(el_types::peel_link(eh.tp)) { TyEnum { n: hd } => hd, _ => -1 };
     if !e.first_pass && !el_types::is_unknown(eh.tp) && ehd != enum_d {
-      el::diag_error(e, e.p.nodes[source].at, "a range of `{el::def(e, enum_d).name}` ends at a `{el_dispatch::source_type_name(e, el_types::base(eh.tp))}`: both ends are variants of one enum");
+      el::diag_error(e, e.p.nodes[source].at, "a range of `{el::def(e, enum_d).name}` ends at a `{el_overloads::source_type_name(e, el_types::base(eh.tp))}`: both ends are variants of one enum");
     }
     ex(el::cl(e, "OpConvIntFromEnum", [eh.code]), wide_t)
   } else if char_r {
@@ -453,7 +453,7 @@ pub fn range_start_refusal(e: el::El, tp: ir::TypeT) -> text? {
     _ => false
   };
   if listed {
-    return "a range walks integers, characters or the variants of an enum without fields, and this one starts at a `{el_dispatch::source_type_name(e, t)}`";
+    return "a range walks integers, characters or the variants of an enum without fields, and this one starts at a `{el_overloads::source_type_name(e, t)}`";
   }
   null
 }

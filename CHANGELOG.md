@@ -49,6 +49,12 @@ against the signed index (loft#3663).
 `a = made(1); b = Bag { doc: a.doc }; if c { return a; } b` the `doc` of `a` ends with `a`, and the caller read `null`
 from `b.doc`, in silence.  Give `b` a document of its own, `Bag { doc: Doc { n: a.doc.n } }` (loft#3687).
 
+**A closure in a struct's field cannot share a struct that is replaced on some paths only.**  In a loop with
+`if a { h.f = fn() { p.n } }`, then `p.n += 1`, then `if b { p = P { … } }`, only the run knows whether the closure or `p` holds
+a struct last.  The program is refused now and the message names `h.f` and `p`.  Copy the struct first, `own = p`, and use
+`own` in the closure; it then keeps the value of that moment, where it followed the later `p.n += 1` before.  A struct that
+nothing writes after the closure is made needs no change.  2026.12.0 ran such a program (loft#3736).
+
 **A sandboxed script reads a field that holds a function only where you marked it.**  Which function `b.act` is, is known
 as the program runs, so its effects cannot be judged.  Mark the field (`act: fn(integer) ui#read`) and grant the mark, or
 hand the function to the script as a parameter.
@@ -1449,6 +1455,10 @@ that answers such a choice, whose caller could read another record (loft#3349, l
 `b: S? = if c { o.part } else { f = made(200); f }` read a wrong number (loft#3798), and a name given `if c { d } else { null }`
 left its next record behind (loft#3799).  With an `operator drop`, a literal beside a part of a record ran its hook one pass
 of the loop late (loft#3347).
+
+**A captured value is released once when this run makes no closure over it.**  With `if build { g = fn() { size(e) } }` and
+then another value for `e`, a run that skipped the `if` freed a value twice and stopped the program: for an enum with fields,
+and for a struct whose closure goes into a field that another function fills too.  2026.12.0 did the same (loft#3801).
 
 **A closure written again into a struct's field lets go of what the old one held.**  In `for i in 0..3 { h.f = fn() { p.n + i };
 p = P { n: i }; }` every `P` that the replaced closures had captured stayed in memory, and two such writes one after the

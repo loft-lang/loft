@@ -24,7 +24,6 @@ use el_ex_null;
 use el_ex_object;
 use el_ex_vector;
 use el_ex_tuple;
-use el_ex_substitute;
 use el_ex_report;
 use el_type_text;
 use el_expr::*;
@@ -257,7 +256,7 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
   val0: ir::Node? = if ib is TyFunction { xel.code } else { stored(e, vars, xel, inner) };
   stride = el_ex_member::elem_stride(e, inner);
   db = el_schema::content_type(e, ib);
-  ed = el_ex_substitute::type_def_nr(e, ib);
+  ed = el_types::type_def_nr(e, ib);
   if val0 == null || stride < 0 || db < 0 || ed < 0 {
     return null;
   }

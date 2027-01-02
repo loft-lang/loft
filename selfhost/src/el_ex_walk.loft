@@ -11,7 +11,9 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_convert;
+use el_ir_ask;
+use el_expr;
+use el_walk_ask;
 
 pub struct WalkKeep {
   pub at_var: integer,
@@ -72,211 +74,17 @@ pub fn body_and_filter(body: ir::Node, fc: ir::Node?) -> vector<ir::Node> {
   out
 }
 
-// `Parser::reads_or_computes`.
-pub fn reads_or_computes(name: text) -> boolean {
-  for p in ["OpGet", "OpAdd", "OpMin", "OpMul", "OpDiv", "OpEq", "OpLt", "OpLe", "OpConv", "OpCast", "OpFormat", "OpAbs", "OpNot", "OpMath", "OpPow", "OpSize"] {
-    if starts_with(name, p) {
-      return true;
-    }
-  }
-  for n in [
-    "OpRemInt", "OpRemIntNullable", "OpRemFloat", "OpRemFloatNullable", "OpRemSingle", "OpRemSingleNullable",
-    "OpNeBool", "OpNeContent", "OpNeFloat", "OpNeInt", "OpNeRef", "OpNeSingle", "OpNeText",
-    "OpAppendText", "OpAppendTextBytes", "OpAppendCharacter", "OpAppendStackText", "OpAppendStackCharacter",
-    "OpClearText", "OpClearStackText", "OpFreeText", "OpFreeRef", "OpFreeScratch",
-    "OpSetBoolean", "OpSetByte", "OpSetByteNullable", "OpSetCharacter", "OpSetEnum", "OpSetFloat",
-    "OpSetInt", "OpSetShort", "OpSetShortRaw", "OpSetSingle", "OpSetText", "OpSetTextReplace",
-    "OpIterate", "OpStep", "OpStepKey", "OpNullRefSentinel",
-    "OpTextSliceStart", "OpTextSliceEnd", "OpCursorSetPos", "OpCursorIndex", "OpCursorNextPos"
-  ] {
-    if name == n {
-      return true;
-    }
-  }
-  false
-}
-
 // `Parser::may_write_collections` (`@FR-I-Resume`).
 pub fn may_write_collections(e: el::El, body: ir::Node) -> boolean {
   u = el_ir::unspan(body);
   match u {
-    NdCall { def_nr } => if !reads_or_computes(el::def(e, def_nr).name) { return true; },
+    NdCall { def_nr } => if !el_walk_ask::reads_or_computes(el::def(e, def_nr).name) { return true; },
     NdCallRef { var: _ } => return true,
     NdYield { inner: _ } => return true,
     _ => {}
   }
   for c in el_ir::children(u) {
     if may_write_collections(e, c) {
-      return true;
-    }
-  }
-  false
-}
-
-fn shape_discriminant(t: ir::TypeT) -> integer {
-  match t {
-    TyUnknown { n: _ } => 0,
-    TyNull => 1,
-    TyVoid => 2,
-    TyNever => 3,
-    TyInteger { spec: _ } => 4,
-    TyBoolean => 5,
-    TyFloat => 6,
-    TySingle => 7,
-    TyCharacter => 8,
-    TyText { dep: _ } => 9,
-    TyEnum { is_ref } => if is_ref { 10 } else { 11 },
-    TyReference { n: _ } => 12,
-    TyVector { inner: _ } => 13,
-    TySorted { n: _ } => 14,
-    TyIndex { n: _ } => 15,
-    TyHash { n: _ } => 16,
-    TyRadix { n: _ } => 17,
-    TyTrie { n: _ } => 18,
-    TyFunction { consts: _ } => 19,
-    TyIterator { step: _ } => 20,
-    TyTuple { elems: _ } => 21,
-    TyRefVar { inner: _ } => 22,
-    TyOptional { inner: _ } => 23,
-    TyRewritten { inner: _ } => 24,
-    _ => 25
-  }
-}
-
-fn shape_eq(a: ir::TypeT, b: ir::TypeT) -> boolean {
-  ab = el_types::base(a);
-  bb = el_types::base(b);
-  match ab {
-    TyVector { inner: x } => match bb {
-      TyVector { inner: y } => shape_eq(x, y),
-      _ => false
-    },
-    TyTuple { elems: xs } => match bb {
-      TyTuple { elems: ys } => {
-        if len(xs) != len(ys) {
-          return false;
-        }
-        for p in xs {
-          if !shape_eq(p, ys[p#index]!) {
-            return false;
-          }
-        }
-        true
-      },
-      _ => false
-    },
-    _ => {
-      ad = heap_def(ab);
-      bd = heap_def(bb);
-      if ad >= 0 && bd >= 0 {
-        return ad == bd;
-      }
-      if ad >= 0 || bd >= 0 {
-        return false;
-      }
-      shape_discriminant(ab) == shape_discriminant(bb)
-    }
-  }
-}
-
-fn scalar_data_type(t: ir::TypeT) -> boolean {
-  b = el_types::base(t);
-  match b {
-    TyInteger { spec: _ } => true,
-    TyBoolean => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyEnum { is_ref } => !is_ref,
-    _ => false
-  }
-}
-
-// `data::type_may_hold`.
-pub fn type_may_hold(e: el::El, from: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
-  seen: vector<integer> = [];
-  work: vector<ir::TypeT> = [from];
-  wi = 0;
-  #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
-  while wi < len(work) {
-    cur = work[wi]!;
-    wi += 1;
-    peeled = false;
-    match cur {
-      TyRefVar { inner } => { work += [inner]; peeled = true; },
-      TyRewritten { inner } => { work += [inner]; peeled = true; },
-      TyOptional { inner } => { work += [inner]; peeled = true; },
-      _ => {}
-    }
-    if peeled {
-      continue;
-    }
-    for g in goals {
-      if shape_eq(cur, g) {
-        return true;
-      }
-    }
-    cb = el_types::base(cur);
-    match cb {
-      TyVector { inner } => { work += [inner]; },
-      TyTuple { elems } => {
-        for m in elems {
-          work += [m];
-        }
-      },
-      TyUnknown { n: _ } => return true,
-      TyFunction { consts: _ } => return true,
-      TyIterator { step: _ } => return true,
-      _ => {
-        d = match cb {
-          TyReference { n } => n,
-          TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-          TySorted { n } => n,
-          TyIndex { n } => n,
-          TyHash { n } => n,
-          TyRadix { n } => n,
-          TyTrie { n } => n,
-          _ => -1
-        };
-        if d >= 0 && !seen.contains(d) {
-          seen += [d];
-          defs: vector<integer> = [d];
-          if el::def(e, d).def_type == el::DT_ENUM {
-            for vd in e.b.data.definitions {
-              if vd.def_type == el::DT_ENUM_VALUE && vd.parent == d {
-                defs += [vd#index];
-              }
-            }
-          }
-          for r in defs {
-            for a in el::def(e, r).attributes {
-              if len(a.typedef) > 0 {
-                work += [a.typedef[0]!];
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-  false
-}
-
-// `Parser::call_may_reach_a_collection` (`@FR-I-Item`).
-pub fn call_may_reach_a_collection(e: el::El, d: integer) -> boolean {
-  def = el::def(e, d);
-  if starts_with(def.name, "Op") {
-    for a in def.attributes {
-      at = a.typedef[0] ?? ir::TyVoid;
-      if !a.mutable || !scalar_data_type(at) {
-        return true;
-      }
-    }
-    return false;
-  }
-  for a in def.attributes {
-    at = a.typedef[0] ?? ir::TyVoid;
-    if !(a.value_const || scalar_data_type(at) || el_types::base(at) is TyText) {
       return true;
     }
   }
@@ -295,14 +103,14 @@ fn value_may_hold(e: el::El, vars: el_vars::Vars, arg: ir::Node, goals: vector<i
     NdBoolean { b: _ } => false,
     NdEnum { ord: _ } => false,
     NdText { s: _ } => false,
-    NdVar { n: v } => type_may_hold(e, el_vars::tp(vars, v), goals),
+    NdVar { n: v } => el_walk_ask::type_may_hold(e, el_vars::tp(vars, v), goals),
     NdCall { def_nr, args: _ } => {
       def = el::def(e, def_nr);
       ret = def.returned[0] ?? ir::TyVoid;
-      if scalar_data_type(ret) || el_types::base(ret) is TyText || el_types::base(ret) is TyVoid {
+      if el_walk_ask::scalar_data_type(ret) || el_types::base(ret) is TyText || el_types::base(ret) is TyVoid {
         false
       } else {
-        starts_with(def.name, "Op") || type_may_hold(e, ret, goals)
+        starts_with(def.name, "Op") || el_walk_ask::type_may_hold(e, ret, goals)
       }
     },
     _ => true
@@ -318,18 +126,11 @@ pub fn disturbance_in(e: el::El, vars: el_vars::Vars, body: ir::Node, walked: ir
   disturbance_walk(e, vars, body, concrete, goals)
 }
 
-// A rebind of a plain local writes no collection, and the walk keeps the one it started with
-// (`@FR-I-Replace`), but it releases the value the local owned (`@FR-O-Latest`).  Where that value
-// may hold the walked collection (`for k in x.sub { x = k; … }`), the round's item lies in it.
-pub fn rebind_frees_walk(e: el::El, tp: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
-  !el_types::is_collection(el_types::peel_link(tp)) && type_may_hold(e, tp, goals)
-}
-
 fn disturbance_walk(e: el::El, vars: el_vars::Vars, node: ir::Node, concrete: boolean, goals: vector<ir::TypeT>) -> boolean {
   u = el_ir::unspan(node);
   match u {
     NdCall { def_nr, args } => {
-      if !reads_or_computes(el::def(e, def_nr).name) && call_may_reach_a_collection(e, def_nr) {
+      if !el_walk_ask::reads_or_computes(el::def(e, def_nr).name) && el_walk_ask::call_may_reach_a_collection(e, def_nr) {
         if !concrete {
           return true;
         }
@@ -344,7 +145,7 @@ fn disturbance_walk(e: el::El, vars: el_vars::Vars, node: ir::Node, concrete: bo
     NdYield { inner: _ } => return true,
     NdSet { var: v, inner } => {
       vt = el_vars::tp(vars, v);
-      if el_types::base(vt) is TyRefVar || (!(el_ir::unspan(inner) is NdNull) && !el_vars::is_compiler_generated(vars, v) && rebind_frees_walk(e, vt, goals)) {
+      if el_types::base(vt) is TyRefVar || (!(el_ir::unspan(inner) is NdNull) && !el_vars::is_compiler_generated(vars, v) && el_walk_ask::rebind_frees_walk(e, vt, goals)) {
         return true;
       }
     },
@@ -402,7 +203,7 @@ pub fn split_loop_item_view(
   pib = el_types::base(el_types::peel_link(in_type));
   user_iter = match pib { TyIterator { inner: s } => !(el_types::base(s) is TyNull), _ => false };
   existing = el_vars::take_loop_step_var(vars, for_var);
-  if e.first_pass || for_var < 0 || is_coro || el_types::type_var(e, el_types::base(var_tp)) >= 0 || heap_def(el_types::base(var_tp)) < 0 || el_types::base(el_vars::tp(vars, for_var)) is TyRefVar || user_iter {
+  if e.first_pass || for_var < 0 || is_coro || el_types::type_var(e, el_types::base(var_tp)) >= 0 || el_ir_ask::heap_def(el_types::base(var_tp)) < 0 || el_types::base(el_vars::tp(vars, for_var)) is TyRefVar || user_iter {
     return for_var;
   }
   if existing >= 0 {
@@ -431,7 +232,7 @@ pub fn split_loop_item_view_unconditional(
 ) -> integer {
   pib = el_types::base(el_types::peel_link(in_type));
   user_iter = match pib { TyIterator { inner: s } => !(el_types::base(s) is TyNull), _ => false };
-  if e.first_pass || for_var < 0 || el_types::type_var(e, el_types::base(var_tp)) >= 0 || heap_def(el_types::base(var_tp)) < 0 || el_types::base(el_vars::tp(vars, for_var)) is TyRefVar || user_iter {
+  if e.first_pass || for_var < 0 || el_types::type_var(e, el_types::base(var_tp)) >= 0 || el_ir_ask::heap_def(el_types::base(var_tp)) < 0 || el_types::base(el_vars::tp(vars, for_var)) is TyRefVar || user_iter {
     return for_var;
   }
   mint_loop_step_var(vars, for_var, pos)
@@ -483,7 +284,7 @@ pub fn resume_by_key_step(
     ktp = tps[fnr#index]!;
     v = el_vars::add_variable(vars, "{base}#at{fnr#index}@{pos.line}:{pos.pos}", ktp, el_vars::Made);
     el_vars::set_defined(vars, v);
-    init = el_convert::null_of(e, el_types::base(ktp)) ?? ir::NdNull;
+    init = el_expr::null_of(e, el_types::base(ktp)) ?? ir::NdNull;
     setup += [el_ir::v_set(v, init)];
     keep += [WalkKeep { at_var: v, el_def: el_d, f_nr: fnr }];
     ops += [ir::NdVar { n: v }];

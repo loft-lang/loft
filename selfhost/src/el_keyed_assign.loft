@@ -18,11 +18,11 @@ use own;
 use binds;
 use el_ex_object;
 use el_ex_deliver_exit;
-use el_ex_link;
 use el_ex_tuple;
 use el_ex_bind;
 use el_ex_assign::*;
 use el_expr::*;
+use el_ir_ask;
 
 // Is `n` a chain of field reads off what a loft function answers?
 fn out_of_an_answer(e: el::El, n: ir::Node) -> boolean {
@@ -72,11 +72,11 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
   plain_args = true;
   for ca in el::def(e, cd).attributes {
     cb = el_types::base(ca.typedef[0] ?? ir::TyVoid);
-    if !(is_scalar(cb) || cb is TyText) {
+    if !(el_ir_ask::is_scalar(cb) || cb is TyText) {
       plain_args = false;
     }
   }
-  if plain_args && el_ex_link::gives_away_its_store(e, x.code) && len(el_types::deps(x.tp)) == 0 {
+  if plain_args && el_ir_ask::gives_away_its_store(e, x.code) && len(el_types::deps(x.tp)) == 0 {
     el_vars::drop_use(vars, v);
     kt = el_schema::keyed_type(e, el_types::base(kcur));
     return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt + 32768 }])] }, ir::TyVoid);
@@ -144,7 +144,7 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
     el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
     return ex(el_ir::v_set(v, x.code), ir::TyVoid);
   }
-  if (el::def(e, cd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0) || reads_a_capture_whole(e, x.code) {
+  if (el::def(e, cd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0) || el_ir_ask::reads_a_capture_whole(e, x.code) {
     return keyed_whole_copy(e, vars, v, x, kcur, kg);
   }
   // (`@FR-B-Copy`: a member of a call's answer, bound once, views the lifted answer, as a vector member does.
@@ -393,7 +393,7 @@ pub fn assign_amp_keyed_replace(e: el::El, vars: el_vars::Vars, v: integer, kcur
         guarded += [gs];
       }
     }
-  } else if el_ex_link::gives_away_its_store(e, x.code) {
+  } else if el_ir_ask::gives_away_its_store(e, x.code) {
     frees = true;
   }
   kbit = if frees { 32768 } else { 0 };

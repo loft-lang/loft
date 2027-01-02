@@ -20,6 +20,7 @@ use el_types;
 use el_read_ahead;
 use upgrade_names;
 use el_default;
+use el_layout_ask;
 
 pub fn synth_upgrade_drain(e: el::El) {
   // A default whose value the first pass could not read yet (`P.parse(…)`) was laid out as a
@@ -111,7 +112,7 @@ fn mark_computed(e: el::El, c: Computed) {
     return;
   }
   name = e.b.data.definitions[c.owner]!.attributes[c.attr]!.name;
-  fs = el_schema::struct_fields(e, kt);
+  fs = el_layout_ask::struct_fields(e, kt);
   for f in fs {
     if f.name == name {
       el_schema::set_field_computed(e, kt, f#index);

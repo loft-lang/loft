@@ -54,6 +54,10 @@ use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_field_places;
+use el_layout_ask;
+use el_ir_ask;
+use el_overloads;
+use el_function_names;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -486,7 +490,7 @@ pub fn packed_size(e: el::El, t: ir::TypeT, alias: integer) -> integer {
 }
 
 pub fn collection_size(e: el::El, t: ir::TypeT) -> integer {
-  own = el_ex_substitute::type_def_nr(e, t);
+  own = el_types::type_def_nr(e, t);
   if own >= 0 && el::def(e, own).forced_size > 0 {
     return el::def(e, own).forced_size;
   }
@@ -506,7 +510,7 @@ pub fn elm_def(e: el::El, t: ir::TypeT) -> integer {
     TyEnum { n } => n,
     TyReference { n } => if el_types::type_var(e, el_types::base(t)) >= 0 { -1 } else { n },
     TyRoutine { n } => n,
-    TyVector { inner } => match inner { TyReference { n } => n, _ => el_ex_substitute::type_def_nr(e, inner) },
+    TyVector { inner } => match inner { TyReference { n } => n, _ => el_types::type_def_nr(e, inner) },
     TySorted { n } => n,
     TyIndex { n } => n,
     TyHash { n } => n,
@@ -637,7 +641,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
     return ex(ir::NdNull, ir::TyBoolean);
   }
   stp = el_types::peel_link(x.tp);
-  sd = el_ex_match::struct_enum_of(e, stp);
+  sd = el_types::struct_enum_of(e, stp);
   en = if sd >= 0 { sd } else if el_convert::plain_enum(stp) { match stp { TyEnum { n } => n, _ => -1 } } else { -1 };
   if captures && !e.first_pass && len(arms) > 0 && len(arm_tests[-1]!) > 0 && len(arm_caps_list[-1]!) > 0 && !follows_captures(e, arms[-1]!) {
     bvn = arm_names[-1]!;
@@ -1241,7 +1245,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   // (`fn_ref_arg_types`); a name bound as a value shadows it.
   // (`@FR-F-Std`: a function the program names, not a private standard-library item.)
   fd = el::look_written(e, source, "n_{name}");
-  if fd < 0 && source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_DYNAMIC && el_dispatch::scope_set(e, name) == d && len([for m in el_dispatch::set_members(e, d) if !el::def(e, m).name.starts_with("t_") { 1 }]) > 0 {
+  if fd < 0 && source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_DYNAMIC && el_dispatch::scope_set(e, name) == d && len([for m in el_overloads::set_members(e, d) if !el::def(e, m).name.starts_with("t_") { 1 }]) > 0 {
     ov = overload_as_value(e, vars, d, name);
     if ov >= 0 {
       fd = ov;
@@ -1263,7 +1267,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     }
     // (`Parser::fn_value_def`: a vector answer that may borrow a parameter is called through its
     // value body, whose answer is the caller's — its type names no parameter, `fn_value_return`.)
-    vb = el_ex_closure::value_body(e, fd, after_name(e, vars));
+    vb = el_function_names::value_body(e, fd, after_name(e, vars));
     if vb != fd {
       match el_types::function_value_type(e, vb) {
         TyFunction { args, result, dep, consts } => {
@@ -1749,8 +1753,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // `@FR-B-View-Depth`), and a method call's receiver keeps the deps its `[self]` return borrows
   // (loft#1407).
   if copy_into >= 0 {
-    dd = heap_def(el_vars::tp(vars, copy_into));
-    vd = heap_def(el_vars::tp(vars, v));
+    dd = el_ir_ask::heap_def(el_vars::tp(vars, copy_into));
+    vd = el_ir_ask::heap_def(el_vars::tp(vars, v));
     if dd >= 0 && vd >= 0 && el_ex_bind::copies_as(e, dd, vd) && !(el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == vd) {
       el_vars::make_independent(vars, copy_into, v);
       bare = el_types::without_deps(el_types::base(el_vars::tp(vars, copy_into)));
@@ -1905,7 +1909,7 @@ pub fn unwrap_sarg(e: el::El, n: integer) -> integer {
 // `field_value(x, position)`, the value at a position (@PLN23 S5) — a vector of positions
 // reading through inline records to a greater depth (@PLN23 S7b).
 pub fn typedef_value(e: el::El, t: ir::TypeT) -> Ex {
-  tdn = el_ex_substitute::type_def_nr(e, t);
+  tdn = el_types::type_def_nr(e, t);
   kt = if tdn < 0 || tdn >= len(e.b.data.definitions) { 0 } else { el::def(e, tdn).known_type };
   if kt == el::NO_TYPE {
     kt = 0;
@@ -2541,7 +2545,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 list += [tw1!];
               }
             } else {
-              if el_types::base(at) is TyVector && !el_schema::out_of_line(e, cd, a) {
+              if el_types::base(at) is TyVector && !el_layout_ask::out_of_line(e, cd, a) {
                 // (`null` marks a `vector<T>?` absent, as a write to the field does, `@FR-L-Null`.)
                 if at is TyOptional && el_ir::unspan(fval) is NdNull {
                   list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];

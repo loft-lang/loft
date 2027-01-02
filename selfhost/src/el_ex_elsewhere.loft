@@ -4,17 +4,15 @@
 // @F6 — Expression elaboration, part: a list written while something it calls may write the same
 // list under another name (`@FR-E-Asgn-Compound`): whether a call may, and the values taken
 // ahead of the first element made.
-use el_ex_base::*;
 use ir;
 use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_call;
-use el_ex_walk;
-use el_ex_link;
 use type_hooks;
 use types;
+use el_ir_ask;
+use el_walk_ask;
 
 // `closure_may_reach`: may a function value called here reach what the local `root` holds?  A
 // closure of this function that captured it does, or one that captured what `root` views; the
@@ -66,7 +64,7 @@ pub fn written_by_another_name(e: el::El, vars: el_vars::Vars, root: integer, in
 }
 
 fn scalar_or_text(t: ir::TypeT) -> boolean {
-  el_ex_call::scalar(el_types::base(t)) || el_types::base(t) is TyText
+  el_ir_ask::scalar(el_types::base(t)) || el_types::base(t) is TyText
 }
 
 // The most parts a literal may have for their answers to be held in temps of the frame.
@@ -86,7 +84,7 @@ pub fn own_values(e: el::El, inner: ir::TypeT, parts: vector<ir::Node>) -> boole
   }
   for p in parts {
     own = match el_ir::unspan(p) {
-      NdCall { def_nr } => own_answer(el::def(e, def_nr)) && (!(el_types::base(inner) is TyVector) || el_ex_call::buffered_loft_call(e, p)),
+      NdCall { def_nr } => own_answer(el::def(e, def_nr)) && (!(el_types::base(inner) is TyVector) || el_ir_ask::buffered_loft_call(e, p)),
       _ => false
     };
     if !own {
@@ -104,20 +102,20 @@ pub fn may_own_values(e: el::El, inner: ir::TypeT, count: integer) -> boolean {
   if scalar_or_text(inner) {
     return true;
   }
-  (heap_def(el_types::base(inner)) >= 0 || el_types::base(inner) is TyVector) && !type_hooks::owns_droppable(e.b, inner)
+  (el_ir_ask::heap_def(el_types::base(inner)) >= 0 || el_types::base(inner) is TyVector) && !type_hooks::owns_droppable(e.b, inner)
 }
 
 // Does a function of the program answer a value that borrows none of its arguments?
 pub fn own_answer(d: ir::Definition) -> boolean {
-  !starts_with(d.name, "Op") && !returns_argument_view(d)
+  !starts_with(d.name, "Op") && !el_ir_ask::returns_argument_view(d)
 }
 
 // The temp `tmp` holds the answer of the call `code` until its element is made.  Where nobody else
 // names the answer's store and the record owns text or lists, the copy into the element gives
 // that store up.  (A record without them is copied flat, or never leaves the C stack.)
 pub fn hold_answer(e: el::El, vars: el_vars::Vars, inner: ir::TypeT, tmp: integer, code: ir::Node) {
-  rd = heap_def(el_types::base(inner));
-  if rd >= 0 && el_ex_link::gives_away_its_store(e, code, vars: vars) && types::owns_heap(e.b.types, el::def(e, rd).known_type) {
+  rd = el_ir_ask::heap_def(el_types::base(inner));
+  if rd >= 0 && el_ir_ask::gives_away_its_store(e, code, vars: vars) && types::owns_heap(e.b.types, el::def(e, rd).known_type) {
     vars.staging.answers += [tmp];
   }
 }
@@ -141,7 +139,7 @@ fn call_may_name(e: el::El, vars: el_vars::Vars, root: integer, goals: vector<ir
             return true;
           }
           bv = base_var(a);
-          if (bv < 0 || bv == root || value_reaches(vars, bv, param: true)) && el_ex_walk::type_may_hold(e, pt, goals) {
+          if (bv < 0 || bv == root || value_reaches(vars, bv, param: true)) && el_walk_ask::type_may_hold(e, pt, goals) {
             return true;
           }
         }
@@ -176,7 +174,7 @@ fn waits(e: el::El, root: integer, n: ir::Node) -> boolean {
 // Is `op` a step that makes room for, makes or closes an element of the list itself?
 fn frame_step(e: el::El, op: ir::Node) -> boolean {
   match el_ir::unspan(op) {
-    NdSet { inner } => calls(e, el_ir::unspan(inner), "OpNewRecord"),
+    NdSet { inner } => el_ir_ask::calls(e, el_ir::unspan(inner), "OpNewRecord"),
     NdCall { def_nr } => el::def(e, def_nr).name == "OpFinishRecord" || el::def(e, def_nr).name == "OpPreAllocVector",
     _ => false
   }
@@ -242,7 +240,7 @@ fn staged_param(d: ir::Definition, nr: integer) -> boolean {
     return false;
   }
   pt = d.attributes[nr]!.typedef[0] ?? ir::TyVoid;
-  el_ex_call::scalar(el_types::base(pt)) || el_types::base(pt) is TyText
+  el_ir_ask::scalar(el_types::base(pt)) || el_types::base(pt) is TyText
 }
 
 fn constant(n: ir::Node) -> boolean {

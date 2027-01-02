@@ -32,6 +32,7 @@ use el_walk_rec::*;
 use scope_fn;
 use own;
 use el_type_text;
+use el_ir_ask;
 
 pub fn no_rewrite() -> WalkRewrite {
   WalkRewrite { kind: RW_NONE, var: -1, sub_expr: ir::NdNull, coll_tp: ir::TyVoid, for_var: -1, step_var: -1 }
@@ -289,7 +290,7 @@ pub fn record_write(e: el::El, vars: el_vars::Vars, to: ir::Node, op: text, to_t
   root_tp = el_vars::tp(vars, place.root);
   rb = el_types::base(root_tp);
   // A plain scalar or text local holds no collection: an ordinary counter is not tracked.
-  if len(place.steps) == 0 && !(rb is TyRefVar) && (el_ex_base::is_scalar(rb) || rb is TyText) {
+  if len(place.steps) == 0 && !(rb is TyRefVar) && (el_ir_ask::is_scalar(rb) || rb is TyText) {
     return;
   }
   ensure(vars);

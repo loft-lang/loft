@@ -16,7 +16,6 @@ use el_types;
 use el_schema;
 use el_convert;
 use el_definitions;
-use el_dispatch;
 use el_ex_assign;
 use el_ex_object;
 use el_ex_null;
@@ -29,9 +28,11 @@ use el_ex_call;
 use el_ex_operator;
 use el_compare;
 use el_ex_instance;
-use el_ex_substitute;
 use el_type_text;
 use el_expr::*;
+use el_layout_ask;
+use el_ir_ask;
+use el_overloads;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.  A nullable one is no target:
 // `c: Cmd? = "b{n}"` is refused, as Rust refuses it.
@@ -54,7 +55,7 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
     return "";
   }
   // (The stdlib's own operators are asked too: `n.compare(4)` on an integer.)
-  d = if el_types::is_unknown(tp) { -1 } else { el_ex_substitute::type_def_nr(e, el_types::base(tp)) };
+  d = if el_types::is_unknown(tp) { -1 } else { el_types::type_def_nr(e, el_types::base(tp)) };
   m = if d < 0 { -1 } else { type_method(e, d, el::op_key(form)) };
   if m >= 0 && !el::def(e, m).operator_form {
     m = -1;
@@ -404,7 +405,7 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         if !e.first_pass && !custom_format(e, tp) && f!.pad == 48 {
           zbase = el_types::base(el_types::peel_link(tp));
           if !(zbase is TyInteger || zbase is TyFloat || zbase is TySingle || zbase is TyIterator || el_types::is_unknown(tp) || tp is TyNever || el_types::type_var(e, zbase) >= 0) {
-            el::diag_error(e, e.p.nodes[h].at, "Zero-padding has no effect on {el_dispatch::source_type_name(e, el_types::peel_link(tp))}");
+            el::diag_error(e, e.p.nodes[h].at, "Zero-padding has no effect on {el_overloads::source_type_name(e, el_types::peel_link(tp))}");
           }
         }
         stack = el_vars::tp(vars, var) is TyRefVar;
@@ -685,7 +686,7 @@ pub fn vector_row_def(e: el::El, tp: ir::TypeT, at: integer) {
         return;
       }
       vd = el::add_def(e, "vector<{dn}>", el::pos_at(e, at), el::DT_VECTOR);
-      e.b.data.definitions[vd].parent = if pbn != "" { el::source_nr(e, 0, pbn) } else { el_ex_substitute::type_def_nr(e, inner) };
+      e.b.data.definitions[vd].parent = if pbn != "" { el::source_nr(e, 0, pbn) } else { el_types::type_def_nr(e, inner) };
       e.b.data.definitions[vd].known_type = vk;
     },
     _ => {}
@@ -724,7 +725,7 @@ pub fn un_ref(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
       lt = el_vars::tp(vars, n);
       match lt {
         TyRefVar { inner } => {
-          if is_scalar(el_types::base(inner)) {
+          if el_ir_ask::is_scalar(el_types::base(inner)) {
             return ex(el_convert::guard_range(e, x.code, inner, lt, inner is TyOptional), x.tp);
           }
         },
@@ -767,7 +768,7 @@ pub fn check_concrete_format_spec(e: el::El, at: integer, bound: ir::TypeT, pf: 
   if el_types::type_var(e, bb) >= 0 || el_types::is_unknown(bound) || (bb is TyNever) || custom_format(e, bound) {
     return;
   }
-  tnm = el_dispatch::source_type_name(e, el_types::peel_link(bound));
+  tnm = el_overloads::source_type_name(e, el_types::peel_link(bound));
   if pf.radix != 10 {
     rletter = if pf.radix == -1 { "j" } else if pf.radix == 1 { "e" } else if pf.radix == 2 { "b" } else if pf.radix == 8 { "o" } else if pf.radix == 16 { "x" } else { "X" };
     if bb is TyInteger {
@@ -993,9 +994,9 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         if !(pin is TyVector) {
           e.b.data.definitions[pvd].returned = [ir::TyVector { inner: el_types::without_deps(pin), dep: [] }];
         }
-        e.b.data.definitions[pvd].parent = el_ex_substitute::type_def_nr(e, el_types::without_deps(pin));
+        e.b.data.definitions[pvd].parent = el_types::type_def_nr(e, el_types::without_deps(pin));
         if fbn != "" {
-          pvk = el_schema::schema_type(e, "vector<{pvn}>");
+          pvk = el_layout_ask::schema_type(e, "vector<{pvn}>");
           if pvk >= 0 {
             e.b.data.definitions[pvd].known_type = pvk;
           }
@@ -1004,7 +1005,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
       if fbn != "" {
         nm = fbn;
         vk = if e.first_pass { 0 } else {
-          fvk = el_schema::schema_type(e, "vector<{fbn}>");
+          fvk = el_layout_ask::schema_type(e, "vector<{fbn}>");
           if fvk >= 0 { fvk } else { vector_store(e, pin, nm) }
         };
       }

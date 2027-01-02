@@ -72,3 +72,33 @@ pub fn const_int(e: el::El, code: ir::Node) -> integer? {
     _ => const_i32(e, code)
   }
 }
+
+// The null a type spells (`convert`'s `FromNull` arm): the first `OpConv…FromNull` answering that
+// type, the non-allocating sentinel for a record; null when there is none.  Which null is read
+// off the type's storage (`formal/types.md`): a plain enum's is its typed null, the `255`
+// discriminant, never a bare zero byte (@PLN102).
+pub fn null_of(e: el::El, t: ir::TypeT) -> ir::Node? {
+  // A plain enum's null names its store type (`Parser::null`).
+  match t {
+    TyEnum { n, is_ref } => {
+      if !is_ref {
+        d = el::def_nr(e, "OpConvEnumFromNull");
+        return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [ir::NdInt { n: el::def(e, n).known_type }] } };
+      }
+    },
+    _ => {}
+  }
+  // (A keyed collection's null is the reference sentinel too, and so is a vector's: Rust's
+  // `null` arm beside a vector arm of a `vector<T>?` result answers `OpNullRefSentinel`.)
+  if t is TyReference || el_types::keyed_elem(t) >= 0 || t is TyVector || t is TyIterator {
+    d = el::def_nr(e, "OpNullRefSentinel");
+    return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
+  }
+  for d in el::possible(e, "OpConv") {
+    def = el::def(e, d);
+    if ends_with(def.name, "FromNull") && el_types::is_equal(e, def.returned[0], t) {
+      return ir::NdCall { def_nr: d, args: [] };
+    }
+  }
+  null
+}

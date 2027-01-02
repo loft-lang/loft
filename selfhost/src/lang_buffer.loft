@@ -8,7 +8,6 @@
 use diagnostics;
 use doc_page;
 use el;
-use el_ex_substitute;
 use el_types;
 use ir;
 use lang_construct::in_word;
@@ -288,7 +287,7 @@ fn type_of_local(e: el::El, f: integer, name: text) -> integer {
   for v in el::body(e, f).variables.variables {
     if v.name == name {
       t = el_types::base(v.type_def[0] ?? ir::TyVoid);
-      d = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => el_types::base(inner), _ => t });
+      d = el_types::type_def_nr(e, match t { TyRefVar { inner } => el_types::base(inner), _ => t });
       if d >= 0 { return d; }
     }
   }

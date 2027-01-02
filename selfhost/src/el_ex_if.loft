@@ -30,6 +30,7 @@ use el_link_records;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_ir_ask;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -342,7 +343,7 @@ fn open_null(e: el::El, t: ir::TypeT, stamp: text) -> ir::Node? {
 
 // The null an arm of type `t` answers: of a type variable, what each instance says it is.
 pub fn arm_null(e: el::El, t: ir::TypeT) -> ir::Node? {
-  open_null(e, t, "tvnull") ?? el_convert::null_of(e, t)
+  open_null(e, t, "tvnull") ?? el_expr::null_of(e, t)
 }
 
 // The same where any other type is one whose null is the record sentinel.
@@ -619,7 +620,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     }
   }
   // (The first pass may not type the else yet: nothing is refused there.)
-  if null_then && e.first_pass && (el_types::is_unknown(f.tp) || el_convert::null_of(e, el_types::base(f.tp)) == null) && !(f.tp is TyNull) && !(f.tp is TyNever) {
+  if null_then && e.first_pass && (el_types::is_unknown(f.tp) || el_expr::null_of(e, el_types::base(f.tp)) == null) && !(f.tp is TyNull) && !(f.tp is TyNever) {
     return ex(el_ir::v_if(c.code, t.code, f.code), if f.tp is TyOptional || el_types::is_unknown(f.tp) { f.tp } else { ir::TyOptional { inner: f.tp } });
   }
   if null_then {
@@ -629,7 +630,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     }
     // The `null` arm answers the else's TYPED null — a collection's the reference sentinel —
     // never a bare null, which pushes nothing for the join to read (loft#936).
-    nv = open_null(e, f.tp, "tvnullvalue") ?? el_convert::null_of(e, el_types::base(f.tp));
+    nv = open_null(e, f.tp, "tvnullvalue") ?? el_expr::null_of(e, el_types::base(f.tp));
     // (A struct enum's null is the reference sentinel, as a record's is: `if t == null { null }
     // else { t }` over `t: Ty?`.)
     if nv == null && el_types::struct_enum(el_types::base(f.tp)) {
@@ -784,7 +785,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if e.first_pass && !(el_types::base(t.tp) is TyText) {
       return ex(ir::NdNull, et);
     }
-    nl = el_convert::null_of(e, el_types::base(et));
+    nl = el_expr::null_of(e, el_types::base(et));
     fb = if nl == null { null } else { retail_null(e, f.code, nl, et) };
     if fb != null {
       return ex(el_ir::v_if(c.code, t.code, fb!), et);
@@ -818,7 +819,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     nl = if vector_null || enum_rec_null {
       el::cl(e, "OpNullRefSentinel", [])
     } else {
-      open_null(e, t.tp, "tvnull") ?? el_convert::null_of(e, t.tp)
+      open_null(e, t.tp, "tvnull") ?? el_expr::null_of(e, t.tp)
     };
     // A record arm's dep on a store it mints (a literal's `__ref_p2_N`) is its ownership
     // marker, not a borrow (`arm_join_type`, loft#978): the arms are typed without it.
@@ -900,7 +901,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if f.tp is TyVoid && !(t.tp is TyNull) && (vars.stmt_construct || !named_width(t.tp)) {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
-    if (t.tp is TyOptional || f.tp is TyOptional) && el_ex_call::scalar(el_types::base(t.tp)) && el_types::is_equal(e, el_types::without_deps(el_types::base(t.tp)), el_types::without_deps(el_types::base(f.tp))) {
+    if (t.tp is TyOptional || f.tp is TyOptional) && el_ir_ask::scalar(el_types::base(t.tp)) && el_types::is_equal(e, el_types::without_deps(el_types::base(t.tp)), el_types::without_deps(el_types::base(f.tp))) {
       ds = el_types::deps(t.tp);
       for x in el_types::deps(f.tp) {
         if !ds.contains(x) {
@@ -1234,7 +1235,7 @@ pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT
       d = el::def(e, def_nr);
       d_body = el::body(e, def_nr);
       // `@FR-G-Own` — a generator step hands over a store of its own, as an owning call does.
-      if d.name != "OpCoroutineNext" && (!binds::loft_named(d.name) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
+      if d.name != "OpCoroutineNext" && (!binds::loft_named(d.name) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) || el_ir_ask::returns_argument_view(d)) {
         return arm;
       }
       // (A vector call that delivers into this frame's buffer has its home there.)
@@ -1425,7 +1426,7 @@ pub fn halt_null(e: el::El, t: ir::TypeT) -> ir::Node? {
   if el_types::is_collection(b) || b is TyReference || el_types::struct_enum(b) {
     return el::cl(e, "OpNullRefSentinel", []);
   }
-  el_convert::null_of(e, b)
+  el_expr::null_of(e, b)
 }
 
 // `void_dropped_statement_arms`: the arms of a branch in statement position, each voided — what
@@ -1678,7 +1679,7 @@ pub fn convert_tuple_nulls(e: el::El, code: ir::Node, from: ir::TypeT, to: ir::T
     tm = te[it#index]!;
     tb = el_types::without_deps(el_types::base(tm));
     if el_types::base(fm) is TyNull && !(el_types::base(tm) is TyNull) {
-      nl = if tb is TyReference || tb is TyVector || el_types::struct_enum(tb) { el::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, tb) ?? it };
+      nl = if tb is TyReference || tb is TyVector || el_types::struct_enum(tb) { el::cl(e, "OpNullRefSentinel", []) } else { el_expr::null_of(e, tb) ?? it };
       out += [nl];
     } else if el_types::base(fm) is TyTuple {
       out += [convert_tuple_nulls(e, it, fm, tm)];

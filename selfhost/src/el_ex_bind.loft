@@ -22,7 +22,6 @@ use binds;
 use el_ex_place;
 use el_ex_place_type;
 use el_ex_place_write;
-use el_ex_call;
 use el_ex_null;
 use el_ex_binary;
 use el_ex_if;
@@ -35,6 +34,8 @@ use el_ex_member;
 use post_scope_lints;
 use el_expr::*;
 use el_field_places;
+use el_layout_ask;
+use el_ir_ask;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
 // field read off a record local that owns its store.
@@ -60,8 +61,8 @@ pub fn record_copy_type(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer
   match e.p.nodes[rhs] {
     SName { name: sn, member: sm, made: smade } => {
       w = if sm == "" { el_vars::var(vars, sn, el_vars::node_kind(smade)) } else { -1 };
-      dd = heap_def(el_vars::tp(vars, v));
-      vd = if w >= 0 { heap_def(el_vars::tp(vars, w)) } else { -1 };
+      dd = el_ir_ask::heap_def(el_vars::tp(vars, v));
+      vd = if w >= 0 { el_ir_ask::heap_def(el_vars::tp(vars, w)) } else { -1 };
       if dd >= 0 && vd >= 0 && copies_as(e, dd, vd) && !(el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == vd) {
         el_vars::make_independent(vars, v, w);
         bare = el_types::without_deps(el_types::base(el_vars::tp(vars, v)));
@@ -111,7 +112,7 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex, at: integ
     _ => return x
   };
   // (A template lambda's read is stamped, `is_capture_stamp`, and is copied as an arm's is.)
-  bare = reads_a_capture_whole(e, x.code) && !is_capture_stamp(x.code);
+  bare = el_ir_ask::reads_a_capture_whole(e, x.code) && !is_capture_stamp(x.code);
   if !bare && (!hands_over_a_capture(e, vars, x.code) || env_variable("LOFT_NO_CAPTURE_ARM_COPY") != null) {
     return x;
   }
@@ -153,7 +154,7 @@ fn hands_over_a_capture(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean 
       !(r is TyVoid) && !(r is TyNull) && list_hands_over_a_capture(e, vars, bl.operators)
     },
     NdInsert { items } => list_hands_over_a_capture(e, vars, items),
-    _ => reads_a_capture_whole(e, n) || reads_a_cell_field(e, vars, n)
+    _ => el_ir_ask::reads_a_capture_whole(e, n) || reads_a_cell_field(e, vars, n)
   }
 }
 
@@ -221,7 +222,7 @@ fn reads_a_cell_field(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 
 // Is `n` a capture read whole whose slot holds a `__cell_` record?
 fn is_a_captured_cell(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
-  if !reads_a_capture_whole(e, n) {
+  if !el_ir_ask::reads_a_capture_whole(e, n) {
     return false;
   }
   at = match el_ir::unspan(n) { NdCall { args } => match el_ir::unspan(args[1]!) { NdInt { n: p } => p, _ => return false }, _ => return false };
@@ -405,7 +406,7 @@ pub fn discharge_seeded(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::N
         ins_at = len(items) - 1;
         for ti_s in 0..len(items) - 1 {
           match el_ir::unspan(items[ti_s]!) {
-            NdSet { inner: si_s } => if calls(e, el_ir::unspan(si_s), "OpGetText") {
+            NdSet { inner: si_s } => if el_ir_ask::calls(e, el_ir::unspan(si_s), "OpGetText") {
               ins_at = ti_s;
               break;
             },
@@ -458,7 +459,7 @@ pub fn file_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> b
 // A tuple of scalar members (or nested scalar tuples) alone.
 pub fn scalar_tuple(t: ir::TypeT) -> boolean {
   match el_types::base(t) {
-    TyTuple { elems } => len(elems) > 0 && len([for m in elems if !is_scalar(el_types::base(m)) && !scalar_tuple(m) { 1 }]) == 0,
+    TyTuple { elems } => len(elems) > 0 && len([for m in elems if !el_ir_ask::is_scalar(el_types::base(m)) && !scalar_tuple(m) { 1 }]) == 0,
     _ => false
   }
 }
@@ -617,7 +618,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   }
   // (A constant's view is read whole as a bare variable is — `is_const_view` makes the verdict
   // `CopyVar`, not a field read: the first pass keeps the view's borrow and mints nothing.)
-  field_read = owned_field || (!(el_ir::unspan(x.code) is NdVar) && !calls(e, el_ir::unspan(x.code), "OpConstRef") && !reads_a_capture_whole(e, x.code));
+  field_read = owned_field || (!(el_ir::unspan(x.code) is NdVar) && !el_ir_ask::calls(e, el_ir::unspan(x.code), "OpConstRef") && !el_ir_ask::reads_a_capture_whole(e, x.code));
   // A nullable local keeps its type and takes the whole-value replace, whatever the source.  A
   // visible parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a hidden or
   // compiler-made one is a buffer filled in place: refused.
@@ -628,11 +629,11 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // its own minted (`OpClearVector`, `OpAppendVector`).
   // (From a FIELD's read, or a lambda's grown buffer: a copy of another vector local in a plain
   // function keeps its own store in Rust, the buffer filled at the tail.)
-  if !e.first_pass && !field_read && !starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
+  if !e.first_pass && !field_read && !starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") && param && el_ir_ask::hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
     bnm2 = el_types::elem_name(e, elm);
     brec2 = match el_types::base(elm) {
       TyReference { n } => el::def(e, n).known_type,
-      TyInteger { spec: _ } => if bnm2 == "" { -1 } else if el_schema::schema_type(e, bnm2) >= 0 { el_schema::schema_type(e, bnm2) } else { el_schema::content_type(e, elm) },
+      TyInteger { spec: _ } => if bnm2 == "" { -1 } else if el_layout_ask::schema_type(e, bnm2) >= 0 { el_layout_ask::schema_type(e, bnm2) } else { el_schema::content_type(e, elm) },
       _ => el_schema::elem_row(e, elm, bnm2)
     };
     brows2 = vector_rows(e, elm, 0, true);
@@ -650,13 +651,13 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
       ] }, ir::TyVoid);
     }
   }
-  if !e.first_pass && (field_read || starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_")) && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
+  if !e.first_pass && (field_read || starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_")) && param && el_ir_ask::hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
     bnm = el_types::elem_name(e, elm);
     brec = match el_types::base(elm) {
       TyReference { n } => el::def(e, n).known_type,
       // (A narrow integer's row is named for its storage — `byte`, `short_raw<…>` — and is the
       // element's CONTENT row, the one its `vector<…>` stores.)
-      TyInteger { spec: _ } => if bnm == "" { -1 } else if el_schema::schema_type(e, bnm) >= 0 { el_schema::schema_type(e, bnm) } else { el_schema::content_type(e, elm) },
+      TyInteger { spec: _ } => if bnm == "" { -1 } else if el_layout_ask::schema_type(e, bnm) >= 0 { el_layout_ask::schema_type(e, bnm) } else { el_schema::content_type(e, elm) },
       _ => el_schema::elem_row(e, elm, bnm)
     };
     if bnm != "" && brec >= 0 && el_schema::wrapper_def_of(e, elm, bnm) >= 0 {
@@ -671,7 +672,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // its fresh store taking the source whole — absence included — `OpReplaceVector(b, a, <the
   // element row the append takes>)` (`lower_vec_copy_bind`'s nullable leg).
   opt_src = x.tp is TyOptional && !param;
-  if (x.tp is TyOptional && !opt_src) || (param && (hidden_param(e, vars, v) || el_vars::is_compiler_generated(vars, v))) {
+  if (x.tp is TyOptional && !opt_src) || (param && (el_ir_ask::hidden_param(e, vars, v) || el_vars::is_compiler_generated(vars, v))) {
     el::refuse(e, "a whole-vector copy bind of a nullable vector or into a buffer parameter");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -720,7 +721,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   } else {
     match el_types::base(elm) {
       TyReference { n } => el::def(e, n).known_type,
-      TyInteger { spec: _ } => if nm == "" { -1 } else if el_schema::schema_type(e, nm) >= 0 { el_schema::schema_type(e, nm) } else { el_schema::content_type(e, elm) },
+      TyInteger { spec: _ } => if nm == "" { -1 } else if el_layout_ask::schema_type(e, nm) >= 0 { el_layout_ask::schema_type(e, nm) } else { el_schema::content_type(e, elm) },
       _ => el_schema::elem_row(e, elm, nm)
     }
   };
@@ -921,7 +922,7 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: boole
       // (A `??` holding a loft call's answer — its buffer the call's own — whose default is a
       // LOCAL (`pick(h, 9) ?? d`) sinks too: the present arm adopts the held answer, the absent
       // one copies the local into a store of the bound local's own (`sink_vec_bind_into_arms`).)
-      adopted = match bl.operators[0] { NdSet { var, inner } => if el_ex_call::buffered_loft_call(e, inner) { var } else { -1 }, _ => -1 };
+      adopted = match bl.operators[0] { NdSet { var, inner } => if el_ir_ask::buffered_loft_call(e, inner) { var } else { -1 }, _ => -1 };
       if held < 0 && adopted >= 0 {
         match bl.operators[1] {
           NdIf { cond, t, f } => {
@@ -1649,7 +1650,7 @@ pub fn target_mention_open(e: el::El, vars: el_vars::Vars, op: text, target: int
   tv = if tn == "" { -1 } else { match e.p.nodes[target] { SName { made } => el_vars::var(vars, tn, el_vars::node_kind(made)), _ => el_vars::var(vars, tn) } };
   // (A local that the first pass made the return buffer is a hidden argument, and its write is a
   // local's all the same.)
-  if tv >= 0 && (writes_through(vars, tv) || (vars.vars[tv].argument && !hidden_param(e, vars, tv))) {
+  if tv >= 0 && (writes_through(vars, tv) || (vars.vars[tv].argument && !el_ir_ask::hidden_param(e, vars, tv))) {
     tn = "";
   }
   vars.assign_discounted = tn;

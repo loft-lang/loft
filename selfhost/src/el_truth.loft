@@ -8,7 +8,6 @@
 // a slot declared `boolean`), never where an operator is built: the tests the elaborator makes
 // itself stay.  A value that is there is `true`, a zero, `""` and `[]` too (`@FR-E-Truthy-1`); the
 // table is LOFT_OPERATORS.md § Type-conversion rules, the prose LOFT.md § Conversions.
-use el_ex_base::*;
 use syntax::*;
 use ir;
 use el;

@@ -14,7 +14,6 @@ use own;
 use el_vars;
 use el_arm_owner;
 use el_types;
-use el_schema;
 use el_convert;
 use el_ex_null;
 use el_ex_link;
@@ -28,6 +27,7 @@ use el_ex_report;
 use scope_join_rewrite;
 use el_type_text;
 use el_expr::*;
+use el_layout_ask;
 
 // `held_slot` (`@FR-E-Once`): a slot's write names its place once per step — the clear, the tag, the
 // payload.  A place whose address runs code (`v[next(c)] = x`, `at(h) = null`) runs it once: an index
@@ -87,7 +87,7 @@ fn nullable_slot_write_of(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref
     return ir::NdInsert { items: steps + [write] };
   }
   sd = el_types::nullable_payload(e, syn);
-  homed = el_schema::payload_has_home(e, sd);
+  homed = el_layout_ask::payload_has_home(e, sd);
   kt = el::def(e, syn).known_type;
   some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
   present: vector<ir::Node> = [];
@@ -158,7 +158,7 @@ pub fn projection_root(e: el::El, value: ir::Node) -> integer {
 // (`a.1`, `s.h`), or what the read of a slot through its tag views.  A payload that can hold
 // itself keeps a copy of its own: its source may lie in the slot that is written.
 fn stash_views(e: el::El, vars: el_vars::Vars, src: integer, sd: integer, value: ir::Node) {
-  if e.first_pass || el_schema::on_size_cycle(e, sd) {
+  if e.first_pass || el_layout_ask::on_size_cycle(e, sd) {
     return;
   }
   match el_ir::unspan(value) {
@@ -221,7 +221,7 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
   // record kept its own release beside the slot's (loft#3524).  A tuple of the program keeps the
   // stash, which takes the member whichever arm of the write runs.
   held = match el_ir::unspan(value) { NdTupleGet { var } => vars.vars[var]!.name, _ => "" };
-  if !e.first_pass && (held.starts_with("__tret_") || held.starts_with("__tconv_")) && !el_schema::on_size_cycle(e, sd) {
+  if !e.first_pass && (held.starts_with("__tret_") || held.starts_with("__tconv_")) && !el_layout_ask::on_size_cycle(e, sd) {
     return [nullable_slot_write_of(e, vars, syn, slot_ref, value, fresh)];
   }
   src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
@@ -326,7 +326,7 @@ fn all_mints(vars: el_vars::Vars, holders: vector<integer>) -> boolean {
 
 // `plain_literal` (`@FR-H-Move`): a literal for a `T?` slot is built as the slot's own record, tag and
 // payload (`NullableSome`).  Where the payload is taken out of that record again — an arm of a choice, a
-// slot whose payload has a home of its own (`el_schema::payload_has_home`) — the literal is built
+// slot whose payload has a home of its own (`el_layout_ask::payload_has_home`) — the literal is built
 // as the plain record it is instead: the write then moves that record, where a payload read out of the
 // wrapper stayed the wrapper's to release as well (and ran its hook there).  Null for anything else.
 // `LOFT_PLAIN_LITERAL_HOOKS_ONLY=1` does so only for a type with a hook.
@@ -399,7 +399,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
     return ex(plain!, rt);
   }
   pp = el_types::field_position(e, some_kt, "payload");
-  homed = el_schema::payload_has_home(e, sd);
+  homed = el_layout_ask::payload_has_home(e, sd);
   if el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
     return ex(nullable_pick(e, x.code, pp, s_kt, homed: homed), rt);
   }
@@ -451,7 +451,7 @@ pub fn record_item(e: el::El, vars: el_vars::Vars, raw: Ex, to: ir::TypeT, nth: 
     if !e.first_pass {
       _ = el_convert::nstore_null_report(e, to, what, e.at);
     }
-    return ex(el_convert::null_of(e, to) ?? x.code, to);
+    return ex(el_expr::null_of(e, to) ?? x.code, to);
   }
   if !(x.tp is TyOptional) || el_types::struct_ref(e, el_types::base(x.tp)) != d {
     return x;
@@ -595,7 +595,7 @@ pub fn nullable_member_read(e: el::El, slot: ir::Node, wt: ir::TypeT) -> ir::Nod
   syn = el_types::struct_enum_def(wt);
   sd = el_types::nullable_payload(e, syn);
   some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
-  nullable_pick(e, slot, el_types::field_position(e, some_kt, "payload"), el::def(e, sd).known_type, homed: el_schema::payload_has_home(e, sd))
+  nullable_pick(e, slot, el_types::field_position(e, some_kt, "payload"), el::def(e, sd).known_type, homed: el_layout_ask::payload_has_home(e, sd))
 }
 
 // `nullable_pick`: the payload of slot `slot` where its discriminant says present, else the
@@ -628,7 +628,7 @@ pub fn nullable_some_literal(e: el::El, vars: el_vars::Vars, syn: integer, node:
   w = el_vars::work_ref(vars, ir::TyEnum { n: syn, is_ref: true, dep: [] });
   list = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: some_kt }]), el::cl(e, "OpSetEnum", [ir::NdVar { n: w }, ir::NdInt { n: el_types::field_position(e, some_kt, "enum") }, ir::NdEnum { ord: 2, tp: el::NO_TYPE }])];
   payload = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: el_types::field_position(e, some_kt, "payload") }, ir::NdInt { n: s_kt }]);
-  if el_schema::payload_has_home(e, sd) {
+  if el_layout_ask::payload_has_home(e, sd) {
     c = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [w] });
     el_vars::set_skip_free(vars, c, "nullable_some_literal");
     built_h = el_ex_into::fields_at(e, vars, c, ir::NdVar { n: c }, sd, fields);

@@ -19,6 +19,7 @@ use own;
 use el_definitions;
 use el_type_text;
 use el_syntax_text;
+use el_ir_ask;
 
 // Why a `-> &T` exit roots in no parameter (`marks[1]`): a node the walk does not read (refused),
 // a computed value, an owned local (its number in `marks[3]`), or only `null` exits with no
@@ -126,7 +127,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
           return;
         }
       }
-      if v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ex_base::hidden_param(e, vars, v) {
+      if v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ir_ask::hidden_param(e, vars, v) {
         // @PLN236 value-or-place census: a place return of a whole plain parameter.
         if direct {
           el_vp_census::place_return(e, vars, v);

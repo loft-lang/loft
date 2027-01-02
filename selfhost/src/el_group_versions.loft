@@ -24,6 +24,7 @@ use lex;
 use per_file;
 use diagnostics;
 use el_type_text;
+use el_layout_ask;
 
 // Parameter `at` of a call is handed the field `field` of a record of `def`; `record` reads that
 // record where the call stands.
@@ -248,7 +249,7 @@ fn handed_link(e: el::El, vars: el_vars::Vars, whole: ir::Node, v: integer) -> H
   if def < 0 {
     return null;
   }
-  field = el_schema::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.name;
+  field = el_layout_ask::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.name;
   kept = e.held_record;
   none: vector<ir::Node> = [];
   e.held_record = none;

@@ -14,6 +14,7 @@ use el_types;
 use el_ex_assign;
 use el_ex_report;
 use el_expr::*;
+use el_ir_ask;
 
 // What a finished statement proves for the rest of its block (`parse_block_inner`): a guard
 // clause — an `if` with no else whose block cannot fall through — proves its condition false,
@@ -261,10 +262,10 @@ pub fn projection_proof(e: el::El, test: ir::Node) -> ProjProof? {
             n2 = el::def(e, d2).name;
             if len(a2) == 1 && el_ir::unspan(a2[0]) is NdCall {
               if starts_with(n2, "OpConvBoolFrom") {
-                return ProjProof { place: bare(a2[0]), then: false };
+                return ProjProof { place: el_ir_ask::bare(a2[0]), then: false };
               }
               if n2 == "OpRefIsNull" || n2 == "OpVectorIsNull" {
-                return ProjProof { place: bare(a2[0]), then: true };
+                return ProjProof { place: el_ir_ask::bare(a2[0]), then: true };
               }
             }
           },
@@ -276,10 +277,10 @@ pub fn projection_proof(e: el::El, test: ir::Node) -> ProjProof? {
         return null;
       }
       if starts_with(nm, "OpConvBoolFrom") {
-        return ProjProof { place: bare(a), then: true };
+        return ProjProof { place: el_ir_ask::bare(a), then: true };
       }
       if nm == "OpRefIsNull" || nm == "OpVectorIsNull" {
-        return ProjProof { place: bare(a), then: false };
+        return ProjProof { place: el_ir_ask::bare(a), then: false };
       }
       null
     },
@@ -312,7 +313,7 @@ fn proof_subject(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   if hv >= 0 || len(e.capture_reads) == 0 || !(el_ir::unspan(n) is NdCall) {
     return hv;
   }
-  read = bare(n);
+  read = el_ir_ask::bare(n);
   for cr in e.capture_reads {
     if cr.code == read {
       return CAPTURE_KEY + cr#index;
@@ -378,7 +379,7 @@ pub fn capture_proven(e: el::El, vars: el_vars::Vars, c: el::Capture, cell: bool
   }
   key = proof_subject(e, vars, read);
   if key < 0 {
-    e.capture_reads += [el::CaptureRead { code: bare(read), name: c.name }];
+    e.capture_reads += [el::CaptureRead { code: el_ir_ask::bare(read), name: c.name }];
     return false;
   }
   vars.present.contains(key)

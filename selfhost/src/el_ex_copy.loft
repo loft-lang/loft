@@ -23,6 +23,7 @@ use ir_same_read;
 use ir_vr_shape;
 use el_ex_tail_view;
 use el_retpromo;
+use el_ir_ask;
 
 // A returned call copied into the return buffer `rb` builds its answer in a buffer of this
 // frame's own, never in `rb`: handed `rb`, the copy
@@ -220,7 +221,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
       root = el_ex_tail_view::read_root(e, x);
       root_deps = match root { NdBlock { block: rb2 } => el_types::deps(rb2[0].result[0] ?? ir::TyVoid), _ => [] };
       rt = match root {
-        NdCall { def_nr } => if !starts_with(el::def(e, def_nr).name, "Op") && heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0 { el::def(e, def_nr).returned[0] ?? ir::TyVoid } else { ir::TyVoid },
+        NdCall { def_nr } => if !starts_with(el::def(e, def_nr).name, "Op") && el_ir_ask::heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0 { el::def(e, def_nr).returned[0] ?? ir::TyVoid } else { ir::TyVoid },
         _ => ir::TyVoid
       };
       pr = el_ex_assign::projection_root(e, x);
@@ -382,7 +383,7 @@ pub fn copy_source_may_be_absent(e: el::El, vars: el_vars::Vars, n: ir::Node) ->
         return copy_source_may_be_absent(e, vars, args[0]!);
       }
       // (A generator's look or step answers null once it has ended, `@FR-G-Next`.)
-      starts_with(nm, "OpGet") || nm == "OpCursorPeek" || nm == "OpCoroutineNext" || !starts_with(nm, "Op") && heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0
+      starts_with(nm, "OpGet") || nm == "OpCursorPeek" || nm == "OpCoroutineNext" || !starts_with(nm, "Op") && el_ir_ask::heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0
     },
     _ => false
   }
@@ -396,7 +397,7 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
     // views a local: copied with the branch.
     NdTupleGet { var: tgv, idx: tgi } => {
       tm = match el_vars::tp(vars, tgv) { TyTuple { elems: tge } => tge[tgi] ?? ir::TyVoid, _ => ir::TyVoid };
-      if starts_with(el_vars::label(vars, tgv), "__tp_") && heap_def(tm) >= 0 && !(tm is TyOptional) { 1 } else { -1 }
+      if starts_with(el_vars::label(vars, tgv), "__tp_") && el_ir_ask::heap_def(tm) >= 0 && !(tm is TyOptional) { 1 } else { -1 }
     },
     NdIf { cond: _, t, f } => {
       a = branch_view_leaves(e, vars, t, bound);
@@ -420,7 +421,7 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
       branch_view_leaves(e, vars, el_ir::last(block[0].operators), bound)
     },
     NdVar { n: v } => {
-      if el_vars::tp(vars, v) is TyOptional || heap_def(el_vars::tp(vars, v)) < 0 {
+      if el_vars::tp(vars, v) is TyOptional || el_ir_ask::heap_def(el_vars::tp(vars, v)) < 0 {
         return -1;
       }
       if vars.vars[v]!.argument {
@@ -481,10 +482,10 @@ pub fn views_local(vars: el_vars::Vars, v: integer) -> boolean {
 // (pass 2) a field value reading the parameter, or anything viewing its store, is computed into
 // a `__stg_p2_N` before the build (`@FR-R-InPlaceLiteral`'s staging clause).
 pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, buf: integer) -> vector<ir::Node> {
-  td = heap_def(el_vars::tp(vars, buf));
+  td = el_ir_ask::heap_def(el_vars::tp(vars, buf));
   params: vector<integer> = [];
   for a in el::def(e, e.context).attributes {
-    if !a.hidden && heap_def(a.typedef[0]) == td {
+    if !a.hidden && el_ir_ask::heap_def(a.typedef[0]) == td {
       p = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
       // `@FR-F-ParamValue` — during the parse a value-struct parameter's name names its
       // shadow; the parameter is the one it stands for.
@@ -763,36 +764,17 @@ pub fn buffer_field(e: el::El, n: ir::Node, buf: integer) -> integer? {
   null
 }
 
-// The variables a local's borrows reach: through its current borrows and every earlier bind's
-// (`Variable::viewed`), since a rebind on one path leaves the other path's view live.
-pub fn dep_closure(vars: el_vars::Vars, start: integer) -> vector<integer> {
-  seen: vector<integer> = [];
-  stack = [start];
-  #ends "each round pops one; a variable is pushed only when it first enters `seen`"
-  while len(stack) > 0 {
-    v = stack[-1];
-    stack = stack[..-1];
-    for d in el_types::deps(el_vars::tp(vars, v)) + (vars.viewed[v] ?? []) {
-      if d < el_vars::count(vars) && !seen.contains(d) {
-        seen += [d];
-        stack += [d];
-      }
-    }
-  }
-  seen
-}
-
 // `Function::param_record_readers` (`@FR-R-Rebind`, `@FR-F-ParamValue`): `p`, its store viewers,
 // and a shadow of `p` with its viewers — the shadow's reads are `p`'s record's once the drop pass
 // removes the copy.
 pub fn param_record_readers(vars: el_vars::Vars, p: integer) -> vector<integer> {
-  readers = store_viewers(vars, p);
+  readers = el_ir_ask::store_viewers(vars, p);
   if !readers.contains(p) {
     readers += [p];
   }
   for sh in vars.promoted_shadows {
     if vars.promoted_params[sh#index] == p {
-      for w in store_viewers(vars, sh) + [sh] {
+      for w in el_ir_ask::store_viewers(vars, sh) + [sh] {
         if !readers.contains(w) {
           readers += [w];
         }
@@ -800,60 +782,6 @@ pub fn param_record_readers(vars: el_vars::Vars, p: integer) -> vector<integer> 
     }
   }
   readers
-}
-
-// `Function::store_viewers`: every other variable that may view the store `root` reaches — one
-// whose borrows reach it, and, when it came from the caller, every other heap parameter (the
-// caller may hand in one store twice) and what views those.
-pub fn store_viewers(vars: el_vars::Vars, root: integer) -> vector<integer> {
-  roots = dep_closure(vars, root) + [root];
-  from_caller = false;
-  for r in roots {
-    if vars.vars[r].argument {
-      from_caller = true;
-    }
-  }
-  foreign: vector<integer> = [];
-  if from_caller {
-    for w in 0..el_vars::count(vars) {
-      if w != root && vars.vars[w].argument && heap_deps(el_vars::tp(vars, w)) {
-        foreign += [w];
-      }
-    }
-  }
-  out: vector<integer> = [];
-  for w in 0..el_vars::count(vars) {
-    if w == root {
-      continue;
-    }
-    hit = foreign.contains(w);
-    if !hit {
-      for d in dep_closure(vars, w) {
-        if roots.contains(d) || foreign.contains(d) {
-          hit = true;
-        }
-      }
-    }
-    if hit {
-      out += [w];
-    }
-  }
-  out
-}
-
-// `Type::heap_dep` is some: a type carrying a heap borrow list.
-pub fn heap_deps(t: ir::TypeT) -> boolean {
-  match el_types::base(t) {
-    TyReference { n: _ } => true,
-    TyVector { inner: _ } => true,
-    TyEnum { is_ref } => is_ref,
-    TyHash { n: _ } => true,
-    TySorted { n: _ } => true,
-    TyIndex { n: _ } => true,
-    TyRadix { n: _ } => true,
-    TyTrie { n: _ } => true,
-    _ => false
-  }
 }
 
 // The shape of a body's tail, naming a refusal.
@@ -886,7 +814,7 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
   if len(seen) > 0 && (el_types::is_collection(el_types::base(t)) || el_types::base(t) is TyIterator) && !el_vars::was_loop_var(vars, seen[0]!) {
     return true;
   }
-  rd = heap_def(el_types::base(t));
+  rd = el_ir_ask::heap_def(el_types::base(t));
   if !(el_types::base(t) is TyReference) || rd < 0 || el_types::type_var(e, el_types::base(t)) >= 0 || seen.contains(v) {
     return false;
   }
@@ -1411,7 +1339,7 @@ pub fn const_view_returns(e: el::El, ops: vector<ir::Node>) -> integer {
   for op in ops {
     match el_ir::unspan(op) {
       NdReturn { inner } => {
-        if el_ex_base::calls(e, el_ir::unspan(inner), "OpConstRef") {
+        if el_ir_ask::calls(e, el_ir::unspan(inner), "OpConstRef") {
           r += 1;
         }
       },
@@ -1473,7 +1401,7 @@ pub fn const_view_deliveries(e: el::El, ops: vector<ir::Node>, buf: integer) -> 
   for op in ops {
     match el_ir::unspan(op) {
       NdCall { def_nr, args } => {
-        if copies_in(el::def(e, def_nr).name) && len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdVar { n: buf } && calls(e, el_ir::unspan(args[1]!), "OpConstRef") {
+        if copies_in(el::def(e, def_nr).name) && len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdVar { n: buf } && el_ir_ask::calls(e, el_ir::unspan(args[1]!), "OpConstRef") {
           r += 1;
         }
       },
@@ -1534,7 +1462,7 @@ pub fn returns_in(ops: vector<ir::Node>) -> integer {
 pub fn null_returns_in(e: el::El, ops: vector<ir::Node>) -> integer {
   r = 0;
   for op in ops {
-    if el_ir::unspan(op) is NdReturn && calls(e, el_ir::peel_return(op), "OpNullRefSentinel") {
+    if el_ir::unspan(op) is NdReturn && el_ir_ask::calls(e, el_ir::peel_return(op), "OpNullRefSentinel") {
       r += 1;
     }
     r += null_returns_in(e, el_ir::children(op));

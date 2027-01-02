@@ -894,20 +894,6 @@ fn builds_temporary(e: el::El, n: integer) -> boolean {
   false
 }
 
-// Does the syntax under `n` spell one of `names` as a bare name?
-pub fn names_any(e: el::El, n: integer, names: vector<text>) -> boolean {
-  match e.p.nodes[n] {
-    SName { name: nm, member } => { if member == "" && names.contains(nm) { return true; } },
-    _ => {}
-  }
-  for c in el_length::children(e, n) {
-    if names_any(e, c, names) {
-      return true;
-    }
-  }
-  false
-}
-
 // The first token of an expression: a binary's left operand, a member's object, down to `$`.
 pub fn leftmost_token(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
@@ -1276,7 +1262,7 @@ pub fn read_in_place_lambdas(e: el::El, n: integer, earlier: vector<el_types::Ar
     read_in_place_lambdas(e, c, earlier);
   }
   if k >= 0 && e.first_pass {
-    held = [for a in earlier if names_any(e, n, [a.name]) { a }];
+    held = [for a in earlier if el_syntax_text::names_any(e, n, [a.name]) { a }];
     if len(held) > 0 {
       rd = el::add_made_def(e, if root == "" { "__closure_{k}" } else { "__closure_{root}_{k}" }, el::pos_at(e, lat), el::DT_STRUCT);
       el::set_returned(e, rd, ir::TyReference { n: rd, dep: [] });

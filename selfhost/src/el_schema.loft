@@ -11,7 +11,6 @@
 // needs beyond a scalar, a text or an already laid-out record is refused by name.
 // @I70 — the database subsystem's schema: the store types, their fields and their layout.
 use ir;
-use own;
 use el;
 use el_types;
 use syntax::*;
@@ -23,6 +22,9 @@ use el_ir;
 use el_dispatch;
 use diagnostics;
 use program_layouts;
+use el_layout_ask;
+use el_overloads;
+use el_function_names;
 
 // One field's storage, as `finish_type` collects it.
 pub struct SizeAlign {
@@ -359,7 +361,7 @@ fn resolved_stub(e: el::El, t: ir::TypeT) -> ir::TypeT? {
 // `Stores::dbref_shapes`: the owned `dbref` and the borrowed `dbref_borrow` rows, registered
 // together (the numbering must not depend on which one a program meets first); the owned one.
 fn dbref(e: el::El) -> integer {
-  owned = schema_type(e, "dbref");
+  owned = el_layout_ask::schema_type(e, "dbref");
   if owned >= 0 {
     return owned;
   }
@@ -381,7 +383,7 @@ fn record_reference_targets(e: el::El) {
       match el_types::base(a.typedef[0] ?? ir::TyVoid) {
         TyReference { n, dep } => {
           if len(dep) > 0 && el::def(e, n).known_type != el::NO_TYPE {
-            fs = struct_fields(e, d.known_type);
+            fs = el_layout_ask::struct_fields(e, d.known_type);
             for f in fs {
               if f.name == a.name && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtDbRef {
                 fs[f#index].target = el::def(e, n).known_type;
@@ -402,71 +404,10 @@ fn keyed_content_known(e: el::El, t: ir::TypeT) -> boolean {
   n >= 0 && el::def(e, n).known_type != el::NO_TYPE
 }
 
-// `Data::vector_def`: the `vector<T>` definition where it is missing, and the `main_vector<T>`
-// wrapper struct a vector local's store is (one field, `vector`), both at `pos`; `typed` gives
-// the wrapper its record type, as a construct does (the schema's own pass leaves it unknown,
-// and makes the `vector<T>` store type at once instead — `vector_store_type`).
-// `Data::vector_def` makes two definitions under two rules: `vector<T>` where this source (or
-// the standard library) has none, `main_vector<T>` where no source has one — it is global.  A
-// program's first `vector<lib::Pair>` makes its own `vector<Pair>` beside the library's and finds
-// the library's wrapper.
-fn collect_wrapper_disambig(e: el::El, t0: ir::TypeT, seen: &vector<integer>, out: &text) {
-  cur = t0;
-  #ends "cur steps into one inner type former per round"
-  while true {
-    b = el_types::base(cur);
-    d = match b {
-      TyReference { n } => n,
-      TyEnum { n } => n,
-      _ => -1
-    };
-    if d >= 0 && d < len(e.b.data.definitions) && !seen.contains(d) && !el_types::is_type_var_placeholder(e, d) {
-      dnm = el::def(e, d).name;
-      earlier = false;
-      for fd in 0..d {
-        // (The name first, read in place: this walks every earlier definition.)
-        if el::def(e, fd).name != dnm {
-          continue;
-        }
-        ft = el::def(e, fd).def_type;
-        if !el_types::is_type_var_placeholder(e, fd) && (ft == el::DT_STRUCT || ft == el::DT_ENUM || ft == el::DT_ENUM_VALUE || ft == el::DT_TYPE || ft == el::DT_TYPE_TEMPLATE) {
-          earlier = true;
-          break;
-        }
-      }
-      if earlier {
-        seen += [d];
-        parent = if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::def(e, d).parent } else { -1 };
-        owner = if parent >= 0 { "{el::def(e, parent).name}::" } else { "" };
-        out += "#{owner}{el_dispatch::declared(e, d)}";
-      }
-      return;
-    }
-    match b {
-      TyVector { inner } => { cur = inner; },
-      TyRefVar { inner } => { cur = inner; },
-      TyRewritten { inner } => { cur = inner; },
-      TyTuple { elems } => {
-        for m in elems {
-          collect_wrapper_disambig(e, m, seen, out);
-        }
-        return;
-      },
-      TyFunction { args, result } => {
-        for a in args {
-          collect_wrapper_disambig(e, a, seen, out);
-        }
-        cur = result;
-      },
-      _ => { return; }
-    }
-  }
-}
-
 pub fn wrapper_name(e: el::El, t: ir::TypeT, nm: text) -> text {
   out = "main_vector<{nm}>";
   seen: vector<integer> = [];
-  collect_wrapper_disambig(e, t, seen, out);
+  el_function_names::collect_wrapper_disambig(e, t, seen, out);
   out
 }
 
@@ -486,27 +427,27 @@ pub fn elem_row(e: el::El, t: ir::TypeT, nm: text) -> integer {
   if own_def >= 0 && el::def(e, own_def).known_type != el::NO_TYPE {
     return el::def(e, own_def).known_type;
   }
-  if nm == "" { -1 } else { schema_type(e, nm) }
+  if nm == "" { -1 } else { el_layout_ask::schema_type(e, nm) }
 }
 
 pub fn elem_vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   match t {
     TyReference { n } => if n >= 0 && el_types::type_var(e, t) < 0 && el::def(e, n).known_type != el::NO_TYPE {
-      return schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
+      return el_layout_ask::schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
     },
     // (An enum named as a library's has its row under its qualified name, with fields or without.)
     TyEnum { n } => if n >= 0 && el::def(e, n).known_type != el::NO_TYPE {
-      return schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
+      return el_layout_ask::schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
     },
     TyTuple { elems } => {
       td = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]);
       if td >= 0 && el::def(e, td).known_type != el::NO_TYPE {
-        return schema_type(e, "vector<{e.b.types[el::def(e, td).known_type].name}>");
+        return el_layout_ask::schema_type(e, "vector<{e.b.types[el::def(e, td).known_type].name}>");
       }
     },
     _ => {}
   }
-  schema_type(e, "vector<{nm}>")
+  el_layout_ask::schema_type(e, "vector<{nm}>")
 }
 
 // The `vector<T>` definition of element type `t`, `nm` its name, as this source reads it; -1 for
@@ -545,7 +486,7 @@ fn element_definition(t: ir::TypeT) -> integer {
 
 fn apart_vector_name(e: el::El, t: ir::TypeT, nm: text) -> text {
   d = element_definition(t);
-  if d < 0 { "vector<{nm}>" } else { "vector<{nm}>#{el_dispatch::declared(e, d)}" }
+  if d < 0 { "vector<{nm}>" } else { "vector<{nm}>#{el_overloads::declared(e, d)}" }
 }
 
 pub fn wants_vector_def(e: el::El, nm: text, t: ir::TypeT) -> boolean {
@@ -635,9 +576,9 @@ fn register_enum(e: el::El, d: integer) {
   // qualified name, as a second structure does — the layout dump names a type by its row's
   // name, and two rows of one name are one identity there.  `LOFT_NO_ENUM_QUALIFY=1` keeps it.
   name = el::def(e, d).name;
-  if !starts_with(name, "__nullable<") && schema_type(e, name) >= 0 && env_variable("LOFT_NO_ENUM_QUALIFY") == null {
+  if !starts_with(name, "__nullable<") && el_layout_ask::schema_type(e, name) >= 0 && env_variable("LOFT_NO_ENUM_QUALIFY") == null {
     q = qualified_type_name(e, d);
-    if schema_type(e, q) < 0 {
+    if el_layout_ask::schema_type(e, q) < 0 {
       name = q;
     }
   }
@@ -686,12 +627,8 @@ pub fn note_stored_ref_targets(e: el::El) {
   e.placed.ref_targets = targets;
 }
 
-pub fn payload_has_home(e: el::El, sd: integer) -> boolean {
-  sd >= 0 && e.stored_ref_targets.contains(sd) && !on_size_cycle(e, sd)
-}
-
 pub fn element_is_link_word(e: el::El, d: integer) -> boolean {
-  d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && on_size_cycle(e, d)
+  d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && el_layout_ask::on_size_cycle(e, d)
 }
 
 // The row a `τ?` of a struct on a size cycle is stored as: the four-byte link word, `0` when
@@ -732,7 +669,7 @@ fn synth_nullable_struct_fields(e: el::El) {
         continue;
       }
       // `@FR-L-OutOfLine`, @C182: a `S?` whose `S` holds the host (or lies on a size cycle itself) is out of line, record 0 its null.
-      if layout_blocked(e, sd, []) || holds_record(e, sd, host#index, []) || on_size_cycle(e, sd) {
+      if layout_blocked(e, sd, []) || el_layout_ask::holds_record(e, sd, host#index, []) || el_layout_ask::on_size_cycle(e, sd) {
         continue;
       }
       syn = nullable_enum_for(e, sd);
@@ -787,7 +724,7 @@ pub fn tuple_wrapper(e: el::El, inner: ir::TypeT, pos: ir::Position, typed: bool
       ttd2 = el_types::tuple_def_of(e, te);
       if !e.first_pass && ttd2 >= 0 {
         vname = "vector<{el::def(e, ttd2).name}>";
-        vk = schema_type(e, vname);
+        vk = el_layout_ask::schema_type(e, vname);
         if vk >= 0 && el::def_nr(e, vname) < 0 {
           cv = el::add_def(e, vname, pos, el::DT_VECTOR);
           e.b.data.definitions[cv].parent = ttd2;
@@ -881,7 +818,7 @@ pub fn lay_out_late(e: el::El, d: integer) {
     for na in el::def(e, d).attributes {
       if !na.constant {
         nsd = nullable_record_of(e, na.typedef[0] ?? ir::TyVoid);
-        if nsd >= 0 && !layout_blocked(e, nsd, []) && !holds_record(e, nsd, d, []) && !on_size_cycle(e, nsd) {
+        if nsd >= 0 && !layout_blocked(e, nsd, []) && !el_layout_ask::holds_record(e, nsd, d, []) && !el_layout_ask::on_size_cycle(e, nsd) {
           nsyn = nullable_enum_for(e, nsd);
           if el::def(e, nsyn).known_type == el::NO_TYPE {
             register_enum(e, nsyn);
@@ -1002,16 +939,16 @@ fn fill_database(e: el::El, d: integer) {
   if def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && starts_with(el::def(e, def.parent).name, "__nullable<") && el::def(e, def.parent).synthetic != "" {
     reg = "{e.b.types[el::def(e, def.parent).known_type].name}::{def.name}";
   }
-  if schema_type(e, reg) >= 0 {
+  if el_layout_ask::schema_type(e, reg) >= 0 {
     // `fill_database`: a second definition of a name already in the schema — a library's
     // `Material` beside the program's, an enum INSTANCE's variant (bare-named in `STD_SOURCE`,
     // where every instance's `Leaf` is `Leaf`) — is registered under its qualified name
     // (`qualified_type_name`), or else under its parent enum's row.  A name taken all three
     // ways is refused rather than laid out twice.
     q = qualified_type_name(e, d);
-    if schema_type(e, q) >= 0 && def.def_type == el::DT_ENUM_VALUE && el::def(e, def.parent).known_type != el::NO_TYPE {
+    if el_layout_ask::schema_type(e, q) >= 0 && def.def_type == el::DT_ENUM_VALUE && el::def(e, def.parent).known_type != el::NO_TYPE {
       pq = "{e.b.types[el::def(e, def.parent).known_type].name}::{def.name}";
-      q = if schema_type(e, pq) >= 0 { q } else { pq };
+      q = if el_layout_ask::schema_type(e, pq) >= 0 { q } else { pq };
     }
     reg = q;
   }
@@ -1059,8 +996,8 @@ fn fill_database(e: el::El, d: integer) {
         fill_database(e, crd0);
       }
     }
-    if out_of_line(e, d, a#index) {
-      sd = out_of_line_content(e, ft);
+    if el_layout_ask::out_of_line(e, d, a#index) {
+      sd = el_layout_ask::out_of_line_content(e, ft);
       if el::def(e, sd).known_type == el::NO_TYPE {
         fill_database(e, sd);
       }
@@ -1265,7 +1202,7 @@ fn has_value_cycle(e: el::El, d: integer, visiting: vector<integer>) -> boolean 
   }
   nat = len(e.b.data.definitions[d]!.attributes);
   for ai in 0..nat {
-    if e.b.data.definitions[d]!.attributes[ai]!.constant || out_of_line(e, d, ai) {
+    if e.b.data.definitions[d]!.attributes[ai]!.constant || el_layout_ask::out_of_line(e, d, ai) {
       continue;
     }
     children: vector<integer> = [];
@@ -1317,7 +1254,7 @@ fn recursive_structs(e: el::El, start_def: integer) -> boolean {
     nat = len(e.b.data.definitions[d]!.attributes);
     for ai in 0..nat {
       ft = e.b.data.definitions[d]!.attributes[ai]!.typedef[0] ?? ir::TyVoid;
-      if ft is TyOptional || !out_of_line(e, d, ai) {
+      if ft is TyOptional || !el_layout_ask::out_of_line(e, d, ai) {
         continue;
       }
       target = match el_types::base(ft) { TyReference { n: t } => t, _ => -1 };
@@ -1364,70 +1301,11 @@ fn reaches_present(e: el::El, from: integer, goal: integer) -> boolean {
   false
 }
 
-// `Data::field_is_out_of_line` (`@FR-L-OutOfLine`, @C159): attribute `a` of `d` is a record or
-// a struct enum — `S` or `S?`, no pointer — whose fields reach `d` again inline, so it cannot
-// lie inside its host.
-pub fn out_of_line(e: el::El, d: integer, a: integer) -> boolean {
-  at = e.b.data.definitions[d]!.attributes[a];
-  if at == null || at!.constant {
-    return false;
-  }
-  ft = at!.typedef[0] ?? ir::TyVoid;
-  sd = out_of_line_content(e, ft);
-  if sd >= 0 && holds_record(e, sd, d, []) {
-    return true;
-  }
-  if at!.name == "payload" && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && starts_with(el::def(e, el::def(e, d).parent).name, "__nullable<") {
-    match el_types::base(ft) {
-      TyReference { n: t } => { return payload_has_home(e, t); },
-      _ => {}
-    }
-  }
-  (ft is TyOptional) && sd >= 0 && on_size_cycle(e, sd)
-}
-
-pub fn on_size_cycle(e: el::El, d: integer) -> boolean {
-  if d < 0 || d >= len(e.b.data.definitions) {
-    return false;
-  }
-  for x in e.b.data.definitions {
-    if x#index == d || (x.parent == d && x.def_type == el::DT_ENUM_VALUE) {
-      for a in x.attributes {
-        if a.constant {
-          continue;
-        }
-        t = a.typedef[0] ?? ir::TyVoid;
-        inner = match el_types::base(t) {
-          TyReference { n, dep } => if dep.contains(el_types::MARKER) { -1 } else { n },
-          TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-          _ => -1
-        };
-        if inner >= 0 && holds_record(e, inner, d, []) {
-          return true;
-        }
-      }
-    }
-  }
-  false
-}
-
-// The definition an out-of-line field of type `t` would hold: a plain struct's, or a struct
-// enum's (its row is the content: the child is any of its variants), not a pointer's and not
-// a compiler's own type; -1 for any other type.
-pub fn out_of_line_content(e: el::El, t: ir::TypeT) -> integer {
-  sd = match el_types::base(t) {
-    TyReference { n, dep } => if dep.contains(el_types::MARKER) || el::def(e, n).def_type != el::DT_STRUCT { -1 } else { n },
-    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-    _ => -1
-  };
-  if sd >= 0 && !starts_with(el::def(e, sd).name, "__") { sd } else { -1 }
-}
-
 // `Stores::child_rec`: the store type `child_rec<name of content>` — a four-byte record number
 // in the host's store — made at the end of the table the first time it is asked for.
 pub fn child_rec(e: el::El, content: integer) -> integer {
   name = "child_rec<{e.b.types[content].name}>";
-  t = schema_type(e, name);
+  t = el_layout_ask::schema_type(e, name);
   if t >= 0 {
     return t;
   }
@@ -1449,51 +1327,10 @@ pub fn child_rec(e: el::El, content: integer) -> integer {
 // own type — a struct enum's record held inline, as large as its largest variant.
 fn enum_content(e: el::El, n: integer) -> integer {
   if el::def(e, n).name == "enumerate" {
-    return narrow_part(e, "byte", ir::PtByte { start: 0, nullable: false }, 1);
+    return el_function_names::narrow_part(e, "byte", ir::PtByte { start: 0, nullable: false }, 1);
   }
   k = el::def(e, n).known_type;
   if k == el::NO_TYPE { -1 } else { k }
-}
-
-// Does a value of definition `d` (a struct, or a struct enum through its variants) hold a record
-// of `host` inline, through its fields?
-fn holds_record(e: el::El, d: integer, host: integer, seen: vector<integer>) -> boolean {
-  if d == host {
-    return true;
-  }
-  if seen.contains(d) {
-    return false;
-  }
-  seen += [d];
-  if d < 0 || d >= len(e.b.data.definitions) {
-    return false;
-  }
-  if fields_hold(e, el::def(e, d), host, seen) {
-    return true;
-  }
-  if own::has_variants(el::def(e, d)) {
-    for x in e.b.data.definitions {
-      if x.parent == d && x.def_type == el::DT_ENUM_VALUE && (x#index == host || fields_hold(e, x, host, seen)) {
-        return true;
-      }
-    }
-  }
-  false
-}
-
-fn fields_hold(e: el::El, x: ir::Definition, host: integer, seen: vector<integer>) -> boolean {
-  for a in x.attributes {
-    t = a.typedef[0] ?? ir::TyVoid;
-    inner = match el_types::base(t) {
-      TyReference { n, dep } => if dep.contains(el_types::MARKER) { -1 } else { n },
-      TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-      _ => -1
-    };
-    if inner >= 0 && holds_record(e, inner, host, seen) {
-      return true;
-    }
-  }
-  false
 }
 
 // The schema type a field of type `t` stores, or -1: a plain `integer` stores `integer`'s
@@ -1523,7 +1360,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
       if spec.forced_size != 0 && spec.forced_size != 8 {
         return -1;
       }
-      schema_type(e, "integer")
+      el_layout_ask::schema_type(e, "integer")
     },
     TyText { dep: _ } => known(e, "text"),
     // A function value in a field is its function's number, in a slot of its type.
@@ -1544,7 +1381,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
     // A nullable struct enum's slot is the enum's record (its null the zero tag).
     // (A nullable plain enum is stored as the enum's byte, its null inside: `vector<C?>` is laid
     // out as `vector<C>`.)
-    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyReference { n: rd, dep: rdp } => if !rdp.contains(el_types::MARKER) && element_is_link_word(e, rd) { if el::def(e, rd).known_type == el::NO_TYPE && !layout_blocked(e, rd, []) { fill_database(e, rd); } if el::def(e, rd).known_type == el::NO_TYPE { -1 } else { child_rec(e, el::def(e, rd).known_type) } } else { -1 }, TyInteger { spec: ns } => if el_types::int4(ns) || el_types::uint4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TySingle => known(e, "single"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), TyCharacter => known(e, "character"), TyVector { inner: _ } => store_type(e, inner, field), _ => -1 },
+    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyReference { n: rd, dep: rdp } => if !rdp.contains(el_types::MARKER) && element_is_link_word(e, rd) { if el::def(e, rd).known_type == el::NO_TYPE && !layout_blocked(e, rd, []) { fill_database(e, rd); } if el::def(e, rd).known_type == el::NO_TYPE { -1 } else { child_rec(e, el::def(e, rd).known_type) } } else { -1 }, TyInteger { spec: ns } => if el_types::int4(ns) || el_types::uint4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { el_layout_ask::schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TySingle => known(e, "single"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), TyCharacter => known(e, "character"), TyVector { inner: _ } => store_type(e, inner, field), _ => -1 },
     TyBoolean => known(e, "boolean"),
     TyFloat => known(e, "float"),
     TySingle => known(e, "single"),
@@ -1746,7 +1583,7 @@ pub fn keyed_row(e: el::El, kind: text, c: integer, keys: vector<text>) -> integ
       nm += ",";
     }
     nm += k;
-    f = field_nr(e, key_owner(e, c), k);
+    f = field_nr(e, el_layout_ask::key_owner(e, c), k);
     if f >= 0 {
       nrs += [f];
     }
@@ -1755,7 +1592,7 @@ pub fn keyed_row(e: el::El, kind: text, c: integer, keys: vector<text>) -> integ
   if kind == "trie" && len(nrs) == 0 {
     return -1;
   }
-  t = schema_type(e, nm);
+  t = el_layout_ask::schema_type(e, nm);
   if t >= 0 {
     return t;
   }
@@ -1799,8 +1636,8 @@ pub fn key_descriptors(e: el::El, t: integer) -> vector<ir::Key> {
   }
   // (`Stores::key_field`: the key fields of a `__nullable<S>` element are `S`'s, at the `Some`
   // payload's base inside the record.)
-  fields = struct_fields(e, key_owner(e, c));
-  base = key_base(e, c);
+  fields = el_layout_ask::struct_fields(e, el_layout_ask::key_owner(e, c));
+  base = el_layout_ask::key_base(e, c);
   for k in ks {
     f = fields[k.nr]!;
     // (`key_contents_for_field`: a tuple key field is its members, each a key of its own at its
@@ -1834,7 +1671,7 @@ pub fn key_descriptors(e: el::El, t: integer) -> vector<ir::Key> {
 fn key_contents(e: el::El, content: integer, position: integer, cs: vector<integer>, ps: vector<integer>) {
   if content > 5 && content < len(e.b.types) && starts_with(ir::declared_name(e.b.types[content]!.name), "__tuple<") && e.b.types[content]!.parts[0] is PtStruct {
     before = len(cs);
-    for tf in struct_fields(e, content) {
+    for tf in el_layout_ask::struct_fields(e, content) {
       key_contents(e, tf.content, position + tf.position, cs, ps);
     }
     if len(cs) > before {
@@ -1859,87 +1696,6 @@ fn keyed_content(e: el::El, n: integer) -> integer {
     fill_database(e, n);
   }
   el::def(e, n).known_type
-}
-
-// `Stores::key_owner`: the type whose fields hold a keyed element's keys — a `__nullable<S>`
-// element's `Some` variant `payload` (a dense `S`), any other element itself.
-pub fn key_owner(e: el::El, c: integer) -> integer {
-  some = nullable_some_type(e, c);
-  if some >= 0 {
-    for f in struct_fields(e, some) {
-      if f.name == "payload" {
-        return f.content;
-      }
-    }
-  }
-  c
-}
-
-// `Stores::key_base`: where that owner sits inside the stored record — the `payload` field's
-// position after a `__nullable<S>`'s discriminant, 0 for any other element.
-fn key_base(e: el::El, c: integer) -> integer {
-  some = nullable_some_type(e, c);
-  if some >= 0 {
-    for f in struct_fields(e, some) {
-      if f.name == "payload" {
-        return f.position;
-      }
-    }
-  }
-  0
-}
-
-// `Stores::key_holding`: the element type and the key field of the keyed collection type `db_tp`
-// that byte `offset` of an element lies in, as `T.field`; "" for no key's byte or no keyed
-// collection.
-pub fn key_holding(e: el::El, db_tp: integer, offset: integer) -> text {
-  if db_tp < 0 || db_tp >= len(e.b.types) {
-    return "";
-  }
-  content = -1;
-  nrs: vector<integer> = [];
-  match e.b.types[db_tp]!.parts[0] ?? ir::PtBase {
-    PtHash { content: hc, fields } => { content = hc; nrs = fields; },
-    PtRadix { content: rc, fields } => { content = rc; nrs = fields; },
-    PtTrie { content: tc, key } => { content = tc; nrs = [key]; },
-    PtSorted { content: sc, keys } => { content = sc; nrs = [for k in keys { k.nr }]; },
-    PtOrdered { content: oc, keys } => { content = oc; nrs = [for k in keys { k.nr }]; },
-    PtIndex { content: ic, keys } => { content = ic; nrs = [for k in keys { k.nr }]; },
-    _ => {}
-  }
-  if content < 0 {
-    return "";
-  }
-  owner = key_owner(e, content);
-  at = offset - key_base(e, content);
-  fields_o = struct_fields(e, owner);
-  for nr in nrs {
-    f = fields_o[nr];
-    if f != null && field_holds(e, owner, f.name, at) {
-      return "{ir::declared_name(e.b.types[owner]!.name)}.{f.name}";
-    }
-  }
-  ""
-}
-
-// `Stores::field_holds`: does byte `offset` of a record of store type `tp` lie in its field
-// `name`?
-pub fn field_holds(e: el::El, tp: integer, name: text, offset: integer) -> boolean {
-  for f in struct_fields(e, tp) {
-    if f.name == name {
-      size = if f.content >= 0 && f.content < len(e.b.types) { e.b.types[f.content]!.size } else { 1 };
-      return offset >= f.position && offset < f.position + max(size, 1);
-    }
-  }
-  false
-}
-
-// `Stores::nullable_some_variant`: the `Some` variant's store type of a `__nullable<S>`, or -1.
-fn nullable_some_type(e: el::El, c: integer) -> integer {
-  if c < 0 || c >= len(e.b.types) || !starts_with(ir::declared_name(e.b.types[c]!.name), "__nullable<") {
-    return -1;
-  }
-  schema_type(e, "{e.b.types[c]!.name}::Some")
 }
 
 pub fn immutable(e: el::El, d: integer, name: text) {
@@ -1969,7 +1725,7 @@ fn named_keys(e: el::El, c: integer, name: text) -> vector<ir::KeyField> {
   inner = name[open! + 1..size(name) - 2];
   for k in inner.split(',') {
     asc = !starts_with(k, "-");
-    f = field_nr(e, key_owner(e, c), if asc { k } else { k[1..] });
+    f = field_nr(e, el_layout_ask::key_owner(e, c), if asc { k } else { k[1..] });
     if f >= 0 {
       r += [ir::KeyField { nr: f, asc: asc }];
     }
@@ -2003,13 +1759,13 @@ pub fn sorted_row(e: el::El, kind: text, c: integer, keys: vector<ir::SortKey>) 
       nm += "-";
     }
     nm += k.name;
-    f = field_nr(e, key_owner(e, c), k.name);
+    f = field_nr(e, el_layout_ask::key_owner(e, c), k.name);
     if f >= 0 {
       nrs += [ir::KeyField { nr: f, asc: k.asc }];
     }
   }
   nm += "]>";
-  t = schema_type(e, nm);
+  t = el_layout_ask::schema_type(e, nm);
   if t >= 0 {
     return t;
   }
@@ -2031,7 +1787,7 @@ pub fn sorted_row(e: el::El, kind: text, c: integer, keys: vector<ir::SortKey>) 
 // decode: four bytes of an unsigned range past `i32` read back unsigned (`@FR-L-Narrow-Enc`).
 pub fn io_int_part(e: el::El, spec: ir::IntegerSpec, w: integer) -> integer {
   if w == 2 {
-    return narrow_part(e, "short<{spec.min},false>", ir::PtShort { start: spec.min, nullable: false }, 2);
+    return el_function_names::narrow_part(e, "short<{spec.min},false>", ir::PtShort { start: spec.min, nullable: false }, 2);
   }
   int_part(e, spec, el::NONE, false)
 }
@@ -2052,49 +1808,36 @@ pub fn int_part(e: el::El, spec: ir::IntegerSpec, alias: integer, nullable: bool
   }
   unsigned_wide = spec.min >= 0 && spec.max > 2147483647;
   if s == 1 {
-    return narrow_part(e, byte_name(m, nullable), ir::PtByte { start: m, nullable: nullable }, 1);
+    return el_function_names::narrow_part(e, byte_name(m, nullable), ir::PtByte { start: m, nullable: nullable }, 1);
   }
   if s == 2 {
     if nullable {
-      return narrow_part(e, "short<{m},{nullable}>", ir::PtShort { start: m, nullable: nullable }, 2);
+      return el_function_names::narrow_part(e, "short<{m},{nullable}>", ir::PtShort { start: m, nullable: nullable }, 2);
     }
-    return narrow_part(e, "short_raw<{m},{nullable}>", ir::PtShortRaw { start: m, nullable: nullable }, 2);
+    return el_function_names::narrow_part(e, "short_raw<{m},{nullable}>", ir::PtShortRaw { start: m, nullable: nullable }, 2);
   }
   if s == 4 {
     if unsigned_wide {
-      return narrow_part(e, "int_raw<{m},{nullable}>", ir::PtIntRaw { start: m, nullable: nullable }, 4);
+      return el_function_names::narrow_part(e, "int_raw<{m},{nullable}>", ir::PtIntRaw { start: m, nullable: nullable }, 4);
     }
-    return narrow_part(e, "int<{m},{nullable}>", ir::PtInt { start: m, nullable: nullable }, 4);
+    return el_function_names::narrow_part(e, "int<{m},{nullable}>", ir::PtInt { start: m, nullable: nullable }, 4);
   }
-  schema_type(e, "integer")
-}
-
-// `Data::function_slot_name`: the name of the store type of a function value of type `t`, with
-// what tells it apart from another whose types have the same names.
-pub fn function_slot_name(e: el::El, t: ir::TypeT) -> text {
-  out = el_types::key_name(e, t);
-  seen: vector<integer> = [];
-  collect_wrapper_disambig(e, t, seen, out);
-  out
+  el_layout_ask::schema_type(e, "integer")
 }
 
 // `Stores::function` (`@FR-D-Function`): the four-byte slot of a function value of type `t`.
 pub fn function_row(e: el::El, t: ir::TypeT) -> integer {
-  function_row_named(e, function_slot_name(e, t))
-}
-
-pub fn function_row_named(e: el::El, signature: text) -> integer {
-  narrow_part(e, signature, ir::PtInt { start: 0, nullable: false }, 4)
+  el_function_names::function_row_named(e, el_function_names::function_slot_name(e, t))
 }
 
 // The row of a narrow part by its kind's name, as a unit's recipe gives it: -1 for another kind.
 pub fn narrow_row(e: el::El, kind: text, m: integer, nullable: boolean) -> integer {
   match kind {
-    "byte" => narrow_part(e, byte_name(m, nullable), ir::PtByte { start: m, nullable: nullable }, 1),
-    "short" => narrow_part(e, "short<{m},{nullable}>", ir::PtShort { start: m, nullable: nullable }, 2),
-    "shortraw" => narrow_part(e, "short_raw<{m},{nullable}>", ir::PtShortRaw { start: m, nullable: nullable }, 2),
-    "int" => narrow_part(e, "int<{m},{nullable}>", ir::PtInt { start: m, nullable: nullable }, 4),
-    "intraw" => narrow_part(e, "int_raw<{m},{nullable}>", ir::PtIntRaw { start: m, nullable: nullable }, 4),
+    "byte" => el_function_names::narrow_part(e, byte_name(m, nullable), ir::PtByte { start: m, nullable: nullable }, 1),
+    "short" => el_function_names::narrow_part(e, "short<{m},{nullable}>", ir::PtShort { start: m, nullable: nullable }, 2),
+    "shortraw" => el_function_names::narrow_part(e, "short_raw<{m},{nullable}>", ir::PtShortRaw { start: m, nullable: nullable }, 2),
+    "int" => el_function_names::narrow_part(e, "int<{m},{nullable}>", ir::PtInt { start: m, nullable: nullable }, 4),
+    "intraw" => el_function_names::narrow_part(e, "int_raw<{m},{nullable}>", ir::PtIntRaw { start: m, nullable: nullable }, 4),
     _ => -1
   }
 }
@@ -2110,10 +1853,10 @@ pub fn nullable_narrow_element(e: el::El, spec: ir::IntegerSpec) -> integer {
   w = el_types::nullable_width(spec);
   m = el_types::nullable_start(spec);
   if w == 1 {
-    return schema_type(e, byte_name(m, true));
+    return el_layout_ask::schema_type(e, byte_name(m, true));
   }
   if w == 2 {
-    return schema_type(e, "short<{m},true>");
+    return el_layout_ask::schema_type(e, "short<{m},true>");
   }
   -1
 }
@@ -2121,33 +1864,12 @@ pub fn nullable_narrow_element(e: el::El, spec: ir::IntegerSpec) -> integer {
 pub fn narrow_element(e: el::El, spec: ir::IntegerSpec) -> integer {
   w = el_types::narrow_width(spec);
   if w == 1 {
-    return schema_type(e, byte_name(spec.min, false));
+    return el_layout_ask::schema_type(e, byte_name(spec.min, false));
   }
   if w == 2 {
-    return schema_type(e, "short_raw<{spec.min},false>");
+    return el_layout_ask::schema_type(e, "short_raw<{spec.min},false>");
   }
   -1
-}
-
-// `Stores::byte` / `short` / `short_raw` / `int` / `int_raw`: the type of that name, made at the
-// end of the table the first time it is asked for, aligned to its size.
-fn narrow_part(e: el::El, name: text, part: ir::DbParts, size: integer) -> integer {
-  t = schema_type(e, name);
-  if t >= 0 {
-    return t;
-  }
-  num = len(e.b.types);
-  e.b.types += [ir::DbType {
-    name: name,
-    parts: [part],
-    keys: [],
-    complex: false,
-    linked: false,
-    size: size,
-    align: size,
-    field_groups: []
-  }];
-  num
 }
 
 // `Stores::vector`: the store type `vector<name of content>`, made at the end of the table the
@@ -2163,7 +1885,7 @@ pub fn vector_type(e: el::El, content: integer) -> integer {
     else { ct.name }
   };
   name = if inner_nm == "" { "vector" } else { "vector<{inner_nm}>" };
-  t = schema_type(e, name);
+  t = el_layout_ask::schema_type(e, name);
   if t >= 0 {
     return t;
   }
@@ -2193,23 +1915,8 @@ fn known(e: el::El, name: text) -> integer {
 // The store type of the field named `name` in store type `t` laid out by id (`array<T>`, a
 // vector field of a linked record), or -1 for any other field.
 pub fn array_field_type(e: el::El, t: integer, name: text) -> integer {
-  for f in struct_fields(e, t) {
+  for f in el_layout_ask::struct_fields(e, t) {
     if f.name == name && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtArray {
-      return f.content;
-    }
-  }
-  -1
-}
-
-// The store type of field `name` in store type `t` as the schema laid it out, or -1.  A
-// `vector<i32>` FIELD is its narrow `vector<int<…>>` row there, where a local's is the library's
-// `vector<integer>`.
-pub fn field_content(e: el::El, t: integer, name: text) -> integer {
-  if t < 0 || t == el::NO_TYPE {
-    return -1;
-  }
-  for f in struct_fields(e, t) {
-    if f.name == name {
       return f.content;
     }
   }
@@ -2218,16 +1925,13 @@ pub fn field_content(e: el::El, t: integer, name: text) -> integer {
 
 // `Stores::field_nr`: the number of the field named `name` in store type `t`, or -1.
 pub fn field_nr(e: el::El, t: integer, name: text) -> integer {
-  for f in struct_fields(e, t) {
+  for f in el_layout_ask::struct_fields(e, t) {
     if f.name == name {
       return f#index;
     }
   }
   -1
 }
-
-// `Stores::names`: the schema type of that name, or -1.
-pub fn schema_type(e: el::El, name: text) -> integer { el::type_named(e.b, name) }
 
 // `Stores::structure`: a new struct type, not yet sized (`u16::MAX`), its number its position.
 // `Stores::structure`: a record type of that name, an enum variant's (`ord` > 0) carrying its
@@ -2245,21 +1949,6 @@ pub fn structure(e: el::El, name: text, ord: integer) -> integer {
     field_groups: []
   }];
   num
-}
-
-// The element store type of a collection store type, or -1 (`Stores::content`).
-pub fn element_of(e: el::El, t: integer) -> integer {
-  match e.b.types[t].parts[0] {
-    PtVector { content } => content,
-    PtArray { content } => content,
-    PtSorted { content } => content,
-    PtOrdered { content } => content,
-    PtHash { content } => content,
-    PtIndex { content } => content,
-    PtRadix { content } => content,
-    PtTrie { content } => content,
-    _ => -1
-  }
 }
 
 // Is `t` a KEYED kind, the sort a linked group needs one of (`@FR-Col-Group`)?  A plain vector
@@ -2283,21 +1972,21 @@ fn keyed_part(e: el::El, t: integer) -> boolean {
 // (`other_indexes`), and a keyed member arriving last joins the members that were independent
 // before it.  One member owns the records (`mark_group_views`).
 pub fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
-  fields = struct_fields(e, s);
+  fields = el_layout_ask::struct_fields(e, s);
   num = len(fields);
   others: vector<integer> = [];
-  elem = element_of(e, content);
+  elem = el_layout_ask::element_of(e, content);
   new_keyed = keyed_part(e, content);
   matched: vector<integer> = [];
   group_key = new_keyed;
   for f in fields {
-    if elem >= 0 && element_of(e, f.content) == elem && keyed_part(e, f.content) {
+    if elem >= 0 && el_layout_ask::element_of(e, f.content) == elem && keyed_part(e, f.content) {
       group_key = true;
     }
   }
   if elem >= 0 && group_key {
     for f in fields {
-      if element_of(e, f.content) != elem {
+      if el_layout_ask::element_of(e, f.content) != elem {
         continue;
       }
       others += [f#index];
@@ -2365,26 +2054,26 @@ fn link_field(fields: vector<ir::DbField>, f: integer, other: integer) {
 }
 
 pub fn set_field_nullable(e: el::El, s: integer, f: integer) {
-  fields = struct_fields(e, s);
+  fields = el_layout_ask::struct_fields(e, s);
   fields[f].nullable = true;
   set_fields(e, s, fields);
 }
 
 fn set_field_default(e: el::El, s: integer, f: integer, dc: ir::DbContent) {
-  fields = struct_fields(e, s);
+  fields = el_layout_ask::struct_fields(e, s);
   fields[f].default = [dc];
   set_fields(e, s, fields);
 }
 
 // `Stores::set_field_computed`: the program computes the field's declared default.
 pub fn set_field_computed(e: el::El, s: integer, f: integer) {
-  fields = struct_fields(e, s);
+  fields = el_layout_ask::struct_fields(e, s);
   fields[f].computed = true;
   set_fields(e, s, fields);
 }
 
 pub fn set_field_elem_null(e: el::El, s: integer, f: integer, levels: integer) {
-  fields = struct_fields(e, s);
+  fields = el_layout_ask::struct_fields(e, s);
   fields[f].elem_null = (levels & 255) as u8;
   set_fields(e, s, fields);
 }
@@ -2400,7 +2089,7 @@ fn nullable_elements(tp: ir::TypeT) -> integer {
 }
 
 pub fn set_field_range(e: el::El, s: integer, f: integer, range: vector<integer>) {
-  fields = struct_fields(e, s);
+  fields = el_layout_ask::struct_fields(e, s);
   fields[f].range = range;
   set_fields(e, s, fields);
 }
@@ -2494,18 +2183,6 @@ pub fn fold_late_defaults(e: el::El) {
   el_default::record_default_variants(e);
 }
 
-// A record type's fields: a struct's or an enum variant's.
-pub fn struct_fields(e: el::El, s: integer) -> vector<ir::DbField> {
-  r: vector<ir::DbField> = [];
-  if s < 0 || s >= len(e.b.types) || len(e.b.types[s].parts) == 0 { return r; }
-  match e.b.types[s].parts[0] {
-    PtStruct { fields } => { r = fields; },
-    PtEnumValue { fields } => { r = fields; },
-    _ => {}
-  }
-  r
-}
-
 // A record type's fields replaced, a variant keeping its ordinal.
 fn set_fields(e: el::El, s: integer, fields: vector<ir::DbField>) {
   e.b.types[s].parts = [match e.b.types[s].parts[0] {
@@ -2552,7 +2229,7 @@ pub fn finish(e: el::El) {
     if !is_record(t) {
       continue;
     }
-    for f in struct_fields(e, t#index) {
+    for f in el_layout_ask::struct_fields(e, t#index) {
       keyed = match e.b.types[f.content]!.parts[0] ?? ir::PtBase {
         PtHash { content } => content,
         PtIndex { content } => content,
@@ -2616,7 +2293,7 @@ pub fn finish(e: el::El) {
     if !is_record(t) {
       continue;
     }
-    for f in struct_fields(e, t#index) {
+    for f in el_layout_ask::struct_fields(e, t#index) {
       match e.b.types[f.content]!.parts[0] ?? ir::PtBase {
         PtVector { content } => {
           if linked.contains(content) {
@@ -2746,7 +2423,7 @@ pub fn finish_type(e: el::El, t: integer) {
     finish_enum(e, t);
     return;
   }
-  fields = struct_fields(e, t);
+  fields = el_layout_ask::struct_fields(e, t);
   sizes: vector<SizeAlign> = [];
   for f in fields {
     if e.b.types[f.content].size == el::NO_TYPE && f.content != t {
@@ -2886,7 +2563,7 @@ fn with_gap(gaps: vector<Gap>, n: Gap) -> vector<Gap> {
 fn has_inline_nullable_field(e: el::El, d: integer) -> boolean {
   for a in el::def(e, d).attributes {
     ed = match a.typedef[0] ?? ir::TyVoid { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
-    if ed >= 0 && starts_with(el::def(e, ed).name, "__nullable<") && !out_of_line(e, d, a#index) {
+    if ed >= 0 && starts_with(el::def(e, ed).name, "__nullable<") && !el_layout_ask::out_of_line(e, d, a#index) {
       return true;
     }
   }

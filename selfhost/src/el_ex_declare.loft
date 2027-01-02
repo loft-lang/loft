@@ -23,7 +23,6 @@ use el_ex_assign;
 use el_ex_member;
 use el_keyed_assign;
 use el_ex_object;
-use el_ex_call;
 use el_ex_if;
 use el_ex_loop;
 use el_ex_literal;
@@ -42,6 +41,7 @@ use el_ex_place_literal;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_ir_ask;
 
 pub fn bind_text_link_kind(e: el::El, vars: el_vars::Vars, at: integer, v: integer, store: boolean) {
   if e.first_pass || v < 0 || v >= len(vars.vars) {
@@ -174,7 +174,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
     vars.amp_places += [v];
     el_vars::set_amp_link(vars, v);
   }
-  if !e.first_pass && calls(e, el_ir::unspan(x.code), "OpGetRecord") && !vars.keyed_links.contains(v) {
+  if !e.first_pass && el_ir_ask::calls(e, el_ir::unspan(x.code), "OpGetRecord") && !vars.keyed_links.contains(v) {
     vars.keyed_links += [v];
   }
   // `@FR-B-Ref-Lvalue` — a link to a heap PLACE is the place's record view (`b: &P = v[1]` IS
@@ -384,7 +384,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     TyTuple { elems: dte } => {
       for dm in dte {
         // (A vector member is written as an inferred tuple's is: no range to check.)
-        if match el_types::base(dm) { TyInteger { spec: ds } => el_types::narrow_width(ds) > 0 || ds.forced_size != 0, TyVector { inner: _ } => false, _ => !el_ex_call::scalar(el_types::base(dm)) && !(el_types::base(dm) is TyText) && el_types::struct_ref(e, el_types::base(dm)) < 0 && el_types::struct_enum_def(el_types::base(dm)) < 0 } && !vars.narrow_tuples.contains(v) {
+        if match el_types::base(dm) { TyInteger { spec: ds } => el_types::narrow_width(ds) > 0 || ds.forced_size != 0, TyVector { inner: _ } => false, _ => !el_ir_ask::scalar(el_types::base(dm)) && !(el_types::base(dm) is TyText) && el_types::struct_ref(e, el_types::base(dm)) < 0 && el_types::struct_enum_def(el_types::base(dm)) < 0 } && !vars.narrow_tuples.contains(v) {
           vars.narrow_tuples += [v];
         }
       }
@@ -504,7 +504,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       _ => {}
     }
     if sd >= 0 && el::def(e, sd).def_type == el::DT_ENUM_VALUE && el::def(e, sd).parent == el_types::struct_enum_def(declared!) {
-      if !vars.vars[v].argument || hidden_param(e, vars, v) {
+      if !vars.vars[v].argument || el_ir_ask::hidden_param(e, vars, v) {
         vars.bind_declares = true;
         o = el_ex_into::object_into(e, vars, v, rhs!);
         vars.bind_declares = false;
@@ -688,7 +688,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // converted where it stands then.
   whole_src = if e.first_pass || !el_convert::changes_representation(e, x.tp, declared!) { -1 } else { match el_ir::unspan(x.code) { NdVar { n: wsn } => wsn, _ => -1 } };
   whole_el: vector<ir::TypeT> = if whole_src >= 0 { match x.tp { TyTuple { elems: wse } => wse, _ => [] } } else { [] };
-  whole = if len([for wm in whole_el if !is_scalar(el_types::base(wm)) { 1 }]) > 0 { el_ex_tuple::tuple_whole_bind_copy(e, vars, whole_src, whole_el) } else { null };
+  whole = if len([for wm in whole_el if !el_ir_ask::is_scalar(el_types::base(wm)) { 1 }]) > 0 { el_ex_tuple::tuple_whole_bind_copy(e, vars, whole_src, whole_el) } else { null };
   if whole != null {
     x = whole!;
   }
@@ -749,7 +749,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // text's `OpConv…FromNull`.
   if c == null && x.tp is TyNull {
     db = el_types::base(declared!);
-    c = if db is TyVector || el_types::struct_enum(db) { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, el_types::without_deps(db)) };
+    c = if db is TyVector || el_types::struct_enum(db) { el_expr::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_expr::null_of(e, el_types::without_deps(db)) };
   }
   // The first pass's value is the second pass's to convert where its type is still settling.  A
   // numeric value into a numeric declaration has settled (`integer ⊔ float` is `float` on either

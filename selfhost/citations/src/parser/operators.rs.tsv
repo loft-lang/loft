@@ -45,4 +45,4 @@ registered	loft#1804	The port refuses a bare narrowing cast that no constant ans
 registered	loft#2209	The port builds a record's default from its definition number (`el_ex_object::object_fresh` in `el_ex_null::postfix`), with no source sub-parse that a module could misname.
 registered	loft#1615	the write-back arm of `OpGetShortSpare`, which nothing emits since @C127; the port needs no twin
 registered	@FR-Const-Bind	The port refuses the rebind of a `const` binding and lets its contents be written in its assignment elaborator.	selfhost/src/el_ex_assign.loft
-registered	@FR-Const-ScalarCollapse	The port's syntax-diagnostics walk refuses every write to a typed `const` local, both axes at once for a scalar.	selfhost/src/el_diag.loft
+port	selfhost/src/el_ir_ask.loft

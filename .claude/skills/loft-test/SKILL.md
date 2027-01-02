@@ -210,11 +210,10 @@ assert_eq(seen, 3, "generator arrivals");   // fails as `generator arrivals: got
 assert(seen == 3, "the generator arrives three times: {seen}");
 ```
 
-Prefer `assert_eq` wherever it applies: it reports BOTH sides. It needs the type to be
-`Printable` (every scalar and `text`; a struct or vector without a `to_text` is refused at
-compile time), so for those use `assert(a == b, "…{got}…")` — `==` compares content for
-every type — and interpolate the value you GOT into the message, since a bare "assertion
-failed" tells the next reader nothing the source does not.
+Prefer `assert_eq` wherever it applies: it compares by content and reports BOTH sides, for
+every scalar, `text`, struct, enum and vector (`p: got {a:1}, want {a:2}`).  With a plain
+`assert`, interpolate the value you GOT into the message, since a bare "assertion failed"
+tells the next reader nothing the source does not.
 
 **That's why pure loft tests have a bigger testing scope than Rust
 integration tests.**  A `code!(...)` test in `tests/issues.rs`

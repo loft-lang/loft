@@ -12,7 +12,6 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_schema;
 use el_ex_object;
 use el_ex_place;
 use el_ex_place_type;
@@ -30,6 +29,8 @@ use binds;
 use el_group_several;
 use el_type_text;
 use el_expr::*;
+use el_layout_ask;
+use el_ir_ask;
 
 pub GROUP_WRITE = "group_write";
 pub GROUP_ELEM_WRITE = "group_elem_write";
@@ -144,7 +145,7 @@ fn variant_holders(e: el::El, vars: el_vars::Vars, read: ir::Node, base: ir::Nod
     }
     ord = el_ex_member::variant_ord(e, v#index);
     f = field_at(e, v.known_type, off);
-    if f < 0 || (content >= 0 && el_schema::struct_fields(e, v.known_type)[f]!.content != content) || (len(held) > 0 && !held.contains(ord)) {
+    if f < 0 || (content >= 0 && el_layout_ask::struct_fields(e, v.known_type)[f]!.content != content) || (len(held) > 0 && !held.contains(ord)) {
       continue;
     }
     out += [Holder { tag: ord, value: base, place: read, base: args[0]!, tp: v.known_type, off: off }];
@@ -167,7 +168,7 @@ fn getter_holders(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> vector<Hol
     // the null record and holds nothing.)
     NdCall { args } => {
       base = el_ir::unspan(args[0] ?? ir::NdNull);
-      if !calls(e, base, "OpNullRefSentinel") {
+      if !el_ir_ask::calls(e, base, "OpNullRefSentinel") {
         out = variant_holders(e, vars, el_ir::unspan(chain), base, []);
       }
     },
@@ -223,7 +224,7 @@ pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link:
       vars.links.held += [el::HeldRecord { link: link, held: held }];
     }
     record_origin(vars, link, el_ir::unspan(read), def);
-    record_target(e, vars, link, held, el_schema::struct_fields(e, first.tp)[field_at(e, first.tp, first.off)]!.name);
+    record_target(e, vars, link, held, el_layout_ask::struct_fields(e, first.tp)[field_at(e, first.tp, first.off)]!.name);
   }
   e.held_record += [el_ir::v_set(held, bound)];
   read
@@ -697,7 +698,7 @@ pub fn read_again(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> boolean {
 // { null }`; empty for a receiver without one.
 fn tags_tested(e: el::El, recv: ir::Node) -> vector<integer> {
   match el_ir::unspan(recv) {
-    NdIf { cond, t: _, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { tags_of(e, cond) } else { [] },
+    NdIf { cond, t: _, f } => if el_ir_ask::calls(e, el_ir::unspan(f), "OpNullRefSentinel") { tags_of(e, cond) } else { [] },
     _ => []
   }
 }
@@ -708,7 +709,7 @@ fn tags_of(e: el::El, cond: ir::Node) -> vector<integer> {
     NdIf { cond: first, t: _, f: rest } => tags_of(e, first) + tags_of(e, rest),
     NdCall { def_nr, args } => {
       tag = if len(args) == 2 { el_ir::unspan(args[0]!) } else { ir::NdNull };
-      if el::def(e, def_nr).name != "OpEqInt" || !calls(e, tag, "OpConvIntFromEnum") {
+      if el::def(e, def_nr).name != "OpEqInt" || !el_ir_ask::calls(e, tag, "OpConvIntFromEnum") {
         return [];
       }
       match el_ir::unspan(args[1]!) { NdInt { n } => [n], _ => [] }
@@ -719,7 +720,7 @@ fn tags_of(e: el::El, cond: ir::Node) -> vector<integer> {
 
 // `Stores::field_index_at`: the field of record type `tp` at position `off`, -1 for none.
 pub fn field_at(e: el::El, tp: integer, off: integer) -> integer {
-  for f in el_schema::struct_fields(e, tp) {
+  for f in el_layout_ask::struct_fields(e, tp) {
     if f.position == off {
       return f#index;
     }
@@ -918,7 +919,7 @@ pub fn sibling_fills(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<i
 
 // Is an operation of the name `name` in `n`, at any depth?
 fn holds_op(e: el::El, n: ir::Node, name: text) -> boolean {
-  if calls(e, el_ir::unspan(n), name) {
+  if el_ir_ask::calls(e, el_ir::unspan(n), name) {
     return true;
   }
   for c in el_ir::children(n) {
@@ -933,7 +934,7 @@ fn holds_op(e: el::El, n: ir::Node, name: text) -> boolean {
 // moves the records in bulk, `[x; n]` repeats `x` in bulk; a `[for …]` makes each in the list and files it in no other member.
 pub fn writes_in_bulk(e: el::El, op: ir::Node, place: ir::Node) -> boolean {
   match el_ir::unspan(op) {
-    NdCall { args } => (calls(e, el_ir::unspan(op), "OpAppendVector") || calls(e, el_ir::unspan(op), "OpReplaceVector") || calls(e, el_ir::unspan(op), "OpAppendCopy")) && len(args) == 3 && el_place_node::same_place_node(e, args[0]!, place),
+    NdCall { args } => (el_ir_ask::calls(e, el_ir::unspan(op), "OpAppendVector") || el_ir_ask::calls(e, el_ir::unspan(op), "OpReplaceVector") || el_ir_ask::calls(e, el_ir::unspan(op), "OpAppendCopy")) && len(args) == 3 && el_place_node::same_place_node(e, args[0]!, place),
     NdLoop { block } => holds_op(e, ir::NdLoop { block }, "OpNewRecord") && el_place_node::contains_place_node(e, ir::NdLoop { block }, place),
     _ => false
   }
@@ -943,7 +944,7 @@ pub fn writes_in_bulk(e: el::El, op: ir::Node, place: ir::Node) -> boolean {
 // `OpFinishRecord` files it in every keyed member at once.
 fn files_in_group(e: el::El, n: ir::Node, h: Holder) -> boolean {
   match el_ir::unspan(n) {
-    NdCall { args } => if len(args) == 4 && calls(e, el_ir::unspan(n), "OpFinishRecord") && el_place_node::same_place_node(e, args[0]!, h.base) {
+    NdCall { args } => if len(args) == 4 && el_ir_ask::calls(e, el_ir::unspan(n), "OpFinishRecord") && el_place_node::same_place_node(e, args[0]!, h.base) {
       made_in = match el_ir::unspan(args[3]!) { NdInt { n: mf } => mf, _ => -1 };
       for m in members(e, h) {
         if field_at(e, h.tp, m.off) == made_in {
@@ -1024,7 +1025,7 @@ pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<int
     if f < 0 {
       continue;
     }
-    content = el_schema::struct_fields(e, tp)[f]!.content;
+    content = el_layout_ask::struct_fields(e, tp)[f]!.content;
     place = el::cl(e, "OpGetField", [r, ir::NdInt { n: off }, ir::NdInt { n: content }]);
     ms = el_ex_object::keyed_group_members(e, tp, off);
     made_in = Holder { tag: 0, value: ir::NdNull, place, base: r, tp, off };
@@ -1070,7 +1071,7 @@ pub fn group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vector<ir
 fn clear_at(e: el::El, h: Holder) -> vector<ir::Node> {
   ms = members(e, h);
   if len(ms) == 0 {
-    return clear_member(e, h.place, el_schema::struct_fields(e, h.tp)[field_at(e, h.tp, h.off)]!.content);
+    return clear_member(e, h.place, el_layout_ask::struct_fields(e, h.tp)[field_at(e, h.tp, h.off)]!.content);
   }
   ops: vector<ir::Node> = [];
   owner = -1;

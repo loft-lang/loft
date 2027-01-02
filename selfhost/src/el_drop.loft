@@ -19,11 +19,11 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_schema;
 use el_ex_base;
 use el_ex_frame_release;
 use el_ex_substitute;
 use el_function_names;
+use el_layout_ask;
 
 // Which hook a cascade runs: its name, the cascade's suffix, and whether the members go first
 // to last (a copy) or last to first (a release).
@@ -457,7 +457,7 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
 
 // A member holding a child of the record's own type: out of line (`@FR-L-OutOfLine`).
 fn self_child(e: el::El, t: integer, a: integer, h: Hook) -> boolean {
-  field_record(e, el::def(e, t).attributes[a]!.typedef[0] ?? ir::TyVoid, h) == t && el_schema::out_of_line(e, t, a)
+  field_record(e, el::def(e, t).attributes[a]!.typedef[0] ?? ir::TyVoid, h) == t && el_layout_ask::out_of_line(e, t, a)
 }
 
 // `cascade_field_target`: the record definition a field of type `t` holds, through a `?`.  A
