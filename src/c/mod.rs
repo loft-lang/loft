@@ -39,7 +39,6 @@ mod units;
 pub use link::{
     DROP_CLOSURE, NET_DEFINE, SIDECAR_OPEN, TYPE_NAMED, adopt_seed_types, dispatcher_code,
 };
-pub use place_form::carries_none as no_place_form;
 pub use units::COPY_MARK;
 mod wide_ledger;
 
@@ -432,6 +431,8 @@ pub(crate) struct Cx<'a> {
     /// `@FR-Fact-Twin` — the specialised writer twins the unit calls (`spell_twin`), in request
     /// order so transitive requests from a twin's own body append cleanly.
     twins: std::cell::RefCell<crate::twins::Twins>,
+    /// Per function a call hands a place, the group of each parameter (`place_form::Links`).
+    place_joins: std::cell::RefCell<std::collections::HashMap<u32, Vec<u16>>>,
     /// The compiled-target rewrite switches (`LOFT_NO_*`), read once, as native reads them.
     pub(crate) switches: crate::lower::switches::Switches,
     /// `@FR-Fact-One` — one long-lived cross-call fact handle for the unit (`hoist::hoistable`,
@@ -613,6 +614,7 @@ impl<'a> Cx<'a> {
             sql_plans: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             lazy_fetchers: std::cell::Cell::new(0),
             twins: std::cell::RefCell::new(crate::twins::Twins::default()),
+            place_joins: std::cell::RefCell::default(),
             switches: crate::lower::switches::Switches::from_env(),
             facts: std::cell::RefCell::new(crate::opt::facts::Facts::fresh()),
             vr: std::cell::OnceCell::new(),
@@ -3434,7 +3436,21 @@ pub(crate) fn in_its_unit(cx: &Cx, d: u32, text: &str) -> String {
 fn from_declaration(data: &Data, d: u32) -> bool {
     let def = data.def(d);
     let def_body = data.body(d);
-    def.is_c_binding(def_body) || (def_body.code() == &Value::Null && !def.native().is_empty())
+    def.is_c_binding(def_body) || is_bodyless_native(data, d)
+}
+
+/// Is `d` a `#native` function: one with no loft body, that a symbol implements?
+///
+/// The interpreter marks a loft function with a symbol too, where a compiled unit of its library
+/// (`loft_shared_`) or the library's worker (`loft_placed_`) answers it.  That one has a body,
+/// which a build file by file does not hold when it took the function from its file's header: it
+/// is called as any placed function is.
+fn is_bodyless_native(data: &Data, d: u32) -> bool {
+    let native = data.def(d).native();
+    data.body(d).code() == &Value::Null
+        && !native.is_empty()
+        && !native.starts_with("loft_shared_")
+        && !native.starts_with("loft_placed_")
 }
 
 fn split_file(data: &Data, d: u32) -> Option<&str> {
@@ -5179,7 +5195,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     }
     // A `#native` function of a library the program does not load: the interpreter's stub
     // (`compile.rs`) answers every call with this panic.
-    let unloaded = def_body.code() == &Value::Null && !def.native().is_empty();
+    let unloaded = is_bodyless_native(cx.data, d);
     if def_body.code() == &Value::Null && !unloaded {
         return Err(format!("native {}", def.original_name()));
     }
@@ -6664,9 +6680,7 @@ fn forwarded_native(
 #[must_use]
 pub fn native_refusal(data: &Data, d: u32) -> Option<String> {
     let def = data.def(d);
-    let def_body = data.body(d);
-    if def_body.code() != &Value::Null
-        || def.native().is_empty()
+    if !is_bodyless_native(data, d)
         || in_binary_native(def.native()).is_some()
         || prebuilt_library(data, def.native()).is_some()
     {
@@ -6972,6 +6986,32 @@ pub(crate) fn framed_plain(
     framed(cx, d, name, params, ret, body, "static", None)
 }
 
+/// The body without the size of the record its roomed variables lie in, that size, and the
+/// parameters with the record among them.  The record is the frame's: made before the body,
+/// released after it.
+fn take_room<'a>(
+    body: &'a str,
+    params: &'a str,
+) -> (&'a str, Option<&'a str>, std::borrow::Cow<'a, str>) {
+    let room = body
+        .strip_prefix(body::ROOM)
+        .and_then(|b| b.split_once("*/\n"));
+    match room {
+        Some((size, after)) => (
+            after,
+            Some(size),
+            format!("{params}, loft_ref loft_room").into(),
+        ),
+        None => (body, None, params.into()),
+    }
+}
+
+fn room_made(size: &str) -> String {
+    format!(
+        "    loft_ref loft_room = loft_ref_null(cx);\n    loft_database(cx, &loft_room, (uint32_t) ({size}));\n"
+    )
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "one wrapper: the function's name, signature and body, its storage, and the frame a decode root names"
@@ -6986,6 +7026,8 @@ fn framed(
     storage: &str,
     dv_frame: Option<&str>,
 ) -> String {
+    let (body, room, params) = take_room(body, params);
+    let params = params.as_ref();
     // `@FR-R-CSplit`: a body over the size budget goes out as a chain of parts.
     let fr = format!("{name}__fr");
     let mut parts = split::split(cx.whole, storage, &held(cx, ret).clone(), &fr, params, body);
@@ -7087,6 +7129,10 @@ fn framed(
     let (walk_enter, walk_leave) = walk_frame(body);
     push.push_str(walk_enter);
     release.push_str(walk_leave);
+    if let Some(size) = room {
+        push.push_str(&room_made(size));
+        release.push_str("    loft_free_ref(cx, loft_room);\n");
+    }
     if ret == CType::Void {
         format!(
             "{push}{dv_enter}    {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n"

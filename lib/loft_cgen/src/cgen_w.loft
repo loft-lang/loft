@@ -65,8 +65,18 @@ fn text_held(w: W, v: integer) -> boolean {
 }
 
 // `v`'s address (`var_addr`): the variable's own, or the one a link holds.
+// Where `v` lies in the record of the rooms; "" for a variable of no room.
+pub fn room_of(w: W, v: integer) -> text {
+  for r in w.rooms {
+    if r.v == v && r.member < 0 {
+      return r.at;
+    }
+  }
+  ""
+}
+
 fn var_addr(w: W, v: integer) -> text {
-  if w.links[v] ?? false { w.raw[v]! } else { "&{w.names[v]!}" }
+  if (w.links[v] ?? false) || room_of(w, v) != "" { w.raw[v]! } else { "&{w.names[v]!}" }
 }
 
 // A value held in temporary `t` (`held`): a text as a view of it, freed at the statement's end.

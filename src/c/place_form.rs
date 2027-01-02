@@ -13,14 +13,15 @@
 //! that hands a variable beside a field puts that variable in a record of its own for the call
 //! (`Cx::spill`), and releases that record itself, always.
 //!
-//! A local link is one or the other too, for the whole function (`FnWriter::store_links`).  So a
-//! function with a link that may name a handed place and a variable (`p = &a; p = &b`) has no such
-//! form, nor has one that hands its place on to it ([`carries_none`]).  Its header says so, and a
-//! call in another file that hands it a field is refused by name.
+//! A local link is one or the other too, for the whole function (`FnWriter::store_links`).  So
+//! where a link names such a parameter and then a variable (`p = &a; p = &b`), the form keeps
+//! that variable in a record of its own, its room: the variable has an address in C and a place
+//! in a store, and every link of the function is a place.  The frame around the body makes the
+//! record before the call and releases it after ([`Links`], `FnWriter::rooms`).  A link that
+//! names two parameters makes both places, within a file as between files.
 
 use super::{CType, Cx, SPLIT_COPY, split_file};
 use crate::data::{Data, NarrowSlot, Type, Value};
-use crate::scopes::{FACT_NO_PLACE_FORM, placed_fact};
 use crate::twins::TwinKey;
 use crate::variables::Function;
 
@@ -72,12 +73,10 @@ fn plain_link(tp: &Type) -> bool {
     matches!(tp.base(), Type::RefVar(t) if place_ops(t, CType::Int).is_some())
 }
 
-/// The `&` parameters of a plain value of `d`, as a mask, where `d` stands in a file of its own.  A
-/// `&text` place has an instance of its own (`parser/store_text.rs`).
+/// The `&` parameters of a plain value of `d`, as a mask.
 fn link_params(data: &Data, d: u32) -> u64 {
     let attrs = data.def(d).attributes();
-    if attrs.len() > 63 || !data.per_file || matches!(split_file(data, d), None | Some(SPLIT_COPY))
-    {
+    if attrs.len() > 63 {
         return 0;
     }
     attrs
@@ -88,186 +87,12 @@ fn link_params(data: &Data, d: u32) -> u64 {
 }
 
 /// The parameters of `d` that are store places in the form other files call, as a mask: each `&` of
-/// a plain value, or 0 where `d` has no such form.
+/// a plain value.  A `&text` place has an instance of its own (`parser/store_text.rs`).
 fn place_params(data: &Data, d: u32) -> u64 {
-    let places = link_params(data, d);
-    if places != 0 && carries_none(data, d) {
-        0
-    } else {
-        places
+    if !data.per_file || matches!(split_file(data, d), None | Some(SPLIT_COPY)) {
+        return 0;
     }
-}
-
-/// Has `d` no form that takes its links as store places ([`FACT_NO_PLACE_FORM`])?
-#[must_use]
-pub fn carries_none(data: &Data, d: u32) -> bool {
-    let places = link_params(data, d);
-    places != 0 && refuses(data, d, places, &mut std::collections::HashSet::new())
-}
-
-/// Can `d` not be written with the store places `places`: a link of it may name one of them and a
-/// variable, or it hands one on to a function that cannot take it?  A function value may run any
-/// function, so a place handed to one counts as well.
-fn refuses(
-    data: &Data,
-    d: u32,
-    places: u64,
-    asked: &mut std::collections::HashSet<(u32, u64)>,
-) -> bool {
-    if let Some(said) = placed_fact(data, d, FACT_NO_PLACE_FORM) {
-        return said.is_some();
-    }
-    let body = data.body(d);
-    if !asked.insert((d, places)) || *body.code() == Value::Null {
-        return false;
-    }
-    let links = Links::of(data, d, places);
-    if links.mixed {
-        return true;
-    }
-    let mut hit = false;
-    body.code().walk(&mut |v| {
-        if hit {
-            return;
-        }
-        match v {
-            Value::CallRef(_, args) => {
-                hit = args
-                    .iter()
-                    .any(|a| links.hands_place(data, body.variables(), a));
-            }
-            Value::Call(callee, args) => {
-                let attrs = data.def(*callee).attributes();
-                let mut handed = (0u64, 0u64);
-                for (i, (a, attr)) in args.iter().zip(attrs).enumerate().take(63) {
-                    if plain_link(&attr.typedef) {
-                        handed.0 |= 1 << i;
-                        if links.hands_place(data, body.variables(), a) {
-                            handed.1 |= 1 << i;
-                        }
-                    }
-                }
-                if handed.1 != 0 {
-                    // Between files every link of the callee is a place; within one, each that is.
-                    let apart = link_params(data, *callee);
-                    let near = data.def(d).position.file == data.def(*callee).position.file;
-                    let places = if apart == 0 || near { handed.1 } else { apart };
-                    hit = refuses(data, *callee, places, asked);
-                }
-            }
-            _ => {}
-        }
-    });
-    hit
-}
-
-/// What the links of one function name: links that take their place from one another name the
-/// same places, and stand in one group.
-struct Links {
-    group: Vec<u16>,
-    place: Vec<bool>,
-    mixed: bool,
-}
-
-impl Links {
-    fn of(data: &Data, d: u32, places: u64) -> Links {
-        let vars = data.body(d).variables();
-        let mut group: Vec<u16> = (0..vars.count()).collect();
-        let mut named: Vec<u16> = Vec::new();
-        data.body(d).code().walk(&mut |v| {
-            // (A plain value on the right is written through the link, and binds nothing.)
-            let Value::Set(var, value) = v else { return };
-            if !plain_link(vars.tp(*var)) || matches!(value.unspan(), Value::Var(_)) {
-                return;
-            }
-            let mut from = Vec::new();
-            if names_variable(data, vars, value, &mut from) {
-                named.push(*var);
-            }
-            for l in from {
-                let (old, new) = (group[l as usize], group[*var as usize]);
-                group
-                    .iter_mut()
-                    .filter(|g| **g == old)
-                    .for_each(|g| *g = new);
-            }
-        });
-        let mut place = vec![false; group.len()];
-        for (i, &a) in vars.arguments().iter().enumerate().take(64) {
-            if places & (1 << i) != 0 {
-                place[group[a as usize] as usize] = true;
-            } else if plain_link(vars.tp(a)) {
-                named.push(a);
-            }
-        }
-        let mixed = named.iter().any(|&v| place[group[v as usize] as usize]);
-        Links {
-            group,
-            place,
-            mixed,
-        }
-    }
-
-    /// Does the argument `a` name one of the handed places?
-    fn hands_place(&self, data: &Data, vars: &Function, a: &Value) -> bool {
-        let mut from = Vec::new();
-        names_variable(data, vars, a, &mut from);
-        from.iter()
-            .any(|&l| self.place[self.group[l as usize] as usize])
-    }
-}
-
-/// What the place expression `x` names: each link it goes through is added to `links`; true where
-/// it names a variable.
-fn names_variable(data: &Data, vars: &Function, x: &Value, links: &mut Vec<u16>) -> bool {
-    match x.unspan() {
-        Value::Var(v) => {
-            if plain_link(vars.tp(*v)) {
-                links.push(*v);
-            }
-            false
-        }
-        Value::Call(d, args) => {
-            let def = data.def(*d);
-            match def.name() {
-                "OpCreateStack" => true,
-                "OpVarRef" => args.iter().any(|a| names_variable(data, vars, a, links)),
-                _ if def.returned_ref && plain_link(def.returned()) => {
-                    let p = if def.returned_ref_param == u16::MAX {
-                        0
-                    } else {
-                        usize::from(def.returned_ref_param)
-                    };
-                    def.attributes()
-                        .get(p)
-                        .is_some_and(|a| plain_link(&a.typedef))
-                        && args
-                            .get(p)
-                            .is_some_and(|a| names_variable(data, vars, a, links))
-                }
-                _ => false,
-            }
-        }
-        Value::CallRef(f, args) => {
-            matches!(vars.tp(*f).base(), Type::Function(_, ret, ..) if plain_link(ret))
-                && args
-                    .iter()
-                    .filter(|a| names_variable(data, vars, a, links))
-                    .count()
-                    > 0
-        }
-        _ => false,
-    }
-}
-
-/// Why a call may not hand a store place to `d`, a function of another file.
-pub(crate) fn refused(data: &Data, d: u32) -> Option<String> {
-    (link_params(data, d) != 0 && carries_none(data, d)).then(|| {
-        format!(
-            "a field or an element handed to {} of another file, which names it and a variable by one link",
-            data.def(d).original_name()
-        )
-    })
+    link_params(data, d)
 }
 
 /// The C name of the form of `d` its file writes for the others, where there is one.
@@ -285,14 +110,6 @@ impl Cx<'_> {
         } else {
             0
         }
-    }
-
-    /// [`refused`], in a build of files apart.
-    pub(crate) fn place_refused(&self, d: u32) -> Option<String> {
-        self.split_units
-            .get()
-            .then(|| refused(self.data, d))
-            .flatten()
     }
 }
 
@@ -324,4 +141,190 @@ pub(crate) fn spill(rec: &str, vars: &[(Spilled, CType)]) -> Result<Spill, Strin
     }
     after.push(format!("loft_free_ref(cx, {rec});"));
     Ok(Spill { before, after })
+}
+
+/// Which variables and parameters of a function its links join: what one link names at one time
+/// or another, all of it a place in a store where any of it is.
+pub(crate) struct Links {
+    group: Vec<u16>,
+    /// The variables a link names, a tuple for its member.
+    named: Vec<u16>,
+    /// The members of tuples a link names as a field of a narrow type, which is not how the C
+    /// tuple holds them.
+    members: Vec<(u16, u16, Type)>,
+}
+
+/// A variable a link names, in a record of the form's own.
+pub(crate) enum Room {
+    /// The C variable lies there as it is.
+    Whole,
+    /// It is read and written as a field of its narrow type.
+    Field,
+    /// One member of the tuple does, and the tuple itself stays where it was.
+    Member(Member),
+}
+
+/// A member of a tuple that lies in a store as a field of its narrow type.
+pub(crate) struct Member {
+    pub i: u16,
+    get: &'static str,
+    set: &'static str,
+    min: String,
+}
+
+impl Member {
+    fn of(i: u16, tp: &Type, c: CType) -> Option<Member> {
+        let (get, set, min) = place_ops(tp, c)?;
+        let min = min.map_or(String::new(), |m| format!(", {}", super::body::c_long(m)));
+        Some(Member { i, get, set, min })
+    }
+
+    pub(crate) fn read(&self, place: &str) -> String {
+        format!("{}(cx, {place}, 0{})", self.get, self.min)
+    }
+
+    pub(crate) fn write(&self, place: &str, value: &str) -> String {
+        format!("{}(cx, {place}, 0{}, {value});", self.set, self.min)
+    }
+}
+
+/// Is the field of a store that a link to `tp` names the C value itself?
+fn lies_whole(tp: &Type, c: CType) -> bool {
+    NarrowSlot::of_type(tp).is_none() && (c == CType::Int || !matches!(tp.base(), Type::Integer(_)))
+}
+
+impl Links {
+    pub(crate) fn of(data: &Data, d: u32) -> Links {
+        let vars = data.body(d).variables();
+        let mut links = Links {
+            group: (0..vars.count()).collect(),
+            named: Vec::new(),
+            members: Vec::new(),
+        };
+        data.body(d).code().walk(&mut |v| {
+            let Value::Set(var, x) = v else { return };
+            if let Type::RefVar(tp) = vars.tp(*var).base()
+                && plain_link(vars.tp(*var))
+                && crate::scopes::link_set_repoints(data, vars, *var, x)
+            {
+                links.bind(data, vars, (*var, tp), x);
+            }
+        });
+        links
+    }
+
+    /// Link `to` takes its place from `x`: everything `x` may name is joined with it.
+    fn bind(&mut self, data: &Data, vars: &Function, to: (u16, &Type), x: &Value) {
+        let all = |w: &mut Self, args: &[Value]| {
+            for a in args {
+                w.bind(data, vars, to, a);
+            }
+        };
+        match x.unspan() {
+            Value::Var(v) if plain_link(vars.tp(*v)) => self.join(to.0, *v),
+            Value::Call(d, args) => {
+                let def = data.def(*d);
+                match (def.name(), args.as_slice()) {
+                    ("OpCreateStack", [Value::Var(v)]) => {
+                        self.join(to.0, *v);
+                        self.named.push(*v);
+                    }
+                    ("OpCreateStack", [Value::TupleGet(v, i)]) => {
+                        self.join(to.0, *v);
+                        if lies_whole(to.1, CType::Int) {
+                            self.named.push(*v);
+                        } else {
+                            self.members.push((*v, *i, to.1.clone()));
+                        }
+                    }
+                    ("OpVarRef", _) => all(self, args),
+                    _ if def.returned_ref && plain_link(def.returned()) => {
+                        let p = match def.returned_ref_param {
+                            u16::MAX => 0,
+                            p => usize::from(p),
+                        };
+                        all(self, args.get(p..=p).unwrap_or_default());
+                    }
+                    _ => {}
+                }
+            }
+            Value::CallRef(_, args) => all(self, args),
+            _ => {}
+        }
+    }
+
+    fn join(&mut self, a: u16, b: u16) {
+        let (old, new) = (self.group[b as usize], self.group[a as usize]);
+        for g in &mut self.group {
+            if *g == old {
+                *g = new;
+            }
+        }
+    }
+
+    /// The variables, and members of tuples, that need a room where the links `places` are places
+    /// in a store, each once.
+    pub(crate) fn rooms(
+        &self,
+        cx: &Cx,
+        vars: &Function,
+        shapes: &[CType],
+        places: &[u16],
+    ) -> Vec<(u16, Room)> {
+        let here = |v: u16| {
+            let of = |p: &u16| self.group[*p as usize] == self.group[v as usize];
+            places.iter().any(of)
+        };
+        let mut out: Vec<(u16, Room)> = Vec::new();
+        for &v in self.named.iter().filter(|&&v| here(v)) {
+            let c = shapes[v as usize];
+            if out.iter().any(|(o, _)| *o == v) {
+                continue;
+            }
+            if matches!(c, CType::Tuple(_)) || lies_whole(vars.tp(v), c) {
+                out.push((v, Room::Whole));
+            } else if place_ops(vars.tp(v), c).is_some() {
+                out.push((v, Room::Field));
+            }
+        }
+        for (v, i, tp) in self.members.iter().filter(|(v, ..)| here(*v)) {
+            let known = |(o, r): &(u16, Room)| o == v && matches!(r, Room::Member(m) if m.i == *i);
+            if out.iter().any(known) {
+                continue;
+            }
+            if let CType::Tuple(id) = shapes[*v as usize]
+                && let Some(c) = cx.tuple_shapes(id).get(*i as usize)
+                && let Some(m) = Member::of(*i, tp, *c)
+            {
+                out.push((*v, Room::Member(m)));
+            }
+        }
+        out
+    }
+}
+
+impl Cx<'_> {
+    /// The store places a call hands `d`, which is handed `places` of its parameters so: all of
+    /// them where its body is not `seen`, and else those its links join with one of `places`.
+    pub(crate) fn places_handed(&self, d: u32, places: u64, seen: bool) -> u64 {
+        let form = self.place_form(d);
+        if places == 0 || (form != 0 && !seen) {
+            return places | form;
+        }
+        let params = link_params(self.data, d);
+        if params & !places == 0 {
+            return places;
+        }
+        let mut memo = self.place_joins.borrow_mut();
+        let joins = memo.entry(d).or_insert_with(|| {
+            let links = Links::of(self.data, d);
+            let args = self.data.body(d).variables().arguments();
+            args.iter().map(|&a| links.group[a as usize]).collect()
+        });
+        let in_mask = |m: u64, i: usize| i < 64 && m >> i & 1 != 0;
+        (0..joins.len())
+            .filter(|&i| in_mask(params, i))
+            .filter(|&i| (0..joins.len()).any(|o| in_mask(places, o) && joins[o] == joins[i]))
+            .fold(places, |m, i| m | 1 << i)
+    }
 }

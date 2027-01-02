@@ -13,13 +13,15 @@
 // function stands in writes it, whether or not a call is known there.  A caller that hands a
 // variable beside a field puts that variable in a record of its own for the call (`spill`), and
 // releases that record itself, always.
+//
+// A link of the function itself is a place too where it names such a parameter, and a variable
+// it also names lies in a record of the form's own (`cgen_room`).
 
 use cgen_names;
 use cgen_seen;
 use cgen_types;
 use cgen_units;
 use ir;
-use opt_mixed_link;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -76,7 +78,7 @@ pub fn narrow_link_ops(t: ir::TypeT) -> text {
 // The C functions that read and write a place of type `tp`, `get,set,min`, the `min` empty where
 // they take none: what `cgen_fn::link_access` reads and writes a link through.  "" for a type
 // of no such place.
-fn place_ops(tp: ir::TypeT, shape: text) -> text {
+pub fn place_ops(tp: ir::TypeT, shape: text) -> text {
   nw = narrow_link_ops(tp);
   if nw != "" {
     parts = nw.split(',');
@@ -103,16 +105,10 @@ fn place_ops(tp: ir::TypeT, shape: text) -> text {
   }
 }
 
-// The parameters that are store places in the form of `d` its file writes for the others, as a
-// mask, or 0 for no such form.  A `&text` place has an instance of its own (`@st`).  A function with a
-// link that names a handed place and a variable has none (`opt_mixed_link`).
-pub fn form(x: Cx, d: integer) -> integer {
-  attrs = x.b.data.definitions[d]!.attributes;
-  if !x.split_units || !x.per_file || len(attrs) > 63 {
-    return 0;
-  }
-  file = cgen_seen::split_file(x, d);
-  if file == null || file! == cgen_units::SPLIT_COPY {
+// The `&` parameters of a plain value of `d`, as a mask.
+pub fn link_params(b: ir::Bundle, d: integer) -> integer {
+  attrs = b.data.definitions[d]!.attributes;
+  if len(attrs) > 63 {
     return 0;
   }
   mask = 0;
@@ -125,16 +121,14 @@ pub fn form(x: Cx, d: integer) -> integer {
       mask = mask | (1 << a#index);
     }
   }
-  if mask == 0 || opt_mixed_link::carries_none(x.b, d) { 0 } else { mask }
+  mask
 }
 
-// Why a call may not hand a store place to `d`, a function of another file; "" where it may.
-pub fn refused(x: Cx, d: integer) -> text {
-  file = cgen_seen::split_file(x, d);
-  if !x.split_units || !x.per_file || file == null || file! == cgen_units::SPLIT_COPY || !opt_mixed_link::carries_none(x.b, d) {
-    return "";
-  }
-  "a field or an element handed to {cgen_names::original_name(x.b.data.definitions[d]!)} of another file, which names it and a variable by one link"
+// The parameters that are store places in the form of `d` its file writes for the others, as a
+// mask, or 0 for no such form.  A `&text` place has an instance of its own (`@st`).
+pub fn form(x: Cx, d: integer) -> integer {
+  file = if x.split_units && x.per_file { cgen_seen::split_file(x, d) } else { null };
+  if file == null || file! == cgen_units::SPLIT_COPY { 0 } else { link_params(x.b, d) }
 }
 
 // The twin of `d` with the store places `places`.
