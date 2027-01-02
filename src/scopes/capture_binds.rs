@@ -28,7 +28,7 @@
 
 use super::closure_keep::OnlyCalled;
 use super::loop_names::{mentioned, rename_all};
-use crate::data::{Data, Deps, Type, Value};
+use crate::data::{Data, Deps, Type, Value, v_block};
 use crate::variables::Function;
 
 /// Cut each captured droppable vector's life at its closures, in the bodies `fresh` names.
@@ -52,6 +52,9 @@ pub(super) fn bind_apart(data: &mut Data, fresh: &[u32]) {
         }
         let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let mut vars = data.bodies[d as usize].variables.clone();
+        // A rebind whose value ends in the local itself is no start of another life: what its block
+        // binds and hands up is the local behind the cut (`v = { v = mk(2); v }`).
+        super::own_tail::as_statements(&mut code, &vars, data);
         let mut minted = Vec::new();
         for q in asked {
             at_home(&mut code, q, &mut vars, data, &mut minted);
@@ -155,6 +158,13 @@ fn cut(ops: &mut Vec<Value>, q: u16, vars: &mut Function, data: &Data, minted: &
         k += 1;
         vars.depend(q, w);
     }
+    if let Some(j) = (k + 1..ops.len()).find(|&j| binds_in(&ops[j], q))
+        && !rebinds(&ops[j], q)
+        && !crate::env_once!(std::env::var_os("LOFT_NO_PATH_REBIND_OWNER").is_some())
+    {
+        owned_from(ops, j, q, vars, data);
+        return;
+    }
     let Some(j) = (k + 1..ops.len()).find(|&j| rebinds(&ops[j], q)) else {
         return;
     };
@@ -171,6 +181,88 @@ fn cut(ops: &mut Vec<Value>, q: u16, vars: &mut Function, data: &Data, minted: &
     // One name, one place in the order the scope releases its locals in: where it was declared.
     if let Some(first) = ops.iter().position(|op| names(op, q)) {
         ops.insert(first, Value::Set(r, Box::new(Value::Null)));
+    }
+}
+
+/// Statement `j` is the first behind the closure that gives `q` another value, and does so on some
+/// paths only: in an arm, or in a loop.  Where it does not, the name still has the store the
+/// closure's record owns, so the name owns nothing from there on.  What a rebind makes is a local
+/// `o`'s, and the name views it: `if c { q = f(2) }` is `r = q; if c { o = f(2); r = o }`.
+fn owned_from(ops: &mut Vec<Value>, j: usize, q: u16, vars: &mut Function, data: &Data) {
+    if viewed_across(ops, j, q, vars) {
+        return;
+    }
+    let only = OnlyCalled::new(data, vars);
+    let later = ops[j..].iter().any(|op| captures(op, q, data));
+    if later && !stays(&ops[j..], q, data, &only) {
+        return;
+    }
+    let mut rest = ops.split_off(j);
+    let r = apart(&mut rest, q, vars, data);
+    if later {
+        let tp = vars.tp(r).clone();
+        let lent = vars.add_temp_var(&format!("{LENT}{}", vars.count()), &tp);
+        vars.set_captured(lent);
+        lend(&mut rest, r, lent, vars, data);
+    }
+    let o = vars.copy_variable(r);
+    vars.clear_captured(o);
+    owner_binds_list(&mut rest, r, o, vars, data);
+    // On some path the closure's record owns what the name views: to copy it on stays refused.
+    vars.set_captured(r);
+    let tp = vars.tp(r).with_deps(&Deps::frame(vec![q, o]));
+    vars.set_type(r, tp);
+    if let Some(b) = last_producer(ops, q, vars, data) {
+        vars.depend(q, b);
+    }
+    ops.push(Value::Set(r, Box::new(Value::Var(q))));
+    ops.append(&mut rest);
+    if let Some(first) = ops.iter().position(|op| names(op, q)) {
+        ops.insert(first, Value::Set(o, Box::new(Value::Null)));
+    }
+}
+
+/// Each bind of the name `r` in `n` fills its owner `o`, and `r` views it from there on.  A literal is
+/// filled by the statements behind its bind, which are the owner's too.
+fn owner_binds(n: &mut Value, r: u16, o: u16, vars: &Function, data: &Data) {
+    let n = n.unspan_mut();
+    if let Value::Set(v, value) = n
+        && *v == r
+    {
+        owner_binds(value, r, o, vars, data);
+        *v = o;
+        let bind = std::mem::replace(n, Value::Null);
+        let named = Value::Set(r, Box::new(Value::Var(o)));
+        *n = v_block(vec![bind, named], Type::Void, "owned bind");
+        return;
+    }
+    if let Value::Block(bl) | Value::Loop(bl) = n {
+        owner_binds_list(&mut bl.operators, r, o, vars, data);
+    } else if let Value::Insert(ops) = n {
+        owner_binds_list(ops, r, o, vars, data);
+    } else {
+        n.for_each_child_mut(&mut |c| owner_binds(c, r, o, vars, data));
+    }
+}
+
+fn owner_binds_list(ops: &mut Vec<Value>, r: u16, o: u16, vars: &Function, data: &Data) {
+    let mut i = 0;
+    while i < ops.len() {
+        if let Value::Set(v, value) = ops[i].unspan_mut()
+            && *v == r
+        {
+            owner_binds(value, r, o, vars, data);
+            *v = o;
+            let end = i + behind_last_bind(&ops[i..], o, vars, data).unwrap_or(1);
+            for op in &mut ops[i + 1..end] {
+                rename_all(op, r, o);
+            }
+            ops.insert(end, Value::Set(r, Box::new(Value::Var(o))));
+            i = end + 1;
+        } else {
+            owner_binds(&mut ops[i], r, o, vars, data);
+            i += 1;
+        }
     }
 }
 
@@ -388,9 +480,9 @@ pub(super) fn lending_records(data: &Data, function: &Function, code: &Value) ->
 /// own local, which no closure captures and which has the same name, or lent it under [`LENT`]?
 /// The scan gives a view a variable per scope, so its own `captured` mark is not asked.
 fn is_lent(function: &Function, q: u16) -> bool {
+    let named = function.label(q).starts_with(LENT);
     matches!(function.tp(q).depend()[..], [p] if p != q
-        && !function.is_captured(p)
-        && (function.name(p) == function.name(q) || function.label(q).starts_with(LENT)))
+        && (named || !function.is_captured(p) && function.name(p) == function.name(q)))
 }
 
 /// What the views of [`lent_until`] are called.
@@ -546,7 +638,9 @@ fn apart(ops: &mut [Value], q: u16, vars: &mut Function, data: &Data) -> u16 {
     } else {
         vars.clear_captured(p);
     }
-    let deps = vars.tp(q).depend();
+    // (A list an arm leaves as it was names itself there: that is no store of its own.)
+    let mut deps = vars.tp(q).depend();
+    deps.retain(|&d| d != q);
     let (here, there): (Vec<u16>, Vec<u16>) = deps
         .iter()
         .partition(|&&d| ops.iter().any(|op| names(op, d)));
