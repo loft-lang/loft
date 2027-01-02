@@ -883,8 +883,9 @@ impl Scopes<'_> {
         if is_return
             && ret_var != u16::MAX
             && (ret_var as usize) < function.count() as usize
+            // (`S?` is the same record as `S`, `@FR-L-Null`.)
             && matches!(
-                function.tp(ret_var),
+                function.tp(ret_var).base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             )
         {

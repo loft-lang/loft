@@ -24,6 +24,7 @@
 //! new value loses that write back; the ones in front of it keep theirs.  Where only some paths
 //! gave the place its new value, the write back goes through a view of the text's slot, which
 //! those paths point at a cell of its own ([`write_through_places`]).
+use super::closure_reach::ClosureReach;
 use super::disturbance::{
     Disturbance, disturbance_site, disturbance_via, report_materialised_view,
 };
@@ -132,7 +133,7 @@ fn bound_after(node: &Value, v: u16, bound: bool, early: &mut bool) -> (bool, bo
 
 /// Is `v` a capture that views a heap place?  A scalar and a `text` one hold their value.
 pub(super) fn views_a_place(function: &Function, v: u16) -> bool {
-    (function.pattern_captures.contains(&v) || function.label(v).starts_with("_mv_"))
+    function.is_capture(v)
         && matches!(
             function.tp(v).base(),
             Type::Reference(..)
@@ -435,24 +436,20 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
     let removed = super::disturbance::removed_params_map(data);
     let disturbed = crate::keys::callee_disturb_enabled()
         .then(|| super::disturbance::nulled_params_map(data, Some(database)));
+    let builders = crate::closure_frame::builders_summary(data);
+    let closures = disturbed
+        .as_ref()
+        .and_then(|found| ClosureReach::of(data, found));
     let mut plans: Vec<(u32, CaptureKeeps)> = Vec::new();
     for d in candidates {
         crate::data::checkpoint_def("parse/reshape-refusals/capture-keeps", data, d);
-        let def = data.def(d);
-        let def_body = data.body(d);
-        let found = ViewWalk::capture_keeps(
-            &def_body.code,
-            &def_body.variables,
-            data,
-            &removed,
-            disturbed.as_ref(),
-            database,
-            def.position.line,
-        );
+        let callees = (&removed, disturbed.as_ref(), closures.as_ref());
+        let found = ViewWalk::capture_keeps(data, d, callees, database);
         if !found.confirmed.is_empty() || !found.past.is_empty() || !found.grouped.is_empty() {
             plans.push((d, found));
         }
     }
+    drop(builders);
     for (d, mut found) in plans {
         let mut plan = write_through_places(data, d, &found);
         if !found.past.is_empty() {

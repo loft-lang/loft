@@ -3,8 +3,8 @@
 # Pinned by `LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts -- --ignored`;
 # read by tests/frontend_counts.rs, which fails when a count passes its pin by over 2 %.
 linux-debug	medium	968500
-linux-debug	stdlib	286838
+linux-debug	stdlib	292937
 linux-debug	tiny	26152
 linux-release	medium	968500
-linux-release	stdlib	286838
+linux-release	stdlib	292937
 linux-release	tiny	26152

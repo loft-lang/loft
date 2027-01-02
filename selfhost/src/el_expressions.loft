@@ -1933,7 +1933,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
       // (…and a join of a nullable local and a parameter, `if sub != null { sub } else { n }`: no
       // one borrow names both, so each arm is copied where it is present.)
-      if built == null && !was_null_tail && result is TyOptional && (el_ir_ask::body_tail(code) is NdIf || match el_ir_ask::body_tail(code) { NdBlock { block: mjb } => mjb[0].name == "match" || mjb[0].name == "scalar_match", _ => false }) {
+      if built == null && !was_null_tail && result is TyOptional && (el_ir_ask::body_tail(code) is NdIf || match el_ir_ask::body_tail(code) { NdBlock { block: mjb } => mjb[0].name == "ncc" || mjb[0].name == "match" || mjb[0].name == "scalar_match", _ => false }) {
         built = el_materialize::materialize_if_tail(e, vars, code, rb, result, mixed: true);
         if_copied = built != null;
       }
@@ -3836,8 +3836,9 @@ fn fresh_bind_site(e: el::El, vars: el_vars::Vars, p: integer, inner: ir::Node) 
 // buffer, which it delivers into), or any vector a call through a function value answers by
 // value, which is always in the buffer the call hands it (`@PLN239` P4 S7); null otherwise.
 fn fresh_vector_result(e: el::El, vars: el_vars::Vars, inner: ir::Node) -> ir::TypeT? {
-  // (A call through a captured value is the last operator of the block that reads the capture.)
-  called = match el_ir::unspan(inner) { NdBlock { block: cb } => if cb[0].name == "captured_fn_ref_call" && len(cb[0].operators) > 0 { el_ir::unspan(cb[0].operators[-1]!) } else { el_ir::unspan(inner) }, _ => el_ir::unspan(inner) };
+  // (A call through a captured value is the last operator of the block that reads the capture, one
+  // through a field, an element or a link that of the block that holds the function value.)
+  called = match el_ir::unspan(inner) { NdBlock { block: cb } => if (cb[0].name == "captured_fn_ref_call" || cb[0].name == "fn_call_tmp" || cb[0].name == "fnlink") && len(cb[0].operators) > 0 { el_ir::unspan(cb[0].operators[-1]!) } else { el_ir::unspan(inner) }, _ => el_ir::unspan(inner) };
   match called {
     NdCall { def_nr: d, args: cargs } => {
       hidden = len([for a in cargs if match el_ir::unspan(a) { NdVar { n: b } => b >= 0 && b < len(vars.vars) && vars.vars[b].caller_hidden_buf, _ => false } { 1 }]) > 0;

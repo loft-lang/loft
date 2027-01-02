@@ -139,13 +139,14 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT
 
 // `plain_literal` (`@FR-H-Move`): a literal for a `T?` slot is built as the slot's own record, tag and
 // payload (`NullableSome`).  Where the payload is taken out of that record again — an arm of a choice, a
-// slot whose payload has a home of its own (`el_layout_ask::payload_has_home`) — and it has a hook to run, the
-// literal is built as the plain record it is instead: the write then moves that record, where a payload
-// read out of the wrapper stayed the wrapper's to release as well.  Null for anything else.
+// slot whose payload has a home of its own (`el_layout_ask::payload_has_home`) — the literal is built
+// as the plain record it is instead: the write then moves that record, where a payload read out of the
+// wrapper stayed the wrapper's to release as well (and ran its hook there).  Null for anything else.
+// `LOFT_PLAIN_LITERAL_HOOKS_ONLY=1` does so only for a type with a hook.
 pub fn plain_literal(e: el::El, vars: el_vars::Vars, syn: integer, value: ir::Node) -> ir::Node? {
   sd = el_types::nullable_payload(e, syn);
   ops = match el_ir::unspan(value) { NdBlock { block } => if block[0].name == "NullableSome" { block[0].operators } else { return null; }, _ => return null };
-  if e.first_pass || len(ops) < 4 || !scope_join_rewrite::child_write_moves() || !el_types::owns_droppable(e, sd, []) {
+  if e.first_pass || len(ops) < 4 || !scope_join_rewrite::child_write_moves() || (!el_types::owns_droppable(e, sd, []) && env_variable("LOFT_PLAIN_LITERAL_HOOKS_ONLY") != null) {
     return null;
   }
   wrapper = match el_ir::unspan(ops[-1]!) { NdVar { n: w } => w, _ => return null };

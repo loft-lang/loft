@@ -1,0 +1,440 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a closure captured, and which function a function value is (`@FR-L-CapHeap`,
+// `@FR-L-CapWrite`): asked by the walk that ends a pattern's capture (`scope_closure_reach`).
+//
+// In a closure the values of the function around it are fields of the closure's record; a `Frame`
+// gives each of them a variable number of its own, so one walk answers for a function and for a
+// closure in it.
+// @I58 — Parser (two-pass recursive descent to IR): what a closure captured.
+use ir;
+use el_ir;
+use own;
+use ir_pass_tree;
+use scope_fn;
+use scope_call_writes;
+use tells_copy;
+
+// A function's code with every capture read as a variable: the one at `captures[i]` of the
+// closure's record is number `count + i`.
+pub struct Frame {
+  pub def_nr: integer,
+  pub count: integer,
+  pub closure: integer,
+  pub captures: vector<integer>,
+  pub code: ir::Node
+}
+
+// What one build of a closure puts into a field of its record.
+pub struct Fill { pub off: integer, pub value: ir::Node }
+
+pub struct Build { pub around: Frame, pub fills: vector<Fill> }
+
+// The closures a piece of code runs or hands on: the function values it names, and the function
+// fields it reads (the record and the field's offset).
+pub struct Run {
+  pub names: vector<integer>,
+  pub places: vector<ir::Node>,
+  pub offsets: vector<integer>
+}
+
+// The functions a function value may be, and whether it may be one that nothing here names: a
+// parameter, an element of a list, the answer of a call.
+pub struct Functions { pub known: vector<integer>, pub unknown: boolean }
+
+// What the parameter `param` of a function is given.
+pub struct Given { pub param: integer, pub held: Functions }
+
+pub struct FieldAt { pub place: ir::Node, pub off: integer }
+
+pub fn add(into: vector<integer>, v: integer) {
+  if !into.contains(v) {
+    into += [v];
+  }
+}
+
+pub fn add_all(into: vector<integer>, vs: vector<integer>) {
+  for v in vs {
+    add(into, v);
+  }
+}
+
+pub fn is_function(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction
+}
+
+pub fn is_link(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyRefVar
+}
+
+// The locals an expression names; a tuple member names its tuple.
+pub fn vars_in(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdVar { n: v } => add(out, v),
+    NdTupleGet { var } => add(out, var),
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    vars_in(c, out);
+  }
+}
+
+// The place and the offset of a call of `op` on a field (`op(place, off, …)`).
+pub fn field_of(b: ir::Bundle, n: ir::Node, op: text) -> FieldAt? {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if len(args) >= 2 && b.data.definitions[def_nr]!.name == op {
+      match el_ir::unspan(args[1]!) {
+        NdInt { n: off } => { return FieldAt { place: el_ir::unspan(args[0]!), off: off }; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  null
+}
+
+pub fn is_var(n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) { NdVar { n: x } => x == v, _ => false }
+}
+
+pub fn frame_of(b: ir::Bundle, def_nr: integer) -> Frame {
+  def_body = b.data.bodies[def_nr]!;
+  closure = -1;
+  for x in def_body.variables.variables {
+    if own::label_of(x) == "__closure" {
+      closure = x#index;
+      break;
+    }
+  }
+  fr = Frame { def_nr: def_nr, count: len(def_body.variables.variables), closure: closure, captures: [], code: ir::NdNull };
+  fr.code = with_captures_named(b, fr, def_body.code[0] ?? ir::NdNull);
+  fr
+}
+
+pub fn with_captures_named(b: ir::Bundle, fr: Frame, n: ir::Node) -> ir::Node {
+  if fr.closure < 0 {
+    return n;
+  }
+  get = field_of(b, n, "OpGetDbRef");
+  if get != null && is_var(get!.place, fr.closure) {
+    return ir::NdVar { n: capture_slot(fr, get!.off) };
+  }
+  put = field_of(b, n, "OpSetDbRef");
+  if put != null && is_var(put!.place, fr.closure) {
+    slot = capture_slot(fr, put!.off);
+    kids = scope_fn::children(el_ir::unspan(n));
+    return ir::NdSet { var: slot, inner: with_captures_named(b, fr, kids[2] ?? ir::NdNull) };
+  }
+  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { with_captures_named(b, fr, c) }])
+}
+
+fn capture_slot(fr: Frame, off: integer) -> integer {
+  add(fr.captures, off);
+  capture(fr, off)
+}
+
+// The number the capture at `off` goes by, -1 where no code of the frame names it.
+pub fn capture(fr: Frame, off: integer) -> integer {
+  for o in fr.captures {
+    if o == off {
+      return fr.count + o#index;
+    }
+  }
+  -1
+}
+
+// Is `Set(v, rhs)` a write through the link `v`, not a bind of it?
+pub fn writes_through_link(b: ir::Bundle, f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
+  is_link(f, v) && !scope_fn::link_set_repoints(b, f, v, rhs)
+}
+
+// The values `code` binds to `v`.
+pub fn binds_of(b: ir::Bundle, f: ir::Function, code: ir::Node, v: integer, out: vector<ir::Node>) {
+  match code {
+    NdSet { var, inner } => if var == v && !writes_through_link(b, f, v, inner) {
+      out += [inner];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(code) {
+    binds_of(b, f, c, v, out);
+  }
+}
+
+// The places the variable `v` was made a name of, in `body` or else in the whole function: none
+// for a plain bind, which copies.
+pub fn named_by(b: ir::Bundle, fr: Frame, f: ir::Function, v: integer, body: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  if v < 0 || v >= fr.count {
+    return out;
+  }
+  given: vector<ir::Node> = [];
+  binds_of(b, f, body, v, given);
+  if len(given) == 0 {
+    binds_of(b, f, fr.code, v, given);
+  }
+  for rhs in given {
+    if !scope_fn::is_plain_bind(f, v, rhs) {
+      add_all(out, scope_call_writes::arg_roots(b, rhs));
+    }
+  }
+  out
+}
+
+// `names` with every place one of them was made a name of.
+pub fn with_places(b: ir::Bundle, fr: Frame, f: ir::Function, names: vector<integer>) -> vector<integer> {
+  out = [for v in names { v }];
+  at = 0;
+  #ends "a function has finitely many variables, and each enters the list once"
+  while at < len(out) {
+    add_all(out, named_by(b, fr, f, out[at]!, fr.code));
+    at += 1;
+  }
+  out
+}
+
+fn not_known() -> Functions {
+  Functions { known: [], unknown: true }
+}
+
+pub fn join(into: Functions, other: Functions) {
+  add_all(into.known, other.known);
+  into.unknown = into.unknown || other.unknown;
+}
+
+// The functions the value `n` may be.
+pub fn functions(b: ir::Bundle, by: Builders, fr: Frame, f: ir::Function, n: ir::Node, given: vector<Given>, seen: vector<integer>) -> Functions {
+  lambda = tells_copy::built_lambda(n, len(b.data.definitions));
+  if lambda >= 0 {
+    return Functions { known: [lambda], unknown: false };
+  }
+  match el_ir::unspan(n) {
+    NdNull => Functions { known: [], unknown: false },
+    // One that captures nothing is its number.
+    NdInt { n: d } => Functions { known: [for x in [d] if x >= 0 { x }], unknown: false },
+    NdFnRef { def_nr } => Functions { known: [for x in [def_nr] if x >= 0 { x }], unknown: false },
+    NdVar { n: v } => named_functions(b, by, fr, f, v, given, seen),
+    NdFnRefDnr { n: v } => named_functions(b, by, fr, f, v, given, seen),
+    NdIf { t: yes, f: no } => {
+      all = functions(b, by, fr, f, yes, given, seen);
+      join(all, functions(b, by, fr, f, no, given, seen));
+      all
+    },
+    NdInsert { items } => functions(b, by, fr, f, items[-1] ?? return not_known(), given, seen),
+    NdBlock { block } => if block[0]!.name == "fn_ref_field_read" {
+      run = Run { names: [], places: [], offsets: [] };
+      collect(b, f, n, run);
+      if len(run.places) == 0 {
+        return not_known();
+      }
+      field_functions(b, by, fr, f, FieldAt { place: run.places[0], off: run.offsets[0]! }, seen)
+    } else {
+      functions(b, by, fr, f, block[0]!.operators[-1] ?? return not_known(), given, seen)
+    },
+    NdCall => field_functions(b, by, fr, f, field_of(b, n, "OpGetInt4") ?? return not_known(), seen),
+    _ => not_known()
+  }
+}
+
+// The functions the variable `v` may be: what the caller gave for a parameter, else every value the
+// function binds to it.  `seen` holds the variables asked before, each with its function's number.
+pub fn named_functions(b: ir::Bundle, by: Builders, fr: Frame, f: ir::Function, v: integer, given: vector<Given>, seen: vector<integer>) -> Functions {
+  if v >= fr.count || scope_fn::is_argument(f, v) {
+    for g in given {
+      if g.param == v {
+        return g.held;
+      }
+    }
+    return not_known();
+  }
+  key = (fr.def_nr << 20) + v;
+  all = Functions { known: [], unknown: false };
+  if seen.contains(key) {
+    return all;
+  }
+  seen += [key];
+  bound: vector<ir::Node> = [];
+  binds_of(b, f, fr.code, v, bound);
+  if len(bound) == 0 {
+    return not_known();
+  }
+  for x in bound {
+    join(all, functions(b, by, fr, f, x, given, seen));
+  }
+  all
+}
+
+fn put_functions(b: ir::Bundle, by: Builders, fr: Frame, f: ir::Function, n: ir::Node, at: FieldAt, seen: vector<integer>, all: Functions) -> boolean {
+  put = false;
+  match n {
+    NdCall { args } => if len(args) == 3 && el_ir::unspan(args[2]!) is NdFnRefDnr {
+      to = field_of(b, n, "OpSetInt4");
+      if to != null && to!.off == at.off && el_ir::nodes_equal_unspanned(to!.place, at.place) {
+        join(all, functions(b, by, fr, f, args[2]!, [], seen));
+        put = true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    put = put_functions(b, by, fr, f, c, at, seen, all) || put;
+  }
+  put
+}
+
+// The functions the field `at` may hold: what this function puts there, or, for a capture, what the
+// function that built the closure put into the closure's record.
+pub fn field_functions(b: ir::Bundle, by: Builders, fr: Frame, f: ir::Function, at: FieldAt, seen: vector<integer>) -> Functions {
+  all = Functions { known: [], unknown: false };
+  put = put_functions(b, by, fr, f, fr.code, at, seen, all);
+  whole = is_var(at.place, fr.closure);
+  // The mark of a question asked of the functions around: one on its way ends here.
+  asked = -1 - fr.def_nr;
+  if (whole || names_a_capture(fr, at.place)) && !seen.contains(asked) {
+    deeper = [for s in seen { s }] + [asked];
+    for bd in builds_of(b, by, fr.def_nr) {
+      put = true;
+      around = b.data.bodies[bd.around.def_nr]!.variables;
+      if whole {
+        held = not_known();
+        for x in bd.fills {
+          if x.off == at.off {
+            held = functions(b, by, bd.around, around, x.value, [], deeper);
+            break;
+          }
+        }
+        join(all, held);
+      } else {
+        there = FieldAt { place: as_filled(fr, bd.fills, at.place), off: at.off };
+        join(all, field_functions(b, by, bd.around, around, there, deeper));
+      }
+    }
+  }
+  if put { all } else { not_known() }
+}
+
+fn add_field(run: Run, at: FieldAt) {
+  for p in run.places {
+    if run.offsets[p#index] == at.off && el_ir::nodes_equal_unspanned(p, at.place) {
+      return;
+    }
+  }
+  run.places += [at.place];
+  run.offsets += [at.off];
+}
+
+pub fn collect(b: ir::Bundle, f: ir::Function, n: ir::Node, run: Run) {
+  match n {
+    NdCallRef { var } => add(run.names, var),
+    NdFnRefDnr { n: v } => add(run.names, v),
+    NdVar { n: v } => if is_function(f, v) {
+      add(run.names, v);
+    },
+    NdCall => {
+      at = field_of(b, n, "OpGetInt4");
+      if at != null {
+        add_field(run, at!);
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect(b, f, c, run);
+  }
+}
+
+pub fn names_a_capture(fr: Frame, n: ir::Node) -> boolean {
+  vs: vector<integer> = [];
+  vars_in(n, vs);
+  for v in vs {
+    if v >= fr.count {
+      return true;
+    }
+  }
+  false
+}
+
+// `n` with each capture of `fr` written as what the function around it put there.
+pub fn as_filled(fr: Frame, fills: vector<Fill>, n: ir::Node) -> ir::Node {
+  match n {
+    NdVar { n: v } => if v >= fr.count {
+      for x in fills {
+        if x.off == fr.captures[v - fr.count] {
+          return el_ir::unspan(x.value);
+        }
+      }
+    },
+    _ => {}
+  }
+  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { as_filled(fr, fills, c) }])
+}
+
+fn builds_in(b: ir::Bundle, n: ir::Node, lambda: integer, out: vector<ir::Node>) {
+  if tells_copy::built_lambda(n, len(b.data.definitions)) == lambda {
+    out += [el_ir::unspan(n)];
+    return;
+  }
+  for c in scope_fn::children(n) {
+    builds_in(b, c, lambda, out);
+  }
+}
+
+// The functions that build the closure of `lambda`.
+struct BuiltIn { lambda: integer, around: vector<integer> }
+
+// Per closure, the functions that build it: read from the program once, for every question after.
+pub struct Builders { by: hash<BuiltIn[lambda]> }
+
+pub fn no_builders() -> Builders {
+  Builders { by: [] }
+}
+
+pub fn builders(b: ir::Bundle) -> Builders {
+  out = no_builders();
+  for code in b.data.bodies {
+    if len(code.code) > 0 {
+      note_builds(b, code.code[0]!, code#index, out);
+    }
+  }
+  out
+}
+
+fn note_builds(b: ir::Bundle, n: ir::Node, around: integer, out: Builders) {
+  lambda = tells_copy::built_lambda(n, len(b.data.definitions));
+  if lambda >= 0 {
+    known = &out.by[lambda];
+    if known == null {
+      out.by += [BuiltIn { lambda: lambda, around: [around] }];
+    } else if !known.around.contains(around) {
+      known.around += [around];
+    }
+  }
+  for c in scope_fn::children(n) {
+    note_builds(b, c, around, out);
+  }
+}
+
+// Every build of the closure of `lambda`, in whatever function it stands.
+pub fn builds_of(b: ir::Bundle, by: Builders, lambda: integer) -> vector<Build> {
+  out: vector<Build> = [];
+  known = by.by[lambda] ?? return out;
+  for d in known.around {
+    fr = frame_of(b, d);
+    found: vector<ir::Node> = [];
+    builds_in(b, fr.code, lambda, found);
+    for built in found {
+      fills: vector<Fill> = [];
+      for op in scope_fn::children(built) {
+        for name in ["OpSetDbRef", "OpSetInt4"] {
+          at = field_of(b, op, name);
+          if at != null {
+            fills += [Fill { off: at!.off, value: scope_fn::children(el_ir::unspan(op))[2] ?? ir::NdNull }];
+          }
+        }
+      }
+      out += [Build { around: fr, fills: fills }];
+    }
+  }
+  out
+}

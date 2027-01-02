@@ -10,6 +10,7 @@ use el_constant_place;
 use ir;
 use syntax::*;
 use el;
+use call_groups;
 use el_ir;
 use el_vars;
 use el_types;
@@ -2464,6 +2465,12 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   rows = if v >= 0 && made_tup { el_ex_base::tuple_vector_rows(e, in_t, n, vars.annotated.contains(v)) } else if v >= 0 { vector_rows(e, in_t, n, vars.annotated.contains(v)) } else { field_rows(dest) };
   if e.first_pass {
+    // (No code of it reaches the body, and a call in it may close a circle: `settle_circle_returns`.)
+    call_groups::note_calls(x.code, e.context, e.circles.noted);
+    call_groups::note_calls(b.code, e.context, e.circles.noted);
+    if fc != null {
+      call_groups::note_calls(fc!, e.context, e.circles.noted);
+    }
     return ex(ir::NdNull, if v >= 0 && (as_value || tells_type) { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }
   if v >= 0 && !made_tup {

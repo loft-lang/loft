@@ -164,14 +164,9 @@ pub fn get_free_vars(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, to_
     // The hook is guarded where the return hands the witnessed record out (`unless_moved`).
     w = scope_state::get(s.owner_witness, v);
     if w >= 0 {
-      // @FR-L-CapOwn, loft#1464 — a witnessed local a closure record adopted under a CONDITIONAL
-      // build: released unless the record was built, by identity against the witness.
-      if scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
-        records = scope_capture_leave::owning_record_locals(s, b, f, s.capture_build_backing, v);
-        if len(records) > 0 {
-          guarded += [scope_capture_builds::free_unless_record_built(s, v, records, w, null)];
-        }
-      }
+      // @FR-L-CapOwn — a closure built on a path takes the store from the witness there
+      // (`built_here`), so on a run that skips the build the witness still names it, and a value the
+      // local got later is its buffer's.  The local owes nothing of its own.
       ls += [scope_witness::release_witness(s, w, unless_moved(s, b, delivered, w, scope_drops::witness_hook(s, b, f, v, w)))];
       continue;
     }
@@ -616,7 +611,7 @@ fn fnref_release(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, v: inte
         }
       }
       if named.known && !(named.answered && len(named.records) > 0) {
-        release = scope_capture_builds::free_unless_record_built(s, v, records, -1, hook);
+        release = scope_capture_builds::free_unless_record_built(s, v, records, hook);
         guarded += [if any_of { release_each(s, b, f, release, named.records) } else { also_forget(s, release, named.records) }];
       }
     }
@@ -936,7 +931,7 @@ fn record_release(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, v: int
         release: ir::Node = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] };
         guarded += [scope_drops::lift_viewer_guard(s, v, if hook != null { ir::NdInsert { items: [hook!, release] } } else { release })];
       } else {
-        guarded += [scope_drops::lift_viewer_guard(s, v, scope_capture_builds::free_unless_record_built(s, v, waits, -1, hook))];
+        guarded += [scope_drops::lift_viewer_guard(s, v, scope_capture_builds::free_unless_record_built(s, v, waits, hook))];
       }
     }
   }

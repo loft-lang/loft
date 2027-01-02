@@ -284,8 +284,9 @@ fn identity_place(e: el::El, n: ir::Node) -> boolean {
   if place_root(e, n) >= 0 {
     return true;
   }
+  // (A captured record is such a field of the closure's own record, and a part of it is a place as well.)
   match el_ir::unspan(n) {
-    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && place_root(e, args[0]!) >= 0,
+    NdCall { def_nr, args } => len(args) > 0 && (el::def(e, def_nr).name == "OpGetDbRef" || own::is_projection_op(e.b, def_nr)) && identity_place(e, args[0]!),
     _ => false
   }
 }
@@ -681,7 +682,7 @@ fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     // loft#2738: an `OpCoroutineNext` subject is held as owned, so no inline lift releases its default.
     // loft#2739: the advance's `__ncc` holder owns its result, so the frame frees no default it never owned.
-    NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || (binds::loft_defined(e.b, def_nr) && (!el::def(e, def_nr).returned_ref || env_variable("LOFT_NO_NCC_PLACE_SUBJECT") != null)),
+    NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || ((binds::loft_defined(e.b, def_nr) || (binds::loft_named(el::def(e, def_nr).name) && el::bodied(e, def_nr))) && (!el::def(e, def_nr).returned_ref || env_variable("LOFT_NO_NCC_PLACE_SUBJECT") != null)),
     NdCallRef { var: _ } => true,
     NdIf { cond: _, t, f } => every_tail_is_an_owned_call(e, t) && every_tail_is_an_owned_call(e, f),
     NdBlock { block } => len(block[0].operators) > 0 && every_tail_is_an_owned_call(e, block[0].operators[-1]!),

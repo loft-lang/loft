@@ -11,6 +11,7 @@ use el;
 use el_ir;
 use own;
 use el_vars;
+use el_arm_owner;
 use el_types;
 use el_convert;
 use el_ex_literal;
@@ -208,9 +209,11 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
   }
   src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
   write = nullable_slot_write_from(e, vars, syn, slot_ref, src, fresh);
-  stash_views(e, vars, src, sd, value);
+  taken: vector<integer> = [];
+  given = el_arm_owner::name_discharged_arms(e, vars, value, ir::TyReference { n: sd, dep: [] }, true, true, taken);
+  stash_views(e, vars, src, sd, given);
   named: vector<ir::Node> = [];
-  bound = name_coalesced(e, vars, value, sd, named);
+  bound = name_coalesced(e, vars, given, sd, named);
   named + [el_ir::v_set(src, bound), write]
 }
 
@@ -229,21 +232,6 @@ pub fn nullable_item_write(e: el::El, vars: el_vars::Vars, syn: integer, to: ir:
     return null;
   }
   return if e.first_pass { [] } else { nullable_slot_write(e, vars, syn, to, x.code, fresh: true) };
-}
-
-// `arm_holders`: the variables that hold the records a `??`'s arms answer; false where an arm
-// ends in none.
-fn arm_holders(e: el::El, n: ir::Node, out: vector<integer>) -> boolean {
-  match el_ir::unspan(n) {
-    NdVar { n: hv } => { out += [hv]; true },
-    NdIf { cond: _, t: ht, f: hf } => arm_holders(e, ht, out) && arm_holders(e, hf, out),
-    NdBlock { block: hb } => len(hb[0].operators) > 0 && arm_holders(e, hb[0].operators[-1]!, out),
-    NdInsert { items: hi } => len(hi) > 0 && arm_holders(e, hi[-1]!, out),
-    // The absent arm of a slot read through its tag is no record, so nobody holds one.
-    NdCall { def_nr: hd } if el::def(e, hd).name == "OpNullRefSentinel" => true,
-    NdCall { def_nr: hd, args: ha } => len(ha) > 0 && (own::is_projection_op(e.b, hd) || el::def(e, hd).name == "OpGetDbRef") && arm_holders(e, ha[0]!, out),
-    _ => false
-  }
 }
 
 // `captured_arms`: the closure record behind each arm of a branch that is a captured record read
@@ -274,7 +262,7 @@ fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, 
   holders: vector<integer> = [];
   named = match el_ir::unspan(value) {
     NdBlock { block: nb } => if nb[0].name == "ncc" {
-      len(nb[0].operators) > 0 && arm_holders(e, nb[0].operators[-1]!, holders)
+      len(nb[0].operators) > 0 && el_arm_owner::arm_holders(e, nb[0].operators[-1]!, holders)
     } else if el_vars::tested_name(vars, nb[0]!, holders) {
       true
     } else {
@@ -312,7 +300,7 @@ fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, 
 
 fn all_mints(vars: el_vars::Vars, holders: vector<integer>) -> boolean {
   for h in holders {
-    if !el_ex_tail_view::var_is_mint(vars, h) {
+    if !el_arm_owner::var_is_mint(vars, h) {
       return false;
     }
   }

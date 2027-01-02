@@ -47,6 +47,14 @@ pub struct Displaced {
   pub handed_late: vector<integer>
 }
 
+// Is it a fact of the run alone whether the record in `w` or the local `x` ends what the closure
+// read: it may be displaced with `x` still naming that, or after another value for `x`, where the
+// closure may not have been made?  Without an owner slot for it the record takes the value at the
+// build on every path.
+pub fn unsettled(b: ir::Bundle, f: ir::Function, d: Displaced, w: integer, x: integer) -> boolean {
+  scope_fn::has(d.mixed, w * 65536 + x) && !scope_fn::has(d.handed_late, w * 65536 + x) && owns_beside(b, f, record_of(f, w), x)
+}
+
 // The owner slots that end with each displaced record of local `w`.
 pub struct EndSlot { pub w: integer, pub at: integer, pub held: vector<ir::TypeT> }
 
@@ -313,7 +321,7 @@ pub fn owned_while_named(b: ir::Bundle, ops: scope_state::Ops, d_nr: integer, f:
 }
 
 // The position of field `name` of record type `r`, -1 for none.
-fn position(b: ir::Bundle, r: integer, name: text) -> integer {
+pub fn position(b: ir::Bundle, r: integer, name: text) -> integer {
   t = b.types[b.data.definitions[r]!.known_type];
   if t == null {
     return -1;

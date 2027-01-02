@@ -49,6 +49,12 @@ against the signed index (loft#3663).
 `a = made(1); b = Bag { doc: a.doc }; if c { return a; } b` the `doc` of `a` ends with `a`, and the caller read `null`
 from `b.doc`, in silence.  Give `b` a document of its own, `Bag { doc: Doc { n: a.doc.n } }` (loft#3687).
 
+**A closure in a struct's field cannot share a struct that is replaced on some paths only.**  In a loop with
+`if a { h.f = fn() { p.n } }`, then `p.n += 1`, then `if b { p = P { … } }`, only the run knows whether the closure or `p` holds
+a struct last.  The program is refused now and the message names `h.f` and `p`.  Copy the struct first, `own = p`, and use
+`own` in the closure; it then keeps the value of that moment, where it followed the later `p.n += 1` before.  A struct that
+nothing writes after the closure is made needs no change.  2026.12.0 ran such a program (loft#3736).
+
 **A sandboxed script reads a field that holds a function only where you marked it.**  Which function `b.act` is, is known
 as the program runs, so its effects cannot be judged.  Mark the field (`act: fn(integer) ui#read`) and grant the mark, or
 hand the function to the script as a parameter.
@@ -1443,6 +1449,22 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A choice between something you hold and something just made is released once.**  `b = if c { find(k) ?? d } else { d }`
+followed by `b = made(4)` freed a record twice, and so did a field given `if c { find(k) ?? S { … } } else { … }` and a function
+that answers such a choice, whose caller could read another record (loft#3349, loft#3356, loft#3797, loft#3800).
+`b: S? = if c { o.part } else { f = made(200); f }` read a wrong number (loft#3798), and a name given `if c { d } else { null }`
+left its next record behind (loft#3799).  With an `operator drop`, a literal beside a part of a record ran its hook one pass
+of the loop late (loft#3347).
+
+**An enum with a second name that a closure captures is let go when the first name gets another variant.**  In
+`e = A { n: 1 }; own = e; g = fn() { size(own) }; e = B { k: 7 }` one value stayed in memory each time; the answers were
+right.  2026.12.0 left nothing.  Such a name is now checked as one declared with the enum's type: a first value that nothing
+reads before the next one gets the `lost-write` warning (loft#3802).
+
+**A captured value is released once when this run makes no closure over it.**  With `if build { g = fn() { size(e) } }` and
+then another value for `e`, a run that skipped the `if` freed a value twice and stopped the program: for an enum with fields,
+and for a struct whose closure goes into a field that another function fills too.  2026.12.0 did the same (loft#3801).
+
 **A closure written again into a struct's field lets go of what the old one held.**  In `for i in 0..3 { h.f = fn() { p.n + i };
 p = P { n: i }; }` every `P` that the replaced closures had captured stayed in memory, and two such writes one after the
 other freed the value twice and stopped the program.  The `drop` of a captured struct ran twice where a later closure took
@@ -1514,6 +1536,18 @@ anything else; one that the program also calls itself is refused as before (loft
 **A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
 showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
 also in an arm and in a block (#3761).
+
+**In a closure a pattern keeps what it matched.**  `f = fn() { if a is Lst { l } { a = Nope; … l … } }` read the new value of
+`a` through `l`, also in a `match` and where a function with a `&` parameter writes `a` (#3770).
+
+**A pattern inside an `is` keeps what it matched.**  In `if a is Sub { e } { if e is In { l } { a = Nope; … l … } }` the name `l`
+showed the new value; inside a `match` it did not (#3769).
+
+**A pattern capture keeps its value when a closure writes the variable.**  With `a = mk(); clear = fn() {
+a = Nope; };`, `if a is Lst { l } { run(clear); … l … }` showed the emptied list: only a closure called by
+its own name was seen.  Now `l` holds what the pattern matched however `clear` runs: handed to a function,
+kept in a record's field, or called by another closure.  The same holds where the closure writes the same
+variant again, `a = Lst { l: [9] }`, which showed `[9]` also when called by its name (#3777).
 
 **A function may answer a tuple that is a member of another tuple.**  `t = ((1, p), 2); t.0` was refused with a
 message that named the same type twice, where the tuple holds a record, a list or a text (#3762).

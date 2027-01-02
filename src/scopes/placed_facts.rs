@@ -74,6 +74,9 @@ pub(crate) const FACT_TELLS_COPY: &str = "tells_copy";
 /// A call of the function may run code no body names (`use_analysis::runs_unseen_code`,
 /// `@FR-B-Copy`).  Absent: it runs only what the bodies below it name.
 pub(crate) const FACT_RUNS_UNSEEN: &str = "runs_unseen";
+/// The function has no form that takes its `&` parameters as store places, itself or through a
+/// callee (`c::place_form::carries_none`): present when it has none.
+pub(crate) const FACT_NO_PLACE_FORM: &str = "no_place_form";
 /// The `&` parameters a body reassigns whole, its own statements only
 /// (`view_walk::reassigned_ref_params`).
 pub(crate) const FACT_REASSIGNS_REF: &str = "reassigns_ref";
@@ -179,6 +182,8 @@ pub struct FactHooks {
     pub tuple_reads: fn(&Data, &Stores) -> std::collections::HashMap<u32, String>,
     /// Why a C build refuses a body-less native, if it does (`c::native_refusal`).
     pub native_refusal: fn(&Data, u32) -> Option<String>,
+    /// `c::place_form::carries_none`, for [`FACT_NO_PLACE_FORM`].
+    pub no_place_form: fn(&Data, u32) -> bool,
 }
 
 impl<'a> FactCx<'a> {
@@ -438,6 +443,10 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_RUNS_UNSEEN,
         compute: Compute::One(|cx, d| flag(crate::use_analysis::runs_unseen_code(cx.data, d))),
+    },
+    Fact {
+        name: FACT_NO_PLACE_FORM,
+        compute: Compute::One(|cx, d| flag((cx.hooks.no_place_form)(cx.data, d))),
     },
     Fact {
         name: FACT_REMOVES,

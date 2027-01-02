@@ -10,6 +10,54 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A pattern capture ends where any closure writes its place (loft#3777, loft#3770, loft#3769)
+
+`(P-Cap-View)` with `(L-CapWrite)`, both halves.  The walk that ends a capture (`scopes::capture_keep`) knew the writes of a
+closure called by its own name in the function that made it.  Three things were missing.
+
+- **Which closure a call runs.**  `src/closure_frame.rs` (port `closure_frame.loft`) answers which functions a function value may
+  be: by a second name, in a record's field, out of a branch, or captured by another closure.  A `Frame` gives each capture a
+  variable number of its own, so the same walk reads a function and a closure in it.  `src/scopes/closure_reach.rs` (port
+  `scope_closure_reach.loft`) follows such a value through the calls it is handed to, and names each place of the calling function
+  that is written.  A value that nothing names may be any closure that writes the variable.
+- **The place of a captured variable.**  In a closure, a `match` and a `&` parameter read the variable through a temp, which
+  had no place.  It has the captured variable's now.
+- **The capture of an `is`.**  The walk went through a `match` capture to the place under it and stopped at the field an `is`
+  binds.  `Function::is_capture` answers for both.
+
+A capture that no write reaches stays a view: a write through it reaches the variable.  The notice that a name was copied says
+"a closure" where it named the compiler's own function.  In the port a captured `&` link to an enum with fields is shared, as
+one to a record is, and the questions about a call's argument moved from `scope_view_walk.loft` to `scope_view_args.loft`.
+
+### A choice whose arms differ in who owns the value has one owner (loft#3349)
+
+`(H-FreeTwice)`, `(H-Move)`, `(H-Drop)`, both halves; loft#3347, loft#3356 and loft#3797 to loft#3800 are the same fault.
+`b = if c { find(k) ?? d } else { d }` keeps what the call found in a holder of the compiler, and the other arm lends.
+#3291 let the name take such holders over only where no arm lends.  `name_discharged_arms` now gives each such arm
+a name where an arm lends or the value goes into a slot, `bind_kinds` counts a local that an arm made a view as viewed, a
+check's holder keeps its record where the name releases nothing, and the witness takes the literal with a hook that
+an arm built.  `mixed_null_spellings` compared the types of two arms with what they depend on, so `S?` out of a field and
+`S?` out of a local of the arm were two kinds and the record was read at the wrong offset; it compares the types alone.
+An answer `S?` out of such a choice no longer releases what it hands back (`free_vars` asked for a bare record type).
+A census of 3,640 programs (who takes the value, two arms out of ten, with and without a hook) found them; what is
+left of it is loft#3772.  Switches: `BOTH_BACKEND_COALESCE_SWITCHES.md`.
+
+### A name that widens from a variant to its enum owns what it gets (loft#3802)
+
+`(B-Copy)`, `(C-Var)`, both halves.  `Parser::parse_var` makes the target of `own = e` independent of `e`.  Where `own` still
+had a variant's type and `e` the enum's, the whole arm was skipped, to let the value keep its own type; `own` then kept its
+link to `e`, and a closure over `own` was taken to hold the store of `e`, whose release was left out.  The arm runs for that
+bind too and answers the enum's type.  `lost-write` sees such a name as it sees one declared with the enum's type: a first
+value that nothing reads is reported now.
+
+### A local with an owner witness owes no release of its own (loft#3801)
+
+`(O-Witness)`, `(L-CapOwn)`, both halves.  `get_free_vars` released a witnessed local once more where no closure record was
+built, unless it named the witness's store (loft#1464).  The witness is emptied inside the build now, so on a run that skips
+the build it still names the value, and a later value has the buffer it was made in.  That release freed a second time in
+18 of 2208 generated programs and prevented a leak in none; the three cells written for it pass
+without it.  It is gone, with the witness argument of `free_unless_record_built`.
+
 ### A displaced closure releases what its owner slot holds (loft#3736)
 
 `(L-CapOwn)`, both halves.  A frame that replaces a closure record it built skips that record's cascade, since the captures
@@ -20,8 +68,10 @@ value is handed over at the rebind, the rebind does it.  A value that some paths
 (`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has owner slots for the
 first function's captures alone, so each of them owns its copy or none does.  A value that cannot be copied waits for the
 rebind only where its slot has an owner slot beside it, and goes to the record at the build elsewhere.  A hook runs at the release of the last holder, ahead of the copy that a later
-closure takes aside.  No comparison is emitted that was not there.  Still open: a value that cannot be copied (it is written,
-or has a hook) in a union record, or one whose closure is built on some paths only.  Switch:
+closure takes aside.  No comparison is emitted that was not there.  A written value is refused
+where the closure is built, and the local gets another value, on some paths only (`Why::SomePaths`, `loop_captures`), if the
+record has an owner slot for it; 2026.12.0 compared the stores at run time there.  Still open: a value that cannot be copied
+(it is written, or has a hook) in a union record, or two plain `if`s in a row.  Switch:
 `LOFT_NO_DISPLACED_OWNER_RELEASE=1`.
 
 ### An instance built twice ends as one built once
