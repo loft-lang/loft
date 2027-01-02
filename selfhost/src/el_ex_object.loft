@@ -180,7 +180,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       // (A record literal item is built in the element the buffer carves: its field values read.)
       if e.p.nodes[it] is SStructLit {
         sfs = match e.p.nodes[it] { SStructLit { fields: slf } => slf, _ => [] };
-        if el_ex_into::fields_at(e, vars, elm, ir::NdVar { n: elm }, el_ir_ask::heap_def(inner), sfs) == null {
+        if el_ex_into::fields_at(e, vars, elm, ir::NdVar { n: elm }, el_ir_ask::heap_def(inner), sfs, lit_node: it) == null {
           return null;
         }
         continue;
@@ -313,7 +313,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       // The item is built in the slot `OpNewRecord` carves out of the vector and finished
       // there, never in a record of its own (loft#660).
       at = ir::NdVar { n: elm };
-      body = el_ex_into::fields_at(e, vars, elm, at, ird, fs);
+      body = el_ex_into::fields_at(e, vars, elm, at, ird, fs, lit_node: it);
       if body == null {
         return null;
       }
@@ -342,7 +342,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         continue;
       }
       vat = ir::NdVar { n: elm };
-      vbody = el_ex_into::fields_at(e, vars, elm, vat, vd, vfs);
+      vbody = el_ex_into::fields_at(e, vars, elm, vat, vd, vfs, lit_node: it);
       if vbody == null {
         return null;
       }

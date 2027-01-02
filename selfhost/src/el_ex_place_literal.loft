@@ -287,6 +287,7 @@ pub fn variant_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs: 
     return ex(el::cl(e, "OpCopyRecord", [rx.code, place, ir::NdInt { n: el::def(e, lit_sed).known_type }]), ir::TyVoid);
   }
   place_literal_route(e, vars, place, rhs, "", notes: if len(lvnotes) == 0 { "" } else { ";{lvnotes.join(",")}" });
+  el_ex_into::check_literal_node(e, rhs, lvd);
   if lbody == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -378,6 +379,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     el_ex_literal::first_pass_fields(e, vars, rd, fields);
     return ex(ir::NdNull, ir::TyVoid);
   }
+  el_ex_into::check_literal_node(e, rhs, rd);
   covers = !in_place && el_ir_ask::calls(e, place, "OpGetField") && covers_a_capture(e, vars, rd);
   has_proj = !covers && aroot >= 0 && aroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, aroot) && (in_place || projection_place_chain(e, place));
   // (A place that runs code is addressed once: the literal is built apart for it, `is_repeatable_place`.)
