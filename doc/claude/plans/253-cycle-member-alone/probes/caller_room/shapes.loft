@@ -1,0 +1,82 @@
+// The fourth way by hand: one body, the caller's room `r`, a hidden `keep`.  The function answers
+// whether its answer stands in the room; else it is the parameter's own place.
+struct Node { v: integer, kids: vector<Node> }
+
+fn today(n: Node, k: integer) -> Node {
+  if k == 0 { return n; }
+  Node { v: n.v + k, kids: [Node { v: k, kids: [] }] }
+}
+fn room(n: Node, k: integer, r: &Node, keep: boolean) -> boolean {
+  if k == 0 {
+    if keep { r = n; }
+    return keep;
+  }
+  r = Node { v: n.v + k, kids: [Node { v: k, kids: [] }] };
+  true
+}
+fn fresh() -> Node { Node { v: 5, kids: [Node { v: 6, kids: [] }] } }
+
+fn test_a_reads_only() {
+  n = fresh();
+  r = Node { v: 0, kids: [] };
+  x = if room(n, 0, r, false) { r.v } else { n.v };
+  assert(x == 5 && today(n, 0).v == 5, "reads the parameter: {x}");
+  assert(len(r.kids) == 0 && r.v == 0, "the room stayed empty: {r}");
+  y = if room(n, 2, r, false) { r.v } else { n.v };
+  assert(y == 7 && today(n, 2).v == 7, "reads the new one: {y}");
+}
+fn test_a_keeps() {
+  n = fresh();
+  a = Node { v: 0, kids: [] };
+  assert(room(n, 0, a, true), "in the room");
+  b = today(n, 0);
+  n.v = 99;
+  n.kids[0].v = 98;
+  assert(a.v == 5 && a.kids[0].v == 6, "apart from the parameter: {a}");
+  assert(b.v == 5 && b.kids[0].v == 6, "today: {b}");
+}
+// (e): the answer is used after the parameter has changed.
+fn test_e() {
+  n = fresh();
+  b = today(n, 0);
+  n.v = 50;
+  assert(b.v == 5, "today keeps: {b.v}");
+  n.v = 5;
+  r = Node { v: 0, kids: [] };
+  in_room = room(n, 0, r, false);
+  n.v = 51;
+  x = if in_room { r.v } else { n.v };
+  assert(x == 51, "a caller that said `reads only` sees the change: {x}");
+}
+// (c): an answer that may be null.  The room says `null` itself; it cannot also mean `empty`.
+fn today_c(n: Node?, k: integer) -> Node? {
+  if k == 0 { return n; }
+  if k == 1 { return null; }
+  Node { v: k, kids: [] }
+}
+fn room_c(n: Node?, k: integer, r: &Node?, keep: boolean) -> boolean {
+  if k == 0 {
+    if keep { r = n; }
+    return keep;
+  }
+  if k == 1 { r = null; return true; }
+  r = Node { v: k, kids: [] };
+  true
+}
+fn number(n: Node?) -> integer { if n == null { -1 } else { n!.v } }
+fn test_c() {
+  none: Node? = null;
+  some: Node? = fresh();
+  for keep in [false, true] {
+    for k in 0..3 {
+      for which in 0..2 {
+        p = if which == 0 { none } else { some };
+        r: Node? = null;
+        got = if room_c(p, k, r, keep) { number(r) } else { number(p) };
+        want = number(today_c(p, k));
+        hand = if k == 2 { 2 } else if k == 0 && which == 1 { 5 } else { -1 };
+        assert(got == want && got == hand, "{keep} {k} {which}: {got} {want} {hand}");
+      }
+    }
+  }
+}

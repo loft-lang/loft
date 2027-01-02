@@ -15,6 +15,8 @@
 //! sum's plus the step's events — so a read of `t` and a read of `acc` in between each answer
 //! their own checked value.  A loop that a `break` or `continue` leaves past its own exit
 //! declines.
+//! A `&` parameter that arrives as a place in a store declines: the sum is then read and
+//! written through the store, and there is no C variable the operator can add in.
 //! The outermost loop that admits a sum takes it, so the exit test runs once per pass of what
 //! encloses that loop.  `LOFT_NO_STICKY_SUM=1`.
 
@@ -48,6 +50,7 @@ impl FnWriter<'_> {
         let mut out = Vec::new();
         for v in cands {
             if self.shapes.get(v as usize) != Some(&CType::Int)
+                || self.store_links[v as usize]
                 || self.sticky.iter().any(|(w, _)| *w == v)
                 || self.sum_ranged(b, v)
             {
@@ -78,7 +81,8 @@ impl FnWriter<'_> {
             }
         }
         if !out.is_empty() {
-            // @decline-owed: a local that is no integer, or that the loop writes other than by
+            // @decline-owed: a link whose place lies in a store, which has no C variable to add
+            //   in; a local that is no integer, or that the loop writes other than by
             //   its own `acc = acc ± e` or a staged temp written once; one handed out by
             //   reference; a sum whose every update `(R-Range)` proves plain; a sum an
             //   enclosing loop took; a loop a `break` or `continue` leaves past its own exit; a
