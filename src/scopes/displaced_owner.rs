@@ -17,6 +17,8 @@
 //! is given another value on some paths only, each closure gets a copy of its own where no
 //! program can tell (`loop_captures`), and keeps the store for good where one could.
 //!
+//! Of a captured struct only: a list goes to its closure by `pass_handover`.
+//!
 //! `LOFT_NO_DISPLACED_OWNER_RELEASE=1` leaves the store behind.
 
 use super::capture_builds::{is_record_local, owner_slot_capture};
@@ -166,6 +168,7 @@ impl Paths<'_> {
             }
             other => {
                 if let Some((w, _, x)) = capture_write(n, self.data, self.vars)
+                    && matches!(self.vars.tp(x).base(), Type::Reference(..))
                     && let Some((armed, each)) = &mut armed
                 {
                     let mut twins = armed
@@ -247,6 +250,16 @@ pub(super) fn displaced_while_named(data: &Data, vars: &Function, code: &Value) 
     }
 }
 
+/// The pairs whose owner slot may hold, where the record is displaced, what the local still names:
+/// the store went there at the build.
+pub(super) fn owned_while_named(data: &Data, vars: &Function, code: &Value) -> HashSet<(u16, u16)> {
+    let mut named = displaced_while_named(data, vars, code).named;
+    if let Some(read) = vars.capture_builds() {
+        named.retain(|p| !read.handed_at_rebind.contains(p));
+    }
+    named
+}
+
 /// The owner slots of each record local this frame builds, by offset with the type each holds,
 /// that hold nothing the frame still names when the record is displaced: every build that fills
 /// one from a witness is followed by another value for the local.
@@ -260,7 +273,7 @@ pub(super) fn released_with_record(
     if crate::keys::displaced_owner_release_off() {
         return out;
     }
-    let named = displaced_while_named(data, vars, code).named;
+    let named = owned_while_named(data, vars, code);
     let mut early: HashSet<(u16, i32)> = HashSet::default();
     code.walk(&mut |n| {
         let Some((w, at, x)) = capture_write(n, data, vars) else {
@@ -274,10 +287,7 @@ pub(super) fn released_with_record(
             };
             let own = i32::from(database.position(kt, &data.attr_name(r, a)));
             if own == at {
-                let late = vars.capture_builds().map(|b| &b.handed_at_rebind);
-                let still = |p: &&(u16, u16)| {
-                    p.0 == w && vars.name(p.1) == read && late.is_none_or(|l| !l.contains(*p))
-                };
+                let still = |p: &&(u16, u16)| p.0 == w && vars.name(p.1) == read;
                 if named.iter().any(|p| still(&p)) {
                     early.insert((w, own));
                 }

@@ -284,6 +284,26 @@ fn remint_of(op: &Value, database: u32, is_null: u32) -> Option<u16> {
     }
 }
 
+/// The local whose record `op` copies aside into `__disp_N`, for the hook of the value that the
+/// next mint displaces: `if OpConvBoolFromRef(b) { OpDatabase(__disp_N, …); OpCopyRecord(b, …) }`.
+fn set_aside(op: &Value, data: &Data) -> Option<u16> {
+    let Value::If(test, then, _) = op.unspan() else {
+        return None;
+    };
+    let (Value::Call(_, asked), Value::Insert(ops)) = (test.unspan(), then.unspan()) else {
+        return None;
+    };
+    let Value::Call(copy, args) = ops.last()?.unspan() else {
+        return None;
+    };
+    match (asked.first()?.unspan(), args.first()?.unspan()) {
+        (Value::Var(a), Value::Var(b)) if a == b && data.def(*copy).name() == "OpCopyRecord" => {
+            Some(*b)
+        }
+        _ => None,
+    }
+}
+
 /// `record` is there and its store is live: a slot read through it is safe.
 fn record_live(record: u16, data: &Data) -> Value {
     v_if(
@@ -321,10 +341,19 @@ fn detach_held_backing(code: &mut Value, facts: &Rebound, data: &Data) {
         }
     }
     let is_null = data.def_nr("OpRefIsNull");
+    // A value with a `drop` is copied aside ahead of the mint, for the hook of what the mint
+    // displaces.  A store that goes to a record is not displaced, so the let-go comes before
+    // that copy (`@FR-H-Drop`).
+    let mut let_go = None;
     insert_in_loops(code, false, &mut |op| {
-        let Some(b) = remint_of(op, database, is_null) else {
+        let aside = set_aside(op, data);
+        let Some(b) = aside.or_else(|| remint_of(op, database, is_null)) else {
             return Vec::new();
         };
+        if aside.is_none() && let_go.take() == Some(b) {
+            return Vec::new();
+        }
+        let_go = aside;
         let Some(slots) = held_by.get(&b) else {
             return Vec::new();
         };
@@ -624,9 +653,13 @@ fn slots_written_by(
             if matches!(b.name, "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE) {
                 written_by_build(build, facts, data, &mut out);
                 if !crate::keys::displaced_owner_release_off() {
+                    // Read by the capture's own slot or by the owner slot the witness fills.
                     out.retain(|(s, c)| {
-                        let pair = (s.record, *c);
-                        !facts.owners.contains_key(&pair) || named.contains(&pair)
+                        !facts.owners.iter().any(|(pair, own)| {
+                            pair.0 == s.record
+                                && (pair.1 == *c || *own == s.off)
+                                && !named.contains(pair)
+                        })
                     });
                 }
             }
@@ -713,7 +746,7 @@ fn written_by_build(build: &Value, facts: &Rebound, data: &Data, out: &mut Vec<(
 /// record's slot for it.  Placed before the build statement, where the record local still
 /// names the previous run's record.
 fn release_on_rebuild(code: &mut Value, facts: &Rebound, vars: &Function, data: &Data) {
-    let named = super::displaced_owner::displaced_while_named(data, vars, code).named;
+    let named = super::displaced_owner::owned_while_named(data, vars, code);
     insert_in_loops(code, false, &mut |op| {
         let written = slots_written_by(op, facts, &named, data);
         // Of two records that share a store and are both rebuilt here, the last one asked
