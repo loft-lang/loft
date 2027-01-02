@@ -1,6 +1,7 @@
 uncarried	0
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/ir.loft
+port	selfhost/src/el_late_borrows.loft
 port	selfhost/src/el_yield_fn.loft
 port	selfhost/src/scope_arm_binds.loft
 port	selfhost/src/scope_held_places.loft

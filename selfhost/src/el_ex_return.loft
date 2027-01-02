@@ -1393,6 +1393,14 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   unrenamed = attr_nr(el::def(e, d), "__retbuf") >= 0;
   x = el_ir::unspan(v.code);
+  // (A place of a parameter, where the function is on a circle of calls and answers a record of its
+  // own: copied into the buffer, whatever the value's form.)
+  if el_ex_tail_view::lends_on_a_circle(e, vars, el_types::deps(v.tp), x) {
+    own_record = el_ex_tail_view::own_on_a_circle(e, vars, x, result);
+    if own_record != null {
+      return ex(ir::NdReturn { inner: own_record! }, ir::TyNever);
+    }
+  }
   // A branch borrows every parameter one of its arms answers, from the first pass on
   // (`MergeAttr`): the body's own type, taken when the second pass begins, names them.
   if branch_value(x) && el::def(e, d).def_type != el::DT_GENERIC {

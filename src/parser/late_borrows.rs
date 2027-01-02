@@ -231,8 +231,15 @@ impl Parser {
         else {
             return;
         };
-        let deps = def.returned().depend();
+        self.name_the_buffer_alone(d, buffer);
+    }
+
+    /// The return of `d`, answered in its hidden parameter `buffer` on every exit, names no visible one.
+    fn name_the_buffer_alone(&mut self, d: u32, buffer: usize) {
+        let def = self.data.def(d);
+        let attrs = def.attributes();
         let hidden = |&a: &u16| attrs.get(a as usize).is_none_or(|a| a.hidden);
+        let deps = def.returned().depend();
         if deps.iter().all(hidden) {
             return;
         }
@@ -242,6 +249,39 @@ impl Parser {
         }
         let returned = def.returned().with_deps(&Deps::attrs(kept));
         self.data.def_mut(d).returned = returned;
+    }
+
+    /// `@FR-F-Ret`, `@FR-O-Owner` (loft#3710) — a function on a circle of calls answers a record of
+    /// its own, in the buffer it is handed: what its partners answer hangs on what it does, so none
+    /// of them could say whose record came back.  Between the passes, once every buffer is reserved;
+    /// pass 2 makes the copy where an exit answers a parameter's place ([`Parser::lends_on_a_circle`]).
+    /// `LOFT_NO_CIRCLE_COPY=1` lends it as before.
+    pub(super) fn settle_circle_returns(&mut self) {
+        self.answering_circles.clear();
+        if !crate::keys::circle_copy() {
+            return;
+        }
+        let calls = super::work_buffer::static_calls(&self.data);
+        let n = self.data.definitions();
+        for group in super::work_buffer::callee_first_groups(&calls, n).iter() {
+            if group.len() < 2 {
+                continue;
+            }
+            for &d in group {
+                let def = self.data.def(d);
+                let record = matches!(
+                    def.returned().base(),
+                    Type::Reference(..) | Type::Enum(_, true, _)
+                );
+                if !record || def.returned_ref || !matches!(def.def_type(), DefType::Function) {
+                    continue;
+                }
+                if let Some(buffer) = def.hidden_return_buffer_attr() {
+                    self.name_the_buffer_alone(d, buffer);
+                    self.answering_circles.insert(d);
+                }
+            }
+        }
     }
 
     /// Between the passes, once every buffer is reserved: [`Self::settle_list_return`] of all.

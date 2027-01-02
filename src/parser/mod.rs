@@ -1356,6 +1356,9 @@ pub struct Parser {
     /// is not: a call of a callee in the caller's own group takes its work buffers from a pool
     /// of their own (`pooled_work_buffer`, `@FR-R-WorkBuffer`).
     pub(crate) work_buffer_group: Vec<u32>,
+    /// `@FR-O-Owner` — the functions on a circle of calls that hand back records of their own
+    /// (`Parser::settle_circle_returns`); empty on the first pass.
+    pub(crate) answering_circles: HashSet<u32>,
     /// @PLN167 C3 — some call handed a text field or element to a `&text` parameter, so
     /// `after_pass2` owes the store instances (`store_text.rs`).
     store_text_args: bool,
@@ -3246,6 +3249,7 @@ impl Parser {
             work_buffer_pool: None,
             work_buffer_pool_kept: std::collections::HashMap::new(),
             work_buffer_group: Vec::new(),
+            answering_circles: HashSet::new(),
             store_text_args: false,
             par_worker_defs: std::collections::HashSet::new(),
             par_deferred: Vec::new(),

@@ -1532,7 +1532,8 @@ closure the function makes now ends with the function, and the caller's is left 
 on in a loop (`e = n; n = made(i)`) are refused, with what to write instead (loft#3374).
 
 **Functions that call each other no longer leave their answers behind in memory.**  Where `a` holds what `b` answers and
-returns it on one path only, and `b` may call `a`, each round left one record on the other path (loft#3710).
+returns it on one path only, and `b` may call `a`, each round left one record on the other path, also where one of them
+answers a record it was given (loft#3710).
 
 **Reading one member off a tuple literal runs the other members.**  `(f(), 5).1` answered `5` without calling `f`, in
 silence.  The members are made left to right and then the one is read (loft#3317).
