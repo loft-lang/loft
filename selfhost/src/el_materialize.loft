@@ -22,6 +22,7 @@ use el_ex_if;
 use el_expressions;
 use el_ex_place;
 use opt_lease;
+use el_expr::*;
 
 // `materialize_view_return` per arm of a `vector_match` tail: an arm that answers a variable it
 // bound (a slice binding, a view of the subject's element) is copied into a fresh `__retbuf`,

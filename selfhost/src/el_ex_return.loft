@@ -59,6 +59,7 @@ use el_ex_slot;
 use el_truth;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // Is `t` a tuple of functions and scalars (`(fn() -> integer, integer)`)?  It is answered on the
 // stack, as a tuple of scalars is.

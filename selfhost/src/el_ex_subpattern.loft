@@ -21,6 +21,7 @@ use el_ex_operator;
 use diagnostics;
 use el_ex_slot;
 use el_type_text;
+use el_expr::*;
 
 // What a pattern below the arm adds to it: its own test, the tests its fields add, its bindings
 // and the names they took.  The two kinds of test are apart because a field asks its

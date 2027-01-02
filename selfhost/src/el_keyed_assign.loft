@@ -60,6 +60,7 @@ use el_ex_parallel;
 use el_standard;
 use el_loop_walk;
 use el_ex_assign::*;
+use el_expr::*;
 
 // Is `n` a chain of field reads off what a loft function answers?
 fn out_of_an_answer(e: el::El, n: ir::Node) -> boolean {

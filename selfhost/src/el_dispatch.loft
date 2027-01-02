@@ -34,6 +34,7 @@ use el_ex_substitute;
 use el_ex_instance;
 use own;
 use el_type_text;
+use el_expr;
 
 // `identity` for an OPEN instance, bound to another template's variable: that variable is spelled by
 // its placeholder's name, `U#2`, alone (`i_3U#2_n_hole`) or as a tuple's member (`__tuple<integer,T#4>`).
@@ -3098,7 +3099,7 @@ pub fn file_of_member(e: el::El, d: integer, none: integer) -> integer {
 // `@FR-G-Select` (`Parser::defer_set_call`): inside a template body (`DT_GENERIC`), a call to an
 // overload set whose routed arguments mention a type variable is stamped `"tvselect"` so each
 // instance re-selects at its concrete argument types.
-pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, selected: integer, names: vector<text> = []) -> el_ex_base::Ex? {
+pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, selected: integer, names: vector<text> = []) -> el_expr::Ex? {
   if selected < 0 || e.context < 0 || el::def(e, e.context).def_type != el::DT_GENERIC || el::def(e, selected).name.contains("#g") || !el_types::any_names_type_var(e, routed(types)) {
     return null;
   }
@@ -3121,14 +3122,14 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
   }
   ret0 = el_types::without_deps(ret);
   if e.first_pass {
-    return el_ex_base::ex(ir::NdNull, ret0);
+    return el_expr::ex(ir::NdNull, ret0);
   }
   ops: vector<ir::Node> = [
     file_member(e, source, selected),
     file_member(e, e.source, e.context),
     ir::NdText { s: name }
   ] + [for v in list { el_ir::v_block([v], types[v#index] ?? ir::TyVoid, "tvselectarg") }] + (if len(names) == 0 { [] } else { [el_ir::v_block([for n in names { ir::NdText { s: n } }], ir::TyVoid, "tvselectnames")] });
-  el_ex_base::ex(el_ir::v_block(ops, ret0, "tvselect"), ret0)
+  el_expr::ex(el_ir::v_block(ops, ret0, "tvselect"), ret0)
 }
 
 // Does the program (anything outside the stdlib prelude) declare a function or generic named `name`?

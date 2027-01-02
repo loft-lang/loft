@@ -20,6 +20,7 @@ use el_ex_null;
 use el_ex_binary;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // Refuse `code`, of type `tp`, where the program reads it as a `boolean` and its type has no `?`.
 // `place` names the reader (`` `if` ``, "parameter 1 of `show`").  True when refused.

@@ -88,6 +88,7 @@ use el_expressions;
 use el_ex_slot;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;

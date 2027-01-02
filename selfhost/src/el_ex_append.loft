@@ -51,6 +51,7 @@ use el_ex_elsewhere;
 use el_ex_slot;
 use el_ex_name;
 use el_type_text;
+use el_expr::*;
 
 // `field += [items]` on a collection field of a record local (`parse_vector_inner` with
 // `is_field`): no room made first; a scalar item pushed onto the field's place; a text or a

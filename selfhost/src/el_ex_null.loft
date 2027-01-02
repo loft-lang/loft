@@ -56,6 +56,7 @@ use el_ex_slot;
 use el_ex_report;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
 // enum or text link is typed as its referent, a struct or list link as the referent borrowing the

@@ -1,0 +1,28 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What the elaborator answers for an expression: its IR and its type.  It stands below every file that
+// makes one, so a file that only reads an answer reaches none of them.  `@I58`.
+
+use ir;
+use el_ir;
+use el_types;
+
+// An expression's IR and type.
+pub struct Ex {
+  pub code: ir::Node,
+  pub tp: ir::TypeT
+}
+
+// The untyped `[]` (no element type anywhere): a present vector, so `true` wherever it is a
+// truth (`@FR-E-Truthy`, `if []`, `[] && b`, `!([])`, `assert([])`).
+pub fn untyped_empty(x: Ex) -> boolean {
+  el_types::is_unknown(x.tp) && match el_ir::unspan(x.code) {
+    NdInsert { items } => len(items) == 1 && match items[0]! { NdNull => true, _ => false },
+    _ => false
+  }
+}
+
+pub fn ex(code: ir::Node, tp: ir::TypeT) -> Ex {
+  Ex { code: code, tp: tp }
+}

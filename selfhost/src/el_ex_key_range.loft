@@ -47,6 +47,7 @@ use el_ex_proof;
 use el_diag;
 use el_ex_builtin;
 use el_syntax_text;
+use el_expr::*;
 
 // `parse_key`'s partial-key test: fewer keys than an ordered collection of several keys has.
 fn partial_key(ct: ir::TypeT, keys: vector<integer>) -> boolean {

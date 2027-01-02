@@ -17,6 +17,7 @@ use el_schema;
 use el_ex_base;
 use el_ex_name;
 use el_type_text;
+use el_expr;
 
 // The row of a value of a type variable, which each instance of the generic function settles.
 const PENDING = -2147483640;
@@ -53,23 +54,23 @@ fn row_of(e: el::El, name: text, tp: ir::TypeT, at: integer) -> integer {
 }
 
 // The call `name(list[0], list[1])`, its two arguments standing at tokens `tag_at` and `value_at`.
-pub fn call(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, tag_at: integer, value_at: integer) -> el_ex_base::Ex {
+pub fn call(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, tag_at: integer, value_at: integer) -> el_expr::Ex {
   if e.first_pass {
-    return el_ex_base::ex(ir::NdNull, ir::TyVoid);
+    return el_expr::ex(ir::NdNull, ir::TyVoid);
   }
   if !(el_types::base(el_types::peel_link(types[0]!)) is TyInteger) {
     el::diag_error(e, tag_at, "the tag of `{name}` is an integer, not `{el_type_text::source_type_name(e, types[0]!)}`");
-    return el_ex_base::ex(ir::NdNull, ir::TyVoid);
+    return el_expr::ex(ir::NdNull, ir::TyVoid);
   }
   op = el::def_nr(e, operator_of(name));
   if el_types::names_type_var(e, types[1]!) {
-    return el_ex_base::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: PENDING }, el_ex_name::pending_type(types[1]!)] }, ir::TyVoid);
+    return el_expr::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: PENDING }, el_ex_name::pending_type(types[1]!)] }, ir::TyVoid);
   }
   row = row_of(e, name, types[1]!, value_at);
   if row < 0 {
-    return el_ex_base::ex(ir::NdNull, ir::TyVoid);
+    return el_expr::ex(ir::NdNull, ir::TyVoid);
   }
-  el_ex_base::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: row }] }, ir::TyVoid)
+  el_expr::ex(ir::NdCall { def_nr: op, args: [list[0]!, list[1]!, ir::NdInt { n: row }] }, ir::TyVoid)
 }
 
 // A call left to the instance, whose value is of type `tp` there; null where `args` is no such call.

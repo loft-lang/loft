@@ -54,6 +54,7 @@ use el_ex_report;
 use el_ex_for;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 pub fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
   match t {

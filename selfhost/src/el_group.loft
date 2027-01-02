@@ -29,6 +29,7 @@ use el_diag;
 use binds;
 use el_group_several;
 use el_type_text;
+use el_expr::*;
 
 pub GROUP_WRITE = "group_write";
 pub GROUP_ELEM_WRITE = "group_elem_write";

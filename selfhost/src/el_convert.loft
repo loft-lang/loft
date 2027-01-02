@@ -22,6 +22,7 @@ use el_fraction;
 use scope_fn;
 use el_ex_into;
 use el_type_text;
+use el_expr;
 
 // `IntegerSpec::is_full_integer`: the one target nothing narrows to — no forced size, and either
 // full template's bounds (`signed32`, or the `wide` one ending at u32::MAX), the two bound
@@ -2487,7 +2488,7 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       // stored tuple (`__tuple<…>`) is read out at its OWN members first, one whose member takes a
       // `?` too.
       if !e.first_pass && !(src is TyOptional) && (changes_representation(e, src, should) || stored_tuple_widens(e, src, should)) {
-        held = el_ex_tuple::unbox_for_declared(e, vars, el_ex_base::ex(code, src), should);
+        held = el_ex_tuple::unbox_for_declared(e, vars, el_expr::ex(code, src), should);
         if held.tp is TyTuple {
           return el_ex_closure::tuple_declared(e, vars, held, want);
         }

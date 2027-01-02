@@ -72,6 +72,7 @@ use el_ex_slot;
 use el_place_write;
 use el_ex_report;
 use el_type_text;
+use el_expr::*;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {

@@ -63,6 +63,7 @@ use el_ex_slot;
 use el_ex_member;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 STEP_ITEM = "tvstepitem";
 

@@ -48,6 +48,7 @@ use el_ex_tuple;
 use el_ex_substitute;
 use el_ex_report;
 use el_type_text;
+use el_expr::*;
 
 // `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
 // bytes `x` occupies — a vector's or a sorted collection's elements times their stride

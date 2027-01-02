@@ -30,6 +30,7 @@ use el_ex_place;
 use el_ex_place_record;
 use el_ex_place_type;
 use el_type_text;
+use el_expr::*;
 
 // The item count of a vector literal node, or -1 for any other node.
 pub fn vec_lit_len(e: el::El, n: integer) -> integer {

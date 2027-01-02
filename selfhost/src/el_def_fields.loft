@@ -47,6 +47,7 @@ use el_definitions;
 use el_def_types;
 use el_type_text;
 use el_syntax_text;
+use el_expr;
 
 #long "inherited"
 pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vector<integer>, fields: vector<integer>) {
@@ -1565,7 +1566,7 @@ fn copied_text(n: ir::Node) -> ir::Node? {
 
 // `field_default_value`'s tuple arm: a tuple literal of plain members — scalars, plain enums,
 // literal texts — each converted to the field's member type on the second pass.
-fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::TypeT, x: el_ex_base::Ex) -> ir::Node? {
+fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::TypeT, x: el_expr::Ex) -> ir::Node? {
   want = match el_types::base(ft) { TyTuple { elems: wes } => wes, _ => [] };
   have = match el_types::base(x.tp) { TyTuple { elems: hes } => hes, _ => [] };
   items = match el_ir::unspan(x.code) { NdTuple { items: tis } => tis, _ => [] };
@@ -1579,7 +1580,7 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
       return if e.first_pass { ir::NdNull } else { null };
     }
     if nested_tup && e.first_pass {
-      if tuple_default_value(e, vars, init, want[hm#index]!, el_ex_base::ex(items[hm#index]!, hm)) == null {
+      if tuple_default_value(e, vars, init, want[hm#index]!, el_expr::ex(items[hm#index]!, hm)) == null {
         return null;
       }
     }
@@ -1601,7 +1602,7 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
       continue;
     }
     if wt is TyTuple && el_types::base(ht) is TyTuple && (el_ir::unspan(it) is NdTuple) {
-      sub = tuple_default_value(e, vars, init, wt, el_ex_base::ex(it, ht));
+      sub = tuple_default_value(e, vars, init, wt, el_expr::ex(it, ht));
       if sub == null {
         return null;
       }

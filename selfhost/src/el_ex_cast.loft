@@ -45,6 +45,7 @@ use el_walk_replace;
 use el_ex_report;
 use diagnostics;
 use el_type_text;
+use el_expr::*;
 
 // `handle_operator`'s `as`: the target read as a type, the value converted the way an implicit
 // store converts it (`convert` in its explicit-cast mode: a narrowing that a constant provably

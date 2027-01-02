@@ -28,6 +28,7 @@ use el_ex_substitute;
 use el_ex_pattern;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other

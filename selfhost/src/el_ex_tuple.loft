@@ -56,6 +56,7 @@ use el_ex_slot;
 use el_place_write;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
 // copy takes a lease (its type, or a member's, declares `operator copy`).

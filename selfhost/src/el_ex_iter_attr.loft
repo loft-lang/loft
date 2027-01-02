@@ -31,6 +31,7 @@ use el_ex_object;
 use el_ex_frame_release;
 use diagnostics;
 use el_type_text;
+use el_expr::*;
 
 pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
 pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";

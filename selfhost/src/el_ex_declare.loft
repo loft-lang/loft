@@ -41,6 +41,7 @@ use el_ex_slot;
 use el_ex_place_literal;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 pub fn bind_text_link_kind(e: el::El, vars: el_vars::Vars, at: integer, v: integer, store: boolean) {
   if e.first_pass || v < 0 || v >= len(vars.vars) {

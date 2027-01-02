@@ -26,6 +26,7 @@ use el_ex_into;
 use el_ex_report;
 use scope_join_rewrite;
 use el_type_text;
+use el_expr::*;
 
 // `held_slot` (`@FR-E-Once`): a slot's write names its place once per step — the clear, the tag, the
 // payload.  A place whose address runs code (`v[next(c)] = x`, `at(h) = null`) runs it once: an index

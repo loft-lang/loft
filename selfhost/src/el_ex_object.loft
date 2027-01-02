@@ -62,6 +62,7 @@ use el_ex_substitute;
 use el_ex_slot;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a

@@ -62,6 +62,7 @@ use el_ex_key_range;
 use el_ex_tuple;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // The first field of record `d_nr` with no fixed width, as a path (`Self::first_unserialisable_field`),
 // or "": binary I/O writes and reads fixed-width records only.

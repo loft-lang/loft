@@ -42,6 +42,7 @@ use types;
 use el_ex_slot;
 use el_ex_compound;
 use el_type_text;
+use el_expr::*;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
 // `__ref_N` the body names nowhere but inside a `one_buffer_chain`, or as the buffer its tail

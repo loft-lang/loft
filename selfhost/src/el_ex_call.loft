@@ -71,6 +71,7 @@ use diagnostics;
 use el_ex_closure;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).

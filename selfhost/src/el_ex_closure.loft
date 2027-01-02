@@ -63,6 +63,7 @@ use el_walk_replace;
 use el_ex_substitute;
 use el_ex_slot;
 use el_ex_literal;
+use el_expr::*;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it

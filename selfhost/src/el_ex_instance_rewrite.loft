@@ -60,6 +60,7 @@ use el_ex_substitute;
 use ir_pass_tree;
 use scope_fn;
 use el_ex_slot;
+use el_expr::*;
 
 // `Parser::mark_copies_fresh`: every record copy in `n` flagged as writing a fresh destination
 // (`COPY_FRESH_DEST`): the slot the construction just minted has no previous value to release.

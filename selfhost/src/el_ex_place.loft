@@ -65,6 +65,7 @@ use el_ex_place_literal;
 use el_ex_place_type;
 use el_ex_place_compound;
 use el_type_text;
+use el_expr::*;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record

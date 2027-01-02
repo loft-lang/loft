@@ -29,6 +29,7 @@ use el_ex_member;
 use el_ex_null;
 use el_ex_parallel;
 use diagnostics;
+use el_expr::*;
 
 // `Parser::collected_cursor`: the cursor of the stage `src` is, when `src` is the vector the
 // last `map` or `filter` collected and nothing has named it since.  Taking it empties the

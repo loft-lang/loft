@@ -35,6 +35,7 @@ use el_ex_assign;
 use el_ex_slot;
 use el_displaced_closures;
 use el_syntax_text;
+use el_expr::*;
 
 fn has_child_rec_read(e: el::El, n: ir::Node) -> boolean {
   u = el_ir::unspan(n);

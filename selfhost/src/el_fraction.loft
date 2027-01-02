@@ -11,10 +11,11 @@ use el_types;
 use el_ex_base;
 use el_convert;
 use el_syntax_text;
+use el_expr;
 
 // `Parser::note_whole_division`: the operator at token `at` divided the values of `l` and `r`, and the division became
 // `x`.  Two constants that divide without a remainder lose nothing.
-pub fn note_division(e: el::El, at: integer, l: integer, r: integer, x: el_ex_base::Ex) {
+pub fn note_division(e: el::El, at: integer, l: integer, r: integer, x: el_expr::Ex) {
   if e.first_pass { return; }
   // A 32-bit file keeps the answer of an operation in 32 bits.
   divided = match el_ir::unspan(x.code) {

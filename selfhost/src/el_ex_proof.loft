@@ -14,6 +14,7 @@ use el_head_cells;
 use el_types;
 use el_ex_assign;
 use el_ex_report;
+use el_expr::*;
 
 // What a finished statement proves for the rest of its block (`parse_block_inner`): a guard
 // clause — an `if` with no else whose block cannot fall through — proves its condition false,

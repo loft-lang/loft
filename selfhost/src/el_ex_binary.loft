@@ -65,6 +65,7 @@ use el_ex_deliver_syntax;
 use el_ex_report;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);

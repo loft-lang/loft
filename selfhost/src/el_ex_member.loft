@@ -74,6 +74,7 @@ use scope_ask;
 use scope_inline_returns;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The

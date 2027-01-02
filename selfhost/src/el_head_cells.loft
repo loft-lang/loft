@@ -22,6 +22,7 @@ use el_ex_base;
 use el_ex_object;
 use binds;
 use el_type_text;
+use el_expr;
 
 pub fn record_deferred_lambda_fields(e: el::El) {
   // (Built file by file, the fields are settled once every file is read, `el_field_fills`.)
@@ -1043,7 +1044,7 @@ pub fn note_assign_struct_lit_pass1(e: el::El, vars: el_vars::Vars, v: integer, 
   }
 }
 
-pub fn note_assign_rhs_pass1(e: el::El, vars: el_vars::Vars, v: integer, declaring: boolean, amp_rhs: boolean, rhs_syn: integer, x: el_ex_base::Ex) {
+pub fn note_assign_rhs_pass1(e: el::El, vars: el_vars::Vars, v: integer, declaring: boolean, amp_rhs: boolean, rhs_syn: integer, x: el_expr::Ex) {
   if !e.first_pass || v < 0 || v >= len(vars.vars) || vars.vars[v]!.argument {
     return;
   }

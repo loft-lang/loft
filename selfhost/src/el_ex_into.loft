@@ -61,6 +61,7 @@ use el_def_fields;
 use el_displaced_closures;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in

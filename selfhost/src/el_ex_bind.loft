@@ -47,6 +47,7 @@ use el_ex_iter_attr;
 use el_ex_link;
 use el_ex_member;
 use post_scope_lints;
+use el_expr::*;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
 // field read off a record local that owns its store.

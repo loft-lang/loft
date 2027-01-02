@@ -51,6 +51,7 @@ use el_definitions;
 use el_def_fields;
 use el_ex_substitute;
 use el_syntax_text;
+use el_expr;
 
 // `Parser::parse_constant`, `const NAME = value;`: a definition of its own (`DefType::Constant`),
 // positioned where the parser stands on the `;`, typed by its value and holding the value's code,
@@ -179,7 +180,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
     if nx == null {
       return;
     }
-    x = el_ex_base::Ex { code: nx!, tp: declared! };
+    x = el_expr::Ex { code: nx!, tp: declared! };
   }
   if declared != null && !el_types::is_equal(e, el_types::base(x.tp), el_types::base(declared!)) {
     // (A text takes what formats into it elsewhere; a declared constant is the value itself.)
@@ -197,7 +198,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
       }
       return;
     }
-    x = el_ex_base::Ex { code: cx!, tp: declared! };
+    x = el_expr::Ex { code: cx!, tp: declared! };
   }
   // A text built by `+` from literals and other text constants folds to its literal (Rust's
   // constant is `"hi!"` for `T_BASE + "!"`, whichever is declared first).  The fold reads the
@@ -206,7 +207,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   if el_types::base(x.tp) is TyText && !(el_ir::unspan(x.code) is NdText) {
     ft = consts::fold_text(e.b, x.code) ?? el_def_fields::fold_text(e, value!);
     if ft != null {
-      x = el_ex_base::Ex { code: ir::NdText { s: ft! }, tp: ir::TyText { dep: [] } };
+      x = el_expr::Ex { code: ir::NdText { s: ft! }, tp: ir::TyText { dep: [] } };
     }
   }
   // A value that names a slot of the scratch frame needs a temporary the use site does not have

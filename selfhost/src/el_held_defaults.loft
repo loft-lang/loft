@@ -15,6 +15,7 @@ use el_ex_call;
 use el_convert;
 use el_held_args;
 use scope_fn;
+use el_expr::*;
 
 fn capture_named(e: el::El, name: text) -> integer {
   for c in e.captures {

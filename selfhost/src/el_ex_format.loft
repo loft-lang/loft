@@ -46,6 +46,7 @@ use el_compare;
 use el_ex_instance;
 use el_ex_substitute;
 use el_type_text;
+use el_expr::*;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.  A nullable one is no target:
 // `c: Cmd? = "b{n}"` is refused, as Rust refuses it.

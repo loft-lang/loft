@@ -62,6 +62,7 @@ use el_ex_is_fields;
 use el_ex_subpattern;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {

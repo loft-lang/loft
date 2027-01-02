@@ -11,6 +11,7 @@ use el_ir;
 use el_types;
 use el_ex_base;
 use el_syntax_text;
+use el_expr;
 
 // `Parser::chain_read`: the `?`s inside the chain `n`, first to last; none where nothing stands behind the last one.  An
 // index and a `!` have an absence of their own, so what stands before them is no matter.
@@ -41,7 +42,7 @@ pub fn lost(
   op: text,
   n: integer,
   marks: vector<integer>,
-  x: el_ex_base::Ex,
+  x: el_expr::Ex,
   other: integer
 ) {
   if len(marks) == 0 || x.tp is TyOptional || el_types::is_unknown(x.tp) { return; }

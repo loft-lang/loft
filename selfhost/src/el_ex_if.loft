@@ -47,6 +47,7 @@ use el_link_records;
 use el_ex_report;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {

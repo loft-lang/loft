@@ -20,6 +20,7 @@ use el_ex_bind;
 use el_ex_literal;
 use el_ex_loop;
 use el_ex_vector;
+use el_expr::*;
 
 // A member of a tuple local, at any depth (`t.1.0`).
 pub struct MemberPlace {

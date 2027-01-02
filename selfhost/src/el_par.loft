@@ -33,13 +33,14 @@ use el_ex_literal;
 use el_ex_vector;
 use ir_vr_shape;
 use el_type_text;
+use el_expr;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
 pub struct Walk {
   pub src_id: text,
   pub id: text,
-  pub x: el_ex_base::Ex,
+  pub x: el_expr::Ex,
   pub vec: integer,
   pub elem: ir::TypeT,
   pub var_tp: ir::TypeT,
@@ -216,8 +217,8 @@ fn worker_returns_capturing_closure(body: ir::Node) -> boolean {
 }
 
 #long "inherited"
-pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: integer) -> el_ex_base::Ex {
-  void = el_ex_base::Ex { code: ir::NdNull, tp: ir::TyVoid };
+pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: integer) -> el_expr::Ex {
+  void = el_expr::Ex { code: ir::NdNull, tp: ir::TyVoid };
   x = w.x;
   vec = w.vec;
   elem = w.elem;
@@ -550,7 +551,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     dbase_fill = if x.code is NdInsert { x.code } else { el_ir::v_set(vec, x.code) };
     dfill = if len(ex_inits) == 0 { dbase_fill } else { ir::NdInsert { items: [dbase_fill] + ex_inits } };
     mcall = ir::NdCall { def_nr: marker, args: [ir::NdInt { n: def_id }, b.code, dv, th, dfill] + extras };
-    return el_ex_base::Ex { code: el_ir::v_block([mcall], ir::TyVoid, "par (deferred to the monomorph)"), tp: ir::TyVoid };
+    return el_expr::Ex { code: el_ir::v_block([mcall], ir::TyVoid, "par (deferred to the monomorph)"), tp: ir::TyVoid };
   }
   if e.first_pass {
     // (`build_parallel_for_ir` mints the row's own name on this pass too.)
@@ -566,7 +567,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   fn_args: vector<ir::Node> = [v, ir::NdInt { n: es }, ir::NdInt { n: ln.size }, th, ir::NdInt { n: d }];
   if empty_body(b.code) && !el_types::type_owns(e, ret, []) {
     discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
-    return el_ex_base::Ex { code: el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"), tp: ir::TyVoid };
+    return el_expr::Ex { code: el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"), tp: ir::TyVoid };
   }
   i = ir::NdVar { n: idx };
   code = bind_row(e, vars, ln, b.code, bv, b_tp, "_{result}_row{w.loop_nr}", len_var, lane_read(e, ln, i));
@@ -605,7 +606,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     el_ir::v_set(idx, ir::NdInt { n: -1 }),
     el_ir::v_loop([step, stop, code], "Parallel for loop (queue{ln.label})")
   ];
-  el_ex_base::Ex { code: el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"), tp: ir::TyVoid }
+  el_expr::Ex { code: el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"), tp: ir::TyVoid }
 }
 
 // A row held in a store that the body gives another value: moved into a local first.

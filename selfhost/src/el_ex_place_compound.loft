@@ -36,6 +36,7 @@ use scope_capture_keep;
 use el_ex_place_record;
 use el_ex_place_type;
 use el_type_text;
+use el_expr::*;
 
 pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
   pl = match el_types::base(place_tp) { TyRefVar { inner } => inner, _ => place_tp };

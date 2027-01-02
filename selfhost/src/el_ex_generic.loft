@@ -49,6 +49,7 @@ use el_ex_closure;
 use el_drop;
 use el_tret;
 use el_ex_substitute;
+use el_expr::*;
 
 // `argument_hint` of `callee_param_hint(d, i)`, for a short lambda: the `fn(…)` parameter `i` of
 // `d` declares types a `|…|` argument there.  A template's parameter (closed over its bindings,

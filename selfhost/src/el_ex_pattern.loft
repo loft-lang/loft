@@ -49,6 +49,7 @@ use el_ex_slot;
 use el_ex_report;
 use el_type_text;
 use el_syntax_text;
+use el_expr::*;
 
 fn no_such_variant(e: el::El, pattern: integer, vname: text, element: ir::TypeT) {
   if vname == "" {

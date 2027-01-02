@@ -25,6 +25,7 @@ use el_ex_place;
 use el_ex_vector;
 use el_place_write;
 use el_self;
+use el_expr::*;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
 // bounds (`integer` and `integer not null` share one cell), a text without its borrows, a plain

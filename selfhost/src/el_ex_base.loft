@@ -38,25 +38,7 @@ use el_ex_call;
 use el_ex_member;
 use el_type_text;
 use el_syntax_text;
-
-// An expression's IR and type.
-pub struct Ex {
-  pub code: ir::Node,
-  pub tp: ir::TypeT
-}
-
-// The untyped `[]` (no element type anywhere): a present vector, so `true` wherever it is a
-// truth (`@FR-E-Truthy`, `if []`, `[] && b`, `!([])`, `assert([])`).
-pub fn untyped_empty(x: Ex) -> boolean {
-  el_types::is_unknown(x.tp) && match el_ir::unspan(x.code) {
-    NdInsert { items } => len(items) == 1 && match items[0]! { NdNull => true, _ => false },
-    _ => false
-  }
-}
-
-pub fn ex(code: ir::Node, tp: ir::TypeT) -> Ex {
-  Ex { code: code, tp: tp }
-}
+use el_expr::*;
 
 pub fn ref_tuple_record_ok(elems: vector<ir::TypeT>) -> boolean {
   if len(elems) == 0 {
