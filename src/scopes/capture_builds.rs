@@ -2330,9 +2330,8 @@ pub(super) fn capture_stores(builds: &CaptureBuilds, c: u16) -> Vec<u16> {
 /// freed one (`store_nr == u16::MAX`, `OpRefIsNull`).  `if is_null { false } else { has_rec }`
 /// is how `&&` lowers.
 ///
-/// `witness` is the local's OWNER WITNESS where it has one (`@FR-O-Witness`): the sweep
-/// releases that separately, so the release here declines by store identity where the two
-/// would name one store.  Without the witness the free is plain.
+/// Not for a local with an OWNER WITNESS (`@FR-O-Witness`): that one names the store where no
+/// build took it, and the sweep releases it (loft#3801).
 ///
 /// `hook` is the release's drop (`@FR-H-Drop`), run ahead of the free on the same path.
 ///
@@ -2342,18 +2341,11 @@ pub(super) fn capture_stores(builds: &CaptureBuilds, c: u16) -> Vec<u16> {
 pub(super) fn free_unless_record_built(
     v: u16,
     records: &[u16],
-    witness: Option<u16>,
     hook: Option<Value>,
     data: &Data,
 ) -> Value {
     let present = any_record_built(records, data);
-    let release = match witness {
-        Some(w) => Value::Call(
-            data.def_nr("OpFreeRefIfDistinct"),
-            vec![Value::Var(v), Value::Var(w)],
-        ),
-        None => call("OpFreeRef", v, data),
-    };
+    let release = call("OpFreeRef", v, data);
     let release = match hook {
         Some(hook) => Value::Insert(vec![hook, release]),
         None => release,

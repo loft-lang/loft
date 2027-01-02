@@ -824,11 +824,11 @@ pub fn adoption_build_is_conditional(f: ir::Function, builds: scope_state::Captu
 }
 
 // Release `v`'s store unless one of the
-// closure records in `records` was built (`@FR-L-CapOwn`, loft#1464): through its owner witness
-// `witness` by store identity where it has one (-1: none, `@FR-O-Witness`), its drop `hook`
-// first (`@FR-H-Drop`).  For a local the loop binds again the record slot is cleared where the
+// closure records in `records` was built (`@FR-L-CapOwn`, loft#1464), its drop `hook` first
+// (`@FR-H-Drop`).  Not for a local with an owner witness (`@FR-O-Witness`): that one names the store
+// where no build took it, and is released itself (loft#3801).  For a local the loop binds again the record slot is cleared where the
 // pass's frees end, so a record there is this pass's (loft#2835).
-pub fn free_unless_record_built(s: scope_state::Scopes, v: integer, records: vector<integer>, witness: integer, hook: ir::Node?) -> ir::Node {
+pub fn free_unless_record_built(s: scope_state::Scopes, v: integer, records: vector<integer>, hook: ir::Node?) -> ir::Node {
   present: ir::Node = ir::NdBoolean { b: false };
   i = len(records) - 1;
   first = true;
@@ -843,11 +843,7 @@ pub fn free_unless_record_built(s: scope_state::Scopes, v: integer, records: vec
     }
     i -= 1;
   }
-  release: ir::Node = if witness >= 0 {
-    ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: witness }] }
-  } else {
-    ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] }
-  };
+  release: ir::Node = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] };
   if hook != null {
     release = ir::NdInsert { items: [hook!, release] };
   }

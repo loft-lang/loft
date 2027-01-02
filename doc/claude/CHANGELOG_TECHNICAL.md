@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A local with an owner witness owes no release of its own (loft#3801)
+
+`(O-Witness)`, `(L-CapOwn)`, both halves.  `get_free_vars` released a witnessed local once more where no closure record was
+built, unless it named the witness's store (loft#1464).  The witness is emptied inside the build now, so on a run that skips
+the build it still names the value, and a later value has the buffer it was made in.  That release freed a second time in
+18 of 2208 generated programs and prevented a leak in none; the three cells written for it pass
+without it.  It is gone, with the witness argument of `free_unless_record_built`.
+
 ### A displaced closure releases what its owner slot holds (loft#3736)
 
 `(L-CapOwn)`, both halves.  A frame that replaces a closure record it built skips that record's cascade, since the captures
