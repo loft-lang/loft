@@ -9322,9 +9322,9 @@ impl Parser {
                 // scope-exit free would orphan the caller's binding (a UAF) AND
                 // leave the OLD caller store unfreed (the pre-P2.2 leak).
                 // C18 step 4: a `&Rec` parameter's write copies the literal INTO the caller's
-                // record (`param_written_into`), and `w` is this frame's to free.
+                // record (`written_into`), and `w` is this frame's to free.
                 if matches!(self.vars.tp(*v_nr), Type::RefVar(_)) {
-                    if !self.param_written_into(*v_nr) {
+                    if !self.written_into(*v_nr) {
                         self.vars.set_skip_free(w);
                     }
                 } else if !self.vars.is_compiler_generated(*v_nr) {

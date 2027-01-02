@@ -1812,7 +1812,7 @@ impl Parser {
         self.vars.set_skip_free(w);
         let d = match rec.base() {
             Type::Reference(d, _) | Type::Enum(d, true, _) => *d,
-            _ => unreachable!("param_written_into admits a record or a struct-enum"),
+            _ => unreachable!("written_into admits a record or a struct-enum"),
         };
         let kt = i32::from(self.data.def(d).known_type());
         let fresh = v_block(

@@ -2859,6 +2859,26 @@ impl Function {
         edges
     }
 
+    /// The names `v` was linked to (`v = &a`), each bind's.
+    #[must_use]
+    pub fn linked_names(&self, v: u16) -> Vec<u16> {
+        let edges = self.link_edges().into_iter();
+        edges
+            .filter(|&(link, target)| link == v && target < self.count())
+            .map(|(_, target)| target)
+            .collect()
+    }
+
+    /// `@FR-B-Ref-Alias` — may the place the link `v` names be one that another link, or a `&`
+    /// parameter, names (`q = &p`)?  That place is not this frame's to replace: the record in it
+    /// belongs to whoever holds the place.
+    #[must_use]
+    pub fn links_a_link(&self, v: u16) -> bool {
+        self.linked_names(v)
+            .iter()
+            .any(|&t| self.is_amp_link(t) || matches!(self.tp(t).base(), Type::RefVar(_)))
+    }
+
     /// `@FR-N-Guard`, `@FR-B-Ref-Lvalue` — the links made through `v`, and through those.
     /// `v = &E` points `v` elsewhere and writes no place, so of the names beside `v` only
     /// these may read otherwise after it.

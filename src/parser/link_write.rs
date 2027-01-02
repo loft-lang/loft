@@ -108,6 +108,27 @@ impl Parser {
                         && self.data.def(*d).returns_borrowed_view()))
     }
 
+    /// `@FR-N-Store`, @C163 — is a whole write to the variable `v` a write into a DENSE place,
+    /// which has no null to hold: a record or struct-enum field or element a local links, or the
+    /// place of a `&R` parameter or of a link to one?  A link to a local's own variable is none:
+    /// a local holds the null.
+    pub(crate) fn writes_a_dense_place(&self, v: u16) -> bool {
+        if v >= self.vars.count() {
+            return false;
+        }
+        match self.vars.tp(v).base() {
+            Type::RefVar(inner) => {
+                !matches!(**inner, Type::Optional(_))
+                    && !self.data.is_nullable_wrapper(inner)
+                    && self.written_into(v)
+            }
+            place @ (Type::Reference(..) | Type::Enum(_, true, _)) => {
+                self.vars.is_amp_link(v) && !self.data.is_nullable_wrapper(place)
+            }
+            _ => false,
+        }
+    }
+
     fn link_may_be_empty(&self, v: u16) -> bool {
         matches!(self.vars.tp(v).base(), Type::RefVar(inner) if matches!(**inner, Type::Optional(_)))
     }

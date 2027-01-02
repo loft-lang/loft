@@ -9188,25 +9188,45 @@ use a separate collection or add after the loop"
             (Type::RefVar(inner), None) => inner,
             (other, None) => other,
         };
+        // A whole write through a link lands in the place, so it is asked below as a write of
+        // that place is.
+        let through_link = op == "="
+            && !self.assign_rhs_link
+            && matches!(to.unspan(), Value::Var(vn) if *vn == var_nr)
+            && matches!(s_type, Type::Optional(_))
+            && !slot_tp.is_unknown()
+            && self.slot_takes_base(slot_tp.base(), s_type.base())
+            && self.writes_a_dense_place(var_nr);
+        // A link to a local of a written type writes that local (`l = &b; l = absent`).
+        let links_declared = var_nr != u16::MAX
+            && !self.assign_rhs_link
+            && matches!(f_type.base(), Type::RefVar(_))
+            && self
+                .vars
+                .linked_names(var_nr)
+                .iter()
+                .any(|&t| self.author_declared(t));
         let declared_nullable_write = op == "="
+            && !through_link
             && var_nr != u16::MAX
             && matches!(to.unspan(), Value::Var(vn) if *vn == var_nr)
-            && self.author_declared(var_nr)
+            && (self.author_declared(var_nr) || links_declared)
             && matches!(s_type, Type::Optional(_))
             && !matches!(slot_tp, Type::Optional(_) | Type::RefVar(_))
             && !slot_tp.is_unknown()
             && self.slot_takes_base(slot_tp, s_type.base());
         let mut s_type = if declared_nullable_write {
-            let what = format!(
-                "{} `{}`",
-                if self.vars.is_argument(var_nr) {
-                    "the parameter"
-                } else {
-                    "the local"
-                },
-                self.vars.name(var_nr)
-            );
-            if self.convert_store(code, &s_type, slot_tp, &what, rhs_at.as_ref()) {
+            let name = self.vars.name(var_nr);
+            let what = if self.vars.is_argument(var_nr) {
+                format!("the parameter `{name}`")
+            } else if links_declared {
+                format!("the place that `{name}` names")
+            } else {
+                format!("the local `{name}`")
+            };
+            let reported = self.convert_store(code, &s_type, slot_tp, &what, rhs_at.as_ref());
+            // (Through a link the value is still written as one that may be absent.)
+            if reported && !links_declared {
                 // The declaration says the SHAPE; what the value BORROWS is the value's
                 // (`Type::with_deps_of`, `@FR-B-View`).  `dd: S = o.opt` reads a parameter's
                 // nullable field into a dense local: retyped to the bare declaration, `dd`
@@ -9220,6 +9240,9 @@ use a separate collection or add after the loop"
             } else {
                 s_type
             }
+        } else if through_link && self.first_pass {
+            // The second pass asks (below); this one only keeps the link's type.
+            s_type.base().clone()
         } else {
             s_type
         };
@@ -9231,7 +9254,7 @@ use a separate collection or add after the loop"
         // the consequence `@FR-N-Store` gives a bare `null` there.
         if op == "="
             && !self.first_pass
-            && !matches!(to.unspan(), Value::Var(_))
+            && (through_link || !matches!(to.unspan(), Value::Var(_)))
             && let Type::Optional(inner) = &s_type
             && matches!(
                 slot_tp.base(),
@@ -9242,8 +9265,9 @@ use a separate collection or add after the loop"
             // read as a dense struct-enum slot took the default for a null handle written into
             // it (`h.e = absent`, `absent: Fireball? = null`) — the attic program
             // a-null-struct-enum-slot-leaves-its-slot-as-null.  `@FR-N-Store`, @C163.
-            && !matches!(slot_tp, Type::Optional(_))
-            && self.slot_takes_base(slot_tp, inner)
+            // (A link to an element by an index that may be past the end is typed `E?` itself.)
+            && (through_link
+                || (!matches!(slot_tp, Type::Optional(_)) && self.slot_takes_base(slot_tp, inner)))
         {
             // A `reference<T>` POINTER field repoints, so it does hold null; it is told apart by
             // the lvalue's shape, as `towards_set`'s repoint arm tells it — the share marker is
@@ -9280,6 +9304,9 @@ use a separate collection or add after the loop"
                      no default ({reason}) — discharge it with `?? <value>` or `!`, or declare the \
                      field `{spelled}?`"
                 );
+                if through_link {
+                    s_type = s_type.base().clone();
+                }
             } else {
                 let consequence = if keyed {
                     Some(
@@ -9293,10 +9320,15 @@ use a separate collection or add after the loop"
                 } else {
                     None
                 };
+                let what = if through_link {
+                    format!("the place that `{}` names", self.vars.name(var_nr))
+                } else {
+                    "the assignment target".to_string()
+                };
                 self.nstore_unwrap_report_as(
                     &inner,
                     slot_tp,
-                    "the assignment target",
+                    &what,
                     None,
                     false,
                     consequence.as_deref(),
@@ -15899,7 +15931,10 @@ use a separate collection or add after the loop"
         };
         // C18 step 4 — the write is copied into the linked record (`towards_set`), straight from
         // the source: nothing is installed, so nothing is materialised for it.
-        if var_nr != u16::MAX && self.param_writes_into(var_nr, s_type) {
+        if var_nr != u16::MAX
+            && (self.vars.is_argument(var_nr) || !self.written_into(var_nr))
+            && self.param_writes_into(var_nr, s_type)
+        {
             return false;
         }
         // The bind that declares a link to a heap PLACE made the variable the place's VIEW
@@ -15980,7 +16015,9 @@ use a separate collection or add after the loop"
             self.vars.work_refs(&rec_tp, &mut self.lexer)
         };
         self.vars.set_skip_free(w);
-        if self.first_pass {
+        // (A link that turned out to link a link is written into, as above; the work ref is
+        // minted all the same, for the first pass may have read the write before that bind.)
+        if self.first_pass || (var_nr != u16::MAX && self.written_into(var_nr)) {
             return false;
         }
         let view = std::mem::replace(code, Value::Null);
@@ -16063,7 +16100,7 @@ use a separate collection or add after the loop"
     /// Materialise a `&`-KEYED-parameter write-back's right-hand side into its own store.
     ///
     /// Is `v` a `&T` parameter of a template, `T` a type variable?  Its whole write is
-    /// deferred to each instance ([`Parser::TV_PARAM_SET`]), where [`Self::param_written_into`]
+    /// deferred to each instance ([`Parser::TV_PARAM_SET`]), where [`Self::written_into`]
     /// answers with the instance's type (@C185, @PLN236 P3-D29).
     pub(crate) fn template_param_write(&self, v: u16) -> bool {
         self.vars.is_argument(v)
@@ -16076,10 +16113,14 @@ use a separate collection or add after the loop"
     /// names?  A `&R`, `&R?`, `&E` or `&E?` PARAMETER of a record or struct-enum type: its link
     /// names the caller's place (a variable, a field or an element stored in line, a link's
     /// source), and the write copies into it instead of swapping the parameter's handle.  A
-    /// collection keeps its own lowering.  The same answer on both passes: it reads the
-    /// parameter's declared type only.  `LOFT_NO_PARAM_WRITE_INTO=1` answers no.
-    pub(crate) fn param_written_into(&self, v: u16) -> bool {
-        self.vars.is_argument(v) && self.names_record_place(v)
+    /// local link that links such a name, or any other link (`Function::links_a_link`), the same:
+    /// the record is not this frame's to replace.  A collection keeps its own lowering.
+    /// `LOFT_NO_PARAM_WRITE_INTO=1` answers no.
+    pub(crate) fn written_into(&self, v: u16) -> bool {
+        self.names_record_place(v)
+            && (self.vars.is_argument(v)
+                || (!matches!(self.vars.tp(v).base(), Type::RefVar(i) if i.is_optional())
+                    && self.vars.links_a_link(v)))
     }
 
     /// Is `v` a `&` variable naming a place that holds a record or a struct-enum value, dense or
@@ -16107,14 +16148,14 @@ use a separate collection or add after the loop"
     }
 
     /// Does `x = <a value of type src>` through parameter `v` write INTO its place?  As
-    /// [`Self::param_written_into`], and for a `&R?` only a value that cannot be null: a
+    /// [`Self::written_into`], and for a `&R?` only a value that cannot be null: a
     /// nullable value may end the record, which the place's own release does (the swap).
     ///
     /// A link LOCAL to a tuple's `__tuple<…>` record the same: the linked local's release is that of
     /// the record it was built as (`ref_linked_tuple_locals`), so another one in its place is
     /// never released.
     pub(crate) fn param_writes_into(&self, v: u16, src: &Type) -> bool {
-        (self.param_written_into(v) || self.links_tuple_record(v))
+        (self.written_into(v) || self.links_tuple_record(v))
             && (!matches!(self.vars.tp(v), Type::RefVar(inner) if matches!(**inner, Type::Optional(_)))
                 || !matches!(src, Type::Optional(_) | Type::Null))
     }
