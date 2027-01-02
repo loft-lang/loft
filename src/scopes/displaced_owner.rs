@@ -21,7 +21,7 @@
 //!
 //! `LOFT_NO_DISPLACED_OWNER_RELEASE=1` leaves the store behind.
 
-use super::capture_builds::{is_record_local, owner_slot_capture};
+use super::capture_builds::{is_record_local, local_slot, owner_slot_capture};
 use crate::data::{Data, Type, Value, v_if};
 use crate::database::Stores;
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -315,7 +315,8 @@ pub(super) fn released_with_record(
 /// The `(record local, captured local)` pairs whose store stays with the frame at the build: the
 /// struct stays in the frame, and a write of its field may displace the closure with the local
 /// still naming the store.  Where the local may also be given another value first, the witness
-/// hands the store to the closure there ([`super::Scopes::hand_over_at_rebind`]).
+/// hands the store to the closure there ([`super::Scopes::hand_over_at_rebind`]).  A record that
+/// closures of several functions share may have no owner slot for it: its store goes at the build.
 pub(super) fn kept_by_the_frame(
     data: &Data,
     vars: &Function,
@@ -323,7 +324,11 @@ pub(super) fn kept_by_the_frame(
 ) -> (HashSet<(u16, u16)>, HashSet<(u16, u16)>) {
     let found = displaced_while_named(data, vars, code);
     let mut named = found.named;
-    named.retain(|p| !found.mixed.contains(p) || found.handed_late.contains(p));
+    named.retain(|p| {
+        !found.mixed.contains(p)
+            || found.handed_late.contains(p)
+                && record_of(vars, p.0).is_some_and(|r| owns_beside(data, vars, r, p.1))
+    });
     if !named.is_empty() {
         let leaves: HashSet<u16> = super::capture_adoption::field_host_builds(data, vars, code)
             .into_iter()
@@ -334,6 +339,13 @@ pub(super) fn kept_by_the_frame(
     }
     let late = (named.intersection(&found.handed_late).copied()).collect();
     (named, late)
+}
+
+/// Does record `r` have an owner slot beside its slot for local `c`?  One of the same name may be
+/// another function's, where the record holds closures of both.
+fn owns_beside(data: &Data, vars: &Function, r: u32, c: u16) -> bool {
+    let slot = local_slot(data, vars, r, c, "");
+    slot != usize::MAX && data.attr(r, &format!("{}__own", data.attr_name(r, slot))) != usize::MAX
 }
 
 /// `emptied`, with the release of the owner slots `slots` of the displaced record `t` ahead of it.
