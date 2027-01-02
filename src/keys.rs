@@ -5210,29 +5210,12 @@ pub fn late_owner_disarm_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_LATE_OWNER_DISARM"))
 }
 
-/// `LOFT_NO_NCC_CHOICE_JOIN=1` — a choice whose arm is a `??` (its temp `__ncc_N` handed over
-/// whole) binds plainly again (`bind_lowering::choice_var_arm`).
-#[must_use]
-pub fn ncc_choice_join_off() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_NO_NCC_CHOICE_JOIN"))
-}
-
 /// `LOFT_NO_S1_JOIN=1` — a rebind from a call handed the variable itself as its buffer, whose
 /// answer may be an argument's store, binds plainly again (`bind_lowering::re_arm`'s S1 join).
 #[must_use]
 pub fn s1_join_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_S1_JOIN"))
-}
-
-/// `LOFT_NO_CHOICE_VAR_JOIN=1` — a rebind from a choice that hands another heap variable over
-/// whole on one arm (`class = bound ?? Owned`) binds plainly again, naming that variable's store
-/// beside it (`bind_lowering::choice_var_arm`).
-#[must_use]
-pub fn choice_var_join_off() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_NO_CHOICE_VAR_JOIN"))
 }
 
 #[must_use]

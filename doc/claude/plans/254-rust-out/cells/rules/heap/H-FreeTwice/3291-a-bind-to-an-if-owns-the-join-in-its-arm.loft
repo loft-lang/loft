@@ -1,0 +1,859 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @catches: LOFT_NO_OWNER_WITNESS — the switch emits the form without the witness, whose release of a local that at times owns its value and at times views it is what this program checks.
+//
+// loft#3291, `@FR-H-Move`, `@FR-H-FreeTwice` — a local bound to an `if` with a `??` of two calls in an arm
+// (`x = if c { null } else { may(10) ?? may(11) }`) owns the record that arm answers, as it does without
+// the `if`.  The hidden holders of the `??` kept it beside the local, so a new value for `x`, or a
+// `return` that did not hand `x` out, released it twice.
+//
+// Axes it MOVES: what the arm holding the `??` stands in (an `else`, a first arm, both arms, an `else if`,
+// an `if` in the arm), what the other arm answers (null, a call, a literal), the default of the `??` (a
+// call, a literal, a second `??`), and what follows the bind (nothing, a new value, a new value in an `if`,
+// null, a value made of the old one, the same bind again, an early return), all in a loop as well.
+// `beside_a_part` has a part of a record in the other arm: the local views it on one path and owns on the other, so
+// its new value asks the witness what to release.  Without the witness what the local owned is left behind.
+// Axes it HOLDS FIXED: records with a hook in half of the forms and without one in the other half.  `lends` is
+// the control: with a parameter in an arm the local stays a view, and its new value releases nothing.
+//
+// `may(n)` answers null where n ends in 0.  A trace: `dN` where record N runs its hook, `vN` the value read.
+//
+// Cross-backend; `main` runs every cell so the leak gate reads the file.
+//
+// @falsified-at: f5688e67f3 — interpret exit 1 -> 0, native exit 1 -> 0, both with one failed assertion before
+//   CHANNEL: the exit status.
+//   ARMED: LOFT_LEAK_CHECK=1.
+//   WITNESS: "a store was freed twice", or the failed trace.
+//   HOLDS: nothing is claimed; one `main` runs every form, and the first wrong one ends it.
+fn trace_path() -> text { return "loft_arm_join_trace.tmp"; }
+
+fn note(s: text) {
+  f = file(trace_path());
+  cur = f.content() ?? "";
+  if cur != "" { cur += ","; }
+  cur += s;
+  bytes: vector<u8> = [];
+  for c in cur { bytes += [c as u8 ?? 0]; }
+  if !write_bytes(trace_path(), bytes) { println("trace write failed"); }
+}
+
+fn drain() -> text {
+  f = file(trace_path());
+  cur = f.content() ?? "";
+  empty: vector<u8> = [];
+  if !write_bytes(trace_path(), empty) { println("trace clear failed"); }
+  return cur;
+}
+
+struct Hooked { id: integer }
+operator drop(self: Hooked) { note("d{self.id}"); }
+fn may(n: integer) -> Hooked? { if n % 10 == 0 { null } else { Hooked { id: n } } }
+fn see(x: Hooked?) { if x != null { note("v{x!.id}"); } else { note("n"); } }
+
+struct Plain { id: integer }
+fn plain(n: integer) -> Plain? { if n % 10 == 0 { null } else { Plain { id: n } } }
+fn look(x: Plain?) { if x != null { note("v{x!.id}"); } else { note("n"); } }
+
+fn beside_null(c: boolean) {
+  x = if c { null } else { may(10) ?? may(11) };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { null } else { may(10) ?? may(11) };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { null } else { may(10) ?? may(11) };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn beside_null_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { null } else { may(10) ?? may(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn beside_null_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { may(10) ?? may(11) }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { null } else { may(10) ?? may(11) }; see(x); }
+}
+
+fn beside_null_plain(c: boolean) {
+  x = if c { null } else { plain(10) ?? plain(11) };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { null } else { plain(10) ?? plain(11) };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { null } else { plain(10) ?? plain(11) };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn beside_null_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { null } else { plain(10) ?? plain(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn beside_null_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { plain(10) ?? plain(11) }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { null } else { plain(10) ?? plain(11) }; look(x); }
+}
+
+fn subject_answers(c: boolean) {
+  x = if c { null } else { may(12) ?? may(11) };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { null } else { may(12) ?? may(11) };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { null } else { may(12) ?? may(11) };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn subject_answers_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { null } else { may(12) ?? may(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn subject_answers_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { may(12) ?? may(11) }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { null } else { may(12) ?? may(11) }; see(x); }
+}
+
+fn subject_answers_plain(c: boolean) {
+  x = if c { null } else { plain(12) ?? plain(11) };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { null } else { plain(12) ?? plain(11) };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { null } else { plain(12) ?? plain(11) };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn subject_answers_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { null } else { plain(12) ?? plain(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn subject_answers_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { plain(12) ?? plain(11) }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { null } else { plain(12) ?? plain(11) }; look(x); }
+}
+
+fn beside_a_call(c: boolean) {
+  x = if c { may(15) } else { may(10) ?? may(11) };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { may(15) } else { may(10) ?? may(11) };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { may(15) } else { may(10) ?? may(11) };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn beside_a_call_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { may(15) } else { may(10) ?? may(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn beside_a_call_loop(c: boolean) {
+  for _ in 1..3 { x = if c { may(15) } else { may(10) ?? may(11) }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { may(15) } else { may(10) ?? may(11) }; see(x); }
+}
+
+fn beside_a_call_plain(c: boolean) {
+  x = if c { plain(15) } else { plain(10) ?? plain(11) };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { plain(15) } else { plain(10) ?? plain(11) };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { plain(15) } else { plain(10) ?? plain(11) };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn beside_a_call_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { plain(15) } else { plain(10) ?? plain(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn beside_a_call_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { plain(15) } else { plain(10) ?? plain(11) }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { plain(15) } else { plain(10) ?? plain(11) }; look(x); }
+}
+
+fn beside_a_literal(c: boolean) {
+  x = if c { Hooked { id: 13 } } else { may(10) ?? may(11) };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { Hooked { id: 13 } } else { may(10) ?? may(11) };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { Hooked { id: 13 } } else { may(10) ?? may(11) };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn beside_a_literal_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { Hooked { id: 13 } } else { may(10) ?? may(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn beside_a_literal_loop(c: boolean) {
+  for _ in 1..3 { x = if c { Hooked { id: 13 } } else { may(10) ?? may(11) }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { Hooked { id: 13 } } else { may(10) ?? may(11) }; see(x); }
+}
+
+fn beside_a_literal_plain(c: boolean) {
+  x = if c { Plain { id: 13 } } else { plain(10) ?? plain(11) };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { Plain { id: 13 } } else { plain(10) ?? plain(11) };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { Plain { id: 13 } } else { plain(10) ?? plain(11) };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn beside_a_literal_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { Plain { id: 13 } } else { plain(10) ?? plain(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn beside_a_literal_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { Plain { id: 13 } } else { plain(10) ?? plain(11) }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { Plain { id: 13 } } else { plain(10) ?? plain(11) }; look(x); }
+}
+
+fn first_arm(c: boolean) {
+  x = if c { may(10) ?? may(11) } else { may(16) };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { may(10) ?? may(11) } else { may(16) };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { may(10) ?? may(11) } else { may(16) };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn first_arm_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { may(10) ?? may(11) } else { may(16) };
+  if stop == 1 { return null; }
+  x
+}
+fn first_arm_loop(c: boolean) {
+  for _ in 1..3 { x = if c { may(10) ?? may(11) } else { may(16) }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { may(10) ?? may(11) } else { may(16) }; see(x); }
+}
+
+fn first_arm_plain(c: boolean) {
+  x = if c { plain(10) ?? plain(11) } else { plain(16) };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { plain(10) ?? plain(11) } else { plain(16) };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { plain(10) ?? plain(11) } else { plain(16) };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn first_arm_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { plain(10) ?? plain(11) } else { plain(16) };
+  if stop == 1 { return null; }
+  x
+}
+fn first_arm_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { plain(10) ?? plain(11) } else { plain(16) }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { plain(10) ?? plain(11) } else { plain(16) }; look(x); }
+}
+
+fn both_arms(c: boolean) {
+  x = if c { may(10) ?? may(11) } else { may(12) ?? may(13) };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { may(10) ?? may(11) } else { may(12) ?? may(13) };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { may(10) ?? may(11) } else { may(12) ?? may(13) };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn both_arms_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { may(10) ?? may(11) } else { may(12) ?? may(13) };
+  if stop == 1 { return null; }
+  x
+}
+fn both_arms_loop(c: boolean) {
+  for _ in 1..3 { x = if c { may(10) ?? may(11) } else { may(12) ?? may(13) }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { may(10) ?? may(11) } else { may(12) ?? may(13) }; see(x); }
+}
+
+fn both_arms_plain(c: boolean) {
+  x = if c { plain(10) ?? plain(11) } else { plain(12) ?? plain(13) };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { plain(10) ?? plain(11) } else { plain(12) ?? plain(13) };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { plain(10) ?? plain(11) } else { plain(12) ?? plain(13) };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn both_arms_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { plain(10) ?? plain(11) } else { plain(12) ?? plain(13) };
+  if stop == 1 { return null; }
+  x
+}
+fn both_arms_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { plain(10) ?? plain(11) } else { plain(12) ?? plain(13) }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { plain(10) ?? plain(11) } else { plain(12) ?? plain(13) }; look(x); }
+}
+
+fn default_literal(c: boolean) {
+  x = if c { null } else { may(10) ?? Hooked { id: 14 } };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { null } else { may(10) ?? Hooked { id: 14 } };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { null } else { may(10) ?? Hooked { id: 14 } };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn default_literal_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { null } else { may(10) ?? Hooked { id: 14 } };
+  if stop == 1 { return null; }
+  x
+}
+fn default_literal_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { may(10) ?? Hooked { id: 14 } }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { null } else { may(10) ?? Hooked { id: 14 } }; see(x); }
+}
+
+fn default_literal_plain(c: boolean) {
+  x = if c { null } else { plain(10) ?? Plain { id: 14 } };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { null } else { plain(10) ?? Plain { id: 14 } };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { null } else { plain(10) ?? Plain { id: 14 } };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn default_literal_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { null } else { plain(10) ?? Plain { id: 14 } };
+  if stop == 1 { return null; }
+  x
+}
+fn default_literal_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { plain(10) ?? Plain { id: 14 } }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { null } else { plain(10) ?? Plain { id: 14 } }; look(x); }
+}
+
+fn three_in_a_row(c: boolean) {
+  x = if c { null } else { may(10) ?? may(20) ?? may(11) };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { null } else { may(10) ?? may(20) ?? may(11) };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { null } else { may(10) ?? may(20) ?? may(11) };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn three_in_a_row_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { null } else { may(10) ?? may(20) ?? may(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn three_in_a_row_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { may(10) ?? may(20) ?? may(11) }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { null } else { may(10) ?? may(20) ?? may(11) }; see(x); }
+}
+
+fn three_in_a_row_plain(c: boolean) {
+  x = if c { null } else { plain(10) ?? plain(20) ?? plain(11) };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { null } else { plain(10) ?? plain(20) ?? plain(11) };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { null } else { plain(10) ?? plain(20) ?? plain(11) };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn three_in_a_row_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { null } else { plain(10) ?? plain(20) ?? plain(11) };
+  if stop == 1 { return null; }
+  x
+}
+fn three_in_a_row_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { plain(10) ?? plain(20) ?? plain(11) }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { null } else { plain(10) ?? plain(20) ?? plain(11) }; look(x); }
+}
+
+fn else_if(c: boolean) {
+  x = if c { null } else if !c { may(10) ?? may(11) } else { may(17) };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { null } else if !c { may(10) ?? may(11) } else { may(17) };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { null } else if !c { may(10) ?? may(11) } else { may(17) };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn else_if_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { null } else if !c { may(10) ?? may(11) } else { may(17) };
+  if stop == 1 { return null; }
+  x
+}
+fn else_if_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else if !c { may(10) ?? may(11) } else { may(17) }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { null } else if !c { may(10) ?? may(11) } else { may(17) }; see(x); }
+}
+
+fn else_if_plain(c: boolean) {
+  x = if c { null } else if !c { plain(10) ?? plain(11) } else { plain(17) };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { null } else if !c { plain(10) ?? plain(11) } else { plain(17) };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { null } else if !c { plain(10) ?? plain(11) } else { plain(17) };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn else_if_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { null } else if !c { plain(10) ?? plain(11) } else { plain(17) };
+  if stop == 1 { return null; }
+  x
+}
+fn else_if_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else if !c { plain(10) ?? plain(11) } else { plain(17) }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { null } else if !c { plain(10) ?? plain(11) } else { plain(17) }; look(x); }
+}
+
+fn an_if_in_the_arm(c: boolean) {
+  x = if c { null } else { if !c { may(10) ?? may(11) } else { null } };
+  see(x);
+  x = may(44);
+  see(x);
+  y = if c { null } else { if !c { may(10) ?? may(11) } else { null } };
+  see(y);
+  y = null;
+  see(y);
+  z = if c { null } else { if !c { may(10) ?? may(11) } else { null } };
+  if x != null { z = may(45); }
+  see(z);
+}
+fn an_if_in_the_arm_left(c: boolean, stop: integer) -> Hooked? {
+  x = if c { null } else { if !c { may(10) ?? may(11) } else { null } };
+  if stop == 1 { return null; }
+  x
+}
+fn an_if_in_the_arm_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { if !c { may(10) ?? may(11) } else { null } }; x = if x != null { may(x!.id + 100) } else { null }; see(x); x = if c { null } else { if !c { may(10) ?? may(11) } else { null } }; see(x); }
+}
+
+fn an_if_in_the_arm_plain(c: boolean) {
+  x = if c { null } else { if !c { plain(10) ?? plain(11) } else { null } };
+  look(x);
+  x = plain(44);
+  look(x);
+  y = if c { null } else { if !c { plain(10) ?? plain(11) } else { null } };
+  look(y);
+  y = null;
+  look(y);
+  z = if c { null } else { if !c { plain(10) ?? plain(11) } else { null } };
+  if x != null { z = plain(45); }
+  look(z);
+}
+fn an_if_in_the_arm_plain_left(c: boolean, stop: integer) -> Plain? {
+  x = if c { null } else { if !c { plain(10) ?? plain(11) } else { null } };
+  if stop == 1 { return null; }
+  x
+}
+fn an_if_in_the_arm_plain_loop(c: boolean) {
+  for _ in 1..3 { x = if c { null } else { if !c { plain(10) ?? plain(11) } else { null } }; x = if x != null { plain(x!.id + 100) } else { null }; look(x); x = if c { null } else { if !c { plain(10) ?? plain(11) } else { null } }; look(x); }
+}
+
+fn lends(p: Plain, c: boolean) { x = if c { p } else { plain(10) ?? plain(11) }; look(x); x = plain(44); look(x); }
+
+struct Holder { part: Plain? }
+fn beside_a_part(h: Holder, c: boolean) {
+  x = if c { h.part } else { plain(10) ?? plain(11) };
+  look(x);
+  x = plain(44);
+  look(x);
+}
+fn beside_a_part_loop(h: Holder, c: boolean) {
+  for i in 0..3 {
+    x = if c { h.part } else { plain(10) ?? plain(21 + i) };
+    look(x);
+    if i != 1 { x = plain(44 + i); look(x); }
+  }
+}
+
+fn check(name: text, want: text) {
+  got = drain();
+  assert(got == want, "{name}: {got} for {want}");
+}
+
+#long "one line for each form"
+fn main() {
+  _ = drain();
+  beside_null(true);
+  check("beside_null true", "n,v44,n,n,v45,d45,d44");
+  beside_null(false);
+  check("beside_null false", "v11,d11,v44,v11,d11,n,d11,v45,d45,d44");
+  see(beside_null_left(true, 1));
+  note(".");
+  see(beside_null_left(true, 0));
+  check("beside_null_left true", "n,.,n");
+  beside_null_loop(true);
+  check("beside_null_loop true", "n,n,n,n");
+  see(beside_null_left(false, 1));
+  note(".");
+  see(beside_null_left(false, 0));
+  check("beside_null_left false", "d11,n,.,v11,d11");
+  beside_null_loop(false);
+  check("beside_null_loop false", "d11,v111,d111,v11,d11,d11,v111,d111,v11,d11");
+  beside_null_plain(true);
+  check("beside_null_plain true", "n,v44,n,n,v45");
+  beside_null_plain(false);
+  check("beside_null_plain false", "v11,v44,v11,n,v45");
+  look(beside_null_plain_left(true, 1));
+  note(".");
+  look(beside_null_plain_left(true, 0));
+  check("beside_null_plain_left true", "n,.,n");
+  beside_null_plain_loop(true);
+  check("beside_null_plain_loop true", "n,n,n,n");
+  look(beside_null_plain_left(false, 1));
+  note(".");
+  look(beside_null_plain_left(false, 0));
+  check("beside_null_plain_left false", "n,.,v11");
+  beside_null_plain_loop(false);
+  check("beside_null_plain_loop false", "v111,v11,v111,v11");
+  subject_answers(true);
+  check("subject_answers true", "n,v44,n,n,v45,d45,d44");
+  subject_answers(false);
+  check("subject_answers false", "v12,d12,v44,v12,d12,n,d12,v45,d45,d44");
+  see(subject_answers_left(true, 1));
+  note(".");
+  see(subject_answers_left(true, 0));
+  check("subject_answers_left true", "n,.,n");
+  subject_answers_loop(true);
+  check("subject_answers_loop true", "n,n,n,n");
+  see(subject_answers_left(false, 1));
+  note(".");
+  see(subject_answers_left(false, 0));
+  check("subject_answers_left false", "d12,n,.,v12,d12");
+  subject_answers_loop(false);
+  check("subject_answers_loop false", "d12,v112,d112,v12,d12,d12,v112,d112,v12,d12");
+  subject_answers_plain(true);
+  check("subject_answers_plain true", "n,v44,n,n,v45");
+  subject_answers_plain(false);
+  check("subject_answers_plain false", "v12,v44,v12,n,v45");
+  look(subject_answers_plain_left(true, 1));
+  note(".");
+  look(subject_answers_plain_left(true, 0));
+  check("subject_answers_plain_left true", "n,.,n");
+  subject_answers_plain_loop(true);
+  check("subject_answers_plain_loop true", "n,n,n,n");
+  look(subject_answers_plain_left(false, 1));
+  note(".");
+  look(subject_answers_plain_left(false, 0));
+  check("subject_answers_plain_left false", "n,.,v12");
+  subject_answers_plain_loop(false);
+  check("subject_answers_plain_loop false", "v112,v12,v112,v12");
+  beside_a_call(true);
+  check("beside_a_call true", "v15,d15,v44,v15,d15,n,d15,v45,d45,d44");
+  beside_a_call(false);
+  check("beside_a_call false", "v11,d11,v44,v11,d11,n,d11,v45,d45,d44");
+  see(beside_a_call_left(true, 1));
+  note(".");
+  see(beside_a_call_left(true, 0));
+  check("beside_a_call_left true", "d15,n,.,v15,d15");
+  beside_a_call_loop(true);
+  check("beside_a_call_loop true", "d15,v115,d115,v15,d15,d15,v115,d115,v15,d15");
+  see(beside_a_call_left(false, 1));
+  note(".");
+  see(beside_a_call_left(false, 0));
+  check("beside_a_call_left false", "d11,n,.,v11,d11");
+  beside_a_call_loop(false);
+  check("beside_a_call_loop false", "d11,v111,d111,v11,d11,d11,v111,d111,v11,d11");
+  beside_a_call_plain(true);
+  check("beside_a_call_plain true", "v15,v44,v15,n,v45");
+  beside_a_call_plain(false);
+  check("beside_a_call_plain false", "v11,v44,v11,n,v45");
+  look(beside_a_call_plain_left(true, 1));
+  note(".");
+  look(beside_a_call_plain_left(true, 0));
+  check("beside_a_call_plain_left true", "n,.,v15");
+  beside_a_call_plain_loop(true);
+  check("beside_a_call_plain_loop true", "v115,v15,v115,v15");
+  look(beside_a_call_plain_left(false, 1));
+  note(".");
+  look(beside_a_call_plain_left(false, 0));
+  check("beside_a_call_plain_left false", "n,.,v11");
+  beside_a_call_plain_loop(false);
+  check("beside_a_call_plain_loop false", "v111,v11,v111,v11");
+  beside_a_literal(true);
+  check("beside_a_literal true", "v13,d13,v44,v13,d13,n,d13,v45,d45,d44");
+  beside_a_literal(false);
+  check("beside_a_literal false", "v11,d11,v44,v11,d11,n,d11,v45,d45,d44");
+  see(beside_a_literal_left(true, 1));
+  note(".");
+  see(beside_a_literal_left(true, 0));
+  check("beside_a_literal_left true", "d13,n,.,v13,d13");
+  beside_a_literal_loop(true);
+  check("beside_a_literal_loop true", "d13,v113,d113,v13,d13,d13,v113,d113,v13,d13");
+  see(beside_a_literal_left(false, 1));
+  note(".");
+  see(beside_a_literal_left(false, 0));
+  check("beside_a_literal_left false", "d11,n,.,v11,d11");
+  beside_a_literal_loop(false);
+  check("beside_a_literal_loop false", "d11,v111,d111,v11,d11,d11,v111,d111,v11,d11");
+  beside_a_literal_plain(true);
+  check("beside_a_literal_plain true", "v13,v44,v13,n,v45");
+  beside_a_literal_plain(false);
+  check("beside_a_literal_plain false", "v11,v44,v11,n,v45");
+  look(beside_a_literal_plain_left(true, 1));
+  note(".");
+  look(beside_a_literal_plain_left(true, 0));
+  check("beside_a_literal_plain_left true", "n,.,v13");
+  beside_a_literal_plain_loop(true);
+  check("beside_a_literal_plain_loop true", "v113,v13,v113,v13");
+  look(beside_a_literal_plain_left(false, 1));
+  note(".");
+  look(beside_a_literal_plain_left(false, 0));
+  check("beside_a_literal_plain_left false", "n,.,v11");
+  beside_a_literal_plain_loop(false);
+  check("beside_a_literal_plain_loop false", "v111,v11,v111,v11");
+  first_arm(true);
+  check("first_arm true", "v11,d11,v44,v11,d11,n,d11,v45,d45,d44");
+  first_arm(false);
+  check("first_arm false", "v16,d16,v44,v16,d16,n,d16,v45,d45,d44");
+  see(first_arm_left(true, 1));
+  note(".");
+  see(first_arm_left(true, 0));
+  check("first_arm_left true", "d11,n,.,v11,d11");
+  first_arm_loop(true);
+  check("first_arm_loop true", "d11,v111,d111,v11,d11,d11,v111,d111,v11,d11");
+  see(first_arm_left(false, 1));
+  note(".");
+  see(first_arm_left(false, 0));
+  check("first_arm_left false", "d16,n,.,v16,d16");
+  first_arm_loop(false);
+  check("first_arm_loop false", "d16,v116,d116,v16,d16,d16,v116,d116,v16,d16");
+  first_arm_plain(true);
+  check("first_arm_plain true", "v11,v44,v11,n,v45");
+  first_arm_plain(false);
+  check("first_arm_plain false", "v16,v44,v16,n,v45");
+  look(first_arm_plain_left(true, 1));
+  note(".");
+  look(first_arm_plain_left(true, 0));
+  check("first_arm_plain_left true", "n,.,v11");
+  first_arm_plain_loop(true);
+  check("first_arm_plain_loop true", "v111,v11,v111,v11");
+  look(first_arm_plain_left(false, 1));
+  note(".");
+  look(first_arm_plain_left(false, 0));
+  check("first_arm_plain_left false", "n,.,v16");
+  first_arm_plain_loop(false);
+  check("first_arm_plain_loop false", "v116,v16,v116,v16");
+  both_arms(true);
+  check("both_arms true", "v11,d11,v44,v11,d11,n,d11,v45,d45,d44");
+  both_arms(false);
+  check("both_arms false", "v12,d12,v44,v12,d12,n,d12,v45,d45,d44");
+  see(both_arms_left(true, 1));
+  note(".");
+  see(both_arms_left(true, 0));
+  check("both_arms_left true", "d11,n,.,v11,d11");
+  both_arms_loop(true);
+  check("both_arms_loop true", "d11,v111,d111,v11,d11,d11,v111,d111,v11,d11");
+  see(both_arms_left(false, 1));
+  note(".");
+  see(both_arms_left(false, 0));
+  check("both_arms_left false", "d12,n,.,v12,d12");
+  both_arms_loop(false);
+  check("both_arms_loop false", "d12,v112,d112,v12,d12,d12,v112,d112,v12,d12");
+  both_arms_plain(true);
+  check("both_arms_plain true", "v11,v44,v11,n,v45");
+  both_arms_plain(false);
+  check("both_arms_plain false", "v12,v44,v12,n,v45");
+  look(both_arms_plain_left(true, 1));
+  note(".");
+  look(both_arms_plain_left(true, 0));
+  check("both_arms_plain_left true", "n,.,v11");
+  both_arms_plain_loop(true);
+  check("both_arms_plain_loop true", "v111,v11,v111,v11");
+  look(both_arms_plain_left(false, 1));
+  note(".");
+  look(both_arms_plain_left(false, 0));
+  check("both_arms_plain_left false", "n,.,v12");
+  both_arms_plain_loop(false);
+  check("both_arms_plain_loop false", "v112,v12,v112,v12");
+  default_literal(true);
+  check("default_literal true", "n,v44,n,n,v45,d45,d44");
+  default_literal(false);
+  check("default_literal false", "v14,d14,v44,v14,d14,n,d14,v45,d45,d44");
+  see(default_literal_left(true, 1));
+  note(".");
+  see(default_literal_left(true, 0));
+  check("default_literal_left true", "n,.,n");
+  default_literal_loop(true);
+  check("default_literal_loop true", "n,n,n,n");
+  see(default_literal_left(false, 1));
+  note(".");
+  see(default_literal_left(false, 0));
+  check("default_literal_left false", "d14,n,.,v14,d14");
+  default_literal_loop(false);
+  check("default_literal_loop false", "d14,v114,d114,v14,d14,d14,v114,d114,v14,d14");
+  default_literal_plain(true);
+  check("default_literal_plain true", "n,v44,n,n,v45");
+  default_literal_plain(false);
+  check("default_literal_plain false", "v14,v44,v14,n,v45");
+  look(default_literal_plain_left(true, 1));
+  note(".");
+  look(default_literal_plain_left(true, 0));
+  check("default_literal_plain_left true", "n,.,n");
+  default_literal_plain_loop(true);
+  check("default_literal_plain_loop true", "n,n,n,n");
+  look(default_literal_plain_left(false, 1));
+  note(".");
+  look(default_literal_plain_left(false, 0));
+  check("default_literal_plain_left false", "n,.,v14");
+  default_literal_plain_loop(false);
+  check("default_literal_plain_loop false", "v114,v14,v114,v14");
+  three_in_a_row(true);
+  check("three_in_a_row true", "n,v44,n,n,v45,d45,d44");
+  three_in_a_row(false);
+  check("three_in_a_row false", "v11,d11,v44,v11,d11,n,d11,v45,d45,d44");
+  see(three_in_a_row_left(true, 1));
+  note(".");
+  see(three_in_a_row_left(true, 0));
+  check("three_in_a_row_left true", "n,.,n");
+  three_in_a_row_loop(true);
+  check("three_in_a_row_loop true", "n,n,n,n");
+  see(three_in_a_row_left(false, 1));
+  note(".");
+  see(three_in_a_row_left(false, 0));
+  check("three_in_a_row_left false", "d11,n,.,v11,d11");
+  three_in_a_row_loop(false);
+  check("three_in_a_row_loop false", "d11,v111,d111,v11,d11,d11,v111,d111,v11,d11");
+  three_in_a_row_plain(true);
+  check("three_in_a_row_plain true", "n,v44,n,n,v45");
+  three_in_a_row_plain(false);
+  check("three_in_a_row_plain false", "v11,v44,v11,n,v45");
+  look(three_in_a_row_plain_left(true, 1));
+  note(".");
+  look(three_in_a_row_plain_left(true, 0));
+  check("three_in_a_row_plain_left true", "n,.,n");
+  three_in_a_row_plain_loop(true);
+  check("three_in_a_row_plain_loop true", "n,n,n,n");
+  look(three_in_a_row_plain_left(false, 1));
+  note(".");
+  look(three_in_a_row_plain_left(false, 0));
+  check("three_in_a_row_plain_left false", "n,.,v11");
+  three_in_a_row_plain_loop(false);
+  check("three_in_a_row_plain_loop false", "v111,v11,v111,v11");
+  else_if(true);
+  check("else_if true", "n,v44,n,n,v45,d45,d44");
+  else_if(false);
+  check("else_if false", "v11,d11,v44,v11,d11,n,d11,v45,d45,d44");
+  see(else_if_left(true, 1));
+  note(".");
+  see(else_if_left(true, 0));
+  check("else_if_left true", "n,.,n");
+  else_if_loop(true);
+  check("else_if_loop true", "n,n,n,n");
+  see(else_if_left(false, 1));
+  note(".");
+  see(else_if_left(false, 0));
+  check("else_if_left false", "d11,n,.,v11,d11");
+  else_if_loop(false);
+  check("else_if_loop false", "d11,v111,d111,v11,d11,d11,v111,d111,v11,d11");
+  else_if_plain(true);
+  check("else_if_plain true", "n,v44,n,n,v45");
+  else_if_plain(false);
+  check("else_if_plain false", "v11,v44,v11,n,v45");
+  look(else_if_plain_left(true, 1));
+  note(".");
+  look(else_if_plain_left(true, 0));
+  check("else_if_plain_left true", "n,.,n");
+  else_if_plain_loop(true);
+  check("else_if_plain_loop true", "n,n,n,n");
+  look(else_if_plain_left(false, 1));
+  note(".");
+  look(else_if_plain_left(false, 0));
+  check("else_if_plain_left false", "n,.,v11");
+  else_if_plain_loop(false);
+  check("else_if_plain_loop false", "v111,v11,v111,v11");
+  an_if_in_the_arm(true);
+  check("an_if_in_the_arm true", "n,v44,n,n,v45,d45,d44");
+  an_if_in_the_arm(false);
+  check("an_if_in_the_arm false", "v11,d11,v44,v11,d11,n,d11,v45,d45,d44");
+  see(an_if_in_the_arm_left(true, 1));
+  note(".");
+  see(an_if_in_the_arm_left(true, 0));
+  check("an_if_in_the_arm_left true", "n,.,n");
+  an_if_in_the_arm_loop(true);
+  check("an_if_in_the_arm_loop true", "n,n,n,n");
+  see(an_if_in_the_arm_left(false, 1));
+  note(".");
+  see(an_if_in_the_arm_left(false, 0));
+  check("an_if_in_the_arm_left false", "d11,n,.,v11,d11");
+  an_if_in_the_arm_loop(false);
+  check("an_if_in_the_arm_loop false", "d11,v111,d111,v11,d11,d11,v111,d111,v11,d11");
+  an_if_in_the_arm_plain(true);
+  check("an_if_in_the_arm_plain true", "n,v44,n,n,v45");
+  an_if_in_the_arm_plain(false);
+  check("an_if_in_the_arm_plain false", "v11,v44,v11,n,v45");
+  look(an_if_in_the_arm_plain_left(true, 1));
+  note(".");
+  look(an_if_in_the_arm_plain_left(true, 0));
+  check("an_if_in_the_arm_plain_left true", "n,.,n");
+  an_if_in_the_arm_plain_loop(true);
+  check("an_if_in_the_arm_plain_loop true", "n,n,n,n");
+  look(an_if_in_the_arm_plain_left(false, 1));
+  note(".");
+  look(an_if_in_the_arm_plain_left(false, 0));
+  check("an_if_in_the_arm_plain_left false", "n,.,v11");
+  an_if_in_the_arm_plain_loop(false);
+  check("an_if_in_the_arm_plain_loop false", "v111,v11,v111,v11");
+  p = Plain { id: 7 };
+  lends(p, true);
+  check("lends true", "v7,v44");
+  lends(p, false);
+  check("lends false", "v11,v44");
+  if !delete(trace_path()).ok() { println("trace delete failed"); }
+  h = Holder { part: Plain { id: 60 } };
+  beside_a_part(h, true);
+  check("beside_a_part true", "v60,v44");
+  beside_a_part(h, false);
+  check("beside_a_part false", "v11,v44");
+  beside_a_part_loop(h, true);
+  check("beside_a_part_loop true", "v60,v44,v60,v60,v46");
+  beside_a_part_loop(h, false);
+  check("beside_a_part_loop false", "v21,v44,v22,v23,v46");
+  look(h.part);
+  check("the part itself", "v60");
+}

@@ -1627,25 +1627,20 @@ fn protectable_args_of(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Nod
   }
 }
 
-// The base a rebind joins on (R1): a choice's
-// whole-variable arm (`choice_var_arm`), else the oracle's `Join` base, but for a block that
+// The base a rebind joins on (R1): the oracle's `Join` base, but for a block that
 // hands over a local of its own (`block_hands_over_its_own`; `LOFT_DISCHARGE_BLOCK_JOIN=1`
 // joins it again).
-pub fn join_base(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
-  join_base_with(b, ops, defs, d, f, value, v, env_variable("LOFT_DISCHARGE_BLOCK_JOIN") == null)
+pub fn join_base(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node) -> integer? {
+  join_base_with(b, ops, defs, d, f, value, env_variable("LOFT_DISCHARGE_BLOCK_JOIN") == null)
 }
 
 // The C writer's twin of `join_base`: it keeps the
 // discharge-block exclusion whatever `LOFT_DISCHARGE_BLOCK_JOIN` says.
-pub fn join_base_c(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
-  join_base_with(b, ops, defs, d, f, value, v, true)
+pub fn join_base_c(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node) -> integer? {
+  join_base_with(b, ops, defs, d, f, value, true)
 }
 
-fn join_base_with(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer, skip_discharge: boolean) -> integer? {
-  cv = choice_var_arm(b, ops, d, f, value, v);
-  if cv != null {
-    return cv;
-  }
+fn join_base_with(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, skip_discharge: boolean) -> integer? {
   if skip_discharge && block_hands_over_its_own(b, ops, defs, d, f, value) {
     return null;
   }
@@ -1759,111 +1754,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if shape_rec && callee != null && loft_defined(b, callee!) {
     return true;
   }
-  // `first_bind_choice_join` answered: `FirstArm::CallJoin` with the choice's variable as base.
-  !(t is TyOptional) && !(shape is TyOptional) && no_deps && owner_witness(f, v) == null && !f.variables[v]!.view_elided
-    && join_record(shape) != null && choice_var_arm(b, ops, d, f, value, v) != null
-}
-
-// `@FR-B-Copy`: the variable a CHOICE hands over whole
-// on one of its arms (`class = bound ?? Owned`) while every other arm answers a store of its own
-// or null: the rebind joins on it.  Null for anything else — a second such variable, or an arm
-// that may be a view.
-pub fn choice_var_arm(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
-  // The temp of a `??` whose store the bind took holds nothing behind it (`@FR-H-Move`,
-  // loft#3291): no variable to copy from.
-  if !(own::bare(value) is NdIf) || binds_a_moved_join(f, value) {
-    return null;
-  }
-  arms: vector<ir::Node> = [];
-  choice_leaves(b, value, arms);
-  var: integer? = null;
-  for arm in arms {
-    a = own::bare(arm);
-    w = match a { NdVar { n } => n, _ => -1 };
-    if w >= 0 && w != v && w < len(f.variables) && !own::is_argument(f, w)
-        && own::heap_def_nr(tp(f, w)) != null
-        // A `??`'s temp (`__ncc_N`) owns the store its subject answered, freed where the `??`
-        // runs again and at the exit: a whole variable here too.
-        // A `?? return` chain's temp (`_ncr_N`) that took an OWNED answer moves to the binding
-        // (`@FR-O-Move`, loft#2552); one that views a projection keeps its deps and copies.
-        && (!own::var_label(f, w).starts_with("_ncr_")
-          || len(own::tp_depend(f, w)) > 0
-          || env_variable("LOFT_NO_NCR_ARM_MOVE") != null)
-        && (!own::var_label(f, w).starts_with("__")
-          || (own::var_label(f, w).starts_with("__ncc_") && !ncc_choice_join_off())) {
-      if var != null && var! != w {
-        return null;
-      }
-      var = w;
-      continue;
-    }
-    if own::holds_no_store(b, a) {
-      continue;
-    }
-    // A construction's work-ref, or a call that answers a store of its own.
-    if w >= 0 && own::var_label(f, w).starts_with("__ref_") {
-      continue;
-    }
-    if w < 0 && own::ownership_of(b, ops, d, a) is Owned {
-      continue;
-    }
-    return null;
-  }
-  var
-}
-
-// The leaves of a choice (`choice_var_arm`'s `leaves`): each arm's value, a block's its tail.  A
-// `??` block (`ncc`) is the choice its `if` makes, followed by the frees of its lifted operands,
-// which answer nothing; a tail that is itself a block or a choice is walked the same way.
-fn choice_leaves(b: ir::Bundle, n: ir::Node, out: vector<ir::Node>) {
-  match n {
-    NdSpan { pos: _, inner } => choice_leaves(b, inner, out),
-    NdIf { cond: _, t, f } => {
-      choice_leaves(b, t, out);
-      choice_leaves(b, f, out);
-    },
-    NdBlock { block } => {
-      bl = block[0]!;
-      ops = bl.operators;
-      if len(ops) == 0 {
-        out += [n];
-        return;
-      }
-      at = len(ops) - 1;
-      if bl.name == "ncc" && !ncc_choice_join_off() {
-        #decreases at
-        while at >= 0 && is_free_call(b, ops[at]!) {
-          at -= 1;
-        }
-        if at < 0 {
-          return;
-        }
-      }
-      tail = ops[at]!;
-      match own::bare(tail) {
-        NdIf { cond: _, t: _, f: _ } => choice_leaves(b, tail, out),
-        NdBlock { block: _ } => choice_leaves(b, tail, out),
-        _ => { out += [tail]; }
-      }
-    },
-    _ => { out += [n]; }
-  }
-}
-
-// `OpFreeRef` or `OpFreeRefIfDistinct`: a free that answers nothing.
-fn is_free_call(b: ir::Bundle, op: ir::Node) -> boolean {
-  match own::bare(op) {
-    NdCall { def_nr, args: _ } => {
-      x = b.data.definitions[def_nr];
-      x != null && (x.name == "OpFreeRef" || x.name == "OpFreeRefIfDistinct")
-    },
-    _ => false
-  }
-}
-
-// `LOFT_NO_NCC_CHOICE_JOIN`.
-fn ncc_choice_join_off() -> boolean {
-  env_variable("LOFT_NO_NCC_CHOICE_JOIN") != null
+  false
 }
 
 // The slots naming every heap member of a tuple
@@ -4338,7 +4229,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   if (owned_r || buffer_kept) && (!s1 || s1_join)
       && (!stashed || s1_join || (!reads_v && is_call_node(value, true) && callee != null))
       && !plain_source && !var.view_elided {
-    jb = join_base(b, own_ops, defs, d, f, value, v);
+    jb = join_base(b, own_ops, defs, d, f, value);
     rec = join_record(shape);
     if jb != null && jb! != own::MAX && jb! != v && rec != null {
       rb.arm = "R1";
@@ -4369,7 +4260,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     }
   }
   if !owned_r && !buffer_kept && !witnessed && !s1 && !reads_v && !new_record && captured_call_bind(b, defs, f, v, value) {
-    call_base = join_base(b, own_ops, defs, d, f, value, v);
+    call_base = join_base(b, own_ops, defs, d, f, value);
     call_rec = join_record(shape);
     if call_base != null && call_base! != own::MAX && call_base! != v && call_rec != null {
       rb.arm = "R1";
