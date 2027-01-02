@@ -140,6 +140,15 @@ answer their own, and pins the class "owned" where every member says yes.  Membe
 the class they had.  2026.12.0 left the record behind in one order of the two functions and not in the other.
 `LOFT_NO_CIRCLE_OWNS=1` switches it off.
 
+### A function on a circle of calls lends no record it was given (loft#3710)
+
+`(F-Ret)`, `(O-Owner)`, both halves.  Where one member answered a part of a parameter, the class of its partners' answers
+hung on who was asked first, and the C backend copied such an answer and released nothing.  `settle_circle_returns` gives
+every member that answers a record the buffer as its one answer, between the passes, and `lends_on_a_circle` copies a
+parameter's record into that buffer at the exit that answers it.  The class is then "owned" for each member and a caller
+compares nothing: the interpreter's test before the copy is gone for these calls as well.  A caller that only reads the answer
+(`b(x).n`) pays one copy of the record.  `LOFT_NO_CIRCLE_COPY=1` lends it as before.
+
 ### A member read off a tuple literal is the tail of a block that runs the others (loft#3317)
 
 `(T-Cons)`, both halves.  The arm for `(a, b).1` answered the built member and left the others out of the code.  Where another

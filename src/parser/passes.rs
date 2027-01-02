@@ -1332,7 +1332,8 @@ impl Parser {
         self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
         self.settle_list_returns();
-        // `settle_list_returns` is the last step here that changes what a return borrows (the two
+        self.settle_circle_returns();
+        // `settle_circle_returns` is the last step here that changes what a return borrows (the two
         // below widen locals and report), so this is what the final walk reads.
         self.data.note_swept_borrows();
         self.widen_late_call_joins();

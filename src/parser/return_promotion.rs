@@ -2209,6 +2209,7 @@ impl Parser {
                         || self.return_copies_a_leasing_value(&v)
                         || self.return_views_a_capture(ls, std::slice::from_ref(&v))
                         || self.return_reads_a_stored_reference(&v)
+                        || self.lends_on_a_circle(ls, std::slice::from_ref(&v))
                     {
                         // The returned expression points INTO something this
                         // function frees — a field of an inline call's temporary
@@ -2264,6 +2265,7 @@ impl Parser {
                         self.ref_return(&[w], std::slice::from_mut(&mut v), RetSite::MidReturn);
                     } else if self.return_projects_into_local(&v)
                         || self.return_copies_a_leasing_value(&v)
+                        || self.lends_on_a_circle(ls, std::slice::from_ref(&v))
                     {
                         // `(H-Copy-Lease)` — a parameter, a member or a view of one returned as a
                         // struct-enum of a type that declares `OpCopy` is a copy, materialised here

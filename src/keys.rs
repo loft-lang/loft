@@ -2390,6 +2390,13 @@ pub fn work_buffer_pool_by_cycle_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL_CYCLE"))
 }
 
+/// `LOFT_NO_CIRCLE_COPY=1` — a function on a circle of calls that answers a parameter's record lends
+/// it, and its caller decides whose it is (loft#3710).
+pub fn circle_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CIRCLE_COPY"))
+}
+
 /// `LOFT_NO_WORK_BUFFER=1` — a vector local that never leaves its frame keeps its store
 /// (`@FR-R-WorkBuffer` off): minted at the declaration and freed at the callee's exit, as
 /// before.  The first bisect step for a wrong, stale or leaked vector inside a function that

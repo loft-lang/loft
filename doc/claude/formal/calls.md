@@ -344,6 +344,9 @@ static disjointness proof over arguments and reachable fields.
              EXCEPTION: a `-> &T` return ([binding.md](binding.md) `B-RefType-Return`) is an
              explicit borrow of an addressable place in one parameter's lifetime: the call
              stands for that place rather than returning a fresh value.
+             A function on a circle of two or more that call each other answers no record of an
+             argument as a borrow: it copies the record into the return buffer, since whose
+             record a partner answers would hang on the partner asked first.
              A result that BORROWS a visible argument — the `{Attr(param)}` return of (O-Move) —
              is not fresh, and (B-Copy) copies it at the bind that takes it, reassigned or
              chosen by an `if`, on both backends (O-NoDiverge).  Where a drop hook of the
