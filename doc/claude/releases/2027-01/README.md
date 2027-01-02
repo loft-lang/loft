@@ -17,7 +17,7 @@ held up by it.
 
 | # | State on 2027-01-01 | What ends it |
 |---|---|---|
-| 1. Nothing got worse | Two open regressions: #3441 and #3710; #3749, #3756, #3757, #3775, #3779 and #3787 are cured on the line.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | The two cured; the examples of the open issues run on `2026.12.0` |
+| 1. Nothing got worse | One open regression: #3441; #3710, #3749, #3756, #3757, #3775, #3779 and #3787 are cured on the line.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | It cured; the examples of the open issues run on `2026.12.0` |
 | 2. Every check is green | The nightly on `main` has red jobs, and `integration-ready` too; each has a holder | The release gate on the candidate |
 | 3. An old bug in the three cases | Cures are being checked | They are in the release |
 | 4. The known bugs are told | Not begun | The release text, last |
