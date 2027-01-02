@@ -1799,6 +1799,7 @@ impl Parser {
                 let attr = self.find_variant_attr(variant_def_nr, &field_name);
                 if let Some((attr, _)) = attr {
                     self.check_visibility("pattern-field", variant_def_nr, attr);
+                    self.sandbox_read_member(variant_def_nr, &field_name, &subject.place);
                 }
                 if !self.first_pass && seen.contains(&field_name) {
                     diagnostic!(

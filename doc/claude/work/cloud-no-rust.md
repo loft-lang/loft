@@ -18,17 +18,30 @@ the last reds of the corpus is joined, with its cells in the language suite.
    compiler can see that the copy is not needed and makes it all the same, file it as a performance defect.
 4. The scope pass, as said below.
 
+**Your five issues (#3780, #3781, #3345, #3782, #3786) are joined**, with their cells in the language suite and a line in the changelog.
+
+**Three reds of yours on `integration-ready`, ahead of the scope cut.**  They are red in the corpus jobs of the round on the tools
+with your cures in them.
+- `F-Visible/3620-a-program-reads-all-of-its-stack-frames`, interpreted only: the assertion on `here.file` fails.  The jobs start the
+  program by a full path, and the Rust gives the path relative to the folder it runs in; look at that first.
+- `G-Own/3704-a-closure-yielded-in-a-tuple-stays-the-generators`: six stores are not freed, interpreted and compiled.
+- `selfhost/tests/called_programs_test.loft`, compiled only: 1 of the 21 recorded answers of `calls_language` differs,
+  `any_all_and_count_if_are_no_methods_of_a_list`; the exit code is right and the text is not.
+
 **The scope cut may start: this is your first task now.**  The large offer of `projects` and the generics of `fixer` are both on
 `tuxedo-merger`; merge it and cut by `SCOPE_CUT.md`, in small offers, the moves that hand nothing down first, each joined the same
 day.  The other agents leave `scope_*` alone, with one exception: a cure of a regression for the January release may still change a
 few lines there.  Where such a cure meets your cut, I carry it over in the join.  The issues and the tree of files below come after it.
 
-**The list of the scope cut, `SCOPE_CUT.md`, is joined.**  After the tree of files, the issues that touch no `scope_*` file, in this
-order, both halves each, offered together: issue #3780 (`:j` writes an enum value without fields as a bare name, which
-is no JSON), issue #3781 (`:j` in a generic bounded by `Printable` is refused), issue #3345 (a refused constant
-gives a second, untrue error at each use), issue #3782 (the error for printing a companion type names a bound that can not be
-written), issue #3786 (the `if` of a `for` takes a loop variable for a `&` parameter: the rule refuses it and loft
-in loft does too, so only the Rust changes).  Claim each before you begin.
+**After the scope cut, ahead of the tree of files: issue #3347**, both halves.  A bind whose `if` has a part of a record in one
+arm and a literal in the other leaves the literal with its hidden buffer, so the buffer runs the drop hook one pass late and for
+the wrong record.  Run its program on today's loft first; the answer may have changed since it was filed.  It answers wrong and
+says nothing, and it is one of the five oldest issues without a cure.  Then the tree of files, and row 45 of `PORT_WORK.md`.
+
+**The tree of files is nearly finished; do not design it again.**  `git fetch origin refs/keep/tree-of-files` has it in both
+halves (`src/parser/use_tree.rs`, `selfhost/src/use_tree.loft`, `el_use_tree.loft`) with its tests.  Owed: cells in the language
+suite that compare the whole output, a comparison of both halves, the static checks, and one commit in place of the steps.  Read it
+against your own design of the check on missing `use` lines and say what you would change before you change it.
 
 **Your cure of the copied program is joined**, and the next integration pass builds the tools from it: measure the writing of
 `tools/fmt/fmt.loft` on those, and say whether it is back at what it took before the cut.  The cause is wider than your file: naming a

@@ -2148,6 +2148,9 @@ pub fn unpack_tarball_bytes(bytes: &[u8], dest_parent: &std::path::Path) -> Resu
 /// directory into place.  The first rename wins; a later one finds the directory complete
 /// and answers `false`, counting the package as already cached.
 ///
+/// The archive stays beside the directory ([`crate::library_origin::keep_archive`]): it is what a
+/// later run holds the files against.
+///
 /// A tarball whose top-level directory is not `<pkg>-<version>/` with a `loft.toml` in it is
 /// refused: unpacked anywhere else it would land beside the other packages, the index and the
 /// advisory feed, and could replace any of them.  A directory an interrupted older install
@@ -2187,6 +2190,12 @@ pub fn place_package(bytes: &[u8], pkg: &str, version: &str) -> Result<bool, Str
         }
     });
     let _ = file_access::remove_dir_all(&staging);
+    // A package is installed without its archive too: the copy is then judged where a sandbox asks.
+    if placed.is_ok()
+        && let Err(why) = crate::library_origin::keep_archive(pkg, version, bytes)
+    {
+        eprintln!("[registry] {why}");
+    }
     placed
 }
 

@@ -1,0 +1,50 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I82 — @FR-Cap-Trusted: where an installed library came from (`library_origin`).
+//
+// @ARGS: --lib selfhost/crt/src --lib lib/loft_syntax/src
+// CHANNEL: the assertions.
+
+use library_origin;
+use lil_integrity;
+use lil_registry_cache;
+use process;
+use scratch;
+
+fn index_with(sha: text) -> JsonValue {
+  json_parse("{{\"schema_version\": 1, \"updated\": \"x\", \"packages\": {{\"thing\": {{\"yanked\": [], \"versions\": {{\"1.0.0\": {{\"url\": \"u\", \"sha256\": \"{sha}\", \"size\": 1, \"loft\": \">=0.1\", \"published\": \"2026-07-31T00:00:00Z\"}}}}}}}}}}")
+}
+
+// Nothing is fetched here: every archive the test asks for is there, or its version is not in the index.
+#test
+fn test_a_copy_is_the_registrys_while_its_files_are_as_published() {
+  home = scratch::place("origin-test");
+  folder = "{home}/thing-1.0.0";
+  _ = mkdir_all("{folder}/src");
+  _ = file("{folder}/loft.toml").write("[package]\n");
+  _ = file("{folder}/src/thing.loft").write("fn a() {{}}\n");
+  kept = "{folder}.tar.gz";
+  c: process::Command = "tar -czf {process::path(kept)} -C {process::path(home)} thing-1.0.0";
+  assert(c.run(timeout: 60000).ok, "the archive is made");
+  sha = lil_integrity::sha256_hex(lil_registry_cache::read_or_empty(kept));
+  index = index_with(sha);
+  assert_eq(library_origin::difference(index, home, "thing", "1.0.0"), "");
+  _ = mkdir_all("{folder}/native-auto");
+  _ = file("{folder}/native-auto/made.loft").write("");
+  assert_eq(library_origin::difference(index, home, "thing", "1.0.0"), "");
+  said = library_origin::difference(index_with("00"), home, "thing", "1.0.0");
+  assert(said.contains("is not the archive the registry published"), said);
+  assert_eq(library_origin::difference(index, home, "thing", "2.0.0"), "the registry has no thing 2.0.0");
+  _ = file("{folder}/src/other.loft").write("");
+  said = library_origin::difference(index, home, "thing", "1.0.0");
+  assert(said.contains("src/other.loft is not as it was published"), said);
+  _ = delete("{folder}/src/other.loft");
+  _ = file("{folder}/src/thing.loft").write("fn b() {{}}\n");
+  said = library_origin::difference(index, home, "thing", "1.0.0");
+  assert(said.contains("src/thing.loft is not as it was published"), said);
+  _ = delete("{folder}/src/thing.loft");
+  said = library_origin::difference(index, home, "thing", "1.0.0");
+  assert(said.contains("src/thing.loft is not as it was published"), said);
+  scratch::remove_tree(home);
+}

@@ -474,7 +474,7 @@ fn test_installs_of_one_package_at_the_same_moment_all_succeed() {
     }
     kept = "{home}/.loft/registry";
     assert(read("{kept}/race-0.1.0/src/race.loft") == read("{d}/made/race-0.1.0/src/race.loft") && exists("{kept}/race-0.1.0/loft.toml"), "whole");
-    left = [for n in list_dir(kept) ?? [] if n.contains("race") && n != "race-0.1.0" { n }];
+    left = [for n in list_dir(kept) ?? [] if n.contains("race") && n != "race-0.1.0" && n != "race-0.1.0.tar.gz" { n }];
     assert(len(left) == 0, "nothing half done is left: {left}");
   }
   crt_os::set_env("LOFT_HOME", "");

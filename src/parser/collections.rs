@@ -3151,9 +3151,12 @@ impl Parser {
     /// `@FR-Cap-Write` — `x#remove` changes the collection behind `place`.  No right names a
     /// removal, so a sandboxed function may make one in its own data alone (`@FR-Cap-Own`).
     fn judge_removal(&mut self, place: &Value) {
-        if self.in_sandbox && !self.first_pass && self.place_is_the_hosts(place) {
-            let pos = *self.lexer.peek_pos();
-            self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+        if !self.in_sandbox || self.first_pass {
+            return;
+        }
+        self.note_item_write(place);
+        if self.place_is_the_hosts(place) {
+            self.note_raw_write(false);
         }
     }
 

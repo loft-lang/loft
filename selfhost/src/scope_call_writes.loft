@@ -796,7 +796,29 @@ fn builds_a_closure(n: ir::Node, nd: integer) -> boolean {
   if tells_copy::built_lambda(n, nd) >= 0 {
     return true;
   }
-  for c in scope_fn::children(n) {
+  // Each child where it lies: `scope_fn::children` answers a copy of them.
+  match n {
+    NdSpan { inner } => builds_a_closure(inner, nd),
+    NdCall { args } => one_builds_a_closure(args, nd),
+    NdCallRef { args } => one_builds_a_closure(args, nd),
+    NdBlock { block } => one_builds_a_closure(block[0]!.operators, nd),
+    NdLoop { block } => one_builds_a_closure(block[0]!.operators, nd),
+    NdInsert { items } => one_builds_a_closure(items, nd),
+    NdTuple { items } => one_builds_a_closure(items, nd),
+    NdSet { inner } => builds_a_closure(inner, nd),
+    NdReturn { inner } => builds_a_closure(inner, nd),
+    NdDrop { inner } => builds_a_closure(inner, nd),
+    NdYield { inner } => builds_a_closure(inner, nd),
+    NdTuplePut { inner } => builds_a_closure(inner, nd),
+    NdIf { cond, t, f } => builds_a_closure(cond, nd) || builds_a_closure(t, nd) || builds_a_closure(f, nd),
+    NdIter { create, next, init } => builds_a_closure(create, nd) || builds_a_closure(next, nd) || builds_a_closure(init, nd),
+    NdParallel { arms } => one_builds_a_closure(arms, nd),
+    _ => false
+  }
+}
+
+fn one_builds_a_closure(items: vector<ir::Node>, nd: integer) -> boolean {
+  for c in items {
     if builds_a_closure(c, nd) {
       return true;
     }

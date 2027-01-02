@@ -1573,6 +1573,19 @@ impl Data {
         Vec::new()
     }
 
+    /// Is `d_nr` a function the compiler wrote to choose between the functions of one name: the
+    /// dispatcher of an enum's method (`@FR-Disp-Trigger`), or a specialisation of an overload
+    /// set (`Parser::build_specialisation`), whose parameters no author named?
+    #[must_use]
+    pub fn is_written_dispatcher(&self, d_nr: u32) -> bool {
+        let def = self.def(d_nr);
+        def.def_type == DefType::Function
+            && (def.synthetic == Some("enum_dispatcher")
+                || (def.name.contains("__dyn_") || def.name.contains("__sel_"))
+                    && def.attributes.iter().any(|a| !a.hidden)
+                    && def.attributes.iter().all(|a| a.name_made || a.hidden))
+    }
+
     /// `@FR-F-Recv` — the dispatcher enum `e_nr` carries for the method `fn_name` of its variants,
     /// which `x.m()` reads off the enum's own table: `m(x)` reaches it wherever a variant's `m` is
     /// in scope.  It is made after the files that import the variants have bound their names, so

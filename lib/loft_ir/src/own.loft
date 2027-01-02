@@ -503,6 +503,20 @@ fn holds_fn(t: ir::TypeT) -> boolean {
 // its variable names?  The field's type carries the share marker in its deps.  An unresolved
 // or opaque type answers true.
 pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
+  refs: vector<ir::TypeT> = [];
+  walk_stored_refs(b, from, true, refs)
+}
+
+// The types of the stored references inside a value of type `from`.
+pub fn stored_refs_in(b: ir::Bundle, from: ir::TypeT) -> vector<ir::TypeT> {
+  refs: vector<ir::TypeT> = [];
+  _ = walk_stored_refs(b, from, false, refs);
+  refs
+}
+
+// Collects the stored references in `from`.  With `any` the first one, or a type that says nothing
+// about what it holds, ends the walk with true.
+fn walk_stored_refs(b: ir::Bundle, from: ir::TypeT, any: boolean, refs: &vector<ir::TypeT>) -> boolean {
   seen: vector<integer> = [];
   // A queue read by a cursor, not a stack cut down at every step: the answer is whether ANY
   // reachable type holds one, which the order of the visit does not change, and a cut copies
@@ -523,7 +537,10 @@ pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
     match t {
       TyReference { n, dep } => {
         if dep.contains(MAX) {
-          return true;
+          if any {
+            return true;
+          }
+          refs += [t];
         }
         d = n;
       },
@@ -535,9 +552,9 @@ pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
       TyHash { n } => { d = n; },
       TyRadix { n } => { d = n; },
       TyTrie { n } => { d = n; },
-      TyUnknown { n: _ } => return true,
-      TyFunction { args: _ } => return true,
-      TyIterator { step: _ } => return true,
+      TyUnknown { n: _ } => if any { return true; },
+      TyFunction { args: _ } => if any { return true; },
+      TyIterator { step: _ } => if any { return true; },
       _ => {}
     }
     if d >= 0 && d < len(b.data.definitions) && !seen.contains(d) {
