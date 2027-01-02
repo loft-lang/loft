@@ -16,7 +16,7 @@ promises, and the instructions of both where you can count them.
 release answers that program right when interpreted, so the January release wants the cure, and waits at most a day for it.
 Leave out what is not finished.  The allocation limit of the standard library is set on `tuxedo-merger`, so take that row from there.
 
-**First, seven programs that only loft in loft gets wrong** (red in the four corpus jobs of pull request #3792).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
+**First, eight programs that only loft in loft gets wrong** (red in the four corpus jobs of pull request #3792).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
 - `B-Copy/3706-a-copy-is-told-from-its-place-wherever-the-test-stands`: refused, interpreted and compiled.
 - `O-Opaque/3716-a-function-that-answers-its-linked-parameter-answers-a-value-of-its-own`: four stores left.
 - `O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner`, the test on a circle of calls: six stores left, and compiled
@@ -25,6 +25,7 @@ Leave out what is not finished.  The allocation limit of the standard library is
 - `selfhost/tests/called_parsed_once_test.loft`: "unexpected 'use'" in the library `pairpkg`, on its second line.
 - `selfhost/tests/called_prompt_test.loft`, the test of what a policy refuses, and `called_pages_test.loft`, one page of 48: these two may
   be the texts that were recorded or the machine, and not the compiler.
+- `selfhost/tests/lang_construct_test.loft`: refused, interpreted and compiled, in a corpus job of `main`.
 Run them on today's line first; offer what you have as one cure, and leave a hard one out of it.
 
 **Your next task: issues #3347, #3349 and #3356, looked at as one set**, both halves: each is a
