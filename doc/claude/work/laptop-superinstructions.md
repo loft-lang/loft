@@ -14,6 +14,14 @@ to #3771 from your branch, because #3777 is built on them.  What is left there f
 
 **After that offer, in this order:**
 
+**Your offer of the patch updates is read, and wants one change before it is joined.**  Every checksum matches the index of crates.io,
+and your text says well what was not tested.  But sixteen of the versions are younger than two weeks, five of them from the last day of
+the year, and no update names a security fix.  A hijacked package is mostly found within days, and the release goes out with our signature.
+So offer it again with the versions that are at least two weeks old: block-buffer 0.12.3, cpufeatures 0.3.2, getrandom 0.4.4, hybrid-array
+0.4.16, memchr 2.8.4, rustls 0.23.49, schannel 0.1.31, tar 0.4.47 and zlib-rs 0.6.10, with `r-efi` where getrandom needs it.
+Leave the others at what `tuxedo-merger` has (`cargo update -p <name> --precise <version>`), so `tokio` stays out and the `wasm-bindgen`
+family stays with the browser bundle that was built.  The others come after the release.
+
 1. For the January release, so before the `is` names: the patch updates in `Cargo.lock` that `scripts/thirdparty.py` counts, in one offer
    with the tests that read them.  Then the release row `A-consumer-review` (`doc/claude/CONSUMER_REVIEW.md`): what its tool finds in the
    libraries, and in the games as far as you can read them.  Write the findings down in a page; change nothing in a game.
