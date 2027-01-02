@@ -237,7 +237,7 @@ fn values_run(r: Reach, b: ir::Bundle, fr: closure_frame::Frame, n: ir::Node) ->
 fn run_of_handed(r: Reach, b: ir::Bundle, fr: closure_frame::Frame, arg: ir::Node) -> closure_frame::Functions {
   whole = last_of(arg);
   types = root_types(r, b, fr, scope_call_writes::arg_roots(b, whole));
-  if whole is NdFnRef || whole is NdBlock || len([for t in types if t is TyFunction { 1 }]) > 0 {
+  if answers_a_function(whole) || len([for t in types if t is TyFunction { 1 }]) > 0 {
     return value(r, b, fr, arg);
   }
   for t in types {
@@ -246,6 +246,16 @@ fn run_of_handed(r: Reach, b: ir::Bundle, fr: closure_frame::Frame, arg: ir::Nod
     }
   }
   closure_frame::Functions { known: [], unknown: false }
+}
+
+// Is `n` itself a function value, by its form?  A name's type says it for a name.
+fn answers_a_function(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdFnRef => true,
+    NdBlock { block } => scope_fn::base((block[0] ?? return false).result[0] ?? return false) is TyFunction,
+    NdIf { t, f } => answers_a_function(t) || answers_a_function(f),
+    _ => false
+  }
 }
 
 // What a list of statements answers, its last one.

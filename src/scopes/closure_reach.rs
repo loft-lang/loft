@@ -220,7 +220,7 @@ impl<'a> ClosureReach<'a> {
                     .any(|(m, v, _)| is(self.data.body(*m).variables().tp(*v)))
             })
         };
-        if matches!(whole, Value::FnRef(..) | Value::Block(_))
+        if answers_a_function(whole)
             || held(&|t| matches!(t.peel_link().base(), Type::Function(..)))
         {
             self.value(frame, arg)
@@ -243,5 +243,15 @@ impl<'a> ClosureReach<'a> {
             return Functions::default();
         }
         frame.functions(of, &[], self.data, &mut Vec::new())
+    }
+}
+
+/// Is `n` itself a function value, by its form?  A name's type says it for a name.
+fn answers_a_function(n: &Value) -> bool {
+    match n.unspan() {
+        Value::FnRef(..) => true,
+        Value::Block(b) => matches!(b.result.base(), Type::Function(..)),
+        Value::If(_, t, e) => answers_a_function(t) || answers_a_function(e),
+        _ => false,
     }
 }

@@ -13,7 +13,7 @@
 //
 // @falsified-at: ec4b6bef6 — by hand, on both backends.
 //   CHANNEL: value.
-//   WITNESS: nineteen functions, each alone.  `a_captured_closure`, `handed_to_a_function`, `in_a_field` and
+//   WITNESS: twenty-one functions, each alone.  `a_captured_closure`, `handed_to_a_function`, `in_a_field` and
 //     `through_a_link` answer `[] Nope {}` there, `a_record` `9 Rec {r:{x:9}}`, `in_a_later_round` `0[1,2]1[]`,
 //     `written_before_the_call` `[] Nope {}`.  `the_list_grows` reads a row that moved: right in a release
 //     build, a memory fault in a debug build.
@@ -50,12 +50,17 @@ fn through_a_link() -> text { a = S { e: mk(), n: 1, o: mk() }; p = &a; clear = 
 fn in_one_branch() -> text { a = mk(); clear = fn() { a = Nope; }; f = fn(n: integer) -> text { if a is Lst { l } { if n > 0 { clear(); } return "{l} {a}"; } "no" }; "{f(0)} {f(1)} {f(1)}" }
 fn in_a_later_round() -> text { a = mk(); out = ""; clear = fn() { a = Nope; }; f = fn() { for i in 0..3 { if a is Lst { l } { if i == 1 { clear(); } out += "{i}{l}"; } } }; f(); out }
 fn in_the_same_text() -> text { a = mk(); clear = fn() -> integer { a = Nope; 5 }; f = fn() -> text { if a is Lst { l } { return "{clear()} {l}"; } "no" }; f() }
+fn one_of_two_names_handed() -> text { a = mk(); v = [1]; c = len(v) == 1; clear = fn() { a = Nope; }; if a is Lst { l } { run(if c { clear } else { fn() { v += [1]; } }); return "{l} {a}"; } "no" }
+fn one_of_two_written_here() -> text { a = mk(); v = [1]; c = len(v) == 1; if a is Lst { l } { run(if c { fn() { a = Nope; } } else { fn() { v += [1]; } }); return "{l} {a}"; } "no" }
 
 // What no closure writes stays a view: a write through the capture reaches the place.
 fn another_variable_written() -> text { a = mk(); b = mk(); clear = fn() { b = Nope; }; f = fn() -> text { if a is Lst { l } { clear(); l += [3]; return "{l} {a} {b}"; } "no" }; f() }
 fn another_field_written() -> text { a = S { e: mk(), n: 1, o: mk() }; clear = fn() { a.o = Nope; }; f = fn() -> text { if a.e is Lst { l } { clear(); l += [3]; return "{l} {a.e}"; } "no" }; f() }
 fn written_before_the_call() -> text { a = mk(); clear = fn() { a = Nope; }; f = fn() -> text { if a is Lst { l } { l += [3]; clear(); return "{l} {a}"; } "no" }; f() }
 fn a_closure_that_writes_nothing() -> text { a = mk(); clear = fn() { a = Nope; }; n = P { x: 0 }; say = fn() { n.x += 1; }; f = fn() -> text { if a is Lst { l } { say(); l += [3]; return "{l} {a} {n.x}"; } "no" }; got = f(); clear(); "{got} {a}" }
+// A number handed to a function names no function, whatever its value.
+fn a_number_handed() -> text { a = mk(); v = [1]; clear = fn() { a = Nope; }; f = fn() -> text { if a is Lst { l } { n = plus_one(v[9] ?? 65535); l += [3]; return "{l} {a} {n}"; } "no" }; got = f(); clear(); "{got} {a}" }
+fn plus_one(n: integer) -> integer { n + 1 }
 
 fn main() {
   assert(a_captured_closure() == "[1,2] Nope {{}}", "a captured closure: {a_captured_closure()}");
@@ -86,4 +91,7 @@ fn main() {
   assert(another_field_written() == "[1,2,3] Lst {{l:[1,2,3]}}", "another field: {another_field_written()}");
   assert(written_before_the_call() == "[1,2,3] Nope {{}}", "written before the call: {written_before_the_call()}");
   assert(a_closure_that_writes_nothing() == "[1,2,3] Lst {{l:[1,2,3]}} 1 Nope {{}}", "writes nothing: {a_closure_that_writes_nothing()}");
+  assert(one_of_two_names_handed() == "[1,2] Nope {{}}", "one of two names: {one_of_two_names_handed()}");
+  assert(one_of_two_written_here() == "[1,2] Nope {{}}", "one of two written here: {one_of_two_written_here()}");
+  assert(a_number_handed() == "[1,2,3] Lst {{l:[1,2,3]}} 65536 Nope {{}}", "a number: {a_number_handed()}");
 }
