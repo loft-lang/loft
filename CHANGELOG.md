@@ -1447,6 +1447,11 @@ said, where the program stopped or called with what was captured gone.  That hol
 `f[0] = if c { capturing } else { plain }`, also where that arm is never taken: store a plain function, or make the
 choice where the function is called (loft#3737).
 
+**A write into the list a call answers is reported.**  `add(list, 1)[0] = 50` writes a copy that nobody reads when `add`
+answers its parameter, and nothing said so; `lost-write` now names it, as it does a field of an answered record.  The
+way out is `-> &vector<integer>` where the caller is to reach the list.  Nothing is said of a function from another
+file, which is compiled apart, or of a call through a function value (loft#3716).
+
 **A `reference<D>` somewhere in the program no longer makes a `D?` field drop its value twice.**  After `h.own = make()` the `drop`
 ran at once, while the field still held the value, and again at the end of `h`.  A recursive field did the same with a value that
 had a name.  And `h.own = o.own` between two parameters is accepted again for a type with an `operator copy` (#3779).
