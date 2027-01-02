@@ -228,7 +228,7 @@ pub fn name_yielded_answers(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir:
 fn yielded_by_name(op: ir::Node, item: ir::TypeT, f: ir::Function) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   match scope_fn::unspan(op) {
-    NdYield { inner } => if gives_an_answer(inner, f) {
+    NdYield { inner } => if gives_an_answer(inner) {
       u = scope_fn::add_temp_var(f, "__yielded_{scope_fn::count(f)}", item);
       out += [ir::NdSet { var: u, inner: inner }, respan(op, ir::NdYield { inner: ir::NdVar { n: u } })];
     },
@@ -270,15 +270,15 @@ fn name_yielded_kids(n: ir::Node, item: ir::TypeT, f: ir::Function) -> ir::Node 
 }
 
 // Does `value`, or an arm of it, end in the answer of a call, or in a tuple with such a member?
-fn gives_an_answer(value: ir::Node, f: ir::Function) -> boolean {
+fn gives_an_answer(value: ir::Node) -> boolean {
   match scope_fn::unspan(tail_of(value)) {
     NdCall => true,
     NdCallRef => true,
     NdTuple { items } => {
-      for m in items { if gives_an_answer(fold_backing(m, f), f) { return true; } }
+      for m in items { if gives_an_answer(backed(m)) { return true; } }
       false
     },
-    NdIf { t: then, f: other } => gives_an_answer(then, f) || gives_an_answer(other, f),
+    NdIf { t: then, f: other } => gives_an_answer(then) || gives_an_answer(other),
     _ => false
   }
 }
@@ -466,27 +466,37 @@ fn refreshes(t: integer, only: integer, ms: vector<Mirror>) -> vector<ir::Node> 
   out
 }
 
-// `{ __tuple_fn_N = src; __tuple_fn_N }` as `src`.
-fn fold_backing(member: ir::Node, f: ir::Function) -> ir::Node {
+// The local a literal member is handed in through (`{ w = src; w }`); -1 for any other member.
+fn backing_of(member: ir::Node) -> integer {
   match scope_fn::unspan(member) {
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name != "tuple_member_copy" || len(bl.operators) != 2 {
-        return member;
+        return -1;
       }
-      match scope_fn::unspan(bl.operators[0]!) {
-        NdSet { var: w, inner: src } => match scope_fn::unspan(bl.operators[1]!) {
-          NdVar { n: r } => if w == r && scope_fn::fn_label(f, w).starts_with("__tuple_fn") {
-            return respan(member, src);
-          },
-          _ => {}
-        },
-        _ => {}
-      }
-      member
+      w = match scope_fn::unspan(bl.operators[0]!) { NdSet { var } => var, _ => -1 };
+      r = match scope_fn::unspan(bl.operators[1]!) { NdVar { n } => n, _ => -2 };
+      if w == r { w } else { -1 }
     },
+    _ => -1
+  }
+}
+
+// What the member's backing is given; the member itself without one.
+fn backed(member: ir::Node) -> ir::Node {
+  if backing_of(member) < 0 {
+    return member;
+  }
+  match scope_fn::unspan(member) {
+    NdBlock { block } => match scope_fn::unspan(block[0]!.operators[0]!) { NdSet { inner } => inner, _ => member },
     _ => member
   }
+}
+
+// `{ __tuple_fn_N = src; __tuple_fn_N }` as `src`.
+fn fold_backing(member: ir::Node, f: ir::Function) -> ir::Node {
+  w = backing_of(member);
+  if w < 0 || !scope_fn::fn_label(f, w).starts_with("__tuple_fn") { member } else { respan(member, backed(member)) }
 }
 
 // `*node.unspan_mut() = inner`: `inner` under `node`'s spans.

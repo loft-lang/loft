@@ -8,49 +8,34 @@
 // Part of `el_definitions` (@I58).
 use el_rows;
 use ir;
-use el_vp_census;
 use lex::*;
 use syntax::*;
 use el;
 use el_vars;
 use el_types;
 use scope_fn;
-use scope_capture_adoption;
 use el_retpromo;
 use el_expressions;
-use el_ex_object;
-use el_ex_member;
-use el_ex_generic;
-use el_ex_closure;
 use el_ex_base;
 use consts;
 use el_ex_assign;
-use el_dispatch;
-use el_op_def;
 use el_schema;
 use el_cell;
 use el_held_defaults;
-use el_trace;
 use el_ex_deliver_syntax;
-use el_ex_tuple;
-use el_ex_link;
 use el_walk_replace;
 use el_ir;
 use own;
-use el_def_package;
 use diagnostics;
-use el_keys;
-use el_head_cells;
 use el_convert;
 use el_diag;
 use el_name_style;
-use el_ex_instance;
-use el_ex_literal;
-use el_ex_null;
-use el_length;
 use el_definitions;
 use el_def_fields;
 use el_ex_substitute;
+use el_syntax_text;
+use el_expr;
+use el_overloads;
 
 // `Parser::parse_constant`, `const NAME = value;`: a definition of its own (`DefType::Constant`),
 // positioned where the parser stands on the `;`, typed by its value and holding the value's code,
@@ -131,20 +116,20 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
     }
     unsup_s = const_elem_unsupported(e, cst);
     if unsup_s != "" {
-      el_diag::report_struct_constant_refusal(e, at, name, "has {unsup_s}, which a constant cannot hold", el_dispatch::source_type_name(e, cst));
+      el_diag::report_struct_constant_refusal(e, at, name, "has {unsup_s}, which a constant cannot hold", el_overloads::source_type_name(e, cst));
       return;
     }
     rows = el_ex_base::vector_rows(e, cst, value!, false);
     built = if rows == null { null } else { struct_constant_as_vector(e, x.code, cst, rows!) };
     if built == null {
-      el_diag::report_struct_constant_refusal(e, at, name, "is not built from its fields", el_dispatch::source_type_name(e, cst));
+      el_diag::report_struct_constant_refusal(e, at, name, "is not built from its fields", el_overloads::source_type_name(e, cst));
       return;
     }
     e.b.data.bodies[d].code = [built!];
     // (Rust's `const_vector_blocker`: a field the constant store cannot write — a value known
     // only at run time, a nullable field — is refused, never pre-built empty.)
     if consts::literal(e.b, d) == null {
-      el_diag::report_struct_constant_refusal(e, at, name, "has a field the constant store cannot hold", el_dispatch::source_type_name(e, cst));
+      el_diag::report_struct_constant_refusal(e, at, name, "has a field the constant store cannot hold", el_overloads::source_type_name(e, cst));
     } else {
       advise_const_reevaluated(e, at, name, built!);
     }
@@ -162,7 +147,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
     // (Rust's `const_vector_blocker`: an element the constant store cannot build is refused,
     // never read back as null at every use, loft#1090.)
     if !e.first_pass && (unsup_v != "" || consts::literal(e.b, d) == null) {
-      el_diag::report_vector_constant_refusal(e, at, name, value!, el_dispatch::source_type_name(e, ctp), elem_what: unsup_v, made_of: consts::blocker(e.b, d));
+      el_diag::report_vector_constant_refusal(e, at, name, value!, el_overloads::source_type_name(e, ctp), elem_what: unsup_v, made_of: consts::blocker(e.b, d));
     } else if !e.first_pass {
       advise_const_reevaluated(e, at, name, x.code);
     }
@@ -173,31 +158,31 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   // once — the value stays unconverted, as at a declared local's store.)
   if !e.first_pass && declared != null && el_convert::narrowing_int(el_types::base(x.tp), el_types::base(declared!)) {
     prev_at = e.at;
-    e.at = el_ex_null::node_start(e, value!);
+    e.at = el_syntax_text::node_start(e, value!);
     nx = el_convert::convert_store(e, vars, x.code, x.tp, declared!);
     e.at = prev_at;
     if nx == null {
       return;
     }
-    x = el_ex_base::Ex { code: nx!, tp: declared! };
+    x = el_expr::Ex { code: nx!, tp: declared! };
   }
   if declared != null && !el_types::is_equal(e, el_types::base(x.tp), el_types::base(declared!)) {
     // (A text takes what formats into it elsewhere; a declared constant is the value itself.)
     if !e.first_pass && el_types::base(declared!) is TyText && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) {
-      el::diag_error(e, -1, "constant '{el::def(e, d).name}' is declared {el_dispatch::source_type_name(e, declared!)} but its value is {el_dispatch::source_type_name(e, x.tp)} — write the value at the declared type, or change the declaration");
+      el::diag_error(e, -1, "constant '{el::def(e, d).name}' is declared {el_overloads::source_type_name(e, declared!)} but its value is {el_overloads::source_type_name(e, x.tp)} — write the value at the declared type, or change the declaration");
       return;
     }
     cx = el_convert::convert(e, vars, x.code, x.tp, declared!, false);
     if cx == null {
       // `constant_into_declared` (`@FR-N-Decl`): the program's error, on the second pass.
       if !e.first_pass && !(x.tp is TyNull) {
-        el::diag_error(e, -1, "constant '{el::def(e, d).name}' is declared {el_dispatch::source_type_name(e, declared!)} but its value is {el_dispatch::source_type_name(e, x.tp)} — write the value at the declared type, or change the declaration");
+        el::diag_error(e, -1, "constant '{el::def(e, d).name}' is declared {el_overloads::source_type_name(e, declared!)} but its value is {el_overloads::source_type_name(e, x.tp)} — write the value at the declared type, or change the declaration");
       } else if !e.first_pass {
         el::refuse(e, "a constant whose value its declared type does not take");
       }
       return;
     }
-    x = el_ex_base::Ex { code: cx!, tp: declared! };
+    x = el_expr::Ex { code: cx!, tp: declared! };
   }
   // A text built by `+` from literals and other text constants folds to its literal (Rust's
   // constant is `"hi!"` for `T_BASE + "!"`, whichever is declared first).  The fold reads the
@@ -206,7 +191,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   if el_types::base(x.tp) is TyText && !(el_ir::unspan(x.code) is NdText) {
     ft = consts::fold_text(e.b, x.code) ?? el_def_fields::fold_text(e, value!);
     if ft != null {
-      x = el_ex_base::Ex { code: ir::NdText { s: ft! }, tp: ir::TyText { dep: [] } };
+      x = el_expr::Ex { code: ir::NdText { s: ft! }, tp: ir::TyText { dep: [] } };
     }
   }
   // A value that names a slot of the scratch frame needs a temporary the use site does not have
@@ -230,7 +215,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   el::set_returned(e, d, el_types::without_deps(x.tp));
   e.b.data.bodies[d].variables = el_vars::stored(vars);
   // (Where it is used it may not name a slot of this frame: the second pass refuses it.)
-  e.b.data.bodies[d].code = [if slot { ir::NdNull } else { x.code }];
+  e.b.data.bodies[d].code = [if slot { el_ir::refused_value() } else { x.code }];
   if !e.first_pass {
     advise_const_reevaluated(e, at, name, x.code);
   }
@@ -606,9 +591,9 @@ pub fn template_is_regular(e: el::El, d_nr: integer, fields: vector<integer>, va
         e.refused_type_templates += [d_nr];
       }
       tname = el::def(e, d_nr).name;
-      vnames = [for p in own { el_dispatch::source_type_name(e, ir::TyReference { n: p, dep: [] }) }];
+      vnames = [for p in own { el_overloads::source_type_name(e, ir::TyReference { n: p, dep: [] }) }];
       regular = "{tname}<{join(vnames, ", ")}>";
-      shown = el_dispatch::source_type_name(e, ir::TyReference { n: irr, dep: [] });
+      shown = el_overloads::source_type_name(e, ir::TyReference { n: irr, dep: [] });
       at = decl_at;
       if owner == d_nr {
         for fn0 in fields {
@@ -956,7 +941,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
             rt = r!;
             if ret_amp {
               rb = el_types::base(rt);
-              if el_convert::plain_scalar(rb) || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
+              if el_types::plain_scalar(rb) || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
                 rt = ir::TyRefVar { inner: rt };
               }
             }
@@ -1035,7 +1020,7 @@ fn iface_default_ret_type(e: el::El, ret: integer?, ret_amp: boolean) -> ir::Typ
   }
   if ret_amp {
     rb0 = el_types::base(rt_parsed!);
-    if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
+    if el_types::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
       return ir::TyRefVar { inner: rt_parsed! };
     }
     return rt_parsed!;
@@ -1062,7 +1047,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   saved_tvs = e.type_vars;
   e.type_vars = [el::TypeVar { spelling: "Self", holder: holder }];
   vars = el_vars::new_vars(method, e.file);
-  arguments: vector<el_definitions::Argument> = [];
+  arguments: vector<el_types::Argument> = [];
   for pn in params {
     match e.p.nodes[pn] {
       SParam { name: an, amp, fixed, tp, init } => {
@@ -1085,7 +1070,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
             dv = dval!;
           }
         }
-        arguments += [el_definitions::Argument { name: an, typedef: pt_val, constant: fixed, dflt: dv }];
+        arguments += [el_types::Argument { name: an, typedef: pt_val, constant: fixed, dflt: dv }];
       },
       _ => {}
     }

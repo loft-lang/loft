@@ -12,8 +12,6 @@ use type_hooks;
 use el;
 use el_ir;
 use own;
-use el_ex_base;
-use el_ex_instance;
 use lower;
 use diagnostics;
 use scope_fn;
@@ -21,6 +19,7 @@ use scope_handoff;
 use scope_join_rewrite;
 use scope_lease_calls;
 use opt_lease;
+use el_type_text;
 
 // The type number an `OpCopyRecord` names beside its two flag bits (`keys::COPY_TP_MASK`), and
 // the bit that says the source is given away.
@@ -305,14 +304,15 @@ fn record_source(w: Walk, src: integer, st: Pending) {
   st.l = [for h in st.l if h.v != src { h }] + [HandOff { v: src, at: w.cur }];
 }
 
-// One `OpCopyRecord` that hands its source's ownership away.
-fn record(b: ir::Bundle, w: Walk, args: vector<ir::Node>, st: Pending) {
-  into = scope_join_rewrite::copy_hands_off(b, args[1]!, w.f) || scope_join_rewrite::appends_to_element(b, args[1]!, w.f);
-  src_v = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
-  dst_v = match el_ir::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
+// One record copy that hands its source's ownership away; `at` is the operand that holds the source
+// (`scope_join_rewrite::copied_source_at`).
+fn record(b: ir::Bundle, w: Walk, args: vector<ir::Node>, at: integer, st: Pending) {
+  into = scope_join_rewrite::copy_hands_off(b, args[1 - at]!, w.f) || scope_join_rewrite::appends_to_element(b, args[1 - at]!, w.f);
+  src_v = match el_ir::unspan(args[at]!) { NdVar { n } => n, _ => -1 };
+  dst_v = match el_ir::unspan(args[1 - at]!) { NdVar { n } => n, _ => -1 };
   // A member of a container the frame still holds, or a parameter: its owner releases it, so the
   // first copy is already the double.
-  root = viewed_tuple_parameter(w, projection_root(b, args[0]!));
+  root = viewed_tuple_parameter(w, projection_root(b, args[at]!));
   if root < 0 && src_v >= 0 && is_caller_owned(w, src_v) {
     root = src_v;
   }
@@ -329,23 +329,23 @@ fn record(b: ir::Bundle, w: Walk, args: vector<ir::Node>, st: Pending) {
   }
   moved = match el_ir::unspan(args[2]!) { NdInt { n } => (n & DM_MOVED) != 0, _ => false };
   if moved || into {
-    record_source(w, bearing_source(args[0]!), st);
+    record_source(w, bearing_source(args[at]!), st);
   }
 }
 
 // A copy that touches a pending projection's root: into a place of it, the member is overwritten
 // and not released (`@FR-H-Drop-Not`); a displaced snapshot of it releases the member.
-fn projection_event(b: ir::Bundle, w: Walk, args: vector<ir::Node>) {
+fn projection_event(b: ir::Bundle, w: Walk, args: vector<ir::Node>, at: integer) {
   if len(w.proj) == 0 {
     return;
   }
-  dst_v = match el_ir::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
-  src_v = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+  dst_v = match el_ir::unspan(args[1 - at]!) { NdVar { n } => n, _ => -1 };
+  src_v = match el_ir::unspan(args[at]!) { NdVar { n } => n, _ => -1 };
   if src_v >= 0 && dst_v >= 0 && scope_fn::fn_label(w.f, dst_v).starts_with("__disp_") {
     report_projection(w, src_v);
     return;
   }
-  root = place_root(b, args[1]!);
+  root = place_root(b, args[1 - at]!);
   w.proj = [for p in w.proj if p.v != root { p }];
 }
 
@@ -388,7 +388,7 @@ fn tuple_answered(b: ir::Bundle, n: ir::Node) -> integer {
         return scope_lease_calls::tuple_returned_by_members(ops, lower::find(b, "OpCopyRecord") ?? -1);
       }
       for op in ops {
-        if op#index + 1 < len(ops) && el_ex_instance::has_return(op) { return -1; }
+        if op#index + 1 < len(ops) && el_ir::has_return(op) { return -1; }
       }
       tuple_answered(b, ops[len(ops) - 1]!)
     },
@@ -447,6 +447,7 @@ fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
     },
     NdCall { def_nr, args } => {
       copies = len(args) >= 3 && b.data.definitions[def_nr]!.name == "OpCopyRecord";
+      at = scope_join_rewrite::copied_source_at(b, def_nr, args);
       if copies {
         // A copy of a branch is a copy in each arm, and an arm may take what a parameter holds.
         split = scope_join_rewrite::copy_site(b, u, def_nr, w.f);
@@ -454,15 +455,15 @@ fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
           scan(b, w, split, st);
           return;
         }
-      } else {
+      } else if at < 0 {
         retire_call_writes(b, w, u);
       }
       for a in args {
         scan(b, w, a, st);
       }
-      if copies {
-        projection_event(b, w, args);
-        record(b, w, args, st);
+      if at >= 0 {
+        projection_event(b, w, args, at);
+        record(b, w, args, at, st);
       }
     },
     _ => {
@@ -568,7 +569,7 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
     for p in w.found {
       earlier = if p.first.line == p.at.line { "earlier on this line" } else { "at line {p.first.line}" };
       nm = scope_fn::shown_name(f, p.v);
-      ty = el_ex_base::display_type_name(e, scope_fn::tp(f, p.v));
+      ty = el_type_text::display_type_name(e, scope_fn::tp(f, p.v));
       report(e, file, p.at, "`{nm}` is handed to a second owner here — a container or a copy already took ownership of it {earlier}, and each owner releases what it owns, so this one {ty} value is released TWICE");
       diagnostics::fix_last(e.diags, "build a second {ty} for the second container", "the two containers are meant to hold separate values — `{nm}` holds one", "move · @F106");
       diagnostics::fix_last(e.diags, "give the value to one container only", "the containers are meant to SHARE — then only one may own `{nm}`, and the other must read it from that one", "move · @F106");

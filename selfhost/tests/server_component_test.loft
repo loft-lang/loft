@@ -139,6 +139,7 @@ fn main() {{
 // `put <fd> <first byte> <text>` a frame, `next <fd>` the next one, its first byte before it; `http <request>` one
 // request and its whole answer, `told <text>` what of it stands in a line.
 const WORDS = `put() {{ printf "\\\\x$2\\\\x$(printf %02x $((128 + ${{#3}})))\\\\x00\\\\x00\\\\x00\\\\x00$3" >&$1; }}
+bytes() {{ od -An -tx1 | tr -s ' ' | sed 's/ *$//;/^$/d'; }}
 next() {{ set -- $1 $(up dd bs=1 count=2 <&$1 2>/dev/null | od -An -tx1); echo "$2 $(up dd bs=1 count=$((16#$3)) <&$1 2>/dev/null | od -An -tx1 | tr -d ' \\n')"; }}
 http() {{ dial 7; printf "$1" >&7; up cat <&7 >answer; exec 7>&-; head -1 answer | tr -d '\\r'; }}
 upgrade='GET /ws HTTP/1.1\\r\\nHost: localhost\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n'
@@ -153,15 +154,15 @@ export SN_PORT=$P SN_QUIET=$((P + 1)) SN_TPORT=$((P + 2)) SN_RPORT=$((P + 3)) SN
 "$2" $4 --no-warnings --lib "$3/tests/fixtures" p.loft >out 2>&1 & G=$!; trap 'kill $G 2>/dev/null; cat out' EXIT
 for k in $(seq 900); do grep -q QUIET out && break; kill -0 $G 2>/dev/null || exit; sleep 0.1; done
 http 'POST /echo?x=1 HTTP/1.1\\r\\nX-Mine: v1\\r\\nContent-Length: 5\\r\\n\\r\\nhello'; grep -i '^content-type\\|^x-typed\\|^connection' answer | tr -d '\\r'; tail -c 10 answer; echo
-http 'GET /bin HTTP/1.1\\r\\n\\r\\n'; grep -ai '^content-' answer | tr -d '\\r'; tail -c 4 answer | od -An -tx1
-http 'HEAD /data HTTP/1.1\\r\\n\\r\\n'; grep -ai '^content-length\\|^x-\\|injected\\|^connection' answer | tr -d '\\r'; tail -c 4 answer | od -An -tx1
+http 'GET /bin HTTP/1.1\\r\\n\\r\\n'; grep -ai '^content-' answer | tr -d '\\r'; tail -c 4 answer | bytes
+http 'HEAD /data HTTP/1.1\\r\\n\\r\\n'; grep -ai '^content-length\\|^x-\\|injected\\|^connection' answer | tr -d '\\r'; tail -c 4 answer | bytes
 http 'GET /x HTTP/1.1\\r\\n\\r\\n'; grep -i '^content-type' answer | tr -d '\\r'; tail -c 4 answer; echo
 echo "- one socket"; dial 3; printf "$upgrade"'\\r\\n\\x81\\x82\\x00\\x00\\x00\\x00hi' >&3; taken 3; next 3; put 3 89 p1; put 3 82 abc; next 3; next 3; next 3; exec 3>&-
 echo "- the pump"; http "$upgrade"'Origin: http://attacker.example\\r\\n\\r\\n'
 dial 3; printf "$upgrade"'\\r\\n' >&3; taken 3; hear 3; dial 4; printf "$upgrade"'Origin: http://other.example\\r\\nX-Probe: 7\\r\\n\\r\\n' >&4; taken 4; hear 4
 http 'GET /page HTTP/1.1\\r\\n\\r\\n'; grep -i '^content-type' answer | tr -d '\\r'; tail -c 10 answer; echo
 http 'POST /page HTTP/1.1\\r\\nContent-Length: 9000000000000000\\r\\n\\r\\n'
-dial 7; W=$SECONDS; (printf 'GET /slow HTTP/1.1\\r\\nX-Pad: ' >&7; for k in $(seq 150); do printf a >&7 || break; sleep 0.1; done) 2>/dev/null & D=$!
+dial 7; W=$SECONDS; (printf 'GET /slow HTTP/1.1\\r\\nX-Pad: ' >&7; for k in $(seq 150); do printf a >&7 || break; sleep 0.1; done) 2>/dev/null & D=$!; disown $D
 IFS= read -t 14 -r -u 7 l; echo "${{l%$'\\r'}}"; [ $((SECONDS - W)) -lt 12 ] && echo "in its time"; kill $D 2>/dev/null; exec 7>&-
 dial 8; say 3 a1; hear 3; hear 4; hear 4; put 3 89 p2; say 3 a2; next 3; hear 3; put 3 88 ''; exec 3>&-; exec 8>&-; hear 4; next 4 | cut -c1-2
 echo "- secured"; T=$((P + 2)); secured $T; printf 'GET /secure HTTP/1.1\\r\\n\\r\\n' >&6; up cat <&5 | tr -d '\\r' | sed -n '1p;$p'; echo; exec 6>&- 5<&-

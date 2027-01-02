@@ -1417,10 +1417,10 @@ fn main() {
   println("{v.all(fn(x: integer) -> boolean { x > 1 })}");
   println("{v.count_if(fn(x: integer) -> boolean { x > 1 })}");
 }
---- loft 3 LOFT_ERRORS=compact LOFT_OFFLINE=1 --interpret any2.loft
-Error: Unknown field vector<integer>.any at any2.loft:4:19
-Error: Unknown field vector<integer>.all at any2.loft:5:19
-Error: Unknown field vector<integer>.count_if at any2.loft:6:24
+--- loft 3 LOFT_ERRORS=compact LOFT_OFFLINE=1 LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home --interpret any2.loft
+Error: Unknown field vector<integer>.any at any2.loft:4:15|19
+Error: Unknown field vector<integer>.all at any2.loft:5:15|19
+Error: Unknown field vector<integer>.count_if at any2.loft:6:15|24
 === a_test_named_behind_the_folders_of_its_libraries
 --- file l/q.loft
 pub fn q() -> integer { 1 }

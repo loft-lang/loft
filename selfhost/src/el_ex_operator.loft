@@ -7,40 +7,25 @@
 use el_ex_base::*;
 use ir;
 use syntax::*;
-use lex;
 use el;
 use el_ir;
-use fold;
 use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
-use frame;
-use el_length;
-use el_par;
-use el_definitions;
 use el_dispatch;
-use el_trace;
-use own;
-use el_expressions;
-use el_ex_assign;
-use el_ex_object;
 use el_ex_call;
-use el_ex_pattern;
-use el_ex_literal;
-use el_ex_vector;
 use el_compare;
-use el_ex_copy;
-use el_ex_name;
 use el_ex_into;
-use el_ex_iter_attr;
-use el_ex_proof;
-use el_ex_link;
 use el_ex_null;
 use el_ex_tuple;
 use el_ex_substitute;
 use el_ex_slot;
 use el_ex_report;
+use el_type_text;
+use el_expr::*;
+use el_ir_ask;
+use el_overloads;
 
 // `handle_operator` (Plan-07 1.B.1): on the second pass the fault-prone arithmetic — `+ - * / %`
 // and the shifts — is wrapped in the operator's position, where the lexer stood with the operator
@@ -108,7 +93,7 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
   }
   opk = el::op_key(form);
   key = if form == "" || el_types::is_unknown(lt) || !lrec { -1 } else { find_op_method(e, form, el_types::unlink(lt)) };
-  lt_def = if key >= 0 { el_ex_substitute::type_def_nr(e, el_types::unlink(lt)) } else { -1 };
+  lt_def = if key >= 0 { el_types::type_def_nr(e, el_types::unlink(lt)) } else { -1 };
   set_src = if lt_def >= 0 { el::def(e, el::method_family(e, lt_def)).source } else { -1 };
   set_own = if set_src >= 0 { el::source_nr(e, set_src, opk) } else { -1 };
   set = if key >= 0 { if set_own >= 0 && el::def(e, set_own).def_type == el::DT_DYNAMIC { set_own } else { el::def_nr(e, opk) } } else { -1 };
@@ -139,7 +124,7 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
 // key name is `key_type_name`'s — a bound holder's is `<name>#g`, under which no member is keyed (its stubs carry their arity),
 // so a type variable reaches no operator member and its order forms take the bound's `<`.
 pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
-  tn = el_ex_substitute::type_def_nr(e, tp);
+  tn = el_types::type_def_nr(e, tp);
   if tn < 0 {
     return -1;
   }
@@ -395,7 +380,7 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
 // `Parser::inline_nullable_slot`: `t` is the tagged `__nullable<S>` an inline `S?` slot is
 // stored as.
 fn inline_slot(e: el::El, t: ir::TypeT) -> boolean {
-  match el_types::unlink(t) { TyEnum { n: _, is_ref } => is_ref && is_nullable_wrapper(e, t), _ => false }
+  match el_types::unlink(t) { TyEnum { n: _, is_ref } => is_ref && el_types::is_nullable_wrapper(e, t), _ => false }
 }
 
 // `a op b`.  A comparison with `null` owns the null of the place it asks about: the reads on the
@@ -432,7 +417,7 @@ fn trace_identity(e: el::El, op: text, code: ir::Node, l: ir::TypeT, r: ir::Type
     _ => "other"
   };
   at = el::pos_at(e, max(e.at, 0));
-  eprintln("[eq-identity] {at.file}:{at.line}  {kind}  {display_type_name(e, l)} {op} {display_type_name(e, r)}");
+  eprintln("[eq-identity] {at.file}:{at.line}  {kind}  {el_type_text::display_type_name(e, l)} {op} {el_type_text::display_type_name(e, r)}");
 }
 
 #long "inherited"
@@ -487,7 +472,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
         rtd = match vb { TyReference { n: rtn } => if starts_with(el::def(e, rtn).name, "__tuple<") { rtn } else { -1 }, _ => -1 };
         vc = v.code;
         vtp = vb;
-        vec_elem = calls(e, el_ir::unspan(vc), "OpGetVector") || calls(e, el_ir::unspan(vc), "OpGetVectorNullable") || calls(e, el_ir::unspan(vc), "OpVectorRef") || calls(e, el_ir::unspan(vc), "OpVectorRefNullable");
+        vec_elem = el_ir_ask::calls(e, el_ir::unspan(vc), "OpGetVector") || el_ir_ask::calls(e, el_ir::unspan(vc), "OpGetVectorNullable") || el_ir_ask::calls(e, el_ir::unspan(vc), "OpVectorRef") || el_ir_ask::calls(e, el_ir::unspan(vc), "OpVectorRefNullable");
         if rtd < 0 && len(te) > 0 && vec_elem {
           utd = el_types::tuple_def_of(e, [for tm_u in te { el_types::without_deps(tm_u) }]);
           if utd >= 0 {
@@ -576,7 +561,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
     // `null_test`'s struct arm: a nullable struct reference holds the store sentinel, which
     // `OpRefIsNull` reads (`OpEqRef`'s `rec` test stays for a bare reference); `!=` is its
     // negation.
-    sd = struct_ref(e, vb);
+    sd = el_types::struct_ref(e, vb);
     if v.tp is TyOptional && sd >= 0 && !starts_with(el::def(e, sd).name, "__tuple<") {
       is_null = el::cl(e, "OpRefIsNull", [v.code]);
       return ex(if op == "==" { is_null } else { el::cl(e, "OpNot", [is_null]) }, ir::TyBoolean);
@@ -603,23 +588,23 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
   if op == "==" || op == "!=" {
     lhs = a;
     rhs = b;
-    if is_nullable_wrapper(e, lhs.tp) {
+    if el_types::is_nullable_wrapper(e, lhs.tp) {
       ra = el_ex_slot::read_through_tag(e, vars, lhs);
       if ra != null {
         lhs = ra!;
       }
     }
-    if is_nullable_wrapper(e, rhs.tp) {
+    if el_types::is_nullable_wrapper(e, rhs.tp) {
       rb = el_ex_slot::read_through_tag(e, vars, rhs);
       if rb != null {
         rhs = rb!;
       }
     }
-    ad = struct_ref(e, el_types::base(lhs.tp));
+    ad = el_types::struct_ref(e, el_types::base(lhs.tp));
     // (Two values of a `value struct` compare field by field in Rust's image — each field's
     // own test, a literal operand held in a `___veq_N` — not through `OpEqContent`: not
     // carried, refused by name.)
-    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && e.value_structs.contains(ad) {
+    if ad >= 0 && ad == el_types::struct_ref(e, el_types::base(rhs.tp)) && e.value_structs.contains(ad) {
       vse = value_struct_eq(e, vars, op, ad, lhs, rhs);
       if vse == null {
         // (The first pass has minted the held operands, and has no field layout to compare by.)
@@ -630,7 +615,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
       }
       return vse!;
     }
-    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && !starts_with(el::def(e, ad).name, "__tuple<") && !has_operator_method(e, ad) && el_types::type_var(e, lhs.tp) < 0 {
+    if ad >= 0 && ad == el_types::struct_ref(e, el_types::base(rhs.tp)) && !starts_with(el::def(e, ad).name, "__tuple<") && !has_operator_method(e, ad) && el_types::type_var(e, lhs.tp) < 0 {
       return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: el::def(e, ad).known_type }]), ir::TyBoolean);
     }
     // Two vectors of one element layout compare by content too, with the vector's own row
@@ -639,7 +624,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
     bv = el_types::base(el_types::peel_link(rhs.tp));
     // `content_eq_type`'s keyed arm: two keyed collections of one type by their records, at
     // the collection's own store type.
-    if keyed_kind(av) && !(av is TyOptional) && el_types::is_equal(e, av, bv) {
+    if el_types::keyed_kind(av) && !(av is TyOptional) && el_types::is_equal(e, av, bv) {
       if e.first_pass {
         return ex(ir::NdNull, ir::TyBoolean);
       }
@@ -672,7 +657,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
             mv = mixed_vector_eq(e, vars, op, lhs, rhs, ea, eb);
             if mv == null {
               // (Null only for a pair that needs an `as`: the program's error.)
-              el::diag_error(e, -1, "`{op}` compares the elements of a vector<{el_convert::source_type_name(e, ea)}> with those of a vector<{el_convert::source_type_name(e, eb)}>, which convert only with an explicit `as` — convert one side first");
+              el::diag_error(e, -1, "`{op}` compares the elements of a vector<{el_type_text::source_type_name(e, ea)}> with those of a vector<{el_type_text::source_type_name(e, eb)}>, which convert only with an explicit `as` — convert one side first");
               return ex(ir::NdNull, ir::TyBoolean);
             }
             return ex(mv!, ir::TyBoolean);
@@ -682,7 +667,7 @@ fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled
           }
           row = el_schema::content_type(e, ir::TyVector { inner: ea, dep: [] });
           if row < 0 {
-            el::refuse(e, "a comparison of vectors of this element type: {type_kind(ea)}");
+            el::refuse(e, "a comparison of vectors of this element type: {el_types::type_kind(ea)}");
             return ex(ir::NdNull, ir::TyBoolean);
           }
           return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: row }]), ir::TyBoolean);
@@ -815,6 +800,9 @@ fn compare_or_call(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::No
       return call_op(e, vars, op, list, types, spelled: spelled);
     }
   }
+  if op == "==" || op == "!=" {
+    for t in types { el_vars::note_whole_read(e, vars, list[t#index]!, t); }
+  }
   tc = el_compare::tuple_compare(e, vars, op, list, types);
   tc ?? call_op(e, vars, op, list, types, spelled: spelled)
 }
@@ -888,7 +876,7 @@ pub fn three_way_compare(e: el::El, vars: el_vars::Vars, a: Ex, b: Ex) -> Ex {
         }
       } else if !e.first_pass {
         t = el::def(e, la).name;
-        u = el_dispatch::source_type_name(e, pb);
+        u = el_overloads::source_type_name(e, pb);
         el::diag_error(e, -1, "`<=>` orders `{t}` by its declaration, against another `{t}`; the right side is `{u}`");
         return ex(ir::NdNull, answer);
       }
@@ -905,7 +893,7 @@ pub fn three_way_compare(e: el::El, vars: el_vars::Vars, a: Ex, b: Ex) -> Ex {
         t = el::def(e, ld).name;
         plain = el::def_nr(e, "t_{len(t)}{t}_compare");
         if plain >= 0 && !el::def(e, plain).operator_form {
-          r = el_dispatch::source_type_name(e, el_types::base(el_types::peel_link(b.tp)));
+          r = el_overloads::source_type_name(e, el_types::base(el_types::peel_link(b.tp)));
           el::diag_error(e, -1, "`{t}` has a method `compare`, but `<=>` reaches only one written with `operator`: declare it `operator compare(self: {t}, other: {r}) -> Ordering`");
         } else if plain < 0 {
           el::diag_error(e, -1, "`<=>` compares by `operator compare`, and `{t}` has none: declare `operator compare(self: {t}, other: {t}) -> Ordering`");
@@ -932,7 +920,7 @@ pub fn ordering_discriminant(e: el::El, variant: text) -> integer {
   if od < 0 {
     return 0;
   }
-  a = attr_nr(el::def(e, od), variant);
+  a = el_types::attr_nr(el::def(e, od), variant);
   if a < 0 {
     return 0;
   }

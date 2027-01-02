@@ -26,6 +26,7 @@ mod fnval;
 pub mod hosted;
 mod link;
 mod parse;
+mod place_form;
 mod reflect;
 mod reltable;
 mod show;
@@ -2761,16 +2762,36 @@ fn write_twins(
             .clone();
         *written += 1;
         let d = key.of;
+        let places = key.assume.place_mask();
+        let apart = places != 0
+            && places == cx.place_form(d)
+            && key == crate::twins::TwinKey::from_places(d, places);
+        let file = cx.data.def(d).position.file.as_str();
+        if apart && cx.data.bodied_elsewhere.contains(&d) {
+            let sig = placed_prototype(cx, d, places).map_err(|why| Refusal {
+                function: cx.data.def(d).original_name().clone(),
+                why,
+            })?;
+            let proto = proto_of(&sig);
+            let _ = writeln!(protos, "{proto};");
+            let _ = write!(
+                bodies,
+                "\n{SPLIT_FN}{file}*/\n{SPLIT_PLACED}{proto};\n{SPLIT_FN_END}\n"
+            );
+            continue;
+        }
         let (sig, body) = function(cx, &key).map_err(|why| Refusal {
             function: cx.data.def(d).original_name().clone(),
             why,
         })?;
         let _ = writeln!(protos, "{};", proto_of(&sig));
         // @PLN249 B10c — a twin is a copy in a per-file build: its callers' units each hold one.
+        // The form other files call is its file's, as the function itself is.
         if cx.split_units.get() && cx.data.per_file {
+            let file = if apart { file } else { SPLIT_COPY };
             let _ = write!(
                 bodies,
-                "\n{SPLIT_FN}{SPLIT_COPY}*/\n{sig} {{\n{body}}}\n{SPLIT_FN_END}\n"
+                "\n{SPLIT_FN}{file}*/\n{sig} {{\n{body}}}\n{SPLIT_FN_END}\n"
             );
         } else {
             let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
@@ -3053,7 +3074,7 @@ fn emit_unit_with(
                     why: why.to_string(),
                 });
             }
-            let sig = placed_prototype(&cx, d).map_err(|why| Refusal {
+            let sig = placed_prototype(&cx, d, 0).map_err(|why| Refusal {
                 function: data.def(d).original_name().clone(),
                 why,
             })?;
@@ -3088,6 +3109,14 @@ fn emit_unit_with(
     }
     // The rest is the unit's, no one file's.
     crate::timeout::checkpoint_phase("codegen-c/twins");
+    // The form other files hand a store place to, which no call in this unit may ask for.
+    for &d in &fns {
+        let places = cx.place_form(d);
+        if places != 0 && !data.bodied_elsewhere.contains(&d) && data.body(d).code() != &Value::Null
+        {
+            cx.request_twin(crate::twins::TwinKey::from_places(d, places));
+        }
+    }
     // The place twins the functions call, and the ones those call in turn.
     let mut written = 0;
     write_twins(&cx, &mut written, &mut protos, &mut bodies)?;
@@ -4397,26 +4426,27 @@ fn emit_program_counted(
     let (main, call) = program_main(data, stores, main)?;
     dump_ir(data);
     let mut keep = std::collections::HashSet::new();
-    let mut out =
-        if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
-            let callable = per_file_roots(data, main, data.def(main).source);
-            // @PLN249 B9 — the function values the other units of the link name, and the
-            // sidecars: nothing this build writes names one a placed file's load reads.
-            let seeded = link::seeded_functions(data, stores);
-            let (out, unwritten) = emit_per_file(data, stores, &[main], &callable, &seeded, shape)?;
-            // One duplicate-name table for every name kept, not one per name.
-            let _fn_dups = FnDupsScope::enter(data);
-            keep.extend(
-                callable
-                    .iter()
-                    .filter(|d| !unwritten.contains(d))
-                    .map(|&d| c_name(data, d)),
-            );
-            keep.extend(link::seeded_kept());
-            out
-        } else {
-            emit_unit_shaped(data, stores, &[main], shape)?
-        };
+    let mut out = if data.per_file
+        && split_units_asked(shape.browser || shape.wasm || shape.fragment)
+    {
+        let callable = per_file_roots(data, main, data.def(main).source);
+        // @PLN249 B9 — the function values the other units of the link name, and the
+        // sidecars: nothing this build writes names one a placed file's load reads.
+        let seeded = link::seeded_functions(data, stores);
+        let (out, unwritten) = emit_per_file(data, stores, &[main], &callable, &seeded, shape)?;
+        // One duplicate-name table for every name kept, not one per name.
+        let _fn_dups = FnDupsScope::enter(data);
+        keep.extend(
+            callable
+                .iter()
+                .filter(|d| !unwritten.contains(d))
+                .flat_map(|&d| std::iter::once(c_name(data, d)).chain(place_form::name(data, d))),
+        );
+        keep.extend(link::seeded_kept());
+        out
+    } else {
+        emit_unit_shaped(data, stores, &[main], shape)?
+    };
     let ledger = ledger_table(data, &mut out);
     let limit = if runs_programs(data) {
         "    loft_heap_limit = 0;\n"
@@ -5076,14 +5106,14 @@ fn proto_of(sig: &str) -> String {
 /// their place in the declaration, as the header names them, never by the body's variables.
 /// Only an OPEN program places a file (`Data::open_world`): a closed one rewrites signatures
 /// from the bodies (`@FR-R-ValueRecord`), which a header does not carry.
-fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
+fn placed_prototype(cx: &Cx, d: u32, places: u64) -> Result<String, String> {
     let data = cx.data;
     let def = data.def(d);
     if !(data.open_world || cx.open) {
         return Err("a function placed from its header, in a program closed for rewrites".into());
     }
     let ret = cx
-        .return_ctype(d, 0)
+        .return_ctype(d, places)
         .ok_or_else(|| format!("returns {}", type_word(def.returned())))?;
     let mut params = vec!["loft_cx *cx".to_string()];
     // A tuple the function only reads arrives by pointer, as its own unit declares it
@@ -5102,7 +5132,9 @@ fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
             .ctype(tp)
             .filter(|c| *c != CType::Void)
             .ok_or_else(|| format!("parameter of type {}", type_word(tp)))?;
-        params.push(if by_ref {
+        params.push(if places & (1 << i.min(63)) != 0 {
+            format!("loft_ref {name}")
+        } else if by_ref {
             format!("{} *{name}", held(cx, c))
         } else if vr_ptr.contains(&i) {
             format!("const {} *{name}", passed(cx, c))
@@ -5110,7 +5142,7 @@ fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
             format!("{} {name}", passed(cx, c))
         });
     }
-    let name = spell_twin(data, &crate::twins::TwinKey::plain(d));
+    let name = spell_twin(data, &crate::twins::TwinKey::from_places(d, places));
     Ok(format!(
         "static {} {name}({})",
         held(cx, ret),
@@ -7292,7 +7324,7 @@ fn emit_tests_shaped(
             callable
                 .iter()
                 .filter(|d| !unwritten.contains(d))
-                .map(|&d| c_name(data, d)),
+                .flat_map(|&d| std::iter::once(c_name(data, d)).chain(place_form::name(data, d))),
         );
         keep.extend(link::seeded_kept());
         out

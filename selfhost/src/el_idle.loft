@@ -4,16 +4,15 @@
 // @F16 — Functions & declarations, part: a statement that does nothing (`@FR-F-Unread`, @C201,
 // loft#3671).  Its value is read by nobody, and its code calls no routine and writes nothing but what
 // the compiler made for it.
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_null;
 use scope_pure;
 use diagnostics;
+use el_syntax_text;
 
 // `Parser::has_no_effect`: does the code of a statement of type `t` only work a value out, with no call of a routine
 // and no write but to variables of its own and the stores it makes?  A value whose release runs an `OpDrop` hook is
@@ -122,8 +121,8 @@ fn write_meant(e: el::El, vars: el_vars::Vars, n: integer) -> vector<text> {
     SBin { at: sign, op, l, r: _ } => {
       write = if op == "==" { "=" } else if op == "+" { "+=" } else { "" };
       first = first_sign(e, l, op, sign);
-      place = el_ex_null::source_between(e, el_ex_null::node_start(e, n), first);
-      value = el_ex_null::source_between(e, first + 1, el::past_node(e, n));
+      place = el_syntax_text::source_between(e, el_syntax_text::node_start(e, n), first);
+      value = el_syntax_text::source_between(e, first + 1, el::past_node(e, n));
       root = plain_root(place);
       if write == "" || root == "" || value == "" || value == "a value" || el_vars::var(vars, root) < 0 { [] } else { [place, "{place} {write} {value}"] }
     },

@@ -9,9 +9,7 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_schema;
-use el_ex_base::*;
-use el_ex_place_record;
+use el_field_places;
 
 struct DisplacedClosure {
   path_pos: vector<integer>,
@@ -30,7 +28,7 @@ fn collect_displaced_closures(e: el::El, tp: ir::TypeT, path_pos: vector<integer
   }
   kt = el::def(e, d).known_type;
   for a in el::def(e, d).attributes {
-    crec = el_schema::field_position(e, kt, "{a.name}__closure_rec");
+    crec = el_types::field_position(e, kt, "{a.name}__closure_rec");
     if crec != el::NO_TYPE && crec >= 0 && a.assigned_lambda_d_nr != el::NONE && a.assigned_lambda_d_nr >= 0 {
       record = el::def(e, a.assigned_lambda_d_nr).closure_record;
       if record != el::NONE && record >= 0 {
@@ -41,7 +39,7 @@ fn collect_displaced_closures(e: el::El, tp: ir::TypeT, path_pos: vector<integer
       match at {
         TyReference { n: m } => {
           if !el_types::is_pointer(at) {
-            pos = el_schema::field_position(e, kt, a.name);
+            pos = el_types::field_position(e, kt, a.name);
             if pos != el::NO_TYPE && pos >= 0 {
               collect_displaced_closures(e, a.typedef[0] ?? ir::TyVoid, path_pos + [pos], path_kt + [el::def(e, m).known_type], out, seen + [d]);
             }
@@ -65,7 +63,7 @@ pub fn release_displaced_closures(e: el::El, vars: el_vars::Vars, raw_to: ir::No
   if len(fields) == 0 {
     return to;
   }
-  rroot = el_ex_place_record::use_place_root(e, to);
+  rroot = el_field_places::use_place_root(e, to);
   ops: vector<ir::Node> = [];
   for f in fields {
     sub = raw_to;

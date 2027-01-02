@@ -4,7 +4,6 @@
 //
 // What a place is: its type, the record it lies in, the names that view it, and the write that is
 // the twin of its read.  A part of `el_ex_place`.
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
@@ -12,16 +11,15 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_length;
-use el_ex_call;
-use el_ex_copy;
-use el_ex_vector;
 use el_link_records;
 use el_captured_slot;
+use el_field_places;
+use el_ir_ask;
 
 // Does the struct hold a keyed collection (whose views a clear of a sibling resets)?
 pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
   for a in el::def(e, d).attributes {
-    if keyed_kind(a.typedef[0] ?? ir::TyVoid) {
+    if el_types::keyed_kind(a.typedef[0] ?? ir::TyVoid) {
       return true;
     }
   }
@@ -50,7 +48,7 @@ pub fn aliases_of(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT
   // (A view of the destination holds the vector itself or one of its records: a text or a scalar
   // read out of the same root names some other place.)
   goals: vector<ir::TypeT> = [ir::TyVector { inner: inner, dep: [] }];
-  if !el_ex_call::scalar(el_types::base(inner)) && !(el_types::base(inner) is TyText) {
+  if !el_ir_ask::scalar(el_types::base(inner)) && !(el_types::base(inner) is TyText) {
     goals += [inner];
   }
   held: vector<integer> = [];
@@ -83,11 +81,11 @@ pub fn names_one_of(e: el::El, vars: el_vars::Vars, n: integer, vs: vector<integ
 // that names `root`, or a local that may view its store?  Such a field is written through its place,
 // its variant zeroed first, so the literal is built apart (loft#3278).
 pub fn variant_field_reads(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, root: integer) -> boolean {
-  watch = el_ex_copy::store_viewers(vars, root) + [root];
+  watch = el_ir_ask::store_viewers(vars, root) + [root];
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name, e: fe } => {
-        a = attr_nr(el::def(e, d), name);
+        a = el_types::attr_nr(el::def(e, d), name);
         if a >= 0 && fe != null && el_types::struct_enum_def(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid) >= 0 && names_one_of(e, vars, fe!, watch) {
           return true;
         }
@@ -225,7 +223,7 @@ pub fn shape_eq(a: ir::TypeT, b: ir::TypeT) -> boolean {
   if xr >= 0 || yr >= 0 {
     return xr == yr;
   }
-  type_kind(a) == type_kind(b)
+  el_types::type_kind(a) == el_types::type_kind(b)
 }
 
 // The definition a record or a struct enum value is of, or -1.
@@ -263,12 +261,12 @@ fn record_place_def_inner(e: el::El, vars: el_vars::Vars, n: ir::Node) -> intege
   match n {
     NdSpan { inner } => record_place_def(e, vars, inner),
     // `@FR-B-Ref-Uniform`: a `&` record parameter holds the record it links.
-    NdVar { n: v } => heap_def(match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, v) }),
+    NdVar { n: v } => el_ir_ask::heap_def(match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, v) }),
     // A record held as a member of a tuple local (`a.0.tags += [6]`) is the record it holds.
-    NdTupleGet { var: _ } => heap_def(el_types::base(place_type(e, vars, n))),
+    NdTupleGet { var: _ } => el_ir_ask::heap_def(el_types::base(place_type(e, vars, n))),
     NdBlock { block } => if len(block) > 0 && len(block[0]!.result) > 0 { holder_record_def(e, el_types::peel_link(block[0]!.result[0]!)) } else { -1 },
     NdIf { cond, t, f } => {
-      if calls(e, el_ir::unspan(f), "OpNullRefSentinel") {
+      if el_ir_ask::calls(e, el_ir::unspan(f), "OpNullRefSentinel") {
         ed = el_types::struct_enum_def(el_types::base(place_type(e, vars, t)));
         ord = match el_ir::unspan(cond) { NdCall { def_nr: cd, args: ca } => if el::def(e, cd).name == "OpEqInt" && len(ca) == 2 { match el_ir::unspan(ca[1]!) { NdInt { n: on } => on, _ => -1 } } else { -1 }, _ => -1 };
         if ed >= 0 && ord >= 1 && ord - 1 < len(el::def(e, ed).attributes) {
@@ -296,12 +294,12 @@ fn record_place_def_inner(e: el::El, vars: el_vars::Vars, n: ir::Node) -> intege
       if nm == "OpGetVector" && len(args) == 3 {
         // The element of whatever vector place it indexes: a local, or a field of a record or of
         // an element (`b.items[1].tags += [9]`).
-        return match el_types::base(el_ex_vector::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => holder_record_def(e, inner), _ => -1 };
+        return match el_types::base(el_types::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => holder_record_def(e, inner), _ => -1 };
       }
       // An element of a LINKED vector (its records shared with a keyed sibling) is read by id:
       // `OpVectorRef(v, i)`.
       if nm == "OpVectorRef" && len(args) == 2 {
-        return match el_types::base(el_ex_vector::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => holder_record_def(e, inner), _ => -1 };
+        return match el_types::base(el_types::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => holder_record_def(e, inner), _ => -1 };
       }
       // A keyed collection's record found by its key (`h[k]`, `OpGetRecord(h, <type>, n, keys…)`):
       // the collection's element record.
@@ -324,7 +322,7 @@ fn holder_record_def(e: el::El, t: ir::TypeT) -> integer {
   tb = el_types::base(t);
   match tb {
     TyTuple { elems } => el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]),
-    _ => heap_def(tb)
+    _ => el_ir_ask::heap_def(tb)
   }
 }
 
@@ -336,12 +334,12 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
     NdVar { n: v } => match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, v) },
     NdTupleGet { var: tgv, idx: tgi } => match el_types::base(el_types::peel_link(el_vars::tp(vars, tgv))) { TyTuple { elems: tge } => tge[tgi] ?? ir::TyVoid, _ => ir::TyVoid },
     NdBlock { block } => if len(block) > 0 && len(block[0]!.result) > 0 { block[0]!.result[0]! } else { ir::TyVoid },
-    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_type(e, vars, t) } else if calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_type(e, vars, f) } else { ir::TyVoid },
+    NdIf { t, f } => if el_ir_ask::calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_type(e, vars, t) } else if el_ir_ask::calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_type(e, vars, f) } else { ir::TyVoid },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       // (A read whose absence the program asks about reports nothing and reads the same element.)
       if ((nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3) || ((nm == "OpVectorRef" || nm == "OpVectorRefNullable") && len(args) == 2) {
-        return match el_types::base(el_ex_vector::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => inner, _ => ir::TyVoid };
+        return match el_types::base(el_types::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => inner, _ => ir::TyVoid };
       }
       // (A keyed lookup's record, `h[k]`: the collection's element.)
       if nm == "OpGetRecord" && len(args) >= 2 {
@@ -355,7 +353,7 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
         }
         // (The slot of a captured collection names its element's record: the type is the capture's.)
         held = el_captured_slot::slot_capture(e, n);
-        if held != null && (el_types::base(held!.tp) is TyVector || keyed_kind(el_types::base(held!.tp))) {
+        if held != null && (el_types::base(held!.tp) is TyVector || el_types::keyed_kind(el_types::base(held!.tp))) {
           return held!.tp;
         }
       }
@@ -372,7 +370,7 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
         }
         if rd >= 0 && pos >= 0 {
           for a in el::def(e, rd).attributes {
-            if field_position(e, rd, a.name) == pos {
+            if el_field_places::field_position(e, rd, a.name) == pos {
               if nm == "OpGetDbRef" {
                 for sv in e.shared_vecs {
                   if sv.rec == rd && sv.name == a.name {

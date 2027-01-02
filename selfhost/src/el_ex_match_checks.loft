@@ -4,7 +4,6 @@
 // Expression elaboration, part: what a `match` is held to once the whole program is read: a guard
 // writes nothing its subject is read from, and a sub-rule consumes before it calls itself.
 // Part of pattern matching (`@F29`) and sequence patterns (`@F99`).
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
@@ -15,10 +14,11 @@ use el_ex_compound;
 use scope_par_writes;
 use el_ex_place_write;
 use el_par_input;
+use el_syntax_text;
 
 pub fn record_guard(e: el::El, guard_node: integer, guard_code: ir::Node) {
   if !e.first_pass && e.context >= 0 && len(e.match_subject_roots) > 0 && e.match_subject_roots[-1]! >= 0 {
-    e.guard_checks += [el::GuardCheck { def_nr: e.context, root: e.match_subject_roots[-1]!, guard: guard_code, at: leftmost(e, guard_node) }];
+    e.guard_checks += [el::GuardCheck { def_nr: e.context, root: e.match_subject_roots[-1]!, guard: guard_code, at: el_syntax_text::leftmost(e, guard_node) }];
   }
 }
 
@@ -178,7 +178,7 @@ fn guard_place_key(t: ir::TypeT) -> text {
   match b {
     TyReference { n } => "R{n}",
     TyEnum { n } => "E{n}",
-    _ => el_ex_base::type_kind(b)
+    _ => el_types::type_kind(b)
   }
 }
 

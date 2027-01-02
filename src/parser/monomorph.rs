@@ -2147,6 +2147,9 @@ impl Parser {
                 let fresh = bl.operators.len() == 3;
                 let value = self.rewrite_generic_type_defaults(bl.operators.remove(1));
                 let slot = self.rewrite_generic_type_defaults(bl.operators.remove(0));
+                if matches!(bl.result.base(), Type::Function(..)) {
+                    return self.fn_element_write(slot, Value::Int(0), &value, &bl.result);
+                }
                 let ops = self.nullable_element_write(&bl.result, slot, value, fresh);
                 v_block(ops, Type::Void, "nullable_elem_set")
             }

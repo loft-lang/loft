@@ -12,10 +12,10 @@
 
 use ir;
 use scope_fn;
-use scope_args;
 use binds;
 use own;
 use ir_pass_tree;
+use scope_ask;
 
 pub struct Rebound {
   pub code: ir::Node,
@@ -774,7 +774,7 @@ struct Named {
 fn count_named(b: ir::Bundle, n: ir::Node, v: integer, out: Named) {
   match n {
     NdCall { def_nr, args } => {
-      if scope_args::def_name(b, def_nr).starts_with("OpFreeRef") && len(args) > 0 && is_var(args[0]!, v) {
+      if scope_ask::def_name(b, def_nr).starts_with("OpFreeRef") && len(args) > 0 && is_var(args[0]!, v) {
         again = false;
         for a in args {
           if a#index > 0 && scope_fn::names_var(a, v) {
@@ -1227,7 +1227,7 @@ fn whole_writes_in(b: ir::Bundle, cx: Cx, n: ir::Node) -> integer {
 fn whole_write(b: ir::Bundle, cx: Cx, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr, args } => {
-      name = scope_args::def_name(b, def_nr);
+      name = scope_ask::def_name(b, def_nr);
       if name == "OpDatabase" || name == "OpClear" {
         return len(args) > 0 && is_var(args[0]!, cx.buf_var);
       }
@@ -1249,7 +1249,7 @@ fn param_copy(b: ir::Bundle, callee: ir::Body, buf: integer) -> vector<integer> 
     if guarded_mint(b, ops[i - 1]!, buf) {
       match scope_fn::unspan(ops[i]!) {
         NdCall { def_nr, args } => {
-          if scope_args::def_name(b, def_nr) == "OpCopyRecord" && len(args) > 1 && is_var(args[1]!, buf) {
+          if scope_ask::def_name(b, def_nr) == "OpCopyRecord" && len(args) > 1 && is_var(args[1]!, buf) {
             match scope_fn::unspan(args[0]!) {
               NdVar { n: q } => { return [i, q]; },
               _ => {}
@@ -1277,7 +1277,7 @@ fn guarded_mint(b: ir::Bundle, n: ir::Node, buf: integer) -> boolean {
 
 fn mints(b: ir::Bundle, x: ir::Node, buf: integer) -> boolean {
   match scope_fn::unspan(x) {
-    NdCall { def_nr, args } => scope_args::def_name(b, def_nr) == "OpDatabase" && len(args) > 0 && is_var(args[0]!, buf),
+    NdCall { def_nr, args } => scope_ask::def_name(b, def_nr) == "OpDatabase" && len(args) > 0 && is_var(args[0]!, buf),
     _ => false
   }
 }
@@ -1514,7 +1514,7 @@ fn composed_inner(b: ir::Bundle, cx: Cx, a: integer) -> Called? {
 // `OpRefFromChildRec(OpGetField(Var(v), off, …))`: the field offset of `v`'s child, null for none.
 fn child_of(b: ir::Bundle, cx: Cx, a: ir::Node, v: integer) -> integer? {
   match scope_fn::unspan(a) {
-    NdCall { def_nr, args } => if len(args) == 1 && scope_args::def_name(b, def_nr) == "OpRefFromChildRec" { field_off(cx, args[0]!, v) } else { null },
+    NdCall { def_nr, args } => if len(args) == 1 && scope_ask::def_name(b, def_nr) == "OpRefFromChildRec" { field_off(cx, args[0]!, v) } else { null },
     _ => null
   }
 }
@@ -1585,7 +1585,7 @@ fn object_ok(b: ir::Bundle, cx: Cx, why: Why, bl: ir::Block) -> boolean {
         }
       },
       NdCall { def_nr, args } => {
-        name = scope_args::def_name(b, def_nr);
+        name = scope_ask::def_name(b, def_nr);
         // An update of the parameter, `S { f: e, ..p }` (@PLN236): its base copy into the buffer, ahead of
         // every write, is a record copied onto itself at a rebind site.
         if name == "OpCopyRecord" && !seen_write && len(args) == 3 && cx.p_var >= 0 && is_var(args[0]!, cx.p_var) && is_var(args[1]!, cx.buf_var) {

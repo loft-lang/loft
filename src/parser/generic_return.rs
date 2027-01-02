@@ -1396,9 +1396,18 @@ impl Parser {
             if whole && owners.len() == written.len() {
                 *mt = mt.without_deps();
             }
+            // Beside the owners it keeps: `acc = init; acc = f(acc, x)` holds the copy at the first
+            // bind and lies in the call's buffer after it, and the buffer's rebind frees what the
+            // call still reads unless `acc` names it (`@FR-O-Detach`).
+            // `LOFT_NO_KEPT_MEMBER_OWNERS=1` names the last copy alone.
+            let alone = crate::env_once!(std::env::var_os("LOFT_NO_KEPT_MEMBER_OWNERS").is_some());
+            let mut deps = if alone { Vec::new() } else { mt.depend() };
             for w in owners {
-                *mt = mt.clone().depending(w);
+                if !deps.contains(&w) {
+                    deps.push(w);
+                }
             }
+            *mt = mt.with_deps(&crate::data::Deps::frame(deps));
             taken = true;
         }
         taken

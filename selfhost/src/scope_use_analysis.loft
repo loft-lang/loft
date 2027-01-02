@@ -17,15 +17,15 @@ use opt_length;
 use scope_value_struct;
 
 pub struct Ops {
-  get_field: integer,
-  op_append: integer,
-  op_database: integer,
-  op_copy_record: integer,
-  null_ops: vector<integer>,
-  frees: vector<integer>,
-  drops: vector<integer>,
-  projections: vector<integer>,
-  value_readers: vector<integer>
+  pub get_field: integer,
+  pub op_append: integer,
+  pub op_database: integer,
+  pub op_copy_record: integer,
+  pub null_ops: vector<integer>,
+  pub frees: vector<integer>,
+  pub drops: vector<integer>,
+  pub projections: vector<integer>,
+  pub value_readers: vector<integer>
 }
 
 pub fn ops_of(b: ir::Bundle) -> Ops {

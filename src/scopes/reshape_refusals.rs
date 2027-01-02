@@ -1200,7 +1200,13 @@ pub(super) fn def_reshape_hazards(
         // The record a write to a linked group holds is refused in the write's own words
         // (`scopes::acting_links`).
         let held_for_a_group = function.label(view).starts_with(super::acting_links::HELD);
-        if (!amp && !drops) || (amp && copy_event) || held_for_a_group {
+        // The value a write into a `T?` slot holds aside is read by the arm that stores it, and the
+        // null is written by the other arm: no path writes the null and then reads the value.  Whether
+        // the value may be copied at all is the lease check's question (`@FR-H-Copy-Refuse`).
+        let stash = matches!(d.cause, ViewCause::Released)
+            && crate::keys::child_write_moves()
+            && function.label(view).starts_with("__ref_");
+        if (!amp && !drops) || (amp && copy_event) || held_for_a_group || stash {
             continue;
         }
         // The names the author wrote: a second binding of one name carries a `#N` suffix.

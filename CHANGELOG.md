@@ -20,6 +20,10 @@ invariants, internal phase numbers)?  See
 so one of them called a library it did not declare, and nothing said so.  Give both the same path, or choose the copy
 with `--lib`.  In 2026.12.0 the interpreter gave each package its own copy and `--native` did not (loft#3754).
 
+**`:j` writes an enum value without fields as an object.**  `"{kind:j}"` wrote the bare name `Dot`, which is no JSON, where
+the same value inside a list was `{"Dot":{}}`.  It is `{"Dot":{}}` in both places now.  A program that reads the bare
+name back writes `{kind}` instead (loft#3780).
+
 **A package's dependencies are its own.**  A library that one package declares with a `path` was found for every other
 file of the program too, also before the copy in a `LOFT_LIB` directory, and which one depended on the order of the
 `use` lines.  A file that is no longer given such a library says so, and names the `loft.toml` to declare it in
@@ -50,6 +54,35 @@ the same loop in a closure ran, where no worker saw the write.  It is refused no
 body calls a captured closure that writes the value.  In a function three ways to write were missed and are refused
 too: by the variable of a loop (`for e in bag.l { e.hp += 1; }`), by a name that a `match` binds, and by the element of
 the loop where a worker is handed the whole list.  Take a copy before the loop, as the message says (#3335).
+**A record that refers into another record the function made is refused where only one of them is returned.**  In
+`a = made(1); b = Bag { doc: a.doc }; if c { return a; } b` the `doc` of `a` ends with `a`, and the caller read `null`
+from `b.doc`, in silence.  Give `b` a document of its own, `Bag { doc: Doc { n: a.doc.n } }` (loft#3687).
+
+**A closure in a struct's field cannot share a struct that is replaced on some paths only.**  In a loop with
+`if a { h.f = fn() { p.n } }`, then `p.n += 1`, then `if b { p = P { … } }`, only the run knows whether the closure or `p` holds
+a struct last.  The program is refused now and the message names `h.f` and `p`.  Copy the struct first, `own = p`, and use
+`own` in the closure; it then keeps the value of that moment, where it followed the later `p.n += 1` before.  A struct that
+nothing writes after the closure is made needs no change.  2026.12.0 ran such a program (loft#3736).
+
+**A sandboxed script reads a field that holds a function only where you marked it.**  Which function `b.act` is, is known
+as the program runs, so its effects cannot be judged.  Mark the field (`act: fn(integer) ui#read`) and grant the mark, or
+hand the function to the script as a parameter.
+
+**A granted mark of a library is taken from the host and from the registry.**  For a library from a `--lib` directory, a
+`path` in `loft.toml` or the program's `lib/` folder, a sandboxed call of a marked function is admitted when what the
+function does is within the profile too.  The refusal names what it does and the grant that is missing; `allow_libs`
+takes the whole library as before.
+
+**A `[sandbox]` policy judges native functions, generic fields and stored references by the same rights.**  A function the
+policy names that is bound with `#native` or `#c` needs `native_ffi`.  A mark on a field of a generic type holds in every
+instance, and a pattern that names a field reads it.  What a `reference<T>` leads to is the host's, also where the script
+made the record that holds the reference; a record put into a built one is read as what was put in.
+
+**A member is not copied into a field that keeps a record of its own, and a name given to such a field is spent.**  This is about
+a type with an `operator drop` and no `operator copy`: in a recursive field (`t.left`), and in a `D?` field of a program that holds
+a `reference<D>` anywhere.  `h.own = o.own`, `h.own = t.0` and `h.own = v[0]` are refused there, as they are for every other
+field, and so is a read of `x` after `h.own = x`.  Those programs ran the `drop` of one value twice.  Build a new value, read the
+value through the field, or give the name a new value (#3779).
 
 **A `reference<T>` to a name that holds a copy names that copy.**  `q = h.c` is a copy, yet `r = R { r: &q }` stored a reference to
 `h.c`, so a write through `r.r` changed `h.c` too.  The reference names `q`'s own record now, and the copy goes along with the holder
@@ -1433,6 +1466,50 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A captured value is released once when this run makes no closure over it.**  With `if build { g = fn() { size(e) } }` and
+then another value for `e`, a run that skipped the `if` freed a value twice and stopped the program: for an enum with fields,
+and for a struct whose closure goes into a field that another function fills too.  2026.12.0 did the same (loft#3801).
+
+**A closure written again into a struct's field lets go of what the old one held.**  In `for i in 0..3 { h.f = fn() { p.n + i };
+p = P { n: i }; }` every `P` that the replaced closures had captured stayed in memory, and two such writes one after the
+other freed the value twice and stopped the program.  The `drop` of a captured struct ran twice where a later closure took
+the place of the one that held it, in a local as well as in a field (loft#3736).
+
+**A generic takes the tuple a function answers as it is written.**  `[1, 2].map(z)`, with `fn z(k: integer) -> (R?, integer)`,
+was refused with a message that named one type twice, and so was `z` given to a generic of your own.  And `f: fn(T) -> (A, B)`
+takes a function whose tuple holds a text or a record again; "cannot tell what A and B is" was the answer to both (#3712).
+
+**A list that is replaced through a block or an arm releases its old items at once.**  After `v = { w }`, or
+`v = if c { make() } else { w }`, the `drop` of the old items ran at the end of the function; it runs at the
+statement, as after `v = w` (loft#3734).
+
+**A link into an item that a null test proved can be written again.**  `if v[i] != null { t = &v[i].name; t = "w"; }` was
+refused with "cannot change type from &text? to &text" (loft#3651).
+
+**A function can return a record early and another one at the end, when each refers to something of its own.**  With
+`struct Bag { doc: reference<Doc> }`, the function `a = made(1); b = made(2); if c { return a; } b` was refused, where
+`if c { a } else { b }` was not (loft#3687).
+
+**A list of functions takes every operation a list has.**  `f.insert(0, g)` put another function of the list in the new
+place, `f.reverse()` mixed up the items or stopped the program, and a slice, `f[0] = f[2]!`, `f[0] = if c { g } else { h }`
+and `[for … { g }]` stopped it too or did not compile.  They now move and write whole items, in a generic function too.
+A function that captures something is still refused as an item of a list, as in `[g]`; for these forms that is now
+said, where the program stopped or called with what was captured gone.  That holds for a choice with one such arm too,
+`f[0] = if c { capturing } else { plain }`, also where that arm is never taken: store a plain function, or make the
+choice where the function is called (loft#3737).
+
+**A write into the list a call answers is reported.**  `add(list, 1)[0] = 50` writes a copy that nobody reads when `add`
+answers its parameter, and nothing said so; `lost-write` now names it, as it does a field of an answered record.  The
+way out is `-> &vector<integer>` where the caller is to reach the list.  Nothing is said of a function from another
+file, which is compiled apart, or of a call through a function value (loft#3716).
+
+**A `reference<D>` somewhere in the program no longer makes a `D?` field drop its value twice.**  After `h.own = make()` the `drop`
+ran at once, while the field still held the value, and again at the end of `h`.  A recursive field did the same with a value that
+had a name.  And `h.own = o.own` between two parameters is accepted again for a type with an `operator copy` (#3779).
+
+**A choice between two literals can be given to a nullable field of a type with a `drop`.**  `h.own = if c { D { k: 1 } } else { D { k: 2 } }`
+was refused with "cannot copy a member of the container", and `h.own = find() ?? D { k: 1 }` released the default twice (#3787).
+
 **A generic function at a tuple type keeps and answers what it should.**  In `fn f<T>(v: &vector<T>, d: T)`, called for a
 list of tuples, `v[1] = d` wrote garbage and `--native` refused it (loft#3758).  A name given an element, `x = v[0]!`, or a
 tuple made of one, `t = (v[0]!, 1)`, showed what was written to the list later; it now keeps what it was given
@@ -1446,6 +1523,20 @@ leaves a list behind on the interpreter (loft#3750).
 **A field read straight out of a list that a call answers is read before the list ends.**  In `mk(1)[0]!.name` and
 `(find(n) ?? mk(9))[0]!.id` the `drop` of the elements ran first, so a `drop` that changes its record changed the answer.
 And `(find(n) ?? make(9)).items[0]!.id` never ran the `drop` of the record that was found (#3775).
+
+**A sandboxed script calls a library function that carries no mark, when it does no harm.**  `pub fn plain(n: integer) ->
+integer { n + 1 }` is called as it is, from any library.  One that writes into what it is handed, reaches a right the
+profile does not grant, runs native code or has a loop without a bound is refused, and the message says which.
+
+**A policy that names a generic function covers it for every type.**  A sandboxed function could not call a generic
+function of its own program, nor a method that an enum's variants each have, or an overload chosen at run time, even
+when the policy named that function or its whole file: the refusal spoke of a function nobody had written.  Each form
+is judged like any other designated function, by what it does for that type (loft#3330).
+
+**A sandboxed function can load a store through an `upgrade` routine.**  The routine fills its new record by writing
+fields, and a sandboxed function may not write a field of a record it was given, so no such load was possible.  The
+record `item` counts as the routine's own now.  The routine is still named in the policy, and it may not write
+anything else; one that the program also calls itself is refused as before (loft#3331).
 
 **A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
 showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
@@ -1533,7 +1624,8 @@ closure the function makes now ends with the function, and the caller's is left 
 on in a loop (`e = n; n = made(i)`) are refused, with what to write instead (loft#3374).
 
 **Functions that call each other no longer leave their answers behind in memory.**  Where `a` holds what `b` answers and
-returns it on one path only, and `b` may call `a`, each round left one record on the other path (loft#3710).
+returns it on one path only, and `b` may call `a`, each round left one record on the other path, also where one of them
+answers a record it was given (loft#3710).
 
 **Reading one member off a tuple literal runs the other members.**  `(f(), 5).1` answered `5` without calling `f`, in
 silence.  The members are made left to right and then the one is read (loft#3317).

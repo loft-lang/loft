@@ -6,7 +6,6 @@
 // upper case.  Asked of each item of each file the program is made of, a library's too.
 
 use el;
-use syntax;
 use diagnostics;
 
 // Each complaint stands after the token that follows the name, where the parser's peek is once it has the name.

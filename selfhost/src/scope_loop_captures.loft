@@ -18,13 +18,13 @@
 // Where releasing the value runs a `drop` the program is refused: the author names the whole value and
 // the closure captures that (loft#3055, loft#3139).  Part of the scope and lifetime tracker (`@I60`).
 
+use scope_displaced_owner;
 use ir;
 use type_hooks;
 use walk_view;
 use lower;
 use scope_fn;
 use scope_call_writes;
-use scope_capture_adoption;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_kept_closure;
@@ -32,9 +32,9 @@ use scope_wrapper_chains;
 use scope_nameless_parts;
 use scope_place_result;
 use scope_reshape_refusals;
-use scope_scan;
 use scope_view_walk;
 use ir_pass_tree;
+use scope_state;
 
 const FIELD_BUILD = "fn_ref_field_replace";
 
@@ -48,6 +48,8 @@ struct Build {
   loops: vector<integer>,
   // Is the closure written into a struct's field?
   field: boolean,
+  // The place of that field.
+  place: vector<ir::Node> = [],
   line: integer,
   after: integer,
   in_arm: boolean,
@@ -61,7 +63,8 @@ struct Fill { x: integer, loops: vector<integer> }
 struct Walked { loops: integer, sets: integer, builds: vector<Build>, fills: vector<Fill> }
 
 // A value a build cannot copy; `own` is the pass's own value captured beside it, or -1.
-struct Refused { line: integer, own: integer, x: integer, why: text }
+// `field`: the struct's field the closure goes into, as the program writes it, "" for none known.
+struct Refused { line: integer, own: integer, x: integer, why: text, field: text = "" }
 
 // The outer values build `at` (its number in the text) copies, and the refusals.
 // `confined`: its record ends with its pass and borrows, so the pass releases the copies.
@@ -138,6 +141,15 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
         }];
         continue;
       }
+      if r.why == "some paths" {
+        field = if r.field == "" { "a struct's field" } else { "`{r.field}`" };
+        out += [scope_reshape_refusals::ReshapeRefusal {
+          file: def.position.file,
+          line: if r.line == 0 { def.position.line } else { r.line },
+          message: "a closure in {field} cannot share `{x}` here: the closure is made, and `{x}` gets another value, on some paths only, and `{x}` is written in between — copy it first (`own = {x}`) and use that in the closure"
+        }];
+        continue;
+      }
       if r.why == "two kept" {
         out += [scope_reshape_refusals::ReshapeRefusal {
           file: def.position.file,
@@ -177,7 +189,11 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   read(b, code, [], 0, w);
   parts = scope_nameless_parts::parts_of_nameless(b, code, f);
   parted = len([for k in parts if k != 0 { 1 }]) > 0;
-  if !parted && len([for m in w.builds if len(m.loops) > 0 { 1 }]) == 0 {
+  // loft#3736 — a write of the field may displace the closure with the local naming the value on one
+  // path and another value on another: who ends the value is a fact of the run.  The same holds where
+  // two closures in fields read one value that the local then leaves.
+  displaced = scope_displaced_owner::displaced_while_named(b, f, code);
+  if !parted && len(displaced.mixed) == 0 && len(displaced.outlived) == 0 && len([for m in w.builds if len(m.loops) > 0 { 1 }]) == 0 {
     return p;
   }
   body = scope_kept_closure::read_body(b, code);
@@ -185,10 +201,10 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   rebound: vector<integer> = [];
   scope_capture_builds::captures_rebound_in_a_loop(code, scope_fn::def_nr(b, "OpSetDbRef"), scope_fn::def_nr(b, "OpFnRefClosure"), rebound);
   lifted = copied_loop_vars(b, code, f, vw, d_nr, w);
-  wrapped = scope_wrapper_chains::kept_under_a_wrapper(b, body, code, f);
+  wrapped = scope_kept_closure::kept_under_a_wrapper(b, body, code, f);
   // A struct that stays borrows what the frame names for as long as it lives.
-  ops = scope_scan::ops_of(b);
-  borrowed = scope_capture_adoption::borrowed_beside_its_own(ops, b, f, code, scope_capture_adoption::handed_host_records(ops, b, f, code));
+  ops = scope_state::ops_of(b);
+  borrowed = scope_capture_builds::borrowed_beside_its_own(ops, b, f, code, scope_closure_keep::handed_host_records(ops, b, f, code));
   for m in w.builds {
     record = match scope_fn::base(scope_fn::tp(f, m.record)) { TyReference { n } => n, _ => -1 };
     if record < 0 {
@@ -222,6 +238,26 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
     }
     xs: vector<integer> = [];
     for x in m.captures {
+      held = outlived(displaced, m, x);
+      unsettled = (held || scope_fn::has(displaced.mixed, m.record * 65536 + x)) && !scope_fn::is_argument(f, x) && refused(b, code, m#index, x, w, f, cw_done, cw_mask) == "";
+      // (Of the closures that hold one value in fields, each takes a copy or none does.)
+      if unsettled && held {
+        for o in w.builds {
+          if scope_fn::has(o.captures, x) && outlived(displaced, o, x) && refused(b, code, o#index, x, w, f, cw_done, cw_mask) != "" {
+            unsettled = false;
+            break;
+          }
+        }
+      }
+      if unsettled {
+        xs += [x];
+        continue;
+      }
+      // (`@C219` keeps the closure's own writes with the closure: no copy either.)
+      if scope_displaced_owner::unsettled(b, f, displaced, m.record, x) && refused(b, code, m#index, x, w, f, cw_done, cw_mask) == "written" {
+        p.refused += [Refused { line: m.line, own: -1, x: x, why: "some paths", field: place_name(b, f, m.place[0] ?? ir::NdNull).name }];
+        continue;
+      }
       part = kinds[x#index]! != 0;
       own = kept && own_of_pass(w, m, x, f, lifted);
       twinned = kept && shared(x, f) && twin(w, body, m, x, own, code, f);
@@ -262,10 +298,14 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   p
 }
 
+fn outlived(displaced: scope_displaced_owner::Displaced, m: Build, x: integer) -> boolean {
+  m.field && scope_fn::has(displaced.outlived, m.record * 65536 + x)
+}
+
 // Another closure of the pass of build `m` captured the value of `x` too: which of the two is read last is a
 // fact of the run, so the one that outlives the pass cannot own the one value.  A value from outside the
 // loop is the frame's to release where the function answers neither closure.
-fn twin(w: Walked, body: scope_kept_closure::Body, m: Build, x: integer, own: boolean, code: ir::Node, f: ir::Function) -> boolean {
+fn twin(w: Walked, body: scope_wrapper_chains::Body, m: Build, x: integer, own: boolean, code: ir::Node, f: ir::Function) -> boolean {
   others = sharers(w, m, x, f);
   if len(others) == 0 {
     return false;
@@ -370,6 +410,10 @@ fn has_a_plan(b: ir::Bundle, code: ir::Node, f: ir::Function) -> boolean {
   if len([for m in w.builds if len(m.loops) > 0 { 1 }]) > 0 {
     return true;
   }
+  displaced = scope_displaced_owner::displaced_while_named(b, f, code);
+  if len(displaced.mixed) > 0 || len(displaced.outlived) > 0 {
+    return true;
+  }
   parts = if len(w.builds) > 0 { scope_nameless_parts::parts_of_nameless(b, code, f) } else { [] };
   len([for k in parts if k > scope_nameless_parts::ANSWER { 1 }]) > 0
 }
@@ -448,7 +492,7 @@ fn own_of_pass(w: Walked, m: Build, x: integer, f: ir::Function, lifted: vector<
 
 // Does the pass that builds `m` give `x` its value?  A closure under another one that is kept has the
 // pass's values to itself.
-fn set_in_pass(body: scope_kept_closure::Body, m: Build, x: integer) -> boolean {
+fn set_in_pass(body: scope_wrapper_chains::Body, m: Build, x: integer) -> boolean {
   len([for s in body.sets if s.var == x && len(m.loops) > 0 && scope_fn::has(s.loops, m.loops[-1]!) { 1 }]) > 0
 }
 
@@ -672,6 +716,57 @@ fn captured_below(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
   }
 }
 
+// Into `out` the place of the struct's field that closure build `n` writes: what it takes the record
+// from.
+fn field_place(n: ir::Node, child_rec: integer, out: vector<ir::Node>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => if def_nr == child_rec && len(args) > 0 {
+      out.clear();
+      out += [args[0]!];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    field_place(c, child_rec, out);
+  }
+}
+
+struct WrittenPlace { name: text, tp: ir::TypeT }
+
+// Place `p` as the program writes it, with its type: a local, or a field of such a place; "" for
+// any other.
+fn place_name(b: ir::Bundle, f: ir::Function, p: ir::Node) -> WrittenPlace {
+  match scope_fn::unspan(p) {
+    NdVar { n } => {
+      return WrittenPlace { name: scope_fn::written_name(f, n), tp: scope_fn::tp(f, n) };
+    },
+    NdCall { def_nr, args } => if def_nr == scope_fn::def_nr(b, "OpGetField") && len(args) > 1 {
+      host = place_name(b, f, args[0]!);
+      r = match scope_fn::base(host.tp) {
+        TyReference { n } => n,
+        _ => -1
+      };
+      at = ir_pass_tree::int_of(args[1]!);
+      if host.name != "" && r >= 0 && at != null {
+        // (A function's field holds its number, and the closure's record behind that.)
+        for a in b.data.definitions[r]!.attributes {
+          start = scope_displaced_owner::position(b, r, a.name);
+          function = match scope_fn::base(a.typedef[0] ?? ir::TyVoid) {
+            TyFunction { args: _ } => true,
+            _ => false
+          };
+          if start >= 0 && (start == at! || (function && start + 4 == at!)) {
+            return WrittenPlace { name: "{host.name}.{a.name}", tp: a.typedef[0] ?? ir::TyVoid };
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  WrittenPlace { name: "", tp: ir::TyVoid }
+}
+
 // The builds and the fills below `n`, the builds in the order `after` and `place` count them.
 fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Walked, in_arm: boolean = false) {
   u = scope_fn::unspan(n);
@@ -693,6 +788,7 @@ fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Wa
   record = record_of(b, u);
   if record >= 0 {
     m = Build { record: record, slots: [], captures: [], lambda: lambda_of(u), loops: loops, field: block_name(u) == FIELD_BUILD, line: line, after: w.sets, in_arm: in_arm, at: len(w.builds) };
+    field_place(u, scope_fn::def_nr(b, "OpChildRec"), m.place);
     set_op = scope_fn::def_nr(b, "OpSetDbRef");
     for s in scope_fn::children(u) {
       x = captured(s, set_op);

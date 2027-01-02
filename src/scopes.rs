@@ -114,6 +114,7 @@ mod construct_elide;
 mod convert;
 mod delivery;
 mod displaced_closure;
+mod displaced_owner;
 pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use drops::closure_runs_hooks;
 
@@ -224,7 +225,7 @@ pub(crate) use disturbance::{body_grows, body_hands_place, calls_grow, walk_plac
 pub(crate) use handles::handle_rhs_kinds;
 use handles::retain_shared_handles;
 pub(crate) use handoff::{
-    appends_to_element, copy_hands_off, copy_moves_drop_from, drop_bearing_source,
+    appends_to_element, copy_hands_off, copy_moves_drop_from, drop_bearing_source, record_copy,
 };
 use join_rewrite::{reassociate_coalesce_chains, rewrite_written_out, write_out_joined_copies};
 use last_use::{

@@ -34,10 +34,13 @@ use el_ex_into;
 use el_ex_assign;
 use el_ex_slot;
 use el_displaced_closures;
+use el_syntax_text;
+use el_expr::*;
+use el_ir_ask;
 
 fn has_child_rec_read(e: el::El, n: ir::Node) -> boolean {
   u = el_ir::unspan(n);
-  if calls(e, u, "OpRefFromChildRec") {
+  if el_ir_ask::calls(e, u, "OpRefFromChildRec") {
     return true;
   }
   for c in el_ir::children(u) {
@@ -66,7 +69,7 @@ pub fn amp_rhs_is_place(e: el::El, view: ir::Node) -> boolean {
         }
       },
       NdIf { t: true_br, f: false_br } => {
-        if calls(e, el_ir::unspan(false_br), "OpNullRefSentinel") && !has_child_rec_read(e, true_br) {
+        if el_ir_ask::calls(e, el_ir::unspan(false_br), "OpNullRefSentinel") && !has_child_rec_read(e, true_br) {
           cur = el_ir::unspan(true_br);
         } else {
           return false;
@@ -75,7 +78,7 @@ pub fn amp_rhs_is_place(e: el::El, view: ir::Node) -> boolean {
       _ => { break; }
     }
   }
-  calls(e, cur, "OpGetField") || calls(e, cur, "OpGetVector") || calls(e, cur, "OpGetVectorNullable") || calls(e, cur, "OpVectorRef") || calls(e, cur, "OpGetRecord")
+  el_ir_ask::calls(e, cur, "OpGetField") || el_ir_ask::calls(e, cur, "OpGetVector") || el_ir_ask::calls(e, cur, "OpGetVectorNullable") || el_ir_ask::calls(e, cur, "OpVectorRef") || el_ir_ask::calls(e, cur, "OpGetRecord")
 }
 
 pub fn amp_rhs_syntax_is_place(e: el::El, vars: el_vars::Vars, v: integer, node: integer) -> boolean {
@@ -117,17 +120,17 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
   // (A `&S?` link whose `S` is held out of line names a link word — a `&S?` parameter,
   // the `_plink_N` of a `-> &S?` call: `t = S {…}` and `t = null` are the variable's own write,
   // which lands in the slot it links.  Only a dense `&S` copies into its record.)
-  if binds::slot_link_def(e.b, vt) != null && struct_ref(e, el_types::base(el_types::peel_link(vt))) >= 0 && match el_types::base(vt) { TyRefVar { inner: li } => li is TyOptional, _ => false } {
+  if binds::slot_link_def(e.b, vt) != null && el_types::struct_ref(e, el_types::base(el_types::peel_link(vt))) >= 0 && match el_types::base(vt) { TyRefVar { inner: li } => li is TyOptional, _ => false } {
     return null;
   }
   vb = el_types::base(el_types::peel_link(vt));
-  if op == "=" && is_nullable_wrapper(e, vb) {
+  if op == "=" && el_types::is_nullable_wrapper(e, vb) {
     return assign_nullable_link_var(e, vars, v, vb, rhs);
   }
-  if op == "=" && el_convert::struct_enum(vb) && !is_nullable_wrapper(e, vb) {
+  if op == "=" && el_types::struct_enum(vb) && !el_types::is_nullable_wrapper(e, vb) {
     return assign_struct_enum_link_var(e, vars, v, vt, vb, rhs);
   }
-  ar_rd = if struct_ref(e, vb) >= 0 { struct_ref(e, vb) } else if el_types::variant_parent(e, vb) >= 0 { match vb { TyReference { n: avn } => avn, _ => -1 } } else { -1 };
+  ar_rd = if el_types::struct_ref(e, vb) >= 0 { el_types::struct_ref(e, vb) } else if el_types::variant_parent(e, vb) >= 0 { match vb { TyReference { n: avn } => avn, _ => -1 } } else { -1 };
   if ar_rd >= 0 && op == "=" {
     // `@FR-B-Copy`, `parse_object_update` with the link as its destination: an update whose
     // named fields do not read the link is `l = base; l.f = v;` through it — the base copied
@@ -150,13 +153,13 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
           return ex(ir::NdNull, ir::TyNever);
         }
         bx = el_ex_assign::expression(e, vars, ub);
-        bat = el_ex_null::node_start(e, ub);
+        bat = el_syntax_text::node_start(e, ub);
         if el_ex_into::judge_update_base(e, ar_rd, bx.tp, if bat > 0 { bat } else { e.p.nodes[ub].at }) == null {
           return ex(ir::NdNull, ir::TyNever);
         }
         same = match el_ir::unspan(bx.code) { NdVar { n: bn } => bn == v, _ => false };
         kt0 = el::def(e, ar_rd).known_type;
-        cp = if same { [] } else { [el::cl(e, "OpCopyRecord", [bx.code, ir::NdVar { n: v }, ir::NdInt { n: kt0 + (if el_ex_link::gives_away_its_store(e, bx.code) { 32768 } else { 0 }) }])] };
+        cp = if same { [] } else { [el::cl(e, "OpCopyRecord", [bx.code, ir::NdVar { n: v }, ir::NdInt { n: kt0 + (if el_ir_ask::gives_away_its_store(e, bx.code) { 32768 } else { 0 }) }])] };
         return ex(ir::NdInsert { items: cp + uw! }, ir::TyVoid);
       }
     }
@@ -189,7 +192,7 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
       // (An update literal is a literal: its record is a work reference this frame frees, as
       // `call_return_frees_source` answers for any value that is no call.)
       lit = e.p.nodes[rhs] is SStructLit && (el_ex_base::literal_matches_struct(e, rhs, ar_rd) || upd != null);
-      cp_node = el::cl(e, "OpCopyRecord", [wx.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if !lit && el_ex_link::gives_away_its_store(e, wx.code) { 32768 } else { 0 }) }]);
+      cp_node = el::cl(e, "OpCopyRecord", [wx.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if !lit && el_ir_ask::gives_away_its_store(e, wx.code) { 32768 } else { 0 }) }]);
       if vars.keyed_links.contains(v) && env_variable("LOFT_NO_KEYED_LINK_WRITE") == null {
         return ex(el_keyed_assign::keyed_link_write(e, vars, v, vb, cp_node), ir::TyVoid);
       }
@@ -237,7 +240,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     // (`name_maybe_absent_source`: a source not free to be read twice is named, at the statement.)
     if !(el_ir::unspan(x.code) is NdVar) && !el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
       sw = el_vars::work_ref(vars, el_types::without_deps(xbase));
-      if !(el_ir::unspan(x.code) is NdCall && el_ex_link::gives_away_its_store(e, x.code)) {
+      if !(el_ir::unspan(x.code) is NdCall && el_ir_ask::gives_away_its_store(e, x.code)) {
         el_vars::set_skip_free(vars, sw, "assign_struct_enum_link_var");
       }
       el_vars::mark_inline(vars, sw, "assign_struct_enum_link_var");
@@ -249,7 +252,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     return ex(if len(pre) == 0 { step } else { ir::NdInsert { items: pre + [step] } }, ir::TyVoid);
   }
   lit = e.p.nodes[rhs] is SStructLit || match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "Object" || ub[0].name == "EnumUnitLit", _ => false };
-  bit = if !lit && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
+  bit = if !lit && el_ir_ask::gives_away_its_store(e, x.code) { 32768 } else { 0 };
   ex(el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: v }, ir::NdInt { n: sed_kt + bit }]), ir::TyVoid)
 }
 
@@ -338,7 +341,7 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
         }
         return ex(el_ex_vector::slice_into_linked(e, vars, v, ex(el_ir::unspan(xs.code), xs.tp)) ?? ir::NdNull, ir::TyVoid);
       }
-      el::refuse(e, "a slice written to a linked vector that is not a vector slice: {type_kind(xs.tp)}");
+      el::refuse(e, "a slice written to a linked vector that is not a vector slice: {el_types::type_kind(xs.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     saved_en = vars.expect_node;
@@ -425,7 +428,7 @@ pub fn link_literal_first_pass(e: el::El, vars: el_vars::Vars, v: integer, d: in
 
 fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, rhs: integer) -> Ex {
   syn = el_types::struct_enum_def(vb);
-  sd = el_ex_into::nullable_payload(e, syn);
+  sd = el_types::nullable_payload(e, syn);
   if e.first_pass {
     match e.p.nodes[rhs] {
       SStructLit { fields: nlf } => if el_ex_into::literal_of(e, rhs, sd) {
@@ -455,7 +458,7 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
   if nx_nl.tp is TyNull {
     return ex(el_ex_slot::nullable_set_null(e, vars, syn, ir::NdVar { n: v }), ir::TyVoid);
   }
-  if is_nullable_wrapper(e, nx_nl.tp) {
+  if el_types::is_nullable_wrapper(e, nx_nl.tp) {
     rs = el_ex_slot::read_through_tag(e, vars, nx_nl);
     if rs == null {
       return ex(ir::NdNull, ir::TyVoid);
@@ -595,7 +598,7 @@ pub fn names_no_fresh_record(e: el::El, code: ir::Node) -> boolean {
     return false;
   }
   el_ex_place_record::ends_in_value(code) || match el_ir::unspan(code) {
-    NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op") && el_ex_base::returns_argument_view(el::def(e, def_nr)),
+    NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op") && el_ir_ask::returns_argument_view(el::def(e, def_nr)),
     _ => false
   }
 }
@@ -732,7 +735,7 @@ pub fn write_through(e: el::El, vars: el_vars::Vars, v: integer, link_inner: ir:
 pub fn write_into(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) -> ir::Node {
   to = ir::NdVar { n: p.v };
   kt = el::def(e, p.rd).known_type;
-  bit = if (el_ir::unspan(code) is NdCall) && el_ex_link::gives_away_its_store(e, code) { 32768 } else { 0 };
+  bit = if (el_ir::unspan(code) is NdCall) && el_ir_ask::gives_away_its_store(e, code) { 32768 } else { 0 };
   src_code = el_ex_place_record::staged_in(e, vars, to, code, p.rd, kt, p.v, p.bound);
   dst_place = el_displaced_closures::release_displaced_closures(e, vars, to, to, p.rec_tp);
   copy_op = el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]);
@@ -778,7 +781,7 @@ pub fn write_arms(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) 
     _ => {}
   }
   empties = el_ir::v_set(p.v, el::cl(e, "OpNullRefSentinel", []));
-  if el_ir::is_null(code) || calls(e, code, "OpNullRefSentinel") {
+  if el_ir::is_null(code) || el_ir_ask::calls(e, code, "OpNullRefSentinel") {
     return empties;
   }
   if !p.absent {
@@ -792,7 +795,7 @@ pub fn write_arms(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) 
         if !(ret is TyOptional) {
           return if own::is_dbref(el_types::base(ret)) { write_into(e, vars, p, code) } else { code };
         }
-        if !el_ex_base::returns_argument_view(cd) {
+        if !el_ir_ask::returns_argument_view(cd) {
           return el_ir::v_set(p.v, code);
         }
       }

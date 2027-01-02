@@ -7,11 +7,11 @@
 // has been read: the first pass notes the answers, and the second reads the lambda by them.
 // Part of the parser (`@I58`).
 use el;
-use el_dispatch;
-use el_ex_generic;
 use el_types;
 use el_vars;
 use ir;
+use el_type_text;
+use el_overloads;
 
 // Is `bound` a variant, and `answer` the enum it is of or another variant of that?
 pub fn answers_another(e: el::El, bound: ir::TypeT, answer: ir::TypeT) -> boolean {
@@ -133,7 +133,7 @@ pub fn argument_gives_another(e: el::El, declared: ir::TypeT, v: integer, bound:
 // The types of `b`, which the arguments read so far give the variables of the template `g`: the enum of a
 // variant where a function among the arguments `args` answers another one.  `first` is the parameter that
 // `args` begins at.
-pub fn by_answers(e: el::El, g: integer, b: el_ex_generic::Binding, args: vector<integer>, first: integer) {
+pub fn by_answers(e: el::El, g: integer, b: el_overloads::Binding, args: vector<integer>, first: integer) {
   if e.first_pass {
     return;
   }
@@ -187,8 +187,8 @@ fn gives(e: el::El, declared: ir::TypeT, v: integer, t: ir::TypeT) -> ir::TypeT 
     },
     _ => {}
   }
-  b = el_ex_generic::Binding { vars: [], types: [], ok: true };
-  el_ex_generic::bind_type_vars(e, declared, t, b);
+  b = el_overloads::Binding { vars: [], types: [], ok: true };
+  el_overloads::bind_type_vars(e, declared, t, b);
   for bv in b.vars {
     if bv == v {
       return b.types[bv#index] ?? ir::TyUnknown { n: 0 };
@@ -199,7 +199,7 @@ fn gives(e: el::El, declared: ir::TypeT, v: integer, t: ir::TypeT) -> ir::TypeT 
 
 // A call of the template `g` binds a variable to an enum, and a function it gives takes one variant of that
 // alone: it could be handed another one, so the call is refused (`Parser::binding_clash`).
-pub fn report_one_variant(e: el::El, g: integer, types: vector<ir::TypeT>, b: el_ex_generic::Binding) -> boolean {
+pub fn report_one_variant(e: el::El, g: integer, types: vector<ir::TypeT>, b: el_overloads::Binding) -> boolean {
   if e.first_pass {
     return false;
   }
@@ -213,7 +213,7 @@ pub fn report_one_variant(e: el::El, g: integer, types: vector<ir::TypeT>, b: el
       if en >= 0 && p#index < len(types) && el_types::type_mentions(e, declared, v) {
         other = gives(e, declared, v, types[p#index]!);
         if first != "" && el_types::base(declared) is TyFunction && el_types::variant_parent(e, other) == en {
-          el::diag_error(e, -1, "`{el_dispatch::original_name(el::def(e, g).name)}` binds {el_dispatch::type_var_spelling(el::def(e, v).name)} to {el_dispatch::source_type_name(e, bound)} through `{first}` and to {el_dispatch::source_type_name(e, other)} through `{p.name}` — a type variable is one type at a call; pass `{p.name}` a value of the same type, or give the two parameters a variable each");
+          el::diag_error(e, -1, "`{el_type_text::original_name(el::def(e, g).name)}` binds {el_overloads::type_var_spelling(el::def(e, v).name)} to {el_overloads::source_type_name(e, bound)} through `{first}` and to {el_overloads::source_type_name(e, other)} through `{p.name}` — a type variable is one type at a call; pass `{p.name}` a value of the same type, or give the two parameters a variable each");
           return true;
         }
         if first == "" && !el_types::is_unknown(other) {

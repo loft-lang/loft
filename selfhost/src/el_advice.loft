@@ -5,15 +5,13 @@
 // The advice about the shape of a routine's signature and of a struct literal: nothing here stops a program or changes it.
 
 use ir;
-use syntax;
 use syntax::*;
 use el;
 use el_types;
 use el_default;
-use el_convert;
-use el_dispatch;
 use el_length;
 use diagnostics;
+use el_type_text;
 
 // `PARAM_ADVICE_AT`: the required parameters at which a routine is asked to group them.
 PARAM_ADVICE_AT = 8;
@@ -29,7 +27,7 @@ fn required(a: ir::Attribute) -> boolean {
 // written at token `at`.  A default costs a caller nothing, and a hidden parameter is the
 // compiler's, so neither counts.
 pub fn check_signature(e: el::El, d: integer, at: integer) {
-  name = el_dispatch::original_name(el::def(e, d).name);
+  name = el_type_text::original_name(el::def(e, d).name);
   if (env_variable("LOFT_NO_PARAM_COUNT") ?? "") == "" {
     n = len([for a in el::def(e, d).attributes if required(a) { 1 }]);
     if n >= PARAM_ADVICE_AT {
@@ -101,7 +99,7 @@ pub fn check_omitted_fields(e: el::El, d: integer, fields: vector<integer>, at: 
   }
   value = if len(variants) == 0 { "zero" } else { "default ({variants.join(", ")})" };
   el::diag_past(e, diagnostics::DG_ADVICE, "omitted-field-zero", at + 2, "`{el::def(e, d).name}` literal omits the field{if len(omitted) == 1 { "" } else { "s" }} `{omitted.join("`, `")}`, which {if len(omitted) == 1 { "takes" } else { "take" }} the type's {value} — nothing in the declaration chose that value");
-  declared = [for a in el::def(e, d).attributes if a.name == omitted[0]! { el_convert::source_type_name(e, a.typedef[0] ?? ir::TyVoid) }];
+  declared = [for a in el::def(e, d).attributes if a.name == omitted[0]! { el_type_text::source_type_name(e, a.typedef[0] ?? ir::TyVoid) }];
   diagnostics::fix_last(e.diags, "declare the field's default on `{el::def(e, d).name}` (`{omitted[0]!}: {declared[0] ?? ""} = …`)", "the zero is not what an omitting caller should get — adding a default is additive, so existing callers keep working", "struct records · @F12");
   diagnostics::fix_last(e.diags, "write the field at this literal", "only this one site wants a value other than the zero", "struct records · @F12");
 }
@@ -125,7 +123,7 @@ pub fn check_complexity(e: el::El, d: integer, body: integer, at: integer) {
   st = Score { sum: 0, deepest: 0, line: 0 };
   score_children(e, body, 0, st);
   if st.sum >= COMPLEXITY_ADVICE_AT {
-    el::diag_advice(e, "function-complexity", at, "`{el_dispatch::original_name(el::def(e, d).name)}` scores {st.sum} for control-flow complexity (nudge at {COMPLEXITY_ADVICE_AT}) — its deepest nesting is {st.deepest} levels, at line {st.line}");
+    el::diag_advice(e, "function-complexity", at, "`{el_type_text::original_name(el::def(e, d).name)}` scores {st.sum} for control-flow complexity (nudge at {COMPLEXITY_ADVICE_AT}) — its deepest nesting is {st.deepest} levels, at line {st.line}");
     diagnostics::fix_last(e.diags, "lift the innermost part at line {st.line} into its own function", "nesting is what the score charges — a long flat sequence of branches costs almost nothing", "functions · @F16");
   }
 }

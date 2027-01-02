@@ -18,11 +18,11 @@ use el_ex_if;
 use el_ex_copy;
 use el_ex_deliver_syntax;
 use el_ex_into;
-use el_ex_instance;
 use el_expressions;
 use el_ex_substitute;
 use el_walk;
 use el_ex_tail_view;
+use el_ir_ask;
 
 // `admit`'s first declines, read off the body before `finish_body` adds the backing's `= null`:
 // the local declared once as a vector (`trio_sites`, the backing's mint, the bind, the length
@@ -32,7 +32,7 @@ pub fn work_buffer_admits(e: el::El, code: ir::Node, v: integer, db: integer) ->
   if trios(e, code, v, db, false) != 1 || trios(e, code, v, db, true) > 0 {
     return false;
   }
-  sets(code, v) == 1 && sets(code, db) == 0 && el_ir::mentions(code, db) == 3 && !bare_mention(code, v) && !copied_whole(e, code, v) && !copy_bound(e, code, v)
+  el_ir_ask::sets(code, v) == 1 && el_ir_ask::sets(code, db) == 0 && el_ir::mentions(code, db) == 3 && !bare_mention(code, v) && !copied_whole(e, code, v) && !copy_bound(e, code, v)
 }
 
 // The walk's "bound as a copy of another vector" (`copy_bound`): the local filled by exactly one
@@ -123,133 +123,6 @@ pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean, abse
     }
   }
   ir::NdInsert { items: parts }
-}
-
-// `Parser::text_return` for a body whose tail is a text: each variable the tail borrows becomes
-// part of the result's deps — a parameter by its number; a text local (on the first pass, or a
-// compiler buffer on either) promoted to a hidden `&text` parameter (`PromoteHidden`), the caller's
-// buffer, which the body then writes through.  The declared result takes those deps.  Any other
-// local the tail borrows — a record the body made, read through a field — is never promoted: it
-// stays a local the frame frees, where as a parameter the caller would never have been handed it
-// and it leaked once per call (loft#771).
-#long "inherited"
-pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = false) {
-  d = e.context;
-  // A generic template takes none of the TAIL's return promotion (`generic_promote_ok`): each
-  // instance decides its own delivery once its types are known.  A `return` statement's is asked
-  // all the same (`parse_return` has no such gate): `got = t.take(i); return got ?? "-"`.
-  if el::def(e, d).def_type == el::DT_GENERIC && !mid {
-    return;
-  }
-  ret = el::def(e, d).returned[0];
-  opt = ret is TyOptional;
-  rt = el_types::base(ret);
-  ls: vector<integer> = [];
-  match rt {
-    TyText { dep: _ } => {},
-    _ => { return; }
-  }
-  match el_types::base(t) {
-    TyText { dep } => { ls = dep; },
-    _ => { return; }
-  }
-  dep = el_types::deps(rt);
-  stack = ir::TyRefVar { inner: ir::TyText { dep: [] } };
-  for v in ls {
-    nm = el_vars::name_of(vars, v);
-    a = attr_nr(el::def(e, d), nm);
-    if a >= 0 {
-      if !dep.contains(a) {
-        dep += [a];
-      }
-      at = el::def(e, d).attributes[a];
-      if at.hidden && (at.typedef[0]) is TyRefVar {
-        el_vars::become_argument(vars, v);
-        el_vars::set_var_type(vars, v, stack);
-        if len([for ntb1 in e.nullable_text_bufs if ntb1.d == d && ntb1.name == nm { 1 }]) > 0 {
-          vars.vars[v].nullable_buffer = true;
-        }
-      }
-    } else if el_types::base(el_vars::tp(vars, v)) is TyText {
-      // (`classify_text_dep`'s `SkipCaptured`: a captured text is read from the closure record —
-      // its pass-1 placeholder never becomes a hidden `&text` argument, which would shift
-      // `__closure`'s position.)
-      if len([for ec in e.captures if ec.name == nm { 1 }]) > 0 {
-        continue;
-      }
-      // `@FR-L-CapWrite` (`classify_text_dep`, loft#2297): a text LOCAL a closure writes is boxed
-      // into a cell, the one place both the frame and the closure write; as the hidden `&text`
-      // buffer it would stay unboxed, so it stays a local, delivered by copy (`SkipOwnedLocal`).
-      if !vars.vars[v].argument && len([for sb in el::def(e, d).scalars_to_box if sb.name == nm { 1 }]) > 0 {
-        continue;
-      }
-      // `@FR-R-TextBorrow` (`classify_text_dep`'s loop arm): a `for` loop's own variable stays a
-      // local, delivered by copy — promoted to the caller's buffer it would be copied into on
-      // every turn, where left a local it borrows each element of the walked vector.
-      if el_vars::was_loop_var(vars, v) && !vars.vars[v].argument {
-        continue;
-      }
-      if !e.first_pass && !starts_with(el_vars::label(vars, v), "_") {
-        continue;
-      }
-      // (loft#2286, loft#1616: on the second pass a pooled `__work_N` is promoted only where the
-      // first pass promoted it — its number follows the pool, not the role — and another
-      // compiler temp only where the first pass published no hidden text buffer.)
-      if !e.first_pass && !starts_with(el::def(e, d).name, "i_") && (starts_with(el_vars::label(vars, v), "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && match pa.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti } => el_types::base(pti) is TyText, _ => false } { pa }]) > 0) {
-        continue;
-      }
-      // (…and a lambda's compiler temp on the first pass too, once the lambda holds a hidden text
-      // buffer — its `__work_ret`, or a local a `return` promoted: the temp is copied into it.)
-      if e.first_pass && starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && match pa2.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti2 } => el_types::base(pti2) is TyText, _ => false } { pa2 }]) > 0 {
-        continue;
-      }
-      na = el::attribute(nm, stack);
-      na.hidden = true;
-      na.name_made = el_vars::made(vars, v);
-      e.b.data.definitions[d].attributes += [na];
-      el_vars::become_argument(vars, v);
-      dep += [len(el::def(e, d).attributes) - 1];
-      if el_vars::tp(vars, v) is TyOptional && len([for ntb0 in e.nullable_text_bufs if ntb0.d == d && ntb0.name == nm { 1 }]) == 0 {
-        e.nullable_text_bufs += [el::StepOver { d: d, name: nm, site: 0 }];
-      }
-      if el_vars::tp(vars, v) is TyOptional {
-        vars.vars[v].nullable_buffer = true;
-      }
-      el_vars::set_var_type(vars, v, stack);
-    }
-  }
-  // @P227: every text-returning LAMBDA carries one hidden `&text` work buffer, `__work_ret`, so
-  // the fn-ref dispatch hands every such lambda exactly one — made on the first pass where the
-  // body promoted none, found again on the second.  One per lambda: a second text promotion in
-  // the same body takes none (loft#1113).
-  if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
-    held = false;
-    for ha in el::def(e, d).attributes {
-      if ha.hidden && (match ha.typedef[0] ?? ir::TyVoid { TyRefVar { inner: hti } => el_types::base(hti) is TyText, _ => false }) && own::attr_label(ha) != "__work_ret" {
-        held = true;
-      }
-    }
-    wa = attr_nr(el::def(e, d), "__work_ret");
-    if e.first_pass && !held && wa < 0 {
-      na = el::attribute("__work_ret", stack);
-      na.hidden = true;
-      na.name_made = true;
-      e.b.data.definitions[d].attributes += [na];
-      wa = len(el::def(e, d).attributes) - 1;
-      // (The result names the buffer from the pass that made it: a spelled lambda keeps that
-      // on the second pass; a short one, whose result is reset to its hint's, does not.)
-      if !dep.contains(wa) {
-        dep += [wa];
-      }
-    }
-    if wa >= 0 {
-      wv = el_vars::add_variable(vars, "__work_ret", stack, el_vars::Made);
-      el_vars::become_argument(vars, wv);
-      el_vars::set_var_type(vars, wv, stack);
-    }
-  }
-  nt = ir::TyText { dep: dep };
-  e.b.data.definitions[d].returned = [if opt { ir::TyOptional { inner: nt } } else { nt }];
 }
 
 // The variable of the one hidden `&text` buffer a lambda already holds (`__work_ret` or an
@@ -402,20 +275,13 @@ pub fn tail_call_op(n: ir::Node) -> integer {
   }
 }
 
-// `add_defaults`' `&text` arm: a hidden text buffer handed in as a fresh `__work_cN` of the
-// caller's, set empty and passed as a stack reference ("default ref").
-pub fn default_text_ref(e: el::El, vars: el_vars::Vars) -> ir::Node {
-  wv = el_vars::caller_text_buf(vars);
-  el_ir::v_block([el_ir::v_set(wv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv] }, "default ref")
-}
-
 // `@PLN85 D-own-2`'s prune once the tail was copied whole into the buffer (`tail_copied`): a
 // visible parameter among the result's deps justifies nothing then — the answer is the copy, for
 // the candidates the copy reaches without being the one bound as well (loft#2467) — and is dropped, unless a mid-body `return` may borrow it (`body_return_borrows`; any `return`
 // in the body keeps every one, a coarser test than Rust's).
 pub fn prune_copied_tail_params(e: el::El, ops: vector<ir::Node>) {
   for op in ops[..-1] {
-    if el_ex_instance::has_return(op) {
+    if el_ir::has_return(op) {
       return;
     }
   }
@@ -432,7 +298,7 @@ pub fn prune_copied_tail_params(e: el::El, ops: vector<ir::Node>) {
 // build (`BuildIntoBuffer`) or is refused there.
 #long "inherited"
 pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) {
-  if attr_nr(el::def(e, e.context), "__retbuf") < 0 || el_expressions::buffer_bound(e) {
+  if el_types::attr_nr(el::def(e, e.context), "__retbuf") < 0 || el_expressions::buffer_bound(e) {
     return;
   }
   tail = el_expressions::body_tail(code);
@@ -585,7 +451,7 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
         ret = el::def(e, d).returned[0];
         dep = el_types::deps(ret);
         for p in ps {
-          a = attr_nr(el::def(e, d), el_vars::name_of(vars, p));
+          a = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, p));
           if a >= 0 && !el::def(e, d).attributes[a].hidden && !dep.contains(a) {
             dep += [a];
           }

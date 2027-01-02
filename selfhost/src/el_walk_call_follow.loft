@@ -19,7 +19,6 @@ use el;
 use el_ir;
 use el_place_fixup;
 use el_place_follow;
-use el_types;
 use el_walk_places;
 use el_walk_rec;
 use scope_by_index;

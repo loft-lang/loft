@@ -10,7 +10,7 @@ use super::backings::{literal_backing_of, outer_collection_backing, producer_of}
 use super::capture_adoption::owning_record_locals;
 use super::capture_builds::{adoption_build_is_conditional, unless_slot_holds};
 use super::{Scopes, call};
-use crate::data::{Data, Type, Value, v_if, v_set};
+use crate::data::{Block, Data, Type, Value, v_if, v_set};
 use crate::fxhash::FxHashSet as HashSet;
 use crate::variables::Function;
 
@@ -228,7 +228,12 @@ impl Scopes<'_> {
             return Vec::new();
         };
         let v = *self.var_mapping.get(ov).unwrap_or(ov);
+        // A null ahead of a sunk bind only declares the local (`sink_vec_bind_into_arms`).
+        let declares = crate::keys::sunk_rebind_release()
+            && **rhs == Value::Null
+            && !function.tp(v).is_optional();
         if !self.var_scope.contains_key(&v)
+            || declares
             || !matches!(function.tp(v).base(), Type::Vector(_, _))
             || function.is_argument(v)
             || function.is_captured(v)
@@ -273,6 +278,89 @@ impl Scopes<'_> {
             ));
         }
         out
+    }
+
+    /// `bl` with the copy a block or an arm ends in (`v = { w }`, `v = if c { f() } else { w }`)
+    /// as statements of a list, or `None` where it has none.  The parser sinks such a bind as one
+    /// `Insert`; it displaces what `v` held as `v = w` does (`@FR-H-Drop`), and the releases of a
+    /// rebind are placed around statements.  An arm that is that `Insert` itself (a `match` arm
+    /// without braces) brings no list, and gets one.
+    pub(super) fn with_sunk_rebinds(
+        &self,
+        bl: &Block,
+        function: &Function,
+        data: &Data,
+    ) -> Option<Block> {
+        if *bl.result.base() != Type::Void
+            || !bl.operators.iter().any(|op| {
+                self.sunk_rebind(op, function, data) || self.arm_sunk_rebind(op, function, data)
+            })
+            || !crate::keys::sunk_rebind_release()
+        {
+            return None;
+        }
+        let mut out = bl.clone();
+        out.operators = Vec::new();
+        for op in &bl.operators {
+            match op.unspan() {
+                Value::Insert(ops) if self.sunk_rebind(op, function, data) => {
+                    out.operators.extend(ops.iter().cloned());
+                }
+                _ => {
+                    let mut op = op.clone();
+                    self.list_sunk_arms(&mut op, function, data);
+                    out.operators.push(op);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Is `op` a sunk bind of a list whose elements have a hook?
+    fn sunk_rebind(&self, op: &Value, function: &Function, data: &Data) -> bool {
+        let Value::Insert(ops) = op.unspan() else {
+            return false;
+        };
+        ops.iter().any(|o| {
+            let Value::Set(ov, rhs) = o.unspan() else {
+                return false;
+            };
+            let v = *self.var_mapping.get(ov).unwrap_or(ov);
+            let Type::Vector(elem, _) = function.tp(v).base() else {
+                return false;
+            };
+            self.var_scope.contains_key(&v)
+                && literal_backing_of(rhs, function, data).is_some()
+                && data.drop_cascade_nr(data.collection_def_nr(elem)) != u32::MAX
+        })
+    }
+
+    /// Is an arm of the choice `op` itself a sunk bind?
+    fn arm_sunk_rebind(&self, op: &Value, function: &Function, data: &Data) -> bool {
+        let Value::If(_, t, f) = op.unspan() else {
+            return false;
+        };
+        [t, f].into_iter().any(|arm| {
+            self.sunk_rebind(arm, function, data) || self.arm_sunk_rebind(arm, function, data)
+        })
+    }
+
+    /// Gives each arm of the choice `op` that is a sunk bind itself a list to stand in.
+    fn list_sunk_arms(&self, op: &mut Value, function: &Function, data: &Data) {
+        match op {
+            Value::Span(b) => self.list_sunk_arms(&mut b.1, function, data),
+            Value::If(_, t, f) => {
+                for arm in [&mut **t, &mut **f] {
+                    if self.sunk_rebind(arm, function, data) {
+                        let bound = std::mem::replace(arm, Value::Null);
+                        *arm = crate::data::v_block(vec![bound], Type::Void, "branch bind");
+                    } else {
+                        self.list_sunk_arms(arm, function, data);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// `@FR-H-Drop`, the reassignment clause, for a vector local that may hold a CALL's result:

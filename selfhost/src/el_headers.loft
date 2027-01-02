@@ -25,6 +25,7 @@ use el_ex_substitute;
 use el_ex_instance;
 use header_write;
 use scope_fn;
+use el_overloads;
 
 pub const TUPLE_MARK = 268435456;
 pub const LATE_MARK = 536870912;
@@ -767,10 +768,10 @@ fn placed_declaration(
         decl.known_type = thit.def_nr;
       } else {
         // Allocate a matching `DbType` shell if not laid out yet; `el_schema` lays out structs/enums in `between_passes`.
-        decl.known_type = el_schema::NO_TYPE;
+        decl.known_type = el::NO_TYPE;
       }
     } else {
-      decl.known_type = el_schema::NO_TYPE;
+      decl.known_type = el::NO_TYPE;
     }
   }
   if decl.parent >= 0 {
@@ -1345,7 +1346,7 @@ fn adopt_methods(e: el::El, placed: vector<integer>) {
       continue;
     }
     receiver = el_types::unlink(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
-    tn = el_ex_substitute::type_def_nr(e, receiver);
+    tn = el_types::type_def_nr(e, receiver);
     if tn < 0 || tn >= len(e.b.data.definitions) || el::def(e, tn).source == def.source {
       continue;
     }
@@ -1661,7 +1662,7 @@ fn note_named(e: el::El, n: ir::Node, nums: hash<per_file::NumberArg[op]>, named
         for op in bl.operators[..2] {
           src = el_dispatch::file_of_member(e, per_file::number_of(op), -1);
           if src >= 0 {
-            for f in el_dispatch::set_members(e, el::source_nr(e, src, called)) {
+            for f in el_overloads::set_members(e, el::source_nr(e, src, called)) {
               note_function(e, f, false, named, work);
             }
           }

@@ -1460,7 +1460,16 @@ impl Parser {
                 self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));
             }
         }
-        self.instantiate_nested_generics(d_nr, &bindings);
+        self.finish_instance(d_nr, g_nr, &bindings, &declared);
+        d_nr
+    }
+
+    /// The last steps of every instance, once its body is filled: a fresh one, and one built again
+    /// because its template's body came later ([`Self::rebuild_stale_monomorphs`]; each template of
+    /// a standard library that was loaded from its image is such a one).  `declared` is the return
+    /// type as the template's signature gives it.
+    fn finish_instance(&mut self, d_nr: u32, g_nr: u32, bindings: &[(u32, Type)], declared: &Type) {
+        self.instantiate_nested_generics(d_nr, bindings);
         self.lower_monomorph_place_calls(d_nr);
         self.data.definitions[d_nr as usize].returned = declared.clone();
         self.derive_monomorph_return_deps(d_nr, g_nr);
@@ -1468,18 +1477,19 @@ impl Parser {
         // loft#1934 — and again once the nested calls name their INSTANCES: a tail that
         // forwards a nested generic's borrow (`g5<T>(x) -> T { g1(x) }`) read the TEMPLATE's
         // dep-free `-> T` above, and a name bound to one is a copy of its own.
-        self.data.definitions[d_nr as usize].returned = declared;
+        self.data.definitions[d_nr as usize].returned = declared.clone();
         self.derive_monomorph_return_deps(d_nr, g_nr);
         // loft#2179 — what the deps could not name, the body now copies: an instance declared
         // fresh returns no parameter's store.
         if !self.data.def(d_nr).returned_ref {
             self.copy_param_returns_of_fresh_instance(d_nr);
+            // Where the first filling promoted nothing only: a second hidden buffer would move the
+            // ABI (loft#1357).
             if self.data.def(d_nr).text_work_buffers() == 0 {
                 self.promote_monomorph_text_return(d_nr);
             }
         }
-        self.warn_instance_tail(d_nr, g_nr, &bindings);
-        d_nr
+        self.warn_instance_tail(d_nr, g_nr, bindings);
     }
 
     /// A template's `code` with every pair of `bindings` applied, in order.
@@ -1686,6 +1696,8 @@ impl Parser {
         let rec_inst = self.data.def(inst).closure_record();
         let tmpl_code = self.data.bodies[d as usize].code.clone();
         let tmpl_vars = self.data.bodies[d as usize].variables.clone();
+        self.sandbox_lambda_forms
+            .insert(inst, (d, bindings.clone()));
         let mut code = tmpl_code;
         code = self.substitute_bindings_in_value(code, &bindings, &tmpl_vars);
         self.fill_monomorph_body(inst, d, code, &tmpl_vars, &bindings);
@@ -2190,8 +2202,29 @@ impl Parser {
                 float,
                 spec: &spec,
             };
-            let format = args[1].clone();
+            let mut format = args[1].clone();
             let mut list = Vec::new();
+            let mut state = state;
+            let mut concrete = concrete;
+            // `@FR-G-Sat-Print` — a scalar has one rendering, so a program that writes `{7:j}` is
+            // refused; the author of a generic does not know the type, and their hole writes what
+            // the value is inside a list: a text and a character with their quotes.
+            if state.radix < 0 {
+                let quoted = match concrete.base() {
+                    Type::Text(_) => "n___text_as_json",
+                    Type::Character => "n___character_as_json",
+                    Type::Integer(_) | Type::Float | Type::Single | Type::Boolean => {
+                        state.radix = 10;
+                        ""
+                    }
+                    _ => "",
+                };
+                if !quoted.is_empty() {
+                    format = self.text_fn_call(self.data.def_nr(quoted), vec![format]);
+                    concrete = Type::Text(Deps::none());
+                    state.radix = 10;
+                }
+            }
             let shown = if may_miss {
                 Type::optional(concrete)
             } else {
@@ -3417,30 +3450,9 @@ impl Parser {
                 self.fill_monomorph_body(d_nr, g_nr, code, &tmpl_vars, &bindings);
                 self.pass2_bodies.insert(d_nr);
                 self.data.rows.walked.insert((self.first_pass, d_nr));
+                let declared = self.data.def(d_nr).returned().clone();
                 self.derive_monomorph_return_deps(d_nr, g_nr);
-                // The body is fresh, so every call it makes to ANOTHER generic has to be
-                // retargeted at that one's monomorph again.
-                self.instantiate_nested_generics(d_nr, &bindings);
-                self.lower_monomorph_place_calls(d_nr);
-                self.derive_monomorph_return_deps(d_nr, g_nr);
-                // loft#2179 — and the refilled body copies its parameter returns again: the
-                // deps kept from the first instantiation still say fresh.
-                self.copy_param_returns_of_fresh_instance(d_nr);
-                // And the text-return promotion has to be asked again: the first
-                // instantiation asked it of the pass-1 body, whose tail call still named
-                // the nested TEMPLATE (`-> S?` — not text, so nothing to promote), and the
-                // re-derived body is what the program runs.  Only where the first pass
-                // promoted nothing — a second hidden buffer would move the ABI (loft#1357).
-                if self.data.def(d_nr).text_work_buffers() == 0 {
-                    if crate::env_once!(std::env::var_os("LOFT_DBG_ACC").is_some()) {
-                        eprintln!(
-                            "[acc-mono] re-derived stale monomorph {}",
-                            self.data.def(d_nr).name()
-                        );
-                    }
-                    self.promote_monomorph_text_return(d_nr);
-                }
-                self.warn_instance_tail(d_nr, g_nr, &bindings);
+                self.finish_instance(d_nr, g_nr, &bindings, &declared);
                 self.data.source = here;
             }
         }

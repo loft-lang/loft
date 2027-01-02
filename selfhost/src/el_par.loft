@@ -14,7 +14,6 @@ use el_ex_base;
 use el_ex_assign;
 use el_ex_match;
 use el_ex_loop;
-use el_ex_object;
 use el_ex_generic;
 use el_ex_call;
 use el_ex_instance;
@@ -23,21 +22,23 @@ use own;
 use scope_par_writes;
 use el_closure_flow;
 use el_vp_census;
-use el_ex_closure;
 use el_ex_walk;
 use el_dispatch;
-use el_ex_iter_attr;
 use el_ex_substitute;
 use el_ex_literal;
 use el_ex_vector;
 use ir_vr_shape;
+use el_type_text;
+use el_expr;
+use el_overloads;
+use el_function_names;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
 pub struct Walk {
   pub src_id: text,
   pub id: text,
-  pub x: el_ex_base::Ex,
+  pub x: el_expr::Ex,
   pub vec: integer,
   pub elem: ir::TypeT,
   pub var_tp: ir::TypeT,
@@ -71,7 +72,7 @@ fn worker_takes_element(e: el::El, p0: ir::TypeT, elem: ir::TypeT) -> boolean {
   }
   // A slot of `S?` reaches a worker of the dense `S` through its wrapper (`maybe_wrap_par_elem_worker`).
   slot = match eb { TyEnum { n } => n, TyReference { n } => n, _ => -1 };
-  payload = el_ex_iter_attr::nullable_payload_struct(e, slot);
+  payload = el_types::nullable_payload_struct(e, slot);
   if payload != slot && payload == struct_of(pb) {
     return true;
   }
@@ -106,8 +107,8 @@ fn worker_returns_capturing_closure(body: ir::Node) -> boolean {
 }
 
 #long "inherited"
-pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: integer) -> el_ex_base::Ex {
-  void = el_ex_base::Ex { code: ir::NdNull, tp: ir::TyVoid };
+pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: integer) -> el_expr::Ex {
+  void = el_expr::Ex { code: ir::NdNull, tp: ir::TyVoid };
   x = w.x;
   vec = w.vec;
   elem = w.elem;
@@ -261,7 +262,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
           // first bytes as its integer.  A tuple element reaches its worker in the boxed spelling
           // (`__tuple<…>`, `@FR-T-Record`) on either side; `is_equal` before the conversions an
           // ordinary argument gets (`can_convert`).
-          el::diag_error(e, -1, "par worker '{el::def(e, d).name[2..]}': its first parameter '{p0_name}' receives the loop element, but expected {el_convert::source_type_name(e, p0_tp)}, got {el_convert::source_type_name(e, elem)}");
+          el::diag_error(e, -1, "par worker '{el::def(e, d).name[2..]}': its first parameter '{p0_name}' receives the loop element, but expected {el_type_text::source_type_name(e, p0_tp)}, got {el_type_text::source_type_name(e, elem)}");
           worker_invalid = true;
         }
       }
@@ -376,7 +377,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   ln = lane(ret);
   es = element_size(e, elem);
   if !e.first_pass && !defer && !worker_invalid && d >= 0 && (ln.queue == "" || es < 0) {
-    el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_ex_base::type_kind(ret)}" } else { "a `par` loop over this element: {el_ex_base::type_kind(elem)}" });
+    el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_types::type_kind(ret)}" } else { "a `par` loop over this element: {el_types::type_kind(elem)}" });
     worker_invalid = true;
   }
   // Only a worker with no queue lane gets a `par_results` slot (plan 06's PRIORITY.md, spine
@@ -443,7 +444,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     dbase_fill = if x.code is NdInsert { x.code } else { el_ir::v_set(vec, x.code) };
     dfill = if len(ex_inits) == 0 { dbase_fill } else { ir::NdInsert { items: [dbase_fill] + ex_inits } };
     mcall = ir::NdCall { def_nr: marker, args: [ir::NdInt { n: def_id }, b.code, dv, th, dfill] + extras };
-    return el_ex_base::Ex { code: el_ir::v_block([mcall], ir::TyVoid, "par (deferred to the monomorph)"), tp: ir::TyVoid };
+    return el_expr::Ex { code: el_ir::v_block([mcall], ir::TyVoid, "par (deferred to the monomorph)"), tp: ir::TyVoid };
   }
   if e.first_pass {
     // (`build_parallel_for_ir` mints the row's own name on this pass too.)
@@ -459,7 +460,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   fn_args: vector<ir::Node> = [v, ir::NdInt { n: es }, ir::NdInt { n: ln.size }, th, ir::NdInt { n: d }];
   if empty_body(b.code) && !el_types::type_owns(e, ret, []) {
     discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
-    return el_ex_base::Ex { code: el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"), tp: ir::TyVoid };
+    return el_expr::Ex { code: el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"), tp: ir::TyVoid };
   }
   i = ir::NdVar { n: idx };
   code = bind_row(e, vars, ln, b.code, bv, b_tp, "_{result}_row{w.loop_nr}", len_var, lane_read(e, ln, i));
@@ -498,7 +499,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     el_ir::v_set(idx, ir::NdInt { n: -1 }),
     el_ir::v_loop([step, stop, code], "Parallel for loop (queue{ln.label})")
   ];
-  el_ex_base::Ex { code: el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"), tp: ir::TyVoid }
+  el_expr::Ex { code: el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"), tp: ir::TyVoid }
 }
 
 // A row held in a store that the body gives another value: moved into a local first.
@@ -562,7 +563,7 @@ fn par_row_to_local(e: el::El, vars: el_vars::Vars, v: integer, row: integer) ->
     TyVector { inner } => {
       rows = el_ex_base::vector_rows(e, inner, 0, true);
       if rows == null {
-        el::refuse(e, "a `par` result of this vector type given another value: {el_ex_base::type_kind(inner)}");
+        el::refuse(e, "a `par` result of this vector type given another value: {el_types::type_kind(inner)}");
         return [];
       }
       copy = if el_vars::tp(vars, v) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
@@ -727,7 +728,7 @@ fn par_worker_beside(e: el::El, name: text, types: vector<ir::TypeT>) -> integer
 fn as_given(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match el_types::base(t) {
     TyEnum { n } => {
-      sd = el_ex_iter_attr::nullable_payload_struct(e, n);
+      sd = el_types::nullable_payload_struct(e, n);
       if sd != n { ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } } } else { t }
     },
     _ => t
@@ -813,7 +814,7 @@ fn report_bad_worker_head(e: el::El, vars: el_vars::Vars, worker: integer, elem_
       },
       _ => {}
     }
-    if !el_types::is_unknown(elem) { el::mistake(e, w_at, "Parallel method call (form 2) requires a struct element type, not {el_convert::source_type_name(e, elem)}"); }
+    if !el_types::is_unknown(elem) { el::mistake(e, w_at, "Parallel method call (form 2) requires a struct element type, not {el_type_text::source_type_name(e, elem)}"); }
     return;
   }
   match e.p.nodes[worker] {
@@ -993,7 +994,7 @@ fn lane(ret: ir::TypeT) -> Lane {
     // (`is_dbref`: a vector, a keyed collection and a struct enum ride the ref lane too.)
     TyVector { inner: _ } => Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 },
     TyEnum { n: _, is_ref } => if is_ref { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 } } else { none },
-    _ => if el_ex_base::keyed_kind(shape) { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 } } else { none }
+    _ => if el_types::keyed_kind(shape) { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 } } else { none }
   }
 }
 
@@ -1042,7 +1043,7 @@ fn element_size(e: el::El, elem: ir::TypeT) -> integer {
     TyCharacter => 4,
     // (A vector element is its four-byte handle, `@FR-H-Stride`; `element_store_size` asks
     // `vector_element_type`, which makes the bare `vector` row where it is missing.)
-    TyVector { inner: _ } => { if !e.first_pass { _ = el_schema::vector_type(e, el_schema::NO_TYPE); } 4 },
+    TyVector { inner: _ } => { if !e.first_pass { _ = el_schema::vector_type(e, el::NO_TYPE); } 4 },
     _ => -1
   }
 }
@@ -1081,7 +1082,7 @@ fn supported_extra_type(e: el::El, tp: ir::TypeT) -> boolean {
     TyVector { inner: _ } => true,
     TyFunction { args: _ } => true,
     TyTuple { elems: _ } => extra_arg_bytes(b) <= 64,
-    _ => el_ex_base::keyed_kind(b)
+    _ => el_types::keyed_kind(b)
   }
 }
 
@@ -1112,7 +1113,7 @@ fn is_dbref_extra(tp: ir::TypeT) -> boolean {
     TyReference { n: _ } => true,
     TyVector { inner: _ } => true,
     TyEnum { n: _, is_ref } => is_ref,
-    _ => el_ex_base::keyed_kind(tp)
+    _ => el_types::keyed_kind(tp)
   }
 }
 
@@ -1266,7 +1267,7 @@ fn par_worker_value(e: el::El, d: integer, ret: ir::TypeT, at: ir::Position) -> 
   if d < 0 || e.first_pass || !own::answers_a_store(ret) {
     return d;
   }
-  el_ex_closure::value_body(e, d, at)
+  el_function_names::value_body(e, d, at)
 }
 
 fn par_result_borrows(vars: el_vars::Vars, b_type: ir::TypeT, elem_var: integer, extras: vector<ir::Node>) -> ir::TypeT {
@@ -1400,7 +1401,7 @@ fn synth_nullable_par_wrapper(e: el::El, par: integer, label: text, elem: ir::Ty
   el_vars::set_defined(wvars, e_var);
   base_ref = if linked { el::cl(e, "OpGetRef", [ir::NdVar { n: e_var }, ir::NdInt { n: 0 }]) } else { ir::NdVar { n: e_var } };
   some_d = el::variant_of(e, enum_d, "Some");
-  off = if some_d >= 0 { el_schema::field_position(e, el::def(e, some_d).known_type, "payload") } else { 0 };
+  off = if some_d >= 0 { el_types::field_position(e, el::def(e, some_d).known_type, "payload") } else { 0 };
   coerced = el::cl(e, "OpGetField", [base_ref, ir::NdInt { n: off }, ir::NdInt { n: el::def(e, struct_d).known_type }]);
   call_args: vector<ir::Node> = [coerced];
   copy_worker_tail_params(e, worker_d_nr, w_d_nr, wvars, call_args);
@@ -1477,7 +1478,7 @@ fn ensure_par_tuple_def(e: el::El, tp: ir::TypeT, pos: ir::Position) -> integer 
         }
       }
       td = el_types::tuple_def(e, clean, pos);
-      if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
+      if !e.first_pass && td >= 0 && el::def(e, td).known_type == el::NO_TYPE {
         el_schema::lay_out_late(e, td);
       }
       td
@@ -1634,10 +1635,10 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
 fn predict_worker_ret(e: el::El, d: integer, arg_tps: vector<ir::TypeT>) -> ir::TypeT {
   ret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 };
   vis = visible_params(e, d);
-  b = el_ex_generic::Binding { vars: [], types: [], ok: true };
+  b = el_overloads::Binding { vars: [], types: [], ok: true };
   for k in 0..len(vis) {
     if k < len(arg_tps) {
-      el_ex_generic::bind_type_vars(e, el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid, arg_tps[k]!, b);
+      el_overloads::bind_type_vars(e, el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid, arg_tps[k]!, b);
     }
   }
   for h in b.vars {
@@ -1798,7 +1799,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     ln = lane(ret);
     es = element_size(e, elem);
     if ln.queue == "" || es < 0 {
-      el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_ex_base::type_kind(ret)}" } else { "a `par` loop over this element: {el_ex_base::type_kind(elem)}" });
+      el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_types::type_kind(ret)}" } else { "a `par` loop over this element: {el_types::type_kind(elem)}" });
       return;
     }
     body_node = s.args[1]!;

@@ -18,8 +18,7 @@ port	selfhost/src/el_ex_vector.loft
 port	selfhost/src/el_types.loft
 port	selfhost/src/el_schema.loft
 port	selfhost/src/el_length.loft
-registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
-registered	@FR-Cap-Read	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
+registered	@FR-Cap-Deny	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	@FR-Col-Insert	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
 registered	@FR-Col-Insert-Absent	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place_compound.loft
 registered	@FR-Col-RemoveDense	The port removes a vector element in `vector_remove`.	selfhost/src/el_ex_builtin.loft
@@ -38,3 +37,4 @@ registered	STORE_RECORDS.md	The home doc of a LOFT_* switch, which the port does
 registered	loft#1344	The port builds a qualified and a bare unit variant in one function (`unit_variant`), its work reference freed at scope end.	selfhost/src/el_ex_name.loft
 registered	loft#1883	The port reads a tuple field's place under a link in `stored_tuple_dest_node` (`tuple_field_place`).	selfhost/src/el_ex_link.loft
 registered	loft#868	The port elaborates a parsed syntax tree, so an unknown or poisoned receiver leaves no member token for a statement parser to trip on.
+port	selfhost/src/el_field_places.loft

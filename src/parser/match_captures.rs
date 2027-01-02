@@ -773,6 +773,10 @@ impl Parser {
             self.expr_not_null_name.clear();
             return self.get_val(elm_tp, nullable, 0, get, u32::MAX);
         }
+        // A function value's element is its number, read as the pair a local of the type holds.
+        if matches!(elm_tp.base(), Type::Function(..)) {
+            return self.get_val(elm_tp, false, 0, get, u32::MAX);
+        }
         // A TUPLE element is stored as a `__tuple<…>` record and lives on the stack as its
         // members (`@FR-T-Record`), so the read unboxes the element's DbRef member by member —
         // the one read `v[i]` makes.  Handed the DbRef itself, a `vector<(…)>` slice binding
@@ -1027,7 +1031,7 @@ impl Parser {
                 "OpGetVectorNullable",
                 &[Value::Var(v), elm_size.clone(), idx_block],
             );
-            if self.database.is_base(known) {
+            if self.database.is_base(known) || matches!(elm_tp.base(), Type::Function(..)) {
                 r = self.get_val(elm_tp, matches!(elm_tp, Type::Optional(_)), 0, r, u32::MAX);
             } else if let Type::Tuple(elems) = elm_tp {
                 let elems = elems.clone();
@@ -1799,6 +1803,7 @@ impl Parser {
                 let attr = self.find_variant_attr(variant_def_nr, &field_name);
                 if let Some((attr, _)) = attr {
                     self.check_visibility("pattern-field", variant_def_nr, attr);
+                    self.sandbox_read_member(variant_def_nr, &field_name, &subject.place);
                 }
                 if !self.first_pass && seen.contains(&field_name) {
                     diagnostic!(
@@ -2031,14 +2036,16 @@ impl Parser {
     /// The filter of a loop, `for x in c if t { … }`, or null where there is none — in the
     /// statement, a comprehension and a formatted text alike.  It is a CONDITION, read as `if` and
     /// `while` read theirs (@C130): a store is refused, a heap handle is present or absent.  The
-    /// fields an `is V { f }` in it binds are the body's ([`Self::take_is_captures`]).
-    pub(crate) fn loop_filter(&mut self) -> Value {
+    /// fields an `is V { f }` in it binds are the body's ([`Self::take_is_captures`]).  The loop
+    /// variable is one here as it is in the body, so no link is made of it (`@FR-B-Ref-Source`).
+    pub(crate) fn loop_filter(&mut self, for_var: u16) -> Value {
         if !self.lexer.has_token("if") {
             return Value::Null;
         }
         let mut test = Value::Null;
         let at = self.lexer.peek().position;
         self.names_for_body = true;
+        self.vars.set_filter_var(for_var);
         let tp = self.expression(&mut test);
         self.convert_condition_at(&mut test, &tp, "the filter of a loop", Some(&at));
         self.refuse_negated_captures();

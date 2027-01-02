@@ -5,7 +5,6 @@
 // the rewrite that hands the place back instead of a copy (`finalize_place_return`).
 // Part of `el_definitions` (@I58).
 use el_binder_refusal;
-use el_rows;
 use ir;
 use el_vp_census;
 use lex::*;
@@ -13,37 +12,14 @@ use syntax::*;
 use el;
 use el_vars;
 use el_types;
-use scope_fn;
-use scope_capture_adoption;
-use el_retpromo;
-use el_expressions;
-use el_ex_object;
-use el_ex_member;
-use el_ex_generic;
-use el_ex_closure;
 use el_ex_base;
-use consts;
-use el_dispatch;
-use el_op_def;
-use el_schema;
-use el_cell;
-use el_trace;
-use el_ex_tuple;
 use el_ex_link;
-use el_walk_replace;
 use el_ir;
 use own;
-use el_def_package;
-use diagnostics;
-use el_keys;
-use el_head_cells;
-use el_convert;
-use el_diag;
-use el_ex_instance;
-use el_ex_literal;
-use el_ex_null;
-use el_length;
 use el_definitions;
+use el_type_text;
+use el_syntax_text;
+use el_ir_ask;
 
 // Why a `-> &T` exit roots in no parameter (`marks[1]`): a node the walk does not read (refused),
 // a computed value, an owned local (its number in `marks[3]`), or only `null` exits with no
@@ -151,12 +127,12 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
           return;
         }
       }
-      if v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ex_base::hidden_param(e, vars, v) {
+      if v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ir_ask::hidden_param(e, vars, v) {
         // @PLN236 value-or-place census: a place return of a whole plain parameter.
         if direct {
           el_vp_census::place_return(e, vars, v);
         }
-        pa = el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
+        pa = el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
         if pa >= 0 {
           // `PlaceRoot::Param` arm — a copy in the
           // frame roots no place, and a `const` one no writable place.
@@ -267,7 +243,7 @@ fn collect_return_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector
 
 pub fn tuple_elem_carries_heap(t: ir::TypeT) -> boolean {
   b = el_types::base(t);
-  if b is TyVector || b is TyReference || b is TyFunction || el_definitions::keyed(b) || el_convert::struct_enum(b) {
+  if b is TyVector || b is TyReference || b is TyFunction || el_definitions::keyed(b) || el_types::struct_enum(b) {
     return true;
   }
   match b {
@@ -294,7 +270,7 @@ fn scalar_place_read_to_field(e: el::El, n: ir::Node) -> ir::Node {
 // `tail` is the node of the body's last expression, -1 for none: what is refused is told there.
 pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rt: ir::TypeT, tail: integer) -> ir::Node {
   code = code_in;
-  first = if tail >= 0 { el_ex_null::node_start(e, tail) } else { -1 };
+  first = if tail >= 0 { el_syntax_text::node_start(e, tail) } else { -1 };
   start = if tail >= 0 && first <= 0 { e.p.nodes[tail]!.at } else { first };
   at = match e.p.nodes[if tail >= 0 { tail } else { 0 }]! {
     SMember { at: op } => el::pos_at(e, op),
@@ -304,7 +280,7 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
   // A generator's iterator lives in no caller store (`parse_return_type`).
   if el_types::base(rt) is TyIterator {
     if !e.first_pass {
-      rd = el_ex_base::display_type_name(e, el_types::base(rt));
+      rd = el_type_text::display_type_name(e, el_types::base(rt));
       el::diag_error_pos(e, at.file, at.line, at.pos, "a generator cannot return a place (`-> &{rd}`) — an iterator produces values lazily and lives in no caller store; return `-> {rd}` instead");
     }
     return code;
@@ -345,7 +321,7 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
         bl.operators[-1] = el_ex_link::lower_slot_return_leaf(e, vars, bl.operators[-1]!, upd);
       }
       code = ir::NdBlock { block: [bl] };
-    } else if !el_ex_base::is_nullable_wrapper(e, upd) {
+    } else if !el_types::is_nullable_wrapper(e, upd) {
       saw_ool = false;
       ok_ool = el_ex_link::returns_all_ool(e, code, saw_ool);
       if ok_ool && len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
@@ -375,8 +351,8 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
 // `check_place_return_value`'s diagnostics: an exit rooted in an owned local or in no place, two
 // parameters rooting the exits, or only `null` exits with no single parameter to tie them to.
 fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt: ir::TypeT, at: ir::Position) {
-  fname = el_dispatch::original_name(el::def(e, e.context).name);
-  rd = el_ex_base::display_type_name(e, rt);
+  fname = el_type_text::original_name(el::def(e, e.context).name);
+  rd = el_type_text::display_type_name(e, rt);
   if marks[1] == PLACE_REFUSED {
     return;
   }

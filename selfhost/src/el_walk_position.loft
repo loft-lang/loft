@@ -13,8 +13,6 @@ use el;
 use el_ir;
 use el_types;
 use el_schema;
-use el_ex_base;
-use el_ex_walk;
 use diagnostics;
 use el_place_list_form;
 use el_walk_call_follow;
@@ -24,7 +22,7 @@ use el_walk_rec;
 use el_walk_replace;
 use own;
 use ir_pass_tree;
-use el_ex_substitute;
+use el_walk_ask;
 
 struct SharedKeyEntry {
   key: text
@@ -150,7 +148,7 @@ fn cursor_elem_db_tp(e: el::El, d_nr: integer, is_coroutine: boolean, def_name: 
   if ct >= 0 && ct < 65535 {
     return ct;
   }
-  vec_tp = el_ex_substitute::type_def_nr(e, vtp);
+  vec_tp = el_types::type_def_nr(e, vtp);
   if vec_tp < 0 { 65535 } else { el::def(e, vec_tp).known_type }
 }
 
@@ -1353,7 +1351,7 @@ fn shares_a_captured_store(e: el::El, d_nr: integer, a: el_walk_rec::ReplacePlac
   }
   ta = named_type(e, d_nr, f, a);
   tb = named_type(e, d_nr, f, b);
-  len(ta) > 0 && len(tb) > 0 && (el_ex_walk::type_may_hold(e, ta[0]!, tb) || el_ex_walk::type_may_hold(e, tb[0]!, ta))
+  len(ta) > 0 && len(tb) > 0 && (el_walk_ask::type_may_hold(e, ta[0]!, tb) || el_walk_ask::type_may_hold(e, tb[0]!, ta))
 }
 
 // The type of what the program calls the value: a capture by its slot, an argument by itself;
@@ -1382,7 +1380,7 @@ fn captured_at(e: el::El, tp: ir::TypeT, p: el_walk_rec::ReplacePlace) -> ir::Ty
     return ir::TyUnknown { n: 0 };
   }
   for at in el::def(e, rec).attributes {
-    if el_schema::field_position(e, el::def(e, rec).known_type, at.name) == p.steps[0]!.offset {
+    if el_types::field_position(e, el::def(e, rec).known_type, at.name) == p.steps[0]!.offset {
       for sv in e.shared_vecs {
         if sv.rec == rec && sv.name == at.name {
           return el_types::peel_link(sv.tp);
@@ -1968,7 +1966,7 @@ fn param_move_reason(
   if named_ok && moved_ok {
     any_holds = false;
     for m in moved_tps {
-      if el_ex_walk::type_may_hold(e, m, walked_tps) {
+      if el_walk_ask::type_may_hold(e, m, walked_tps) {
         any_holds = true;
         break;
       }

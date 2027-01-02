@@ -94,7 +94,9 @@ copy. Operator requirements stay signature-only `operator` members (formal/opera
             the mode is the spelling's (formatting.md (F-Mode)): DISPLAY (`"{x}"`, `x as text`)
             renders by the type's `operator to_text` where it has one, at every depth; DATA
             (`"{x:j}"`) by (F-Render), never the override — under both default and 32-bit
-            integer/float widths (types.md (W-Name)).
+            integer/float widths (types.md (W-Name)).  A scalar, which takes no `:j` by name
+            (F-Spec-Radix), is written in DATA as it is inside a list: a text and a character
+            quoted and escaped.
 ```
 
 **In words.** A type satisfies an interface when every required (bodyless) method exists for it with

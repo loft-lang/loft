@@ -7,15 +7,12 @@
 // position over an enum or a boolean has a finite domain, so arms that together name all of it
 // leave nothing out: `(A, _)` and `(B, _)` cover an `(E, integer)`
 // (`@F29`).
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
 use el_types;
-use el_convert;
-use el_ex_match;
-use el_ex_pattern;
-use el_ex_iter_attr;
+use el_type_text;
+use el_syntax_text;
 
 // What one sub-pattern takes at its position: every value; some values, and which is not known here
 // (a constant, a slice's length), which covers nothing; the whole numbers, or the characters, from
@@ -48,9 +45,9 @@ pub struct CoverRow {
 // own.
 fn domain(e: el::El, t: ir::TypeT) -> vector<text> {
   b = el_types::peel_link(t);
-  nullable = el_ex_match::link_nullable(e, t);
+  nullable = el_types::link_nullable(e, t);
   names: vector<text> = [];
-  se = el_ex_match::struct_enum_of(e, b);
+  se = el_types::struct_enum_of(e, b);
   en = if se >= 0 { se } else { match b { TyEnum { n } => n, _ => -1 } };
   if en >= 0 && starts_with(el::def(e, en).name, "__nullable<") {
     return ["_", "null"];
@@ -78,12 +75,12 @@ fn record_of(e: el::El, t: ir::TypeT, name: text) -> integer {
   b = el_types::peel_link(t);
   match b {
     TyEnum { n } => if starts_with(el::def(e, n).name, "__nullable<") {
-      return el_ex_iter_attr::nullable_payload_struct(e, n);
+      return el_types::nullable_payload_struct(e, n);
     },
     _ => {}
   }
-  en = el_ex_match::struct_enum_of(e, b);
-  if en >= 0 { el::variant_of(e, en, name) } else { struct_ref(e, b) }
+  en = el_types::struct_enum_of(e, b);
+  if en >= 0 { el::variant_of(e, en, name) } else { el_types::struct_ref(e, b) }
 }
 
 // The type of the field `name` of the record `d`, void where there is none.
@@ -105,10 +102,10 @@ pub fn cover_of(e: el::El, pn: integer, t: ir::TypeT) -> Cover {
     PNull => CvNamed { name: "null", fields: [] },
     PCap { pat } => if pat == null { CvEvery } else { cover_of(e, pat!, t) },
     PName { name, member, fields } => {
-      if el_ex_pattern::rename_of(e, pn) != "" {
+      if el_syntax_text::rename_of(e, pn) != "" {
         return CvEvery;
       }
-      if el_ex_pattern::constant_pattern(e, pn, t) {
+      if el_syntax_text::constant_pattern(e, pn, t) {
         return CvPart;
       }
       named = if member != "" { member } else { name };
@@ -576,7 +573,7 @@ pub fn refuse_hole(e: el::El, match_at: integer, subject: ir::TypeT, value: text
   rb = el_types::base(result);
   catch_all = if rb is TyVoid || rb is TyNull || rb is TyNever { "`_ => {{}}` where nothing is done for it" } else { "`_ => null` where the answer may be absent" };
   missing = if value == "_" { "any value the arms do not name; add a `_ =>` arm" } else { "{value}; add an arm for it" };
-  el::diag_error(e, match_at, "match on {el_convert::source_type_name(e, subject)} is not exhaustive — missing: {missing}, or {catch_all}");
+  el::diag_error(e, match_at, "match on {el_type_text::source_type_name(e, subject)} is not exhaustive — missing: {missing}, or {catch_all}");
 }
 
 // Say at a `match` over a plain struct which value its arms leave out.
@@ -585,6 +582,6 @@ pub fn advise_hole(e: el::El, match_at: integer, value: text, result: ir::TypeT)
     return;
   }
   rb = el_types::base(result);
-  what = if rb is TyVoid || rb is TyNull || rb is TyNever { "the statement does nothing" } else { "the match answers null (its type is `{el_convert::source_type_name(e, rb)}?`)" };
+  what = if rb is TyVoid || rb is TyNull || rb is TyNever { "the statement does nothing" } else { "the match answers null (its type is `{el_type_text::source_type_name(e, rb)}?`)" };
   el::diag_advice(e, "match-scalar-hole", match_at, "no arm of this `match` is sure to take `{value}`, and it has no `_` arm — a value no arm takes selects none, and {what}");
 }

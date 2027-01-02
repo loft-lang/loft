@@ -16,7 +16,7 @@
 
 use ir;
 use scope_fn;
-use scope_phase;
+use scope_ask;
 
 // Bits used per word: clear of the sign bit, which holds an integer's null.
 BITS = 60;
@@ -226,7 +226,7 @@ fn value(n: ir::Node, fl: Flow) -> vector<integer> {
       merge(fl, out);
     },
     _ => {
-      counts = scope_phase::var_mentions_in(n);
+      counts = scope_ask::var_mentions_in(n);
       out = [for v in 0..len(counts) if (counts[v] ?? 0) > 0 { v }];
       merge(fl, out);
     }
@@ -296,7 +296,7 @@ fn yields(n: ir::Node, out: vector<integer>) {
     NdTuplePut { var: _ } => {},
     NdCall { args } => for a in args { yields(a, out); },
     _ => {
-      counts = scope_phase::var_mentions_in(n);
+      counts = scope_ask::var_mentions_in(n);
       for v in 0..len(counts) {
         if (counts[v] ?? 0) > 0 {
           out += [v];

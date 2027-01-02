@@ -1,0 +1,94 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The name, the slot and the definition of what a closure captures.
+// A part of the scope and lifetime tracker, `@I60`.
+
+use ir;
+use scope_capture_life;
+use scope_fn;
+use scope_state;
+
+// What a fn local holds, read from its assignments: the closure record locals of this frame that
+// made it, whether one is a call's answer, and whether that is all of it.  Not known where the
+// frame may release the closure by another name as well: the local is given another one, or given
+// to one.
+pub struct Named { pub known: boolean, pub answered: boolean, pub records: vector<integer> }
+
+pub fn closure_leaf(f: ir::Function, n: ir::Node, to: integer, v: integer, out: &Named) {
+  match scope_fn::unspan(n) {
+    NdIf { t, f: other } => {
+      closure_leaf(f, t, to, v, out);
+      closure_leaf(f, other, to, v, out);
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        closure_leaf(f, ops[len(ops) - 1]!, to, v, out);
+      }
+    },
+    NdInsert { items } => if len(items) > 0 {
+      closure_leaf(f, items[len(items) - 1]!, to, v, out);
+    },
+    // The compiler's own copy of a name bound again is no name of the program's.
+    NdVar { n: from } => if to == v || (from == v && scope_fn::fn_label(f, to) == "") {
+      out.known = false;
+    },
+    NdNull => {},
+    // A function without captures holds no closure.
+    NdInt { n: _ } => {},
+    NdFnRef { var: w } => if to == v {
+      if !scope_capture_life::is_record_local(f, w) {
+        out.known = false;
+      } else if !scope_fn::has(out.records, w) {
+        out.records += [w];
+      }
+    },
+    NdCall { def_nr: _ } => if to == v {
+      out.answered = true;
+    },
+    NdCallRef { var: _ } => if to == v {
+      out.answered = true;
+    },
+    _ => if to == v {
+      out.known = false;
+    }
+  }
+}
+
+// The byte position of the slot of record local `rec` that holds capture `c`, or of the one beside it
+// that `suffix` names; -1 for none.
+pub fn record_slot_pos(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c: integer, suffix: text) -> integer {
+  r = scope_state::mapped(s, rec);
+  record = match scope_fn::base(scope_fn::tp(f, r)) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  slot = if record < 0 { -1 } else { scope_capture_life::local_slot(b, f, record, c, suffix) };
+  if slot < 0 {
+    return -1;
+  }
+  field = b.data.definitions[record]!.attributes[slot]!.name;
+  t = b.types[b.data.definitions[record]!.known_type];
+  if t == null {
+    return -1;
+  }
+  fields: vector<ir::DbField> = match t!.parts[0] {
+    PtStruct { fields } => fields,
+    PtEnumValue { fields } => fields,
+    _ => []
+  };
+  for fld in fields {
+    if fld.name == field {
+      return if fld.position == 65535 { -1 } else { fld.position };
+    }
+  }
+  -1
+}
+
+// Does fn local `v` release what it holds?  Its type names the record local instead where that one
+// does (`f = made(1); f = fn() { k }`).
+pub fn releases_its_closure(f: ir::Function, v: integer) -> boolean {
+  len([for r in scope_fn::depend(scope_fn::tp(f, v)) if r < scope_fn::count(f) && scope_capture_life::is_record_local(f, r) { r }]) == 0
+}

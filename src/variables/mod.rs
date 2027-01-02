@@ -141,6 +141,8 @@ struct Iterator {
     /// `h[u.k]`), which the refusals of `u = …` and of a link to `u` name; `None` where the
     /// walk has no element of the program's own (a range, a text, an iterator).
     element_place: Option<String>,
+    /// The loop variable, from its filter on: `variable` names it in the body only.
+    filter_var: u16,
     /// `@FR-I-Item` — the compiler-only `{id}#cur` local that receives `iter_next` so a
     /// disturbed loop variable can copy out of it without turning an undisturbed loop variable
     /// into a copy; `u16::MAX` until minted.
@@ -689,6 +691,11 @@ pub(crate) struct CaptureBuilds {
     /// `(record, capture)`: a record that stays in the frame over a local that another record,
     /// which may leave, captured too (`scopes::capture_adoption::stays_beside_a_leaver`).
     pub(crate) stays_beside_a_leaver: crate::fxhash::FxHashSet<(u32, u16)>,
+    /// loft#3736 — the `(record local, capture)` pairs whose store the frame keeps, because a write
+    /// of the closure's field finds the local still naming it (`displaced_owner`).
+    pub(crate) named_when_displaced: crate::fxhash::FxHashSet<(u16, u16)>,
+    /// Those among them that take the store over where the local is given another value.
+    pub(crate) handed_at_rebind: crate::fxhash::FxHashSet<(u16, u16)>,
     /// Those of them that borrow because a name of the frame holds them beside a call's closure
     /// (`scopes::mixed_names`).
     pub(crate) named_beside_a_call: crate::fxhash::FxHashSet<u32>,
@@ -1944,6 +1951,7 @@ impl Function {
             state_var: u16::MAX,
             step_var: u16::MAX,
             element_place: None,
+            filter_var: u16::MAX,
         });
         self.current_loop = self.loops.len() as u16 - 1;
         // loft#2676, `@F100` — the body may run zero times, so a write the loop's code makes
@@ -2382,6 +2390,26 @@ impl Function {
         out
     }
 
+    /// The filter of the current loop is about to be read, whose variable is `var_nr`.
+    pub(crate) fn set_filter_var(&mut self, var_nr: u16) {
+        if let Some(l) = self.loops.get_mut(self.current_loop as usize) {
+            l.filter_var = var_nr;
+        }
+    }
+
+    /// Is `var_nr` the variable of an open loop, in its body or in its filter?
+    pub(crate) fn names_loop_element(&self, var_nr: u16) -> bool {
+        let mut c = self.current_loop;
+        while c != u16::MAX {
+            let l = &self.loops[c as usize];
+            if var_nr != u16::MAX && (l.variable == var_nr || l.filter_var == var_nr) {
+                return true;
+            }
+            c = l.inside;
+        }
+        false
+    }
+
     /// Record the place of the element the current loop's variable stands for
     /// (`Iterator::element_place`).  No-op when there is no active loop, matching `set_loop`.
     pub(crate) fn set_loop_element_place(&mut self, place: Option<String>) {
@@ -2395,7 +2423,9 @@ impl Function {
     pub(crate) fn loop_element_place(&self, var_nr: u16) -> Option<&str> {
         let mut c = self.current_loop;
         while c != u16::MAX {
-            if self.loops[c as usize].variable == var_nr {
+            if self.loops[c as usize].variable == var_nr
+                || self.loops[c as usize].filter_var == var_nr
+            {
                 return self.loops[c as usize].element_place.as_deref();
             }
             c = self.loops[c as usize].inside;
@@ -4958,6 +4988,18 @@ impl Function {
             // is not a type change. Without `.base()` the source's `Optional` wrapper made
             // `inner.is_equal` fail and change_var wrongly rejected `text? ← text?`.
             && (inner.is_equal(type_def.base()) || matches!(type_def, Type::Null))
+        {
+            self.depend_all(var_nr, type_def);
+            return self.is_new(var_nr);
+        }
+        // `@FR-N-Decl` one link in: a local link that may name an absent place is bound to one a
+        // guard proved there (`if v[i] != null { t = &v[i].n; }`; pass 1 has no proof of an
+        // element).  It keeps its type, as the plain bind above does.
+        if let (Type::RefVar(cur), Type::RefVar(new)) = (var_tp.base(), type_def.base())
+            && let Type::Optional(inner) = &**cur
+            && inner.is_equal(new)
+            && !self.is_declared(var_nr)
+            && !self.is_argument(var_nr)
         {
             self.depend_all(var_nr, type_def);
             return self.is_new(var_nr);

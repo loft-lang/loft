@@ -28,3 +28,4 @@ port	selfhost/src/scope_inline_returns.loft
 port	selfhost/src/scope_place_result.loft
 port	selfhost/src/scope_reshape_refusals.loft
 registered	loft#956	Cited by a Rust unit test of a keyed collection's diagnostic spelling; the port has no unit tests.
+port	selfhost/src/el_type_text.loft

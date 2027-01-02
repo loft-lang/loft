@@ -10,6 +10,109 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A local with an owner witness owes no release of its own (loft#3801)
+
+`(O-Witness)`, `(L-CapOwn)`, both halves.  `get_free_vars` released a witnessed local once more where no closure record was
+built, unless it named the witness's store (loft#1464).  The witness is emptied inside the build now, so on a run that skips
+the build it still names the value, and a later value has the buffer it was made in.  That release freed a second time in
+18 of 2208 generated programs and prevented a leak in none; the three cells written for it pass
+without it.  It is gone, with the witness argument of `free_unless_record_built`.
+
+### A displaced closure releases what its owner slot holds (loft#3736)
+
+`(L-CapOwn)`, both halves.  A frame that replaces a closure record it built skips that record's cascade, since the captures
+are its own to release; what it had handed over at a rebind (`p__own`) was released by nobody.
+`src/scopes/displaced_owner.rs` walks the paths of a frame and says of each owner slot whether the local still names the
+value when the record is displaced.  Where it never does, the displaced record's owner slot is released with it; where the
+value is handed over at the rebind, the rebind does it.  A value that some paths still name is copied into the record
+(`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has owner slots for the
+first function's captures alone, so each of them owns its copy or none does.  A value that cannot be copied waits for the
+rebind only where its slot has an owner slot beside it, and goes to the record at the build elsewhere.  A hook runs at the release of the last holder, ahead of the copy that a later
+closure takes aside.  No comparison is emitted that was not there.  A written value is refused
+where the closure is built, and the local gets another value, on some paths only (`Why::SomePaths`, `loop_captures`), if the
+record has an owner slot for it; 2026.12.0 compared the stores at run time there.  Still open: a value that cannot be copied
+(it is written, or has a hook) in a union record, or two plain `if`s in a row.  Switch:
+`LOFT_NO_DISPLACED_OWNER_RELEASE=1`.
+
+### An instance built twice ends as one built once
+
+`(G-Mono)`, `(B-Copy)`, the Rust half; the port has one routine for both.  A template that comes from the standard library's
+image is no body of this run, so its instances are filled again after pass 2 (`rebuild_stale_monomorphs`).  That path had
+its own list of last steps and lacked the newest, the copies of `own_handed_values`: `acc = init` in `reduce` at a tuple
+shared the caller's list on a warm start and copied it on a cold one.  Both paths end in `finish_instance` now.  A library
+compiled apart was right: its template's body is final.
+
+### A boxed tuple binds as the tuple that was written (loft#3712)
+
+`(G-Mono)`, `(L-Null-Tag)`, both halves.  A function answers a tuple with a heap member in its `__tuple<…>` record, where a member
+`S?` is the tagged slot `__nullable<S>`.  The unifier bound `U` to the members as stored, so the instance asked for a second record
+of the same tuple; it reads them through `Data::untagged_members` now, as a written tuple is read.  And a parameter's `(A, B)`,
+which stays a tuple where `A` is a variable, is paired with the members of such a record.
+
+### A bind that a block or an arm ends in is a statement of a list (loft#3734)
+
+`(H-Drop)`, both halves.  The parser sinks `v = { w }` and the arms of `v = if …` as one `Insert`, and the releases of a
+rebind are placed around the statements of a block, so none was placed for these.  `with_sunk_rebinds` splices such an
+`Insert` into the statements at the head of `convert`, and gives a `match` arm that is one a block of its own.  The null
+ahead of a sunk bind declares the local and is no rebind.  Switch: `LOFT_NO_SUNK_REBIND_RELEASE=1`.
+
+### An inferred link keeps its type when a guard proved the place (loft#3651)
+
+`(N-Guard)`, `(N-Decl)`, both halves.  A local link `&τ?` bound again to a `&τ` stays `&τ?`, as a value does.
+
+### A local answered beside an earlier return keeps its store (loft#3687)
+
+`(H-RefHome)`, `(F-Ret)`, both halves.  `classify` promoted the last local into the buffer that the earlier return had taken,
+and a reference in the copy then named the original.  Where the answer's type holds a stored reference and the local owns its
+record, it stays in its store (`refers_into_its_own_store`) and is handed up as an alias.  The walk over stored references
+builds what ends beside such a local in its store, or copies it there ahead of the free; an exit that answers one local does
+not conflict with an exit that answers another; and after a choice a holder may hold what either arm left it.  The alias at
+the exit has a switch: `LOFT_NO_LEFT_LOCAL_HANDED_UP=1`.
+
+### The store records read a comparison as a comparison, and a buffer left behind as released
+
+Two false reports, both halves.  A null written again to a list gives it an empty store, as the first one does, and a
+comparison (`OpDistinctStore`) puts nothing in it: its free skips no hook (`copied-lease`).  A return buffer that an exit's
+answer is not in holds nothing the caller reads, so a reference in it to a released store is no `use-after-end`.
+
+### A list item that is a function is its four-byte number, for every writer (loft#3737)
+
+An item of `vector<fn(…)>` is the function's number (`@FR-H-Stride`, `@C116`); the value in a local also has a closure.
+Each operation that reads, moves or writes an item had its own idea of the two.  `element_store_size` asks the element's
+row, so `insert` and `reverse` step by four; every write of one item goes through `fn_element_write`, which refuses a
+value with captures and projects the number; a slice of functions is copied as bytes (`copied_as_bytes`); a walk over a
+slice, a list pattern and its rest read the item as `get_val` does; and an instance of a generic writes through
+`fn_element_put`.  `fn_ref_source_captures` also asks a block's last value, both arms of an `if`, a member of a tuple and
+what a called function value's type says of its answer.  The loft half has the same two writers in `el_ex_object.loft`,
+and carries the forms it refused by name.  A choice with one capturing arm is refused whichever arm runs.
+
+### A write into an answered list is a lost write (loft#3716)
+
+`scan_lost_temp_writes` asked the return type which parameter an answer copies.  Of a list the type names the buffer, so
+`copied_list_params` asks the body for an exit that empties the buffer, appends one list and answers it; a body that is
+not there (a file placed from its header) and a call through a function value leave the write unreported.
+`answering_call` finds the call behind a projection, a compound write's place and an `inline_container`.
+
+### A name keeps the call's buffer beside its first copy (loft#3793)
+
+`(O-Detach)`, `(G-Mono)`, both halves.  In an instance at a tuple, `acc = init; acc = f(acc, x)` holds a copy at the first
+bind and lies in the call's buffer after it.  `name_member_owners` gave each member the backing of that copy in place of the
+buffer, so the interpreter released the buffer ahead of the call that read it.  A member now keeps the owners it names and
+takes the backing beside them; it gives them up only where every tuple it can hold is a copy.  The store records read each
+member of a tuple that is handed to a call (`LOFT_RECORDS_NO_TUPLE_USE=1` reads the name alone), so they report such a
+release.  Switch: `LOFT_NO_KEPT_MEMBER_OWNERS=1`.
+
+### One reading for the two ops that copy a record (loft#3779, loft#3787)
+
+`(H-Move)`, `(H-Copy-Refuse)`, `(H-Spent)`, both halves.  A field that holds the number of its record is written with
+`OpSetChildRec(field, source, tp)`; who releases the source, whether it may be copied and whether its name is spent were
+asked of `OpCopyRecord(source, dest, tp)` alone.  `handoff::record_copy` answers the operands of both, and the hand-offs,
+the lifts of call arguments, `spent_reads`, the lease census and the double-move warning read it.  The store records move
+the lease for both.  A literal for a `T?` slot that is read back through its tag is built as the plain record
+(`Parser::plain_literal`): the payload read out of its wrapper stayed the wrapper's to release.  The name that
+`name_coalesced` gives a choice of temporaries owns the value.  The refusal of a write beside a reference no longer judges
+the value a `T?` write holds aside.  Switch: `LOFT_NO_CHILD_WRITE_MOVES=1`.
+
 ### A generic at a tuple: absent answers, copies and element writes (loft#3747, loft#3748, loft#3749, loft#3750, loft#3758, loft#3759, loft#3766)
 
 `(G-Mono)`, `(B-Copy)`, `(H-FreeTwice)`, `(H-FreeAll)`, both halves, one body for each function.  A template treats `T` as a record, so
@@ -128,6 +231,15 @@ partner's answer had no release.  `use_analysis::circles_that_own` reads each me
 answer their own, and pins the class "owned" where every member says yes.  Members that may answer a part of a parameter keep
 the class they had.  2026.12.0 left the record behind in one order of the two functions and not in the other.
 `LOFT_NO_CIRCLE_OWNS=1` switches it off.
+
+### A function on a circle of calls lends no record it was given (loft#3710)
+
+`(F-Ret)`, `(O-Owner)`, both halves.  Where one member answered a part of a parameter, the class of its partners' answers
+hung on who was asked first, and the C backend copied such an answer and released nothing.  `settle_circle_returns` gives
+every member that answers a record the buffer as its one answer, between the passes, and `lends_on_a_circle` copies a
+parameter's record into that buffer at the exit that answers it.  The class is then "owned" for each member and a caller
+compares nothing: the interpreter's test before the copy is gone for these calls as well.  A caller that only reads the answer
+(`b(x).n`) pays one copy of the record.  `LOFT_NO_CIRCLE_COPY=1` lends it as before.
 
 ### A member read off a tuple literal is the tail of a block that runs the others (loft#3317)
 

@@ -5,10 +5,11 @@
 // the type of the record read from it (`@FR-L-CapRef`, `@FR-L-CapHeap`).  A walk over a place asks
 // here when it meets the read of a slot, at whatever depth that read stands.
 
-use el_ex_base::*;
 use ir;
 use el;
 use el_ir;
+use el_types;
+use el_field_places;
 
 // `Parser::own_slot`: the slot name of lambda `lambda`'s capture spelled `name`.  An instance of a
 // template's lambda captures what the template's does.
@@ -34,12 +35,12 @@ pub fn capture_slot(e: el::El, lambda: integer, rd: integer, spelled: text) -> t
   // (The slots of a union record are named after the lambda, and the frame, the program wrote.)
   written = el::written_lambda(e, lambda);
   name = own_slot(e, written, spelled);
-  if written >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "{name}__{written}") >= 0 {
+  if written >= 0 && rd >= 0 && el_types::attr_nr(el::def(e, rd), "{name}__{written}") >= 0 {
     return "{name}__{written}";
   }
   // `@FR-L-CapOwn` (loft#2886): a frame's own slot of a union record, `f<frame>__<name>`.
   fr = if written >= 0 { el::lambda_frame(e, written) } else { -1 };
-  if fr >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "f{fr}__{name}") >= 0 {
+  if fr >= 0 && rd >= 0 && el_types::attr_nr(el::def(e, rd), "f{fr}__{name}") >= 0 {
     return "f{fr}__{name}";
   }
   name
@@ -56,7 +57,7 @@ pub fn slot_capture(e: el::El, place: ir::Node) -> el::Capture? {
   }
   for c in e.captures {
     slot = capture_slot(e, e.context, e.closure_rec, c.name);
-    if attr_nr(el::def(e, e.closure_rec), slot) >= 0 && field_position(e, e.closure_rec, slot) == off {
+    if el_types::attr_nr(el::def(e, e.closure_rec), slot) >= 0 && el_field_places::field_position(e, e.closure_rec, slot) == off {
       return c;
     }
   }
@@ -114,6 +115,6 @@ pub fn slot_type(e: el::El, place: ir::Node) -> ir::TypeT? {
     return link_record(e, c!);
   }
   rec = el::def(e, e.closure_rec);
-  at = attr_nr(rec, capture_slot(e, e.context, e.closure_rec, c!.name));
+  at = el_types::attr_nr(rec, capture_slot(e, e.context, e.closure_rec, c!.name));
   if at < 0 { null } else { rec.attributes[at]!.typedef[0] }
 }

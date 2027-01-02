@@ -45,7 +45,7 @@ impl Parser {
                 "param"
             });
         }
-        self.vars.is_active_loop_var(v).then_some("loopvar")
+        self.vars.names_loop_element(v).then_some("loopvar")
     }
 
     /// The variable the program declared for `v`: a written text parameter (and a tuple one

@@ -19,10 +19,10 @@
 use ir;
 use binds;
 use scope_fn;
-use scope_scan;
 use ir_pass_tree;
 use scope_variants;
 use scope_displaced_closure;
+use scope_state;
 
 // Per function and `&` parameter: does each write there replace a closure the caller owns?
 struct Asked { g: integer, at: integer, yes: boolean }
@@ -34,7 +34,7 @@ pub fn release_written(b: ir::Bundle, from: integer) {
   if env_variable("LOFT_NO_WRITTEN_RELEASE") != null {
     return;
   }
-  ops = scope_scan::ops_of(b);
+  ops = scope_state::ops_of(b);
   known = Known { of: [] };
   for d in from..len(b.data.definitions) {
     def = b.data.definitions[d]!;
@@ -101,7 +101,7 @@ struct Open { caller: integer, g: integer, at: integer }
 
 // Ask it of `calls` and of what those lend their parameter to.  Each is taken to hold until its body
 // says no, so a function that lends the parameter to itself is asked for the rest of its body.
-fn settle(b: ir::Bundle, ops: scope_scan::Ops, from: integer, caller: integer, calls: vector<scope_displaced_closure::Lent>, known: Known) {
+fn settle(b: ir::Bundle, ops: scope_state::Ops, from: integer, caller: integer, calls: vector<scope_displaced_closure::Lent>, known: Known) {
   open = [for c in calls { Open { caller: caller, g: c.g, at: c.at } }];
   first = len(known.of);
   i = 0;
@@ -133,7 +133,7 @@ fn settle(b: ir::Bundle, ops: scope_scan::Ops, from: integer, caller: integer, c
 }
 
 // Does `g` give its parameter `at` closures of the caller's alone, and lose none it held?
-fn replaces(b: ir::Bundle, ops: scope_scan::Ops, g: integer, at: integer, known: Known) -> boolean {
+fn replaces(b: ir::Bundle, ops: scope_state::Ops, g: integer, at: integer, known: Known) -> boolean {
   def = b.data.definitions[g]!;
   def_body = b.data.bodies[g]!;
   v = scope_fn::var_by_own_name(def_body.variables, def.attributes[at]!.name);
@@ -158,7 +158,7 @@ fn writes(n: ir::Node, v: integer) -> boolean {
 }
 
 // Call the releasing twins in `d`, for each of its fn locals in turn.
-fn release_in(b: ir::Bundle, ops: scope_scan::Ops, d: integer, known: Known) {
+fn release_in(b: ir::Bundle, ops: scope_state::Ops, d: integer, known: Known) {
   f = b.data.bodies[d]!.variables;
   locals = [for v in 0..scope_fn::count(f) if !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && (scope_fn::tp(f, v) is TyFunction) { v }];
   for v in locals {
@@ -167,7 +167,7 @@ fn release_in(b: ir::Bundle, ops: scope_scan::Ops, d: integer, known: Known) {
 }
 
 // Each call of `d` that lends `v` to a parameter it lets go of calls the twin instead.
-fn call_twins(b: ir::Bundle, ops: scope_scan::Ops, d: integer, v: integer, through: boolean, known: Known) {
+fn call_twins(b: ir::Bundle, ops: scope_state::Ops, d: integer, v: integer, through: boolean, known: Known) {
   def = b.data.bodies[d]!;
   got = scope_displaced_closure::follow(b, ops, def.code[0]!, def.variables, v, through, able_of(known));
   if len(got.found) == 0 {
@@ -189,7 +189,7 @@ fn numbered(n: ir::Node, to: vector<integer>) -> ir::Node {
 
 // The twin of `g` that releases what its parameter `at` held at each write to it, beside those `g`
 // releases already: a copy, in which `scope_displaced_closure` places the releases after the scan.
-fn releasing_twin(b: ir::Bundle, ops: scope_scan::Ops, g: integer, at: integer, known: Known) -> integer {
+fn releasing_twin(b: ir::Bundle, ops: scope_state::Ops, g: integer, at: integer, known: Known) -> integer {
   def = b.data.definitions[g]!;
   mask = binds::released_params(def) | (1 << at);
   own = def.name.find("@rl");

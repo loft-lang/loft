@@ -19,6 +19,8 @@ use el_ex_instance;
 use el_ex_instance_rewrite;
 use el_ex_record_answers;
 use el_ex_tuple;
+use el_expr::*;
+use el_ir_ask;
 
 // What one instance's rewrite works with: `backings` are the stores it made, `declared` the names it
 // has met a bind of.
@@ -108,7 +110,7 @@ fn whole_tuple_value(vars: el_vars::Vars, name: integer, value: ir::Node) -> int
     return -1;
   }
   match el_types::base(el_vars::tp(vars, src)) {
-    TyTuple { elems } => if len([for t in elems if !is_scalar(el_types::base(t)) { 1 }]) > 0 { src } else { -1 },
+    TyTuple { elems } => if len([for t in elems if !el_ir_ask::is_scalar(el_types::base(t)) { 1 }]) > 0 { src } else { -1 },
     _ => -1
   }
 }
@@ -202,7 +204,7 @@ fn own_tuple_tails(e: el::El, vars: el_vars::Vars, n: ir::Node) -> Ex? {
 // or holds numbers only.
 fn own_held_members(e: el::El, vars: el_vars::Vars, held: integer) -> Ex? {
   elems: vector<ir::TypeT> = match el_types::base(el_vars::tp(vars, held)) { TyTuple { elems } => elems, _ => return null };
-  if len([for t in elems if !is_scalar(el_types::base(t)) { 1 }]) == 0 {
+  if len([for t in elems if !el_ir_ask::is_scalar(el_types::base(t)) { 1 }]) == 0 {
     return null;
   }
   items: vector<ir::Node> = [];
@@ -518,7 +520,16 @@ fn with_member_owners(tp: ir::TypeT, written: vector<Written>, whole: boolean) -
       continue;
     }
     kept = if whole && len(owners) == len(written) { el_types::without_deps(mt) } else { mt };
-    out += [el_types::with_deps(kept, [owners[-1]])];
+    // Beside the owners it keeps: `acc = init; acc = f(acc, x)` holds the copy at the first bind and
+    // lies in the call's buffer after it, and the buffer's rebind frees what the call still reads
+    // unless `acc` names it (`@FR-O-Detach`).  `LOFT_NO_KEPT_MEMBER_OWNERS=1` names the last copy alone.
+    all: vector<integer> = if env_variable("LOFT_NO_KEPT_MEMBER_OWNERS") == null { el_types::deps(kept) } else { [] };
+    for w in owners {
+      if !all.contains(w) {
+        all += [w];
+      }
+    }
+    out += [el_types::with_deps(kept, all)];
   }
   ir::TyTuple { elems: out }
 }

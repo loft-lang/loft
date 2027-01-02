@@ -55,6 +55,8 @@ struct Build {
     node: *const Value,
     /// Is the closure written into a struct's field?
     field: bool,
+    /// The place of that field.
+    place: Option<Value>,
     record: u16,
     /// The captured locals written into the record, each with its slot's offset.
     captures: Vec<(i32, u16)>,
@@ -75,6 +77,9 @@ enum Why {
     Part,
     /// A part of a value nothing names, that needs a copy where it is bound and is bound twice.
     ReboundPart,
+    /// A closure in a struct's field may be written over with the value still named or with another
+    /// in its place, and only the run knows which.  The field, as the program writes it.
+    SomePaths(Option<String>),
 }
 
 /// What each build that needs it does with a value from outside its pass.
@@ -157,6 +162,18 @@ pub(super) fn refusals(
             let x = vars.name(x);
             let read = format!("read what it needs of `{x}` into a variable of the loop first");
             let (why, cure) = match why {
+                Why::SomePaths(field) => {
+                    let field = field.map_or("a struct's field".to_string(), |f| format!("`{f}`"));
+                    return ReshapeRefusal {
+                        file: def.position.file.to_string(),
+                        line: if line == 0 { def.position.line } else { line },
+                        message: format!(
+                            "a closure in {field} cannot share `{x}` here: the closure is made, and \
+                             `{x}` gets another value, on some paths only, and `{x}` is written in \
+                             between — copy it first (`own = {x}`) and use that in the closure"
+                        ),
+                    };
+                }
                 Why::Written => (
                     format!("`{x}` is written after the closure is made"),
                     format!(
@@ -297,7 +314,28 @@ fn plan(
     let mut builds = Vec::new();
     find(code, &At::default(), &mut 0, &mut 0, data, &mut builds);
     let parts = parts_of_nameless(code, data, database);
-    if parts.is_empty() && builds.iter().all(|b| b.at.loops.is_empty()) {
+    // loft#3736 — a write of the field may displace the closure with the local naming the value on
+    // one path and another value on another: who ends the value is a fact of the run.
+    // The same holds where two closures in fields read one value that the local then leaves.
+    let displaced = super::displaced_owner::displaced_while_named(data, vars, code);
+    let copyable = |b: &Build, x: u16| {
+        !vars.is_argument(x) && refused(code, b, x, &builds, vars, data).is_none()
+    };
+    // (Of the closures that hold one value in fields, each takes a copy or none does.)
+    let displaced_first =
+        |b: &Build, x: u16| b.field && displaced.outlived.contains(&(b.record, x));
+    let unsettled = |b: &Build, x: u16| {
+        copyable(b, x)
+            && if displaced_first(b, x) {
+                builds.iter().all(|o| {
+                    !o.captures.iter().any(|c| c.1 == x) || !displaced_first(o, x) || copyable(o, x)
+                })
+            } else {
+                displaced.mixed.contains(&(b.record, x))
+            }
+    };
+    let none = displaced.mixed.is_empty() && displaced.outlived.is_empty();
+    if parts.is_empty() && none && builds.iter().all(|b| b.at.loops.is_empty()) {
         return plan;
     }
     let confined = pass_confined_records(data, vars, code);
@@ -405,6 +443,19 @@ fn plan(
             plan.unread.insert(b.node, left_out.clone());
         }
         for &(_, x) in &b.captures {
+            if unsettled(b, x) {
+                plan.copies.entry(b.node).or_default().push(x);
+                continue;
+            }
+            // (`@C219` keeps the closure's own writes with the closure: no copy either.)
+            if displaced.unsettled(data, vars, b.record, x)
+                && matches!(refused(code, b, x, &builds, vars, data), Some(Why::Written))
+            {
+                let field = (b.place.as_ref()).and_then(|p| place_name(p, vars, data, database));
+                let why = Why::SomePaths(field.map(|f| f.0));
+                plan.refused.push((b.at.line, u16::MAX, x, why));
+                continue;
+            }
             let part = nameless(x).is_some();
             let twin = twin(x);
             let beside = beside(x);
@@ -632,6 +683,48 @@ fn built(b: &Block, data: &Data) -> Option<(u32, u16)> {
     Some((lambda?, record))
 }
 
+/// The place of the struct's field that closure build `n` writes: what it takes the record from.
+fn field_place(n: &Value, data: &Data) -> Option<Value> {
+    let child_rec = data.def_nr("OpChildRec");
+    let mut place = None;
+    n.walk(&mut |v| {
+        if let Value::Call(d, args) = v
+            && *d == child_rec
+        {
+            place = args.first().cloned();
+        }
+    });
+    place
+}
+
+/// Place `p` as the program writes it, with its type: a local, or a field of such a place.
+fn place_name(
+    p: &Value,
+    vars: &Function,
+    data: &Data,
+    database: &Stores,
+) -> Option<(String, Type)> {
+    match p.unspan() {
+        Value::Var(v) => Some((vars.written_name(*v).to_string(), vars.tp(*v).clone())),
+        Value::Call(d, args) if data.def(*d).name() == "OpGetField" => {
+            let (host, tp) = place_name(args.first()?, vars, data, database)?;
+            let (Type::Reference(r, _), Value::Int(at)) = (tp.base(), args.get(1)?.unspan()) else {
+                return None;
+            };
+            let kt = data.def(*r).known_type();
+            // (A function's field holds its number, and the closure's record behind that.)
+            let a = (0..data.def(*r).attributes().len()).find(|&a| {
+                let start = i32::from(database.position(kt, &data.attr_name(*r, a)));
+                let function = matches!(data.attr_type(*r, a).base(), Type::Function(..));
+                start == *at || function && start + 4 == *at
+            })?;
+            let field = format!("{host}.{}", data.attr_name(*r, a));
+            Some((field, data.attr_type(*r, a).clone()))
+        }
+        _ => None,
+    }
+}
+
 /// The closure builds of `n`; `at` as [`Body::walk`] counts loops and assignments.
 fn find(n: &Value, at: &At, loops: &mut u32, sets: &mut usize, data: &Data, out: &mut Vec<Build>) {
     let n = n.unspan();
@@ -644,6 +737,7 @@ fn find(n: &Value, at: &At, loops: &mut u32, sets: &mut usize, data: &Data, out:
         out.push(Build {
             node: std::ptr::from_ref(n),
             field: b.name == FIELD_BUILD,
+            place: field_place(n, data),
             record,
             captures: b
                 .operators
@@ -720,14 +814,22 @@ fn place(n: &mut Value, plan: &Plan, vars: &mut Function, data: &Data, copied: &
             return;
         }
     };
-    let mut at = 0;
-    while at < ops.len() {
+    // The plan knows a build by its address, which an insert ahead of it changes: read the whole
+    // list first.
+    let mut ahead_of: Vec<Vec<Value>> = Vec::with_capacity(ops.len());
+    for op in ops.iter_mut() {
         let mut ahead = Vec::new();
-        take(&mut ops[at], plan, vars, data, copied, &mut ahead);
-        place(&mut ops[at], plan, vars, data, copied);
-        let made = ahead.len();
-        ops.splice(at..at, ahead);
-        at += made + 1;
+        take(op, plan, vars, data, copied, &mut ahead);
+        place(op, plan, vars, data, copied);
+        ahead_of.push(ahead);
+    }
+    if ahead_of.iter().all(Vec::is_empty) {
+        return;
+    }
+    let was = std::mem::take(ops);
+    for (op, ahead) in was.into_iter().zip(ahead_of) {
+        ops.extend(ahead);
+        ops.push(op);
     }
 }
 

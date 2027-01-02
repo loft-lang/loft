@@ -10,12 +10,12 @@
 
 use ir;
 use scope_fn;
-use scope_scan;
 use scope_tuple_members;
 use scope_backings;
-use scope_phase;
 use binds;
 use type_hooks;
+use scope_ask;
+use scope_state;
 
 fn leaves_as_value(val: ir::Node, v: integer, function: ir::Function) -> boolean {
   match val {
@@ -31,7 +31,7 @@ fn leaves_as_value(val: ir::Node, v: integer, function: ir::Function) -> boolean
       if last is NdBlock && env_variable("LOFT_NO_COMP_SOURCE_SCOPE") == null {
         hands_out(last, v, function)
       } else {
-        scope_phase::mentions_of(last, v) > 0
+        scope_ask::mentions_of(last, v) > 0
       }
     },
     NdInsert { items } => {
@@ -56,7 +56,7 @@ fn hands_out(val: ir::Node, v: integer, function: ir::Function) -> boolean {
     },
     NdIf { t, f } => hands_out(t, v, function) || hands_out(f, v, function),
     _ => {
-      if scope_phase::mentions_of(val, v) > 0 {
+      if scope_ask::mentions_of(val, v) > 0 {
         return true;
       }
       // The locals whose types lead back to `v`, by their borrows.
@@ -65,7 +65,7 @@ fn hands_out(val: ir::Node, v: integer, function: ir::Function) -> boolean {
       while i < len(viewers) {
         for x in 0..scope_fn::count(function) {
           if scope_fn::has(scope_fn::deps(function, x), viewers[i]!) && !scope_fn::has(viewers, x) {
-            if scope_phase::mentions_of(val, x) > 0 {
+            if scope_ask::mentions_of(val, x) > 0 {
               return true;
             }
             viewers += [x];
@@ -80,7 +80,7 @@ fn hands_out(val: ir::Node, v: integer, function: ir::Function) -> boolean {
 
 fn returned_in(n: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(n) {
-    NdReturn { inner } => if scope_phase::mentions_of(inner, v) > 0 { return true; },
+    NdReturn { inner } => if scope_ask::mentions_of(inner, v) > 0 { return true; },
     _ => {}
   }
   for c in scope_fn::children(n) {
@@ -106,20 +106,20 @@ pub fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
 // that `var_mapping` answers the variable this bind writes.  A statement's bind is split ahead of
 // the questions asked of its target (does it displace a value?), which the ended binding would
 // answer for the new one (loft#2977).
-pub fn split_ended_name(s: scope_scan::Scopes, f: ir::Function, ov: integer, value: ir::Node) {
+pub fn split_ended_name(s: scope_state::Scopes, f: ir::Function, ov: integer, value: ir::Node) {
   if name_has_ended(s, ov) {
     nv = split_variable(s, f, ov, [value]);
-    scope_scan::put(s.var_mapping, ov, nv);
+    scope_state::put(s.var_mapping, ov, nv);
   }
 }
 
 // A split variable inherits `ov`'s materialise order
 // (`@FR-B-View`'s materialise clause) and buffer where a bind of `ov` in the branches reads the
 // disturbed container.
-pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds: vector<ir::Node>) -> integer {
+pub fn split_variable(s: scope_state::Scopes, f: ir::Function, ov: integer, binds: vector<ir::Node>) -> integer {
   nv = scope_fn::copy_variable(f, ov);
   f.variables[nv].materialised = false;
-  cause_c = scope_scan::get(s.views_to_materialise, ov);
+  cause_c = scope_state::get(s.views_to_materialise, ov);
   if cause_c >= 0 {
     reads = false;
     for bd in binds {
@@ -131,11 +131,11 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
     // container disturbance reaches only the split whose bind reads that container.
     if reads || s.views_written.contains(ov) {
       f.variables[nv].materialised = true;
-      scope_scan::put(s.views_to_materialise, nv, cause_c);
-      scope_scan::vp_census_copy(s, ov, nv);
-      mb = scope_scan::get(s.materialise_buffers, ov);
+      scope_state::put(s.views_to_materialise, nv, cause_c);
+      scope_state::vp_census_copy(s, ov, nv);
+      mb = scope_state::get(s.materialise_buffers, ov);
       if mb >= 0 {
-        scope_scan::put(s.materialise_buffers, nv, mb);
+        scope_state::put(s.materialise_buffers, nv, mb);
       }
     }
   }
@@ -146,7 +146,7 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
 // binds at this `if`'s own scope is split and pre-inited here, so both arms name one variable
 // declared before the `if` (loft#1691).
 #long "inherited"
-pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::Node, f_val: ir::Node, f: ir::Function, is_place: boolean) -> ir::Node {
+pub fn scan_if(s: scope_state::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::Node, f_val: ir::Node, f: ir::Function, is_place: boolean) -> ir::Node {
   pre_inits: vector<integer> = [];
   find_first_ref_vars(s, t_val, f, pre_inits);
   find_first_ref_vars(s, f_val, f, pre_inits);
@@ -158,7 +158,7 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
     binds_of(t_val, ov, binds);
     binds_of(f_val, ov, binds);
     nv = split_variable(s, f, ov, binds);
-    scope_scan::put(s.var_mapping, ov, nv);
+    scope_state::put(s.var_mapping, ov, nv);
     pre_inits += [nv];
   }
   arm_scoped = confined_of(s, b, pre_inits, t_val, f_val, f);
@@ -169,7 +169,7 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
   find_assigned_vars(s, t_val, t_vars);
   find_assigned_vars(s, f_val, f_vars);
   for v in t_vars {
-    if scope_fn::has(f_vars, v) && !scope_scan::in_scope(s, v) && !scope_fn::has(pre_inits, v) && !needs_pre_init(scope_fn::tp(f, v)) {
+    if scope_fn::has(f_vars, v) && !scope_state::in_scope(s, v) && !scope_fn::has(pre_inits, v) && !needs_pre_init(scope_fn::tp(f, v)) {
       small_both += [v];
     }
   }
@@ -189,46 +189,46 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
     adopt_check(s, b, f, v, t_val, f_val);
   }
   for v in pre_inits {
-    scope_scan::register_binding(s, v, f);
+    scope_state::register_binding(s, v, f);
   }
   for v in small_both {
-    scope_scan::put_scope(s, v);
+    scope_state::put_scope(s, v);
     s.var_order += [v];
   }
-  scanned_test = scope_scan::scan(s, b, test, f);
+  scanned_test = s.up(s, b, test, f);
   // loft#316 — ownership state is path-sensitive: scan each branch from the same pre-If state, then
   // keep only entries BOTH branches agree on (@FR-O-Complete).
-  owned_before = scope_scan::copy_ints(s.owned_refs);
-  backing_before = scope_scan::vlist_copy(s.construction_backing);
-  binds_before = scope_scan::copy_ints(s.bind_backing);
-  views_before = scope_scan::copy_ints(s.view_backing);
-  mints_before = scope_scan::tmap_copy(s.tuple_call_mint);
-  now_before = scope_scan::tmap_copy(s.tuple_member_now);
+  owned_before = scope_state::copy_ints(s.owned_refs);
+  backing_before = scope_state::vlist_copy(s.construction_backing);
+  binds_before = scope_state::copy_ints(s.bind_backing);
+  views_before = scope_state::copy_ints(s.view_backing);
+  mints_before = scope_state::tmap_copy(s.tuple_call_mint);
+  now_before = scope_state::tmap_copy(s.tuple_member_now);
   cond_before = s.cond_in_scope;
   s.cond_in_scope = true;
   s.place_operand = is_place;
-  scanned_true = scope_scan::scan(s, b, t_val, f);
-  owned_after_true = scope_scan::copy_ints(s.owned_refs);
-  backing_after_true = scope_scan::vlist_copy(s.construction_backing);
-  binds_after_true = scope_scan::copy_ints(s.bind_backing);
-  views_after_true = scope_scan::copy_ints(s.view_backing);
+  scanned_true = s.up(s, b, t_val, f);
+  owned_after_true = scope_state::copy_ints(s.owned_refs);
+  backing_after_true = scope_state::vlist_copy(s.construction_backing);
+  binds_after_true = scope_state::copy_ints(s.bind_backing);
+  views_after_true = scope_state::copy_ints(s.view_backing);
   restore(s.owned_refs, owned_before);
-  scope_scan::vlist_restore(s.construction_backing, backing_before);
+  scope_state::vlist_restore(s.construction_backing, backing_before);
   restore(s.bind_backing, binds_before);
   restore(s.view_backing, views_before);
-  mints_after_true = scope_scan::tmap_copy(s.tuple_call_mint);
-  now_after_true = scope_scan::tmap_copy(s.tuple_member_now);
+  mints_after_true = scope_state::tmap_copy(s.tuple_call_mint);
+  now_after_true = scope_state::tmap_copy(s.tuple_member_now);
   s.tuple_call_mint.clear();
   s.tuple_call_mint += mints_before;
   s.tuple_member_now.clear();
   s.tuple_member_now += now_before;
   s.place_operand = is_place;
-  scanned_false = scope_scan::scan(s, b, f_val, f);
+  scanned_false = s.up(s, b, f_val, f);
   s.cond_in_scope = cond_before;
-  scope_scan::retain_same(s.owned_refs, owned_after_true);
-  scope_scan::vlist_retain_same(s.construction_backing, backing_after_true);
-  scope_scan::retain_same(s.bind_backing, binds_after_true);
-  scope_scan::retain_same(s.view_backing, views_after_true);
+  scope_state::retain_same(s.owned_refs, owned_after_true);
+  scope_state::vlist_retain_same(s.construction_backing, backing_after_true);
+  scope_state::retain_same(s.bind_backing, binds_after_true);
+  scope_state::retain_same(s.view_backing, views_after_true);
   // loft#1645 — two arms of a statement `if` that agree a tuple member is minted and disagree
   // only on its claimant join to a sole owner, every claimant disarmed after the `if`.
   disarms: vector<ir::Node> = [];
@@ -236,13 +236,13 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
     joined: vector<integer> = [];
     dis_vars: vector<integer> = [];
     for m in s.tuple_call_mint {
-      at = scope_scan::tmap_at(mints_after_true, m.t);
-      if at < 0 || scope_scan::tmap_eq(m, mints_after_true[at]!) {
+      at = scope_state::tmap_at(mints_after_true, m.t);
+      if at < 0 || scope_state::tmap_eq(m, mints_after_true[at]!) {
         continue;
       }
       for k in m.keys {
         claim = m.vals[k#index]!;
-        other = scope_scan::tmap_get(mints_after_true, m.t, k);
+        other = scope_state::tmap_get(mints_after_true, m.t, k);
         if other != -2 && other != claim {
           joined += [m.t * 65536 + k];
           for w in [claim, other] {
@@ -256,17 +256,17 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
     for jk in scope_tuple_members::sorted_ints(joined) {
       t = jk / 65536;
       k = jk % 65536;
-      if scope_scan::tmap_at(s.tuple_call_mint, t) >= 0 && scope_scan::tmap_at(mints_after_true, t) >= 0 {
-        scope_scan::tmap_put(s.tuple_call_mint, t, k, -1);
-        scope_scan::tmap_put(mints_after_true, t, k, -1);
+      if scope_state::tmap_at(s.tuple_call_mint, t) >= 0 && scope_state::tmap_at(mints_after_true, t) >= 0 {
+        scope_state::tmap_put(s.tuple_call_mint, t, k, -1);
+        scope_state::tmap_put(mints_after_true, t, k, -1);
       }
     }
     for w in scope_tuple_members::sorted_ints(dis_vars) {
       disarms += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
     }
   }
-  scope_scan::tmap_retain_same(s.tuple_call_mint, mints_after_true);
-  scope_scan::tmap_retain_same(s.tuple_member_now, now_after_true);
+  scope_state::tmap_retain_same(s.tuple_call_mint, mints_after_true);
+  scope_state::tmap_retain_same(s.tuple_member_now, now_after_true);
   scanned_if = ir::NdIf { cond: scanned_test, t: scanned_true, f: scanned_false };
   if len(disarms) > 0 {
     with_disarms: vector<ir::Node> = [scanned_if];
@@ -304,7 +304,7 @@ fn restore(m: vector<integer>, before: vector<integer>) {
 }
 
 // The adoption half of `scan_if`'s pre-init loop for one local.
-fn adopt_check(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, t_val: ir::Node, f_val: ir::Node) {
+fn adopt_check(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, v: integer, t_val: ir::Node, f_val: ir::Node) {
   if scope_fn::has(s.multi_assigned, v) && !scope_fn::has(s.null_led, v) {
     return;
   }
@@ -317,9 +317,9 @@ fn adopt_check(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer
   // The oracle is read only past the callee's record-shape test (`may_hand_back_a_caller_store`).
   vt = scope_fn::base(scope_fn::tp(f, v));
   if scope_fn::is_record(vt) || vt is TyVector {
-    scope_scan::oracle_guard(s, found[0]!);
+    scope_state::oracle_guard(s, found[0]!);
   }
-  if binds::adopts_minted_at_bind(b, s.own_ops, f, v, found[0]!, binds::callee_of(b, scope_scan::defs(s, b), found[0]!)) {
+  if binds::adopts_minted_at_bind(b, s.own_ops, f, v, found[0]!, binds::callee_of(b, scope_state::defs(s, b), found[0]!)) {
     f.variables[v].deferred_first_bind = true;
   }
 }
@@ -379,7 +379,7 @@ fn binds_among(items: vector<ir::Node>, v: integer, all: boolean, out: vector<ir
 
 // The backing the ONE bind of `v` inside `arm` fills,
 // -1 when the arm binds `v` other than once or through another shape.
-fn arm_bind_backing(s: scope_scan::Scopes, arm: ir::Node, v: integer, f: ir::Function) -> integer {
+fn arm_bind_backing(s: scope_state::Scopes, arm: ir::Node, v: integer, f: ir::Function) -> integer {
   found: vector<ir::Node> = [];
   arm_bind_find(arm, v, found);
   if len(found) != 1 {
@@ -417,20 +417,20 @@ struct Within {
 // The counts of the `if` with these parts, out of `all`, those of the whole of it: what the test
 // and the first arm do not name is the second's.
 fn within(cond: ir::Node, t: ir::Node, all: vector<integer>) -> Within {
-  test = scope_phase::var_mentions_in(cond);
-  in_t = scope_phase::var_mentions_in(t);
+  test = scope_ask::var_mentions_in(cond);
+  in_t = scope_ask::var_mentions_in(t);
   in_f = [for v in 0..len(all) { all[v]! - (test[v] ?? 0) - (in_t[v] ?? 0) }];
   Within { test: test, arms: Arms { in_t: in_t, in_f: in_f, within_t: [], within_f: [] } }
 }
 
 // Those of `vs` that are confined to one arm of the `if` with these two.  The counts end here, before
 // the arms are scanned: a chain of `else if` would hold those of each of its levels at once.
-fn confined_of(s: scope_scan::Scopes, b: ir::Bundle, vs: vector<integer>, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> vector<integer> {
+fn confined_of(s: scope_state::Scopes, b: ir::Bundle, vs: vector<integer>, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   if len(vs) == 0 {
     return out;
   }
-  arms = Arms { in_t: scope_phase::var_mentions_in(t_val), in_f: scope_phase::var_mentions_in(f_val), within_t: [], within_f: [] };
+  arms = Arms { in_t: scope_ask::var_mentions_in(t_val), in_f: scope_ask::var_mentions_in(f_val), within_t: [], within_f: [] };
   for v in vs {
     if confined_among(s, b, v, t_val, f_val, f, arms) {
       out += [v];
@@ -440,9 +440,9 @@ fn confined_of(s: scope_scan::Scopes, b: ir::Bundle, vs: vector<integer>, t_val:
 }
 
 // `confined_to_one_arm`: every mention of `v`, anywhere in the function, lies in one arm.
-fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function, arms: Arms) -> boolean {
-  total = scope_scan::get(s.mentions, v);
-  if total <= 0 || scope_fn::has(s.sunk, v) || (scope_fn::is_compiler_generated(f, v) && !holds_answered_record(b, f, v)) || scope_scan::get(s.var_mapping, v) >= 0 || scope_fn::has(s.var_mapping, v) {
+fn confined_among(s: scope_state::Scopes, b: ir::Bundle, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function, arms: Arms) -> boolean {
+  total = scope_state::get(s.mentions, v);
+  if total <= 0 || scope_fn::has(s.sunk, v) || (scope_fn::is_compiler_generated(f, v) && !holds_answered_record(b, f, v)) || scope_state::get(s.var_mapping, v) >= 0 || scope_fn::has(s.var_mapping, v) {
     return false;
   }
   in_t = arms.in_t[v] ?? 0;
@@ -473,7 +473,7 @@ fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::N
     if x == v || !scope_fn::has(scope_fn::deps(f, x), v) {
       continue;
     }
-    n = scope_scan::get(s.mentions, x);
+    n = scope_state::get(s.mentions, x);
     if n >= 0 && (arms.in_t[x] ?? 0) + (arms.in_f[x] ?? 0) != n {
       return false;
     }
@@ -482,7 +482,7 @@ fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::N
 }
 
 // `@FR-H-Drop`'s scope-end clause (`loft#2759`).
-fn arm_opens_scope(s: scope_scan::Scopes, b: ir::Bundle, v: integer, arm: ir::Node, f: ir::Function, all: vector<integer>, inside: vector<Within>) -> boolean {
+fn arm_opens_scope(s: scope_state::Scopes, b: ir::Bundle, v: integer, arm: ir::Node, f: ir::Function, all: vector<integer>, inside: vector<Within>) -> boolean {
   match arm {
     NdSpan { inner } => arm_opens_scope(s, b, v, inner, f, all, inside),
     NdBlock => true,
@@ -496,11 +496,11 @@ fn arm_opens_scope(s: scope_scan::Scopes, b: ir::Bundle, v: integer, arm: ir::No
   }
 }
 
-fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integer>) {
+fn find_assigned_vars(s: scope_state::Scopes, val: ir::Node, result: vector<integer>) {
   match val { NdSpan { inner } => { find_assigned_vars(s, inner, result); return; }, _ => {} }
   match val {
     NdSet { var, inner } => {
-      r = scope_scan::mapped(s, var);
+      r = scope_state::mapped(s, var);
       if !scope_fn::has(result, r) {
         result += [r];
       }
@@ -543,21 +543,21 @@ fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integ
 // null in the next `if` down, inside this one's arm, and was freed on the paths through the other
 // arms (`@FR-H-FreeNull`; loft#2417, loft#2636, loft#3313).
 // A nested `if`'s test is walked too: a guarded match arm binds in its test (`@FR-M-Once`).
-fn find_first_ref_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
+fn find_first_ref_vars(s: scope_state::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
   match val { NdSpan { inner } => { find_first_ref_vars(s, inner, f, result); return; }, _ => {} }
   match val {
     NdSet { var } => {
-      r = scope_scan::mapped(s, var);
+      r = scope_state::mapped(s, var);
       ready = true;
       held = if scope_fn::base(scope_fn::tp(f, r)) is TyVector { "LOFT_NO_VECTOR_PREINIT_ANY_DEP" } else { "LOFT_NO_PREINIT_ANY_DEP" };
       if env_variable(held) != null {
         for d in scope_fn::deps(f, r) {
-          if d != r && !scope_scan::in_scope(s, d) && !scope_fn::has(result, d) {
+          if d != r && !scope_state::in_scope(s, d) && !scope_fn::has(result, d) {
             ready = false;
           }
         }
       }
-      if !scope_scan::in_scope(s, r) && needs_pre_init(scope_fn::tp(f, r)) && ready && !scope_fn::has(result, r) {
+      if !scope_state::in_scope(s, r) && needs_pre_init(scope_fn::tp(f, r)) && ready && !scope_fn::has(result, r) {
         result += [r];
       }
     },
@@ -582,24 +582,24 @@ fn find_first_ref_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, re
 
 // Has every binding of the name `ov` ended?  An existing split is replaced only once its own scope
 // has ended too.
-pub fn name_has_ended(s: scope_scan::Scopes, ov: integer) -> boolean {
-  existing = scope_scan::get(s.var_mapping, ov);
+pub fn name_has_ended(s: scope_state::Scopes, ov: integer) -> boolean {
+  existing = scope_state::get(s.var_mapping, ov);
   dead(s, ov) && (existing < 0 || dead(s, existing))
 }
 
-fn dead(s: scope_scan::Scopes, v: integer) -> boolean {
-  sc = scope_scan::get(s.var_scope, v);
+fn dead(s: scope_state::Scopes, v: integer) -> boolean {
+  sc = scope_state::get(s.var_scope, v);
   sc >= 0 && sc != s.scope && !scope_fn::has(s.stack, sc)
 }
 
-fn find_split_first_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
+fn find_split_first_vars(s: scope_state::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
   match val { NdSpan { inner } => { find_split_first_vars(s, inner, f, result); return; }, _ => {} }
   match val {
     NdSet { var: ov } => {
-      m = scope_scan::get(s.var_mapping, ov);
+      m = scope_state::get(s.var_mapping, ov);
       deps_ready = true;
       for d in scope_fn::deps(f, ov) {
-        if !scope_scan::in_scope(s, d) {
+        if !scope_state::in_scope(s, d) {
           deps_ready = false;
         }
       }

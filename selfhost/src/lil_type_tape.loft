@@ -1,7 +1,6 @@
 // The tape of `introspect --show-types --trace`: the type after each step of an expression of the program's own file.
 // @F50
 // Read from what a telling elaboration kept of each node (`El.told`), so nothing is recorded in a run without it.
-use ir;
 use el;
 use report;
 use debug_log;

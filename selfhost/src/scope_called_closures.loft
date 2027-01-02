@@ -14,9 +14,9 @@
 use ir;
 use binds;
 use scope_fn;
-use scope_scan;
 use scope_closure_keep;
 use ir_pass_tree;
+use scope_state;
 
 // A place in the tree: the child numbers from the root down, each followed by a point, spans not
 // counted.  A block holds what starts with its own place.
@@ -129,11 +129,6 @@ fn edit_one(b: ir::Bundle, code: ir::Node, f: ir::Function, cx: Cx) -> vector<ir
     return [edit(code, s.node, Edit { kind: ADOPT, local: v, from: -1, arg: -1, adopt: cx.adopt, answer: ir::TyVoid })];
   }
   []
-}
-
-// Is `v` a closure's waiting local (`__fwait_N`)?
-pub fn waits(f: ir::Function, v: integer) -> boolean {
-  scope_fn::fn_label(f, v).starts_with("__fwait_")
 }
 
 // Do the blocks `path` lie in `outer`, the blocks around another node?
@@ -356,7 +351,7 @@ fn walk(b: ir::Bundle, f: ir::Function, cx: Cx, n0: ir::Node, at: text, w: Found
         return;
       }
     },
-    NdVar { n: v } => scope_scan::set_add(w.leaves, v),
+    NdVar { n: v } => scope_state::set_add(w.leaves, v),
     _ => {}
   }
   if generator_call(b, f, n) {
@@ -485,46 +480,5 @@ fn declare(n: ir::Node, at: text, wait: integer) -> ir::Node {
       rest = at[dot + 1..];
       ir_pass_tree::with_children(n, [for c in kids { if c#index == child { declare(c, rest, wait) } else { c } }])
     }
-  }
-}
-
-// The closure records whose closure a generator frame of this body takes, each with the backings
-// of what its build captures (`scope_closure_keep::builds_given`).
-pub fn given_builds(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_scan::VarList> {
-  adopt = scope_fn::def_nr(b, "OpCoroutineAdopt");
-  taken: vector<integer> = [];
-  takers(code, adopt, taken);
-  out: vector<scope_scan::VarList> = [];
-  for v in taken {
-    g = scope_closure_keep::builds_given(b, v, f, code, false);
-    if g.ok {
-      out += g.records;
-    }
-  }
-  out
-}
-
-fn takers(n: ir::Node, adopt: integer, out: vector<integer>) {
-  match n {
-    NdCall { def_nr, args } => if def_nr == adopt { out += [ir_pass_tree::var_of(args[1]!) ?? -1]; },
-    _ => {}
-  }
-  match n {
-    NdSpan { inner: sub } => { takers(sub, adopt, out); },
-    NdCall { args: kids } => for kid in kids { takers(kid, adopt, out); },
-    NdCallRef { args: kids } => for kid in kids { takers(kid, adopt, out); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { takers(kid, adopt, out); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { takers(kid, adopt, out); },
-    NdInsert { items: kids } => for kid in kids { takers(kid, adopt, out); },
-    NdTuple { items: kids } => for kid in kids { takers(kid, adopt, out); },
-    NdParallel { arms: kids } => for kid in kids { takers(kid, adopt, out); },
-    NdSet { inner: sub } => { takers(sub, adopt, out); },
-    NdReturn { inner: sub } => { takers(sub, adopt, out); },
-    NdDrop { inner: sub } => { takers(sub, adopt, out); },
-    NdYield { inner: sub } => { takers(sub, adopt, out); },
-    NdTuplePut { inner: sub } => { takers(sub, adopt, out); },
-    NdIf { cond: when, t: yes, f: no } => { takers(when, adopt, out); takers(yes, adopt, out); takers(no, adopt, out); },
-    NdIter { create: made, next: walked, init: start } => { takers(made, adopt, out); takers(walked, adopt, out); takers(start, adopt, out); },
-    _ => {}
   }
 }

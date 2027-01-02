@@ -5,17 +5,16 @@
 // What a tail reads as in the source, before it is lowered: the arms of a branch that can be
 // delivered, the parameters at its leaves, the last statement, a constant.  A part of
 // `el_ex_deliver`.
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
 use el_vars;
 use el_types;
 use el_length;
-use el_retpromo;
-use el_ex_tail_view;
 use el_walk;
 use binds;
+use el_ir_ask;
+use el_syntax_text;
 
 fn syn_is_projection(e: el::El, n: integer) -> boolean {
   if n < 0 { return false; }
@@ -33,8 +32,8 @@ fn syn_is_projection(e: el::El, n: integer) -> boolean {
 // Does a bind of `name` under `n` leave it viewing a part of something else: its first one read
 // off a projection, or any later one read off a part of a part?
 pub fn syn_bound_from_projection(e: el::El, n: integer, name: text) -> boolean {
-  av = el_retpromo::first_bind(e, n, name);
-  (av >= 0 && syn_is_projection(e, av)) || el_retpromo::bound_deeper(e, n, name)
+  av = el_syntax_text::first_bind(e, n, name);
+  (av >= 0 && syn_is_projection(e, av)) || el_syntax_text::bound_deeper(e, n, name)
 }
 
 pub fn count_syn_assigns(e: el::El, n: integer, name: text) -> integer {
@@ -124,11 +123,11 @@ fn syntax_deliverable_arm(e: el::El, vars: el_vars::Vars, n: integer) -> boolean
         };
       }
       // (`h!`, and an `h` a guard proved present, is the parameter `h` too.)
-      named = match e.p.nodes[el_retpromo::peel_postfix(e, t)] {
+      named = match e.p.nodes[el_syntax_text::peel_postfix(e, t)] {
         SName { name, member } => {
           v = el_vars::var(vars, name);
           cd = el::def_nr(e, name);
-          member == "" && ((v >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_types::base(el_vars::tp(vars, v)) is TyVector) || (v < 0 && cd >= 0 && el::def(e, cd).def_type == el::DT_CONSTANT))
+          member == "" && ((v >= 0 && vars.vars[v]!.argument && !el_ir_ask::hidden_param(e, vars, v) && el_types::base(el_vars::tp(vars, v)) is TyVector) || (v < 0 && cd >= 0 && el::def(e, cd).def_type == el::DT_CONSTANT))
         },
         _ => false
       };
@@ -158,7 +157,7 @@ fn syntax_value_call(e: el::El, vars: el_vars::Vars, f: integer?) -> boolean {
       }
     }
   }
-  if v < 0 && tp is TyVoid && exits_fill_the_buffer() {
+  if v < 0 && tp is TyVoid && el_ir_ask::exits_fill_the_buffer() {
     gd = el::named_fn(e, nm);
     if gd >= 0 {
       gdef = el::def(e, gd);
@@ -239,7 +238,7 @@ fn param_leaves_into(e: el::El, vars: el_vars::Vars, n: integer, out: vector<int
     SBlock { at: _ } => param_leaves_into(e, vars, tail_syntax(e, n), out),
     SName { name, member } => {
       v = el_vars::var(vars, name);
-      if member == "" && v >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) {
+      if member == "" && v >= 0 && vars.vars[v]!.argument && !el_ir_ask::hidden_param(e, vars, v) {
         if !out.contains(v) {
           out += [v];
         }
@@ -260,7 +259,7 @@ fn param_leaves_into(e: el::El, vars: el_vars::Vars, n: integer, out: vector<int
 }
 
 fn place_leaf_into(e: el::El, vars: el_vars::Vars, n: integer, out: vector<integer>) -> boolean {
-  pp = el_ex_tail_view::place_param(e, vars, n);
+  pp = el_ir_ask::place_param(e, vars, n);
   if pp < 0 {
     return false;
   }

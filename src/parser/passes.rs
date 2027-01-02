@@ -151,12 +151,19 @@ impl Parser {
         self.def_sandbox.clear();
         self.sandbox_unbounded_loops.clear();
         self.sandbox_raw_writes.clear();
+        self.sandbox_raw_changes.clear();
         self.sandbox_list_writes.clear();
         self.sandbox_links.clear();
+        self.sandbox_views.clear();
         self.sandbox_fn_refs.clear();
         self.declared_capabilities.clear();
         self.member_access.clear();
         self.sandbox_field_reads.clear();
+        self.sandbox_open_reads.clear();
+        self.sandbox_open_fields.clear();
+        self.sandbox_item_writes.clear();
+        self.upgrades_as_values.clear();
+        self.sandbox_lambda_forms.clear();
         self.sandbox_field_updates.clear();
         self.sandbox_field_appends.clear();
         self.last_field_target = None;
@@ -1325,7 +1332,8 @@ impl Parser {
         self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
         self.settle_list_returns();
-        // `settle_list_returns` is the last step here that changes what a return borrows (the two
+        self.settle_circle_returns();
+        // `settle_circle_returns` is the last step here that changes what a return borrows (the two
         // below widen locals and report), so this is what the final walk reads.
         self.data.note_swept_borrows();
         self.widen_late_call_joins();
@@ -3078,6 +3086,11 @@ impl Parser {
         self.declared_capabilities.clear();
         self.member_access.clear();
         self.sandbox_field_reads.clear();
+        self.sandbox_open_reads.clear();
+        self.sandbox_open_fields.clear();
+        self.sandbox_item_writes.clear();
+        self.upgrades_as_values.clear();
+        self.sandbox_lambda_forms.clear();
         self.sandbox_field_updates.clear();
         self.sandbox_field_appends.clear();
         self.last_field_target = None;

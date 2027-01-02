@@ -84,6 +84,7 @@ use cgen_scalar;
 use cgen_seen;
 use cgen_ask;
 use cgen_arg;
+use cgen_place;
 use cgen_epilogue;
 use cgen_refop;
 use cgen_seq;
@@ -868,6 +869,13 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       }
     }
   }
+  // A function of another file is handed every link as a store place, or none (`cgen_place`).
+  spilled = 0;
+  if places != 0 && native == "" && !cgen_seen::body_seen(x, w.index, d) {
+    all_places = cgen_place::form(x, d);
+    spilled = all_places ^ (all_places & places);
+    places = places | all_places;
+  }
   if vr_key < 0 && native == "" && places != 0 {
     ret = cgen_types::return_ctype(x.b.data.definitions[d]!, x.b.data.bodies[d]!, places) ?? ret;
   }
@@ -906,7 +914,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     // dropped argument, a bare null and a function literal are written elsewhere or not at all.
     // `defer`: an argument that may write is evaluated here, in order, never inside the call's
     // own expression — tuple arguments are read after it.
-    later_writes = defer && cgen_ask::may_write(x.b, a);
+    later_writes = (defer || spilled != 0) && cgen_ask::may_write(x.b, a);
     for j in i + 1..len(args) {
       plain_j = !linked[j]! && (trc.params >> j) & 1 == 0 && j != trc.dropped && j != vr_dropped && !is_tuple_param(vr_tps, j) && loop_shape::unspan(args[j]!) != NdNull && !(shapes[j]! == "fn" && function_literal(x.b, args[j]!) >= 0);
       if plain_j && cgen_ask::may_write(x.b, args[j]!) {
@@ -936,6 +944,36 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     if i < len(xs) && i != call_dropped && !is_tuple_param(vr_tps, i) {
       xs[i] = cgen_value::tuple_arg_address(w, args, i, xs[i]!, shapes[i]!, ind);
     }
+  }
+  // The variables beside a store place go as places too; `after` follows the call.
+  after: vector<text> = [];
+  to_address = "";
+  to_shape = "";
+  if spilled != 0 {
+    put: vector<cgen_place::Spilled> = [];
+    answer_at = cgen_place::answered(x, d);
+    for a in x.b.data.definitions[d]!.attributes {
+      i = a#index;
+      if i > 62 || spilled & (1 << i) == 0 {
+        continue;
+      }
+      place = temp(w, "ref");
+      if answer_at == i {
+        to_address = xs[i]!;
+        to_shape = shapes[i]!;
+      }
+      put += [cgen_place::Spilled { address: xs[i]!, tp: opt_names::peel_link(a.typedef[0]!), shape: shapes[i]!, place: place }];
+      xs[i] = place;
+    }
+    around = cgen_place::spill(temp(w, "ref"), put);
+    if around.why != "" {
+      refuse(w, around.why);
+      return none();
+    }
+    for l in around.before {
+      line(w, ind, l);
+    }
+    after = around.after;
   }
   if call_dropped >= 0 {
     xs.remove(call_dropped);
@@ -1057,6 +1095,9 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     }
     code = if w.vf && version_callee(x, w, d) || held_flag { fast } else { "({vflag} ? {fast} : {code})" };
   }
+  if len(after) > 0 {
+    return spilled_call(x, w, code, ret, after, to_address, to_shape, vr_key, if vr_key >= 0 { cgen_vr::forward_target(w, vr_marked_fwd, args, vr_dropped) } else { -1 }, ind);
+  }
   if fresh != "" {
     held_r = temp(w, "ref");
     return E { code: "({fresh} = loft_win_of(cx, {buffer_c}, {window}), {held_r} = {code}, loft_win_sync(cx, {fresh}), {held_r})", kind: K_REF };
@@ -1098,6 +1139,37 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     return held_value(w, held, "text");
   }
   E { code: code, kind: kind_of(ret), tup: if is_tuple(ret) || is_ptr(ret) { ret } else { "" } }
+}
+
+// The call `code` with the lines `after` it that read the handed-over variables back, and its
+// value: the address `to_address` where the call answers a link to one of them.
+fn spilled_call(x: Cx, w: W, code: text, ret: text, after: vector<text>, to_address: text, to_shape: text, vr_key: integer, fwd_buf: integer, ind: integer) -> E {
+  t = "";
+  if ret == "void" || ret == "" || to_address != "" {
+    line(w, ind, "{code};");
+  } else {
+    t = temp(w, ret);
+    if ret == "text" {
+      line(w, ind, "loft_text_free(cx, &{t});");
+    }
+    line(w, ind, "{t} = {code};");
+  }
+  for l in after {
+    line(w, ind, l);
+  }
+  if to_address != "" {
+    return E { code: to_address, kind: K_PTR, tup: "ptr({to_shape})" };
+  }
+  if t == "" {
+    return E { code: "(void) 0", kind: K_VOID };
+  }
+  if vr_key >= 0 && fwd_buf >= 0 {
+    return cgen_vr::forward(x, w, t, vr_key, fwd_buf, ind);
+  }
+  if ret == "text" {
+    return held_value(w, t, "text");
+  }
+  E { code: t, kind: kind_of(ret), tup: if is_tuple(ret) || is_ptr(ret) { ret } else { "" } }
 }
 
 // Is `d` a leaf the fast twin being written walked inline (its plan's callees)?
@@ -2728,39 +2800,6 @@ fn store_links_of(b: ir::Bundle, w: W, d: ir::Body, seed: vector<integer>) -> ve
   store
 }
 
-// `NarrowSlot::of_type`'s link ops: `get,set,min` for a narrow integer place of type `t`
-// (`NarrowIntKind::get_op`/`set_op`, the `min` its ops take), "" for the wide `integer`.
-fn narrow_link_ops(t: ir::TypeT) -> text {
-  nullable = t is TyOptional;
-  spec = match cgen_types::base(t) {
-    TyInteger { spec } => spec,
-    _ => return "",
-  };
-  codes = spec.max - spec.min + 1 + if nullable { 1 } else { 0 };
-  width = if spec.forced_size > 0 { spec.forced_size } else if codes <= 256 { 1 } else if codes <= 65536 { 2 } else { 8 };
-  if width >= 8 {
-    return "";
-  }
-  unsigned_wide = spec.min >= 0 && spec.max > 2147483647;
-  ops = if width == 1 {
-    if nullable { "OpGetByteNullable,OpSetByteNullable" } else { "OpGetByte,OpSetByte" }
-  } else if width == 2 {
-    if nullable { "OpGetShort,OpSetShort" } else { "OpGetShortFull,OpSetShortRaw" }
-  } else if width == 4 {
-    if unsigned_wide && nullable { "OpGetInt4Raw,OpSetInt4Raw" } else if unsigned_wide { "OpGetInt4Full,OpSetInt4Raw" } else { "OpGetInt4,OpSetInt4" }
-  } else {
-    "OpGetInt,OpSetInt"
-  };
-  // `takes_min`: the byte and short kinds; `usable_min` drops the bottom code of a signed
-  // range that fills its fixed width when the kind reserves one for null.
-  min = 0;
-  if width <= 2 {
-    reserves = nullable && ((spec.forced_size == 1 && spec.max - spec.min + 1 == 256) || (spec.forced_size == 2 && spec.max - spec.min + 1 == 65536));
-    min = if reserves && spec.min < 0 { spec.min + 1 } else { spec.min };
-  }
-  "{ops},{min}"
-}
-
 // `link_access`: the read (`value` null) or the write of store link `v`, as the operator the
 // bytecode uses through the link's `DbRef` — the place's own get or set, a narrow integer's
 // with its `min`, on `OpVarRef(v)`, the place itself.
@@ -2779,7 +2818,7 @@ fn link_access(x: Cx, w: W, v: integer, value: ir::Node?) -> ir::Node? {
   narrow = false;
   match cgen_types::base(tp) {
     TyInteger { spec } => {
-      nw = narrow_link_ops(tp);
+      nw = cgen_place::narrow_link_ops(tp);
       if nw != "" {
         parts = nw.split(',');
         narrow = true;

@@ -12,6 +12,7 @@ use el_triggers;
 use lil_release;
 use lil_trigger_map;
 use loft_version;
+use el_package_files;
 
 // The names of the file being read that no definition in reach answers.  Asked once: on a later
 // pass the builder's own library has defined it.
@@ -28,25 +29,25 @@ fn file_wants(e: el::El) -> el_triggers::Wanted {
 }
 
 fn package_name(dir: text) -> text {
-  el_def_package::toml_unquote(el_def_package::toml_raw("{dir}/loft.toml", "[package]", 0, "name"))
+  el_package_files::toml_unquote(el_package_files::toml_raw("{dir}/loft.toml", "[package]", 0, "name"))
 }
 
 // What the package in `dir` answers for; nothing unless its manifest opts in.
 fn surface_of(dir: text, name: text) -> el_triggers::Surface {
   toml = "{dir}/loft.toml";
-  if name == "" || !starts_with(el_def_package::toml_raw(toml, "[triggers]", 0, "enabled"), "true") {
+  if name == "" || !starts_with(el_package_files::toml_raw(toml, "[triggers]", 0, "enabled"), "true") {
     return el_triggers::Surface {};
   }
-  entry = el_def_package::toml_unquote(el_def_package::toml_raw(toml, "[library]", 0, "entry"));
+  entry = el_package_files::toml_unquote(el_package_files::toml_raw(toml, "[library]", 0, "entry"));
   f = if entry != "" { "{dir}/{entry}" } else { "{dir}/src/{name}.loft" };
-  el_triggers::derive(file(f).content() ?? "", el_def_package::toml_string_list(el_def_package::toml_raw(toml, "[triggers]", 0, "builders")))
+  el_triggers::derive(file(f).content() ?? "", el_def_package::toml_string_list(el_package_files::toml_raw(toml, "[triggers]", 0, "builders")))
 }
 
 fn first_package(dirs: vector<text>, dep: text) -> text {
   for l in dirs {
     entry = el_def_package::manifest_entry_in(l, dep);
     if entry != "" {
-      return el_def_package::package_root(entry);
+      return el_package_files::package_root(entry);
     }
   }
   ""
@@ -63,7 +64,7 @@ fn dependency_root(e: el::El, own: text, dep: text) -> text {
   by_path = el_def_package::path_dep_entry(own, dep);
   if by_path == "" {
     v = el_def_package::locked_version("{own}/loft.lock", dep);
-    pinned = "{el_def_package::registry_dir()}/{dep}-{v}";
+    pinned = "{el_package_files::registry_dir()}/{dep}-{v}";
     if v != "" && exists("{pinned}/loft.toml") {
       return pinned;
     }
@@ -73,21 +74,21 @@ fn dependency_root(e: el::El, own: text, dep: text) -> text {
     return hit;
   }
   if by_path != "" {
-    return el_def_package::package_root(by_path);
+    return el_package_files::package_root(by_path);
   }
   hit = first_package(library_dirs(e), dep);
   if hit != "" {
     return hit;
   }
   range = el_def_package::declared_range("{own}/loft.toml", dep);
-  published = starts_with("{el::place(own)}/", "{el::place(el_def_package::registry_dir())}/");
-  v = el_def_package::newest_cached(dep, el_def_package::cached_versions(dep), if range == "" { [] } else { [range] }, if published { el_def_package::range_floor(range) } else { "" });
-  if v == "" { "" } else { "{el_def_package::registry_dir()}/{dep}-{v}" }
+  published = starts_with("{el::place(own)}/", "{el::place(el_package_files::registry_dir())}/");
+  v = el_def_package::newest_cached(dep, el_package_files::cached_versions(dep), if range == "" { [] } else { [range] }, if published { el_def_package::range_floor(range) } else { "" });
+  if v == "" { "" } else { "{el_package_files::registry_dir()}/{dep}-{v}" }
 }
 
 // The two lists `use` searches after the declared copies, one step.
 fn library_dirs(e: el::El) -> vector<text> {
-  e.lib_dirs + el_def_package::search_dirs("LOFT_ELAB_LIB") + el_def_package::search_dirs("LOFT_LIB")
+  e.lib_dirs + el_package_files::search_dirs("LOFT_ELAB_LIB") + el_package_files::search_dirs("LOFT_LIB")
 }
 
 // Every package the directories hold: one itself, or each of its own that has a manifest.  A
@@ -95,7 +96,7 @@ fn library_dirs(e: el::El) -> vector<text> {
 fn packages_in(dirs: vector<text>) -> vector<text> {
   out: vector<text> = [];
   for l in dirs {
-    found = if exists("{l}/loft.toml") { [l] } else { [for ent in file(l).files() if !starts_with(el_def_package::file_name_of(ent.path), ".") && exists("{ent.path}/loft.toml") { ent.path }] };
+    found = if exists("{l}/loft.toml") { [l] } else { [for ent in file(l).files() if !starts_with(el_package_files::file_name_of(ent.path), ".") && exists("{ent.path}/loft.toml") { ent.path }] };
     for d in found {
       if !out.contains(d) {
         out += [d];
@@ -107,7 +108,7 @@ fn packages_in(dirs: vector<text>) -> vector<text> {
 
 // The providers near the file being read: its own package's, each package read once.
 fn read_packages(e: el::El) {
-  own = el_def_package::package_root(e.file);
+  own = el_package_files::package_root(e.file);
   for p in e.auto_use.packages {
     if p.root == own {
       e.auto_use.at = p#index;
@@ -145,7 +146,7 @@ fn read_catalogue(e: el::El) {
   }
   e.auto_use.catalogue_ready = true;
   running = loft_version::with_day(loft_version::LOFT_VERSION);
-  json = lil_trigger_map::current(el_def_package::registry_dir(), lil_release::Rules { running: running, prereleases: false });
+  json = lil_trigger_map::current(el_package_files::registry_dir(), lil_release::Rules { running: running, prereleases: false });
   if json != "" {
     e.auto_use.catalogue = el_triggers::from_sidecar(json);
   }

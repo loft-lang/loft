@@ -119,7 +119,7 @@ native can degrade (both in `src/main.rs::main`):
 |---|---|---|
 | **Library adoption** | a `use`d library with no fresh compiled unit, in an interpreted run | the library interprets, silently; `LOFT_TRACE_NATIVE_GATE=1` names it |
 | **Main-program `'native` block**: no compiler | no C compiler on a cache miss (@C102) | runs the program on the interpreter, saying why where native was asked for (`--native`) or in a source checkout, silently from a release |
-| **Main-program `'native` block**: a refusal | the C backend refuses the program | `--native` and `--ship` stop with the reason (exit 2): neither asked for an interpreted run, and `--ship --out` asked for a build; any other run interprets, saying why in a source checkout, silently from a release; a per-file build, which placed its libraries from their headers, runs the command again as a whole build (`LOFT_PER_FILE=0`), which answers as above |
+| **Main-program `'native` block**: a refusal | the C backend refuses the program | `--native` and `--ship` stop with the reason (exit 2): neither asked for an interpreted run, and `--ship --out` asked for a build; any other run interprets, saying why in a source checkout, silently from a release; a build file by file names the file too, and is never made whole in its place: `LOFT_PER_FILE=0` asks for that |
 
 `LOFT_C_REFUSE=<fn>` makes the C backend refuse the function of that name, so a guard of the
 refusal row holds a refusal a growing backend cannot take away

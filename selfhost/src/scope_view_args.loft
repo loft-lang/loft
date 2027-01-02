@@ -8,14 +8,14 @@
 
 use ir;
 use scope_fn;
-use scope_args;
+use scope_ask;
 use own;
 use opt_vr_disturb;
 
 pub fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {
   match arg { NdSpan { inner } => { return peel_stack_ref(b, inner); }, _ => {} }
   match arg {
-    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpCreateStack" && len(args) > 0 { scope_fn::unspan(args[0]!) } else { arg },
+    NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpCreateStack" && len(args) > 0 { scope_fn::unspan(args[0]!) } else { arg },
     _ => arg
   }
 }
@@ -159,7 +159,7 @@ pub fn tail(n: ir::Node) -> ir::Node {
 }
 
 pub fn is_stack_wrap(b: ir::Bundle, d: integer) -> boolean {
-  nm = scope_args::def_name(b, d);
+  nm = scope_ask::def_name(b, d);
   nm == "OpCreateStack" || nm == "OpVarRef"
 }
 
@@ -169,7 +169,7 @@ pub fn arg_target(b: ir::Bundle, arg: ir::Node) -> ir::Node {
   inner = scope_fn::unspan(tail(arg));
   match inner {
     NdCall { def_nr: gf, args: gargs } => {
-      if scope_args::def_name(b, gf) == "OpGetField" && len(gargs) > 1 && (match scope_fn::unspan(gargs[1]!) { NdInt { n } => n == 0, _ => false }) {
+      if scope_ask::def_name(b, gf) == "OpGetField" && len(gargs) > 1 && (match scope_fn::unspan(gargs[1]!) { NdInt { n } => n == 0, _ => false }) {
         cand = scope_fn::unspan(tail(gargs[0]!));
         match cand {
           NdCall { def_nr: cs } => if is_stack_wrap(b, cs) { inner = cand; },

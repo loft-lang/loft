@@ -10,13 +10,12 @@
 // that places a release.  Made a function ahead of those passes, it is released, hooked and given
 // slots as any other is.
 use ir;
-use own;
 use scope_fn;
 use scope_loop_names;
-use scope_capture_builds;
 use scope_by_index;
 use scope_pure_reuse;
 use ir_pass_tree;
+use scope_capture_life;
 
 // A buffer of the compiler's and the first value the parser gives it at the head of the body
 // (`__work_1 = ""`, `__ref_1 = null`), whatever statement uses it.
@@ -271,12 +270,12 @@ fn settle_locals(b: ir::Bundle, d: integer, frame: ir::Function, code: ir::Node)
 // Is one of the locals `of` of `vars` a closure record that keeps the local `name` of `frame`?
 fn any_keeps(b: ir::Bundle, frame: ir::Function, vars: ir::Function, of: vector<integer>, name: text) -> boolean {
   for w in of {
-    if !scope_capture_builds::is_record_local(vars, w) {
+    if !scope_capture_life::is_record_local(vars, w) {
       continue;
     }
     match scope_fn::base(scope_fn::tp(vars, w)) {
       TyReference { n: record } => {
-        if scope_capture_builds::capture_slot(b, frame, record, name) >= 0 || scope_capture_builds::capture_slot(b, frame, record, "{name}__clos") >= 0 {
+        if scope_capture_life::capture_slot(b, frame, record, name) >= 0 || scope_capture_life::capture_slot(b, frame, record, "{name}__clos") >= 0 {
           return true;
         }
       },

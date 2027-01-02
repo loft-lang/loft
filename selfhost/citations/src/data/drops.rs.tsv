@@ -33,3 +33,4 @@ port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_scan.loft
 port	selfhost/src/scope_staying_closures.loft
 port	selfhost/src/scope_tuple_members.loft
+port	selfhost/src/scope_state.loft

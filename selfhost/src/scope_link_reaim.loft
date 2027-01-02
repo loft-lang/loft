@@ -12,9 +12,9 @@
 use ir;
 use type_hooks;
 use scope_fn;
-use scope_args;
-use binds;
 use own;
+use scope_ask;
+use scope_state;
 
 pub const BLOCK_STRIDE = 100000;
 
@@ -108,11 +108,6 @@ pub struct Reaim {
   pub blk_reach: vector<integer> = [],
   // `Reaim::inserts` — each claim of an insert → the `#insert` block it opens.
   pub inserts: vector<InsertAt> = []
-}
-
-pub struct SeenCallee {
-  pub d: integer,
-  pub ok: boolean
 }
 
 pub struct FollowTarget {
@@ -364,7 +359,7 @@ fn insert_call(b: ir::Bundle, n: ir::Node) -> vector<ir::Node> {
       }
       match scope_fn::unspan(bl.operators[0]!) {
         NdSet { inner: claim } => match scope_fn::unspan(claim) {
-          NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpInsertVector" && len(args) == 4 { args } else { [] },
+          NdCall { def_nr: d, args } => if scope_ask::def_name(b, d) == "OpInsertVector" && len(args) == 4 { args } else { [] },
           _ => []
         },
         _ => []
@@ -379,7 +374,7 @@ fn insert_call(b: ir::Bundle, n: ir::Node) -> vector<ir::Node> {
 pub fn insert_claim_container(b: ir::Bundle, stmt: ir::Node) -> ir::Node? {
   match scope_fn::unspan(stmt) {
     NdSet { inner: claim } => match scope_fn::unspan(claim) {
-      NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpInsertVector" && len(args) == 4 { args[0]! } else { null },
+      NdCall { def_nr: d, args } => if scope_ask::def_name(b, d) == "OpInsertVector" && len(args) == 4 { args[0]! } else { null },
       _ => null
     },
     _ => null
@@ -464,7 +459,7 @@ fn collect_keyed_adds_ops(b: ir::Bundle, ops: vector<ir::Node>, kids: vector<IdT
     is_new_rec = false;
     match scope_fn::unspan(claim) {
       NdSet { var: sv, inner: rhs } => match scope_fn::unspan(rhs) {
-        NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpNewRecord" && len(args) > 0 {
+        NdCall { def_nr: d, args } => if scope_ask::def_name(b, d) == "OpNewRecord" && len(args) > 0 {
           elm = sv;
           c_node = args[0]!;
           is_new_rec = true;
@@ -487,7 +482,7 @@ fn collect_keyed_adds_ops(b: ir::Bundle, ops: vector<ir::Node>, kids: vector<IdT
       match scope_fn::unspan(o) {
         NdCall { def_nr: md, args: margs } => {
           matched_call = true;
-          mname = scope_args::def_name(b, md);
+          mname = scope_ask::def_name(b, md);
           ma = margs;
         },
         _ => {}
@@ -622,7 +617,7 @@ pub fn mentions(v: ir::Node, target: integer) -> boolean {
 pub fn literal_key_type(b: ir::Bundle, rhs: ir::Node) -> integer {
   match scope_fn::unspan(rhs) {
     NdCall { def_nr: d, args } => {
-      if scope_args::def_name(b, d) != "OpGetRecord" || len(args) < 4 {
+      if scope_ask::def_name(b, d) != "OpGetRecord" || len(args) < 4 {
         return -1;
       }
       tp = match scope_fn::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
@@ -684,7 +679,7 @@ fn pure_proj_step(b: ir::Bundle, v: ir::Node, elems: &integer) -> boolean {
     NdInt => true,
     NdLong => true,
     NdCall { def_nr: d, args } => {
-      nm = scope_args::def_name(b, d);
+      nm = scope_ask::def_name(b, d);
       if nm == "OpGetVector" || nm == "OpVectorRef" {
         elems += 1;
       } else if nm != "OpGetField" {
@@ -727,7 +722,7 @@ fn collect_written_vars(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
       for a in args {
         match scope_fn::unspan(a) {
           NdCall { def_nr: d, args: inner } => {
-            nm = scope_args::def_name(b, d);
+            nm = scope_ask::def_name(b, d);
             if (nm == "OpCreateStack" || nm == "OpVarRef") && len(inner) > 0 {
               match scope_fn::unspan(inner[0]!) {
                 NdVar { n: x } => if !out.contains(x) { out += [x]; },
@@ -1083,7 +1078,7 @@ pub fn follow_removal(r: Reaim, stmt_id: integer, link: integer, insert: boolean
 pub fn appends_only(b: ir::Bundle, stmt: ir::Node) -> boolean {
   match stmt {
     NdCall { def_nr: d } => {
-      nm = scope_args::def_name(b, d);
+      nm = scope_ask::def_name(b, d);
       if nm == "OpInsertVector" || nm == "OpFillKeyed" || nm == "OpHashAdd" || nm == "OpSetKeyed" {
         return false;
       }
@@ -1134,7 +1129,7 @@ fn collect_calls_in(b: ir::Bundle, f: ir::Function, n: ir::Node, calls: &vector<
   match n {
     NdCall { def_nr: c, args } => {
       // The buffer a function builds its own answer in holds nothing of the caller's yet.
-      own_buf_clear = scope_args::def_name(b, c) == "OpClearVector" && len(args) > 0 && match scope_fn::unspan(args[0]!) {
+      own_buf_clear = scope_ask::def_name(b, c) == "OpClearVector" && len(args) > 0 && match scope_fn::unspan(args[0]!) {
         NdVar { n: v } => scope_fn::is_argument(f, v) && scope_fn::is_compiler_generated(f, v),
         _ => false
       };
@@ -1165,18 +1160,18 @@ fn collect_calls_in(b: ir::Bundle, f: ir::Function, n: ir::Node, calls: &vector<
   }
 }
 
-fn put_seen(seen: &vector<SeenCallee>, d: integer, ok: boolean) {
+fn put_seen(seen: &vector<scope_state::SeenCallee>, d: integer, ok: boolean) {
   for s in seen {
     if s.d == d {
       seen[s#index].ok = ok;
       return;
     }
   }
-  seen += [SeenCallee { d: d, ok: ok }];
+  seen += [scope_state::SeenCallee { d: d, ok: ok }];
 }
 
 // callee_appends_only (@C193, @PLN236 C13 step 2)
-pub fn callee_appends_only(b: ir::Bundle, d: integer, seen: &vector<SeenCallee>) -> boolean {
+pub fn callee_appends_only(b: ir::Bundle, d: integer, seen: &vector<scope_state::SeenCallee>) -> boolean {
   if d < 0 || d >= len(b.data.definitions) {
     return false;
   }
@@ -1220,7 +1215,7 @@ pub fn callee_appends_only(b: ir::Bundle, d: integer, seen: &vector<SeenCallee>)
 pub fn removal_container(b: ir::Bundle, stmt: ir::Node) -> ir::Node? {
   match scope_fn::unspan(stmt) {
     NdDrop { inner } => match scope_fn::unspan(inner) {
-      NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpRemoveVector" && len(args) > 0 {
+      NdCall { def_nr: d, args } => if scope_ask::def_name(b, d) == "OpRemoveVector" && len(args) > 0 {
         args[0]!
       } else {
         null
@@ -1236,7 +1231,7 @@ pub fn removal_container(b: ir::Bundle, stmt: ir::Node) -> ir::Node? {
 pub fn removal_index(b: ir::Bundle, stmt: ir::Node) -> ir::Node? {
   match scope_fn::unspan(stmt) {
     NdDrop { inner } => match scope_fn::unspan(inner) {
-      NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpRemoveVector" && len(args) == 3 {
+      NdCall { def_nr: d, args } => if scope_ask::def_name(b, d) == "OpRemoveVector" && len(args) == 3 {
         args[2]!
       } else {
         null
@@ -1275,7 +1270,7 @@ fn no_place() -> LinkPlace {
 fn element_read(b: ir::Bundle, v: ir::Node) -> LinkPlace {
   match scope_fn::unspan(v) {
     NdCall { def_nr: d, args } => {
-      nm = scope_args::def_name(b, d);
+      nm = scope_ask::def_name(b, d);
       if nm == "OpGetVector" && len(args) == 3 {
         LinkPlace { ok: true, container: args[0]!, has_size: true, size: args[1]!, index: args[2]!, fields: [] }
       } else if nm == "OpVectorRef" && len(args) == 2 {
@@ -1301,7 +1296,7 @@ pub fn link_place(b: ir::Bundle, rhs: ir::Node) -> LinkPlace {
     next = ir::NdNull;
     step = false;
     match v {
-      NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpGetField" {
+      NdCall { def_nr: d, args } => if scope_ask::def_name(b, d) == "OpGetField" {
         if len(args) == 3 && (args[1]! is NdInt) && (args[2]! is NdInt) {
           rev += [FieldRead { pos: args[1]!, has_tp: true, tp: args[2]! }];
           next = scope_fn::unspan(args[0]!);

@@ -10,7 +10,6 @@ use ir;
 use binds;
 use diagnostics;
 use el;
-use el_ex_base;
 use el_ir;
 use el_place_follow::*;
 use el_place_sort;
@@ -19,7 +18,6 @@ use el_walk_effects;
 use el_walk_places;
 use el_walk_rec;
 use ir_pass_tree;
-use own;
 use per_file;
 use scope_acting_links;
 use scope_by_index;
@@ -28,6 +26,7 @@ use scope_held_places;
 use scope_tuple_slots;
 use scope_pure_reuse;
 use ir_keys;
+use el_ir_ask;
 
 // The index of an element that is gone: below every position from either end.
 const GONE = -2147483648;
@@ -2172,7 +2171,7 @@ pub fn past_link_call(e: el::El, f: &ir::Function, path: ir::Node, makes: boolea
   // The form takes the arguments the call had, and the path reads one of them again.
   alone = true;
   for a in el::def(e, call.def_nr).attributes {
-    if a#index != link.param && !el_ex_base::is_scalar(el_types::base(a.typedef[0] ?? ir::TyVoid)) {
+    if a#index != link.param && !el_ir_ask::is_scalar(el_types::base(a.typedef[0] ?? ir::TyVoid)) {
       alone = false;
     }
   }
@@ -2416,7 +2415,7 @@ fn answer_of(e: el::El, f: &ir::Function, n: ir::Node, x: Exits) -> ir::Node {
   for v in held {
     tp = el_types::base(el_walk_places::fn_var_tp(f, v));
     tp = match tp { TyRefVar { inner } => el_types::base(inner), _ => tp };
-    if !el_ex_base::is_scalar(tp) || v#index == 16 {
+    if !el_ir_ask::is_scalar(tp) || v#index == 16 {
       x.why = "a key that is no number";
       return n;
     }

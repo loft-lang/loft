@@ -19,10 +19,11 @@ use syntax::*;
 use el;
 use el_vars;
 use el_types;
-use el_ex_base;
-use el_dispatch;
 use el_length;
 use vp_census;
+use el_type_text;
+use el_ir_ask;
+use el_overloads;
 
 // `vp_census::on`: is the census asked for?
 pub fn on() -> boolean {
@@ -42,7 +43,7 @@ pub fn fn_name(e: el::El) -> text {
   }
   d = el::def(e, e.context);
   if d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC {
-    el_dispatch::original_name(d.name)
+    el_type_text::original_name(d.name)
   } else {
     d.name
   }
@@ -88,7 +89,7 @@ pub fn binder(e: el::El, vars: el_vars::Vars, v_in: integer) -> text {
         listed = true;
       }
     }
-    if !listed || el_ex_base::hidden_param(e, vars, v) {
+    if !listed || el_ir_ask::hidden_param(e, vars, v) {
       return "";
     }
     return if el_types::base(el_vars::tp(vars, v)) is TyRefVar { "linkparam" } else { "param" };
@@ -130,7 +131,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, op: text, target:
   } else {
     "assign:{b}:{if op == "=" { "set" } else { "compound" }}"
   };
-  report_var(e, vars, kind, v, el::pos_at(e, at), el_dispatch::source_type_name(e, el_vars::tp(vars, declared(vars, v))));
+  report_var(e, vars, kind, v, el::pos_at(e, at), el_overloads::source_type_name(e, el_vars::tp(vars, declared(vars, v))));
 }
 
 // The tuple destructuring's census (`(n, m) = (m, n)`): a member that names a binder is a `=`
@@ -147,7 +148,7 @@ pub fn member_assignment(e: el::El, vars: el_vars::Vars, at: integer, target: in
   if b == "" || b == "linkparam" {
     return;
   }
-  report_var(e, vars, "assign:{b}:set", v, el::pos_at(e, at), el_dispatch::source_type_name(e, el_vars::tp(vars, v)));
+  report_var(e, vars, "assign:{b}:set", v, el::pos_at(e, at), el_overloads::source_type_name(e, el_vars::tp(vars, v)));
 }
 
 // `parse_primary`'s census at an admitted `&` operand: a link made of a binder.
@@ -210,7 +211,7 @@ pub fn const_return(e: el::El) {
   if !d.returned_ref || !d.returned_const {
     return;
   }
-  report("return:const-amp", fn_name(e), "", d.position, el_dispatch::source_type_name(e, d.returned[0] ?? ir::TyVoid));
+  report("return:const-amp", fn_name(e), "", d.position, el_overloads::source_type_name(e, d.returned[0] ?? ir::TyVoid));
 }
 
 // `Parser::vp_binder_named`: the binder an enclosing name is, asked once a lambda is read — a
@@ -278,7 +279,7 @@ pub fn closure(e: el::El, vars: el_vars::Vars, d: integer, body: integer, caps: 
         }
         if b != "" {
           kind = "closure-{if sop == "=" { "assign" } else { "compound" }}:{b}";
-          report(kind, fn_name(e), nm, el::pos_at(e, sat), el_dispatch::source_type_name(e, el_vars::tp(vars, bv)));
+          report(kind, fn_name(e), nm, el::pos_at(e, sat), el_overloads::source_type_name(e, el_vars::tp(vars, bv)));
         }
       },
       _ => {}
@@ -292,7 +293,7 @@ pub fn closure(e: el::El, vars: el_vars::Vars, d: integer, body: integer, caps: 
     bv = -1;
     b = binder_named(e, vars, mc.name, bv);
     if b != "" {
-      report("closure-write:{b}", fn_name(e), mc.name, at, el_dispatch::source_type_name(e, el_vars::tp(vars, bv)));
+      report("closure-write:{b}", fn_name(e), mc.name, at, el_overloads::source_type_name(e, el_vars::tp(vars, bv)));
     }
   }
 }

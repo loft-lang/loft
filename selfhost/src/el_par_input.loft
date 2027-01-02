@@ -16,7 +16,7 @@ use ir;
 use el;
 use el_ir;
 use el_types;
-use el_ex_base;
+use el_field_places;
 use el_vars;
 use el_vp_census;
 use own;
@@ -24,7 +24,7 @@ use binds;
 use ir_pass_tree;
 use closure_frame;
 use scope_fn;
-use scope_args;
+use scope_ask;
 use scope_call_writes;
 use scope_par_writes;
 use scope_value_struct;
@@ -92,7 +92,7 @@ fn written_by_call(e: el::El, by: closure_frame::Builders, fr: closure_frame::Fr
   out: vector<integer> = [];
   match n {
     NdCall { def_nr, args } => {
-      name = scope_args::def_name(e.b, def_nr);
+      name = scope_ask::def_name(e.b, def_nr);
       if starts_with(name, "Op") {
         if len(args) > 0 && (scope_par_writes::op_writes_first_arg(name) || scope_value_struct::writes_its_first_argument(name)) {
           closure_frame::add_all(out, scope_call_writes::arg_roots(e.b, args[0]!));
@@ -144,7 +144,7 @@ fn written_by_given(e: el::El, by: closure_frame::Builders, fr: closure_frame::F
       }
       handed = args;
     },
-    NdCall { def_nr, args } => if !starts_with(scope_args::def_name(e.b, def_nr), "Op") {
+    NdCall { def_nr, args } => if !starts_with(scope_ask::def_name(e.b, def_nr), "Op") {
       takes: vector<closure_frame::Given> = [];
       for a in el::def(e, def_nr).attributes {
         if a#index < len(args) && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction {
@@ -397,7 +397,7 @@ fn named_type(e: el::El, fr: closure_frame::Frame, f: ir::Function, v: integer) 
   }
   rd = el::def(e, fr.def_nr).closure_record;
   for a in el::def(e, rd).attributes {
-    if el_ex_base::field_position(e, rd, a.name) == fr.captures[v - fr.count] {
+    if el_field_places::field_position(e, rd, a.name) == fr.captures[v - fr.count] {
       return (a.name, a.typedef[0] ?? ir::TyVoid);
     }
   }

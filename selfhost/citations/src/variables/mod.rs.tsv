@@ -22,6 +22,7 @@ port	selfhost/src/el_definitions.loft
 port	selfhost/src/header_write.loft
 port	selfhost/src/el_ex_bind.loft
 port	selfhost/src/el_rebind.loft
+port	selfhost/src/scope_state.loft
 registered	@FR-I-Remove	The port answers `x#remove` in its loop-attribute module, not in its variable table.	selfhost/src/el_ex_iter_attr.loft
 registered	loft#998	The port finds the loop `x#break` names where it lowers the loop attribute, not in its variable table.	selfhost/src/el_ex_null.loft
 registered	loft#1078	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -32,7 +33,6 @@ registered	loft#664	The port answers who owes a local's free in its expression p
 registered	@PLN114	The port lays out frame slots in its scope pass, which keeps the stack alignment.	selfhost/src/scope.loft
 registered	@I61	The port allocates stack slots in its scope pass.	selfhost/src/scope.loft
 registered	loft#1665	The port refuses a text payload view where it would be materialised ("view_walk::collect_views_to_materialise: a text payload view").	selfhost/src/scope_phase.loft
-registered	loft#1664	The port refuses a materialised group-member vector view ("scan::respelled_group_write: a materialised group-member vector view").	selfhost/src/scope_phase.loft
 registered	loft#666	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
 registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place_compound.loft
 registered	loft#1073	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.

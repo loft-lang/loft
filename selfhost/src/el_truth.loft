@@ -8,7 +8,6 @@
 // a slot declared `boolean`), never where an operator is built: the tests the elaborator makes
 // itself stay.  A value that is there is `true`, a zero, `""` and `[]` too (`@FR-E-Truthy-1`); the
 // table is LOFT_OPERATORS.md § Type-conversion rules, the prose LOFT.md § Conversions.
-use el_ex_base::*;
 use syntax::*;
 use ir;
 use el;
@@ -18,6 +17,9 @@ use el_types;
 use el_convert;
 use el_ex_null;
 use el_ex_binary;
+use el_type_text;
+use el_syntax_text;
+use el_expr::*;
 
 // Refuse `code`, of type `tp`, where the program reads it as a `boolean` and its type has no `?`.
 // `place` names the reader (`` `if` ``, "parameter 1 of `show`").  True when refused.
@@ -37,7 +39,7 @@ fn has_truth(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -> b
     return false;
   }
   read = el_types::peel_link(tp);
-  if el_types::link_nullable(tp) || is_nullable_wrapper(e, read) || read is TyBoolean || read is TyNull || read is TyNever || read is TyVoid || el_types::is_unknown(read) {
+  if el_types::link_nullable(tp) || el_types::is_nullable_wrapper(e, read) || read is TyBoolean || read is TyNull || read is TyNever || read is TyVoid || el_types::is_unknown(read) {
     return true;
   }
   bare = el_ir::unspan(code);
@@ -59,8 +61,8 @@ fn written_test(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -
   if el_types::is_unknown(b) || b is TyIterator {
     return WrittenTest { shown: "a list", cure: "`len({name}) > 0`" };
   }
-  shown = "a value of type `{el_convert::source_type_name(e, b)}`";
-  if b is TyVector || keyed_kind(b) {
+  shown = "a value of type `{el_type_text::source_type_name(e, b)}`";
+  if b is TyVector || el_types::keyed_kind(b) {
     return WrittenTest { shown: shown, cure: "`len({name}) > 0`" };
   }
   value = match b {
@@ -89,7 +91,7 @@ pub fn asks_presence(have: ir::TypeT, want: ir::TypeT) -> boolean {
 // Is a list, a keyed collection or a record stored where a `boolean` is declared?
 fn held_as_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
   hb = el_types::base(el_types::peel_link(have));
-  el_types::base(want) is TyBoolean && (hb is TyVector || keyed_kind(hb) || hb is TyReference || el_convert::struct_enum(hb))
+  el_types::base(want) is TyBoolean && (hb is TyVector || el_types::keyed_kind(hb) || hb is TyReference || el_types::struct_enum(hb))
 }
 
 // A list, a keyed collection or a record a function answers for its `boolean` result: whether it is
@@ -111,10 +113,10 @@ pub fn answered_flag(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::T
 // Whether that value is there, as its own null test asks it.
 pub fn presence(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::TypeT) -> ir::Node? {
   hb = el_types::base(el_types::peel_link(have));
-  if keyed_kind(hb) {
+  if el_types::keyed_kind(hb) {
     return el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [code])]);
   }
-  if el_convert::struct_enum(hb) {
+  if el_types::struct_enum(hb) {
     absent = el_ex_null::enum_null_test(e, vars, code, hb);
     return if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
   }
@@ -138,7 +140,7 @@ pub fn convert_joined(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::T
 // Where the last expression of block `n` starts, for a report on the value it answers.
 pub fn tail_start(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
-    SBlock { stmts } => if len(stmts) == 0 { e.at } else { el_ex_null::node_start(e, stmts[-1]!) },
-    _ => el_ex_null::node_start(e, n)
+    SBlock { stmts } => if len(stmts) == 0 { e.at } else { el_syntax_text::node_start(e, stmts[-1]!) },
+    _ => el_syntax_text::node_start(e, n)
   }
 }

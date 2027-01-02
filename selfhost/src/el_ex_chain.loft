@@ -20,15 +20,16 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_trace;
-use el_dispatch;
 use el_diag;
 use el_ex_call;
 use el_ex_cast;
 use el_ex_loop;
 use el_ex_member;
-use el_ex_null;
 use el_ex_parallel;
-use diagnostics;
+use el_expr::*;
+use el_type_text;
+use el_ir_ask;
+use el_overloads;
 
 // `Parser::collected_cursor`: the cursor of the stage `src` is, when `src` is the vector the
 // last `map` or `filter` collected and nothing has named it since.  Taking it empties the
@@ -163,7 +164,7 @@ fn collect_stage(e: el::El, vars: el_vars::Vars, name: text, at: integer, list: 
   e.chain_stage_tp = outer_tp;
   if v.code is NdNull || !(el_types::base(v.tp) is TyVector) {
     if len(e.diags.entries) == errors && len(e.refused) == refused {
-      el::diag_error(e, at, "{name}: the result of `{el_dispatch::source_type_name(e, out_elem)}` could not be collected into a vector");
+      el::diag_error(e, at, "{name}: the result of `{el_overloads::source_type_name(e, out_elem)}` could not be collected into a vector");
     }
     return ex(ir::NdNull, result);
   }
@@ -377,7 +378,7 @@ pub fn report_callback_writes(e: el::El) {
     if d < 0 || d >= len(e.b.data.definitions) {
       continue;
     }
-    // A function handed over as its value body (`el_ex_closure::value_body`) stands for the
+    // A function handed over as its value body (`el_function_names::value_body`) stands for the
     // function the program wrote: that one has the body to read, and the name.
     if starts_with(el::def(e, d).name, "__vb_") {
       origin = el::def_nr(e, el::def(e, d).name[5..]);
@@ -402,7 +403,7 @@ pub fn report_callback_writes(e: el::El) {
     }
     item = def.attributes[slot]!;
     it = el_types::peel_link(item.typedef[0] ?? ir::TyVoid);
-    heap = heap_def(el_types::base(it)) >= 0 || el_types::base(it) is TyVector || keyed_kind(it);
+    heap = el_ir_ask::heap_def(el_types::base(it)) >= 0 || el_types::base(it) is TyVector || el_types::keyed_kind(it);
     writes: vector<integer> = [];
     if !heap || item.value_const || !el_ex_parallel::callee_writes_param(e, d, slot, writes) {
       continue;
@@ -411,7 +412,7 @@ pub fn report_callback_writes(e: el::El) {
     if len([for dg in e.diags.entries if dg.code == "const-to-plain-parameter" && dg.line == pos.line && dg.file == pos.file { 1 }]) > 0 {
       continue;
     }
-    whose = if def.name.find("__lambda_") != null { "the callback" } else { "`{el_dispatch::original_name(def.name)}`" };
+    whose = if def.name.find("__lambda_") != null { "the callback" } else { "`{el_type_text::original_name(def.name)}`" };
     el::diag_error(e, s.at, "{s.taker}: {whose} writes its parameter `{item.name}` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = {item.name};`)");
   }
 }

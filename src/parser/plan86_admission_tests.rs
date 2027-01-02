@@ -113,6 +113,7 @@ fn viol_symbol(v: &CapViolation) -> u32 {
         | CapViolation::UntaggedSymbol { symbol, .. }
         | CapViolation::ExternalFfi { symbol, .. }
         | CapViolation::CBinding { symbol, .. } => *symbol,
+        CapViolation::OwnNative { from, .. } => *from,
     }
 }
 
@@ -1765,6 +1766,110 @@ fn field_append_gates_collection_grow() {
     );
 }
 
+/// `@FR-Cap-Read`, `@FR-Cap-Write`, `@FR-G-Type` — an instance of a generic type is that type at
+/// its arguments, so a right that is granted on a field of the template is granted on that field of
+/// every instance.
+#[test]
+fn a_grant_on_a_field_of_a_generic_type_holds_in_every_instance() {
+    const TYPES: &str = "capability game\n\
+        struct Bag<T> { item: T, secret: integer game#read game#update, items: vector<integer> game#append }\n\
+        struct Two<T, K> { item: T, other: K, secret: integer game#read game#update, items: vector<integer> game#append }\n";
+    for param in ["Bag<integer>", "Bag<text>", "Two<integer, text>"] {
+        for (rest, right) in [
+            ("integer { b.secret }", "read"),
+            ("text { \"{b}\" }", "read"),
+            ("integer { b.secret = 5; 1 }", "update"),
+            ("integer { b.items += [4]; 1 }", "append"),
+        ] {
+            let src = format!("{TYPES}fn f(b: {param}) -> {rest}\n");
+            let p = parse_admit_libs(&["fn:f"], &["code"], &[&format!("game#{right}")], &src);
+            assert!(
+                p.diagnostics.level() < crate::diagnostics::Level::Error,
+                "{src}: {:?}",
+                p.diagnostics.lines()
+            );
+            let errs = p.sandbox_admission_errors();
+            assert!(errs.is_empty(), "{src}: {errs:?}");
+        }
+    }
+}
+
+/// `@FR-Cap-Own` — a field that a pattern names is free to read in a value the function built.
+#[test]
+fn a_pattern_over_an_own_value_reads_no_host_field() {
+    for body in [
+        "if b is Some { secret } { secret } else { 0 }",
+        "if b is Some { secret: 2 } { 1 } else { 0 }",
+        "match b { Some { secret } => secret, None => 0 }",
+    ] {
+        let src = format!(
+            "capability game\nenum Opt {{ Some {{ secret: integer game#read }}, None }}\n\
+             fn f() -> integer {{ b: Opt = Some {{ secret: 2 }}; {body} }}\n"
+        );
+        let p = parse_admit_libs(&["fn:f"], &["code"], &[], &src);
+        let errs = p.sandbox_admission_errors();
+        assert!(errs.is_empty(), "{body}: {errs:?}");
+    }
+}
+
+/// The types of the tests on records that a function builds.
+const BEHIND: &str = "capability game\n\
+    struct Other { z: integer, zs: vector<integer>, sec: integer game#read }\n\
+    struct W { n: integer, m: integer = 0, r: reference<Other>, own: Other }\nstruct H { ws: hash<W[n]> }\n\
+    struct G<T> { v: T, r: reference<Other> }\nenum E { A { r: reference<Other> }, Nil }\n\
+    struct N { o: Other }\nfn lent(w: W) -> &Other { w.r }\n\
+    fn other() -> Other { Other { z: 5, zs: [], sec: 1 } }\n";
+
+/// `@FR-Cap-Own` — a function writes the record it built, what that holds, and the reference in it.
+#[test]
+fn a_built_record_is_written_in_its_own_places() {
+    let w = "w = W { n: 1, r: b, own: other() };";
+    let errors = |body: &str| {
+        let src = format!("{BEHIND}fn f(b: Other) {{ {w} {body} }}\n");
+        let p = parse_admit_libs(&["fn:f", "fn:lent", "fn:other"], &["code"], &[], &src);
+        assert!(
+            p.diagnostics.level() < crate::diagnostics::Level::Error,
+            "{body}: {:?}",
+            p.diagnostics.lines()
+        );
+        p.sandbox_admission_errors()
+    };
+    for own in [
+        "w.m = 9;",
+        "w.own.z = 9;",
+        "w.own.zs += [9];",
+        "q = &w.own; q.z = 9;",
+        "w.r = other();",
+        "ws = [w]; for x in ws { x.m = 9; }",
+        "q = lent(w); _ = q.z;",
+        "_ = w.r.z;",
+    ] {
+        assert!(errors(own).is_empty(), "{own}: {:?}", errors(own));
+    }
+}
+
+/// `@FR-Cap-Read`, `@FR-Cap-Own` — a record the function built from values of its own is read whole.
+#[test]
+fn a_built_record_is_read_whole() {
+    let errors = |body: &str| {
+        let src = format!("{BEHIND}fn f(b: Other) -> text {{ {body} }}\n");
+        let p = parse_admit_libs(&["fn:f", "fn:other"], &["code"], &[], &src);
+        assert!(
+            p.diagnostics.level() < crate::diagnostics::Level::Error,
+            "{body}: {:?}",
+            p.diagnostics.lines()
+        );
+        p.sandbox_admission_errors()
+    };
+    for body in [
+        "w = Other { z: 1, zs: [], sec: 2 }; \"{w}\"",
+        "w = Other { z: b.z, zs: b.zs, sec: 2 }; \"{w} {w.sec}\"",
+        "w = N { o: b }; \"{w.o.z}\"",
+    ] {
+        assert!(errors(body).is_empty(), "{body}: {:?}", errors(body));
+    }
+}
+
 /// @PLN86 §7.2 (F7) — a parameter the host pinned with `…#default` is forced to its
 /// default unless the modder holds the lock: omitting the argument (`spawn("g")`) is
 /// free, but OVERRIDING it (`spawn("g", 5)`) needs `spawn.count#default` granted.
@@ -2142,6 +2247,193 @@ fn a_function_the_compiler_wrote_is_judged_by_what_it_reaches() {
         assert_eq!(admit(&field("len(\"{now()}ab\")")), ["n_now"]);
         assert_eq!(admit(&field("len(\"{stamp(1)}ab\")")), ["n_stamp"]);
     }
+}
+
+/// The programs of the test below, each with its own kind of form.
+mod forms {
+    pub const FIRST: &str = "fn first<T>(ts: vector<T>) -> integer { len(ts) }\n\
+         fn go() -> integer { first([1, 2]) + first([\"a\"]) }\n";
+    pub const KEYED: &str = "interface Keyed { fn key(self: Self) -> integer }\nstruct W { n: integer }\n\
+         fn key(self: W) -> integer { self.n }\nfn ask<T: Keyed>(x: T) -> integer { x.key() }\n\
+         fn go() -> integer { ask(W { n: 7 }) }\n";
+    pub const NESTED: &str = "fn inner<T>(ts: vector<T>) -> integer { len(ts) }\n\
+         fn outer<T>(ts: vector<T>) -> integer { inner(ts) + 1 }\nfn go() -> integer { outer([\"a\"]) }\n";
+    pub const LAMBDA: &str = "fn twice<T>(ts: vector<T>) -> integer { f = fn(n: integer) -> integer { n * len(ts) }; f(2) }\n\
+         fn go() -> integer { twice([1, 2, 3]) }\n";
+    pub const CLOCK: &str = "fn twice<T>(ts: vector<T>) -> integer { f = fn(n: integer) -> integer { now() * len(ts) }; f(2) }\n\
+         fn go() -> integer { twice([1, 2, 3]) }\n";
+    pub const SHOW: &str = "capability game\nstruct Host { open: integer, secret: integer game#read }\n\
+         fn show<T: Printable>(x: T) -> text { \"{x}\" }\nfn go(h: Host) -> text { show(h) }\n";
+    pub const SAME: &str = "capability game\nstruct Host { open: integer, secret: integer game#read }\n\
+         fn same<T: Equatable>(x: T, y: T) -> boolean { x == y }\n\
+         fn go(h: Host, k: Host) -> boolean { same(h, k) }\n";
+    pub const PUT: &str = "struct W { n: integer }\nfn put<T>(v: &vector<T>, x: T) { v[0] = x; }\n\
+         fn go(v: &vector<W>) { put(v, W { n: 9 }); }\n";
+    pub const DOWN: &str = "fn down<T>(ts: vector<T>, n: integer) -> integer { if n == 0 { 0 } else { down(ts, n - 1) } }\n\
+         fn go() -> integer { down([1], 3) }\n";
+    pub const SIZE: &str = "enum Shape { Box { w: integer }, Dot { r: integer } }\n\
+         fn size(self: Box) -> integer { self.w }\nfn size(self: Dot) -> integer { self.r }\n\
+         fn go(s: Shape) -> integer { s.size() }\n";
+    pub const MEET: &str = "enum Shape { Box { w: integer }, Dot { r: integer } }\n\
+         fn meet(a: Box, b: Dot) -> integer { a.w + b.r }\nfn meet(a: Dot, b: Box) -> integer { a.r - b.w }\n\
+         fn meet(a: Shape, b: Shape) -> integer { if a == b { 1 } else { 0 } }\n\
+         fn go(s: Shape, t: Shape) -> integer { meet(s, t) }\n";
+    pub const DEFAULT: &str = "interface Named { fn nm(self: Self) -> text\n\
+         fn hi(self: Self) -> text { \"hi {self.nm()}\" } }\nstruct W { n: integer }\n\
+         fn nm(self: W) -> text { \"w{self.n}\" }\nfn greet<T: Named>(x: T) -> text { x.hi() }\n\
+         fn go() -> text { greet(W { n: 7 }) }\n";
+}
+
+/// `@FR-G-Mono`, `@FR-Disp-Trigger`, `@FR-Cap-Call` — a policy that names a generic function, or a
+/// function several variants or overloads have, covers the form that is called; each form is judged
+/// by what it does, and one whose source is not named stays refused.
+#[test]
+fn a_designation_covers_every_form_of_what_it_names() {
+    use forms::*;
+    let timed = DEFAULT.replace("hi {self.nm()}", "hi {now()}");
+    let late = SIZE.replace("{ self.r }", "{ now() }");
+    let rows: &[(&str, &[&str], &[&str], &str, usize)] = &[
+        ("template", &["fn:go", "fn:first"], &[], FIRST, 0),
+        ("template, not named", &["fn:go"], &[], FIRST, 2),
+        ("bound", &["fn:go", "fn:ask", "fn:key"], &[], KEYED, 0),
+        (
+            "bound's method, not named",
+            &["fn:go", "fn:ask"],
+            &[],
+            KEYED,
+            1,
+        ),
+        ("nested", &["fn:go", "fn:outer", "fn:inner"], &[], NESTED, 0),
+        ("nested, not named", &["fn:go", "fn:outer"], &[], NESTED, 1),
+        ("lambda", &["fn:go", "fn:twice"], &[], LAMBDA, 0),
+        ("lambda, gated", &["fn:go", "fn:twice"], &[], CLOCK, 1),
+        (
+            "lambda, granted",
+            &["fn:go", "fn:twice"],
+            &["time#read"],
+            CLOCK,
+            0,
+        ),
+        ("printed whole", &["fn:go", "fn:show"], &[], SHOW, 1),
+        (
+            "printed whole, granted",
+            &["fn:go", "fn:show"],
+            &["game#read"],
+            SHOW,
+            0,
+        ),
+        ("compared whole", &["fn:go", "fn:same"], &[], SAME, 1),
+        (
+            "compared whole, granted",
+            &["fn:go", "fn:same"],
+            &["game#read"],
+            SAME,
+            0,
+        ),
+        ("raw write", &["fn:go", "fn:put"], &[], PUT, 1),
+        (
+            "default",
+            &["fn:go", "fn:greet", "fn:nm", "fn:hi"],
+            &[],
+            DEFAULT,
+            0,
+        ),
+        (
+            "default, not named",
+            &["fn:go", "fn:greet", "fn:nm"],
+            &[],
+            DEFAULT,
+            1,
+        ),
+        (
+            "default, gated",
+            &["fn:go", "fn:greet", "fn:hi"],
+            &[],
+            &timed,
+            1,
+        ),
+        ("recursion", &["fn:go", "fn:down"], &[], DOWN, 1),
+        ("variants", &["fn:go", "fn:size"], &[], SIZE, 0),
+        ("variants, not named", &["fn:go"], &[], SIZE, 1),
+        ("one variant, gated", &["fn:go", "fn:size"], &[], &late, 1),
+        ("overloads", &["fn:go", "fn:meet"], &[], MEET, 0),
+        ("overloads, not named", &["fn:go"], &[], MEET, 1),
+    ];
+    for (what, names, caps, src, refusals) in rows {
+        let p = parse_admit(names, caps, src);
+        assert!(
+            p.diagnostics.level() < crate::diagnostics::Level::Error,
+            "{what} did not parse: {:?}",
+            p.diagnostics.lines()
+        );
+        let errs = p.sandbox_admission_errors();
+        assert_eq!(errs.len(), *refusals, "{what}: {errs:?}");
+        assert!(
+            errs.iter()
+                .all(|e| !e.contains("`i_") && !e.contains("__dyn_")),
+            "{what} names what nobody wrote: {errs:?}"
+        );
+    }
+}
+
+/// `@FR-Cap-Own`, `@FR-Cap-Write`, `@FR-L-Upgrade-Routine` — a designated `upgrade` routine writes the
+/// record it fills, and no other.
+#[test]
+fn an_upgrade_routine_writes_the_record_it_fills_alone() {
+    let program = |body: &str, more: &str| {
+        format!(
+            "struct Pt {{ x: integer }}\n\
+             struct Item {{ id: integer, n: integer, pt: Pt, tags: vector<integer> }}\n\
+             struct Items {{ list: vector<Item> }}\nstruct Old {{ label: text }}\n\
+             fn upgrade(from: Release, old: Old, item: Item) {{ {body} }}\n{more}\
+             fn load_all(r: Items) -> boolean {{ store_load(r, \"a.store\") }}\n"
+        )
+    };
+    let refusals = |names: &[&str], caps: &[&str], src: &str| {
+        let p = parse_admit(names, caps, src);
+        assert!(
+            p.diagnostics.level() < crate::diagnostics::Level::Error,
+            "did not parse: {src}{:?}",
+            p.diagnostics.lines()
+        );
+        p.sandbox_admission_errors()
+    };
+    let named = &["fn:load_all", "fn:upgrade", "fn:fill"][..];
+    let read = &["fs#read"][..];
+    for body in [
+        "item.n = len(old.label) + from.major;",
+        "item.n += 1;",
+        "item.pt.x = 1;",
+        "item.pt = Pt { x: 1 };",
+        "item.tags += [1];",
+        "item.tags += [1]; item.tags[0] = 2;",
+        "item.tags.sort();",
+        "for t in item.tags { if t == 9 { t#remove; } }",
+        "l = &item.n; l = 1;",
+        "p = &item.pt; p.x = 1;",
+    ] {
+        let errs = refusals(named, read, &program(body, ""));
+        assert!(errs.is_empty(), "{body}: {errs:?}");
+    }
+    let fill = "fn fill(x: Item) { x.n = 1; }\n";
+    let by = "fn by(x: Item) { upgrade(Release { major: 1, minor: 0, patch: 0 }, Old { label: \"\" }, x); }\n";
+    let value = "fn by(x: Item) { f = upgrade; f(Release { major: 1, minor: 0, patch: 0 }, Old { label: \"\" }, x); }\n";
+    let other = "fn upgrade(x: Item) { x.n = 1; }\n";
+    for (body, more) in [
+        ("old.label = \"x\";", ""),
+        ("from.major = 3;", ""),
+        ("fill(item);", fill),
+        ("item.n = now();", ""),
+        ("item.n = 1;", by),
+        ("item.n = 1;", value),
+        ("item.n = 1;", other),
+    ] {
+        let errs = refusals(named, read, &program(body, more));
+        assert_eq!(errs.len(), 1, "{body} {more}: {errs:?}");
+    }
+    let one = program("item.n = 1;", "");
+    assert_eq!(refusals(&["fn:load_all"], read, &one).len(), 1, "not named");
+    assert_eq!(refusals(named, &[], &one).len(), 1, "no grant for the load");
 }
 
 /// `@FR-Cap-Safe` — a load whose defaults are constant or only compute needs `fs#read` alone, whatever

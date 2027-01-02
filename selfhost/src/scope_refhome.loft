@@ -17,6 +17,7 @@ use type_hooks;
 use binds;
 use opt_length;
 use scope_place_result;
+use scope_ask;
 
 const ARM_IDS = 1000000000;
 
@@ -50,8 +51,21 @@ struct RefEvac {
   home: integer,
   owners: vector<integer>,
   tp: integer,
+  // The holder is an answer of the function: of those, one leaves and the others end.
+  answer: boolean,
   refusal_line: integer,
   refusal_msg: text
+}
+
+// A record that ends together with its holder and can be built in the holder's store: used when the
+// holder leaves the function (`leaving_with`).
+struct RefBeside {
+  holder: integer,
+  field: text,
+  site: integer,
+  home: integer,
+  call_idx: integer,
+  call_kt: integer
 }
 
 struct RefHold {
@@ -177,6 +191,11 @@ pub struct RefWalk {
   hoists: vector<RefHoist>,
   places: vector<RefPlaceOwn>,
   evacs: vector<RefEvac>,
+  // The records that end beside their holder, and of those that were placed the holder and the home,
+  // for another exit that answers the same holder.
+  beside: vector<RefBeside>,
+  placed_holder: vector<integer>,
+  placed_home: vector<integer>,
   site_ord: integer,
   // The copies walked so far (`copy_node`), and the one being walked that replaces a whole variable
   // or a fixed place of one (-1 none), for `read_once_ended`.
@@ -247,6 +266,9 @@ fn new_walk(b: ir::Bundle) -> RefWalk {
     hoists: [],
     places: [],
     evacs: [],
+    beside: [],
+    placed_holder: [],
+    placed_home: [],
     site_ord: 0,
     copy_ord: 0,
     copying: -1,
@@ -312,6 +334,9 @@ fn walk_function(b: ir::Bundle, w: RefWalk, d_nr: integer, code: ir::Node) {
   w.hoists = [];
   w.places = [];
   w.evacs = [];
+  w.beside = [];
+  w.placed_holder = [];
+  w.placed_home = [];
   w.site_ord = 0;
   w.copy_ord = 0;
   w.copying = -1;
@@ -528,9 +553,11 @@ pub fn reshape_function_homes(b: ir::Bundle, w: RefWalk, d_nr: integer, code: ir
       kept_places += [adj_p];
     }
   }
-  // `one_holder_per_copied_home`: every `Evac` of one `home` must share `holder`.
+  // `one_holder_per_copied_home`: every `Evac` of one `home` must share `holder`.  Two answers of the
+  // function are no conflict: an exit hands up one of them.
   ev_homes: vector<integer> = [];
   ev_holders: vector<integer> = [];
+  ev_answers: vector<boolean> = [];
   conflicted_ev: vector<integer> = [];
   for ev in w.evacs {
     ei0 = -1;
@@ -542,7 +569,8 @@ pub fn reshape_function_homes(b: ir::Bundle, w: RefWalk, d_nr: integer, code: ir
     if ei0 < 0 {
       ev_homes += [ev.home];
       ev_holders += [ev.holder];
-    } else if ev_holders[ei0]! != ev.holder && !conflicted_ev.contains(ev.home) {
+      ev_answers += [ev.answer];
+    } else if ev_holders[ei0]! != ev.holder && !(ev_answers[ei0]! && ev.answer) && !conflicted_ev.contains(ev.home) {
       conflicted_ev += [ev.home];
     }
   }
@@ -1130,6 +1158,14 @@ fn walk_ref_node(b: ir::Bundle, w: RefWalk, code: ir::Node) {
       walk_ref_node(b, w, t);
       w.pos_b = w.pos_b[0..len(w.pos_b) - 1];
       w.pos_s = w.pos_s[0..len(w.pos_s) - 1];
+      // After the choice a holder may hold what either arm left it: a value given anew in the second arm
+      // (a choice of literals fills one temporary) drops only its own.
+      left_var: vector<integer> = [];
+      left: vector<RefHold> = [];
+      if !scope_ask::expr_ends_in_return(t) {
+        left_var = w.holds_var;
+        left = w.holds_list;
+      }
       a2 = w.next_arm;
       w.next_arm -= 1;
       w.pos_b += [a2];
@@ -1137,6 +1173,19 @@ fn walk_ref_node(b: ir::Bundle, w: RefWalk, code: ir::Node) {
       walk_ref_node(b, w, el_arm);
       w.pos_b = w.pos_b[0..len(w.pos_b) - 1];
       w.pos_s = w.pos_s[0..len(w.pos_s) - 1];
+      for lv in left_var {
+        was = left[lv#index]!;
+        known = false;
+        for hv in w.holds_var {
+          if !known && hv == lv && hold_same(w.holds_list[hv#index]!, was) {
+            known = true;
+          }
+        }
+        if !known {
+          w.holds_var += [lv];
+          w.holds_list += [was];
+        }
+      }
       return;
     },
     NdSet { var: sv, inner } => {
@@ -2937,6 +2986,32 @@ fn owned_record_var(f: ir::Function, v: integer) -> boolean {
   }
 }
 
+// Does `v` keep the store of its first value: one write of it as a whole, or, for a temporary of the
+// compiler, which each use fills anew, mints only?
+fn given_once(b: ir::Bundle, w: RefWalk, f: ir::Function, v: integer) -> boolean {
+  counts = [0, 0];
+  only_literal_mints_in(b, b.data.bodies[w.d_nr]!.code[0] ?? ir::NdNull, v, counts);
+  counts[0]! + counts[1]! == 1 || (ref_hidden(f, v) && counts[1]! == 0)
+}
+
+// `hold`'s record ends with its holder `h`, so nothing moves it here.  Where `h` owns a record it was given
+// once, note how the record is built in that store instead.
+fn note_beside(b: ir::Bundle, w: RefWalk, f: ir::Function, h: integer, hold: RefHold) {
+  if w.cur_site < 0 || !ref_hidden(f, hold.home) || !(w.cur_lit || w.cur_call_idx >= 0) {
+    return;
+  }
+  if f.variables[h]!.argument || !owned_record_var(f, h) || !given_once(b, w, f, h) {
+    return;
+  }
+  for n in w.beside {
+    if n.holder == h && n.site == w.cur_site {
+      return;
+    }
+  }
+  w.beside += [RefBeside { holder: h, field: hold.field, site: w.cur_site, home: hold.home, call_idx: w.cur_call_idx, call_kt: w.cur_call_kt }];
+}
+
+// How often a literal mints `v` (`counts[0]`), and how often anything else writes it as a whole.
 fn only_literal_mints_in(b: ir::Bundle, n: ir::Node, v: integer, counts: vector<integer>) {
   u = el_ir::unspan(n);
   match u {
@@ -2945,12 +3020,12 @@ fn only_literal_mints_in(b: ir::Bundle, n: ir::Node, v: integer, counts: vector<
       if nm == "OpDatabase" && len(args) > 0 && el_ir::unspan(args[0]!) == (ir::NdVar { n: v }) {
         counts[0] = counts[0]! + 1;
       } else if (nm == "OpCopyRecord" || nm == "OpMoveRecord") && len(args) > 1 && el_ir::unspan(args[1]!) == (ir::NdVar { n: v }) {
-        counts[1] = 1;
+        counts[1] = counts[1]! + 1;
       }
     },
     NdSet { var: sv, inner } => {
       if sv == v && !(el_ir::unspan(inner) is NdNull) {
-        counts[1] = 1;
+        counts[1] = counts[1]! + 1;
       }
     },
     _ => {}
@@ -3439,22 +3514,9 @@ fn value_arms(value: ir::Node) -> vector<ir::Node> {
 fn walk_answer(b: ir::Bundle, w: RefWalk, value: ir::Node) {
   def = &b.data.definitions[w.d_nr]!;
   def_body = &b.data.bodies[w.d_nr]!;
-  slot = binds::hidden_return_buffer_attr(def) ?? -1;
-  if slot < 0 || !own::type_holds_stored_ref(b, def.returned[0] ?? ir::TyVoid) {
-    return;
-  }
   f = def_body.variables;
-  buffer = -1;
-  pos = 0;
-  for x in f.variables {
-    if x.argument {
-      if pos == slot {
-        buffer = x#index;
-      }
-      pos += 1;
-    }
-  }
-  if buffer < 0 {
+  buffer = answer_buffer(b, w, f);
+  if buffer < 0 || !own::type_holds_stored_ref(b, def.returned[0] ?? ir::TyVoid) {
     return;
   }
   yielded: vector<ir::Node> = [];
@@ -3468,12 +3530,12 @@ fn walk_answer(b: ir::Bundle, w: RefWalk, value: ir::Node) {
       for a in el_kept_answers::answered_args(b, v) {
         s = copy_source(b, f, a);
         if s >= 0 {
-          holds += leaving_with(w, f, s, buffer);
+          holds += leaving_with(b, w, f, s, buffer);
         }
       }
       s = copy_source(b, f, v);
       if s >= 0 {
-        holds += leaving_with(w, f, s, buffer);
+        holds += leaving_with(b, w, f, s, buffer);
       }
       for h in holds {
         holds[h#index].at_var = -1;
@@ -3487,8 +3549,9 @@ fn walk_answer(b: ir::Bundle, w: RefWalk, value: ir::Node) {
 
 // The references a local `s` takes out of the function.  A parameter's are its caller's, who reads
 // them off the dependencies of the answer; and a record that lies in what leaves
-// (`t.first = t.items[0]`, `t` answered), or is kept in its store, goes with it.
-fn leaving_with(w: RefWalk, f: ir::Function, s: integer, buffer: integer) -> vector<RefHold> {
+// (`t.first = t.items[0]`, `t` answered), or is kept in its store, goes with it.  A record that only ends
+// beside `s` (`Bag { doc: Doc { .. } }`) is built in the store of `s`, to go with it too.
+fn leaving_with(b: ir::Bundle, w: RefWalk, f: ir::Function, s: integer, buffer: integer) -> vector<RefHold> {
   vars: vector<integer> = [];
   if ref_chain(w, f, s, vars) < 0 {
     return [];
@@ -3501,7 +3564,85 @@ fn leaving_with(w: RefWalk, f: ir::Function, s: integer, buffer: integer) -> vec
       out += [h];
     }
   }
-  out
+  // Every one noted, not only what `s` names last: the arms of a choice fill one temporary.
+  for n in w.beside {
+    if n.holder == s {
+      w.placed_holder += [s];
+      w.placed_home += [n.home];
+      w.places += [RefPlaceOwn { site: n.site, home: n.home, host: s, own: false, call_idx: n.call_idx, call_kt: n.call_kt, lasts: [], refusal_line: 0, refusal_msg: "" }];
+      holds_itself(w, f, buffer, n.field, false);
+    }
+  }
+  w.beside = [for n in w.beside if n.holder != s { n }];
+  left: vector<RefHold> = [];
+  for h in out {
+    one = h;
+    placed = false;
+    for ph in w.placed_holder {
+      if ph == s && w.placed_home[ph#index]! == one.home {
+        placed = true;
+      }
+    }
+    if placed {
+      continue;
+    }
+    if one.param == buffer && s != buffer && owned_record_var(f, s) {
+      // The buffer is a local's own record here, and ends where `s` is answered instead.
+      one.param = -1;
+      one.home_path = [0];
+    }
+    if evacuate(b, w, f, s, one, true, false) {
+      msg = outlive_message(w, f, CarryCtx { h: buffer, caller: true, param: buffer, p: [], via: "", direct: false }, one);
+      w.evacs[len(w.evacs) - 1].refusal_msg = msg;
+      holds_itself(w, f, buffer, one.field, false);
+      continue;
+    }
+    left += [one];
+  }
+  left
+}
+
+// `Walk::evacuate`: the record of a named local that `hold` names is copied into its holder's store ahead of
+// the free of its own, and the reference re-pointed at the copy; whether it can be.  A local that `leaves` the
+// function with its store takes the record along the same way.
+fn evacuate(b: ir::Bundle, w: RefWalk, f: ir::Function, h: integer, hold: RefHold, leaves: boolean, reassigned: boolean) -> boolean {
+  holder = hold.at_var;
+  if holder < 0 || ref_hidden(f, hold.home) || hold.target < 0 || !tree_no_stored_refs(b, hold.target, []) {
+    return false;
+  }
+  goes = leaves && holder == h && owned_record_var(f, holder) && given_once(b, w, f, holder);
+  if !(f.variables[holder]!.argument || goes || (holder == h && !ref_hidden(f, holder) && owned_record_var(f, holder) && (reassigned || w.copies[hold.home]!))) {
+    return false;
+  }
+  ech: vector<integer> = [];
+  if ref_chain(w, f, hold.home, ech) != 0 {
+    return false;
+  }
+  // An answer taken over is the home's own, also where the callee may answer an argument instead.
+  owners = [for cv in ech if hold.own && cv == hold.home || len(el_types::deps(f.variables[cv]!.type_def[0] ?? ir::TyVoid)) == 0 || w.copies[cv]! { cv }];
+  if len(owners) == 0 {
+    return false;
+  }
+  w.evacs += [RefEvac { holder: holder, fld: hold.at_off, home: hold.home, owners: owners, tp: hold.target, answer: leaves || holder == answer_buffer(b, w, f), refusal_line: w.cur_line, refusal_msg: "" }];
+  true
+}
+
+// The variable of the hidden buffer the function's answer is delivered in, -1 where it has none.
+fn answer_buffer(b: ir::Bundle, w: RefWalk, f: ir::Function) -> integer {
+  slot = binds::hidden_return_buffer_attr(b.data.definitions[w.d_nr]!) ?? -1;
+  if slot < 0 {
+    return -1;
+  }
+  pos = 0;
+  for x in f.variables {
+    if x.argument {
+      if pos == slot {
+        return x#index;
+      }
+      pos += 1;
+    }
+  }
+  -1
 }
 
 fn lies_in(w: RefWalk, f: ir::Function, v: integer, vars: vector<integer>) -> boolean {
@@ -3944,6 +4085,7 @@ fn walk_carry(b: ir::Bundle, w: RefWalk, cx: CarryCtx, holds: vector<RefHold>) {
       now = now[0..len(now) - 1];
     }
     if !life_outlives(cx.caller, cx.p, now) {
+      note_beside(b, w, f, cx.h, hold);
       kept += [hold];
       continue;
     }
@@ -4036,19 +4178,9 @@ fn resolve_hold(b: ir::Bundle, w: RefWalk, cx: CarryCtx, hold: RefHold, msg: tex
     }
   }
   // 3. `evacuate`
-  if hold.at_var >= 0 && !ref_hidden(f, hold.home) && hold.target >= 0 && tree_no_stored_refs(b, hold.target, []) {
-    holder = hold.at_var;
-    evac_ok = f.variables[holder]!.argument || (holder == cx.h && !ref_hidden(f, holder) && owned_record_var(f, holder) && (reassigned || w.copies[hold.home]!));
-    if evac_ok {
-      ech: vector<integer> = [];
-      if ref_chain(w, f, hold.home, ech) == 0 {
-        eowners = [for cv in ech if hold.own && cv == hold.home || len(el_types::deps(f.variables[cv]!.type_def[0] ?? ir::TyVoid)) == 0 || w.copies[cv]! { cv }];
-        if len(eowners) > 0 {
-          w.evacs += [RefEvac { holder: holder, fld: hold.at_off, home: hold.home, owners: eowners, tp: hold.target, refusal_line: w.cur_line, refusal_msg: msg }];
-          return 3;
-        }
-      }
-    }
+  if evacuate(b, w, f, cx.h, hold, false, reassigned) {
+    w.evacs[len(w.evacs) - 1].refusal_msg = msg;
+    return 3;
   }
   0
 }
@@ -4326,4 +4458,3 @@ fn resolve_nulls(b: ir::Bundle, w: RefWalk, code: ir::Node) {
     w.removals += found;
   }
 }
-

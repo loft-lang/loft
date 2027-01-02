@@ -936,7 +936,7 @@ impl Parser {
                     }
                 })
         });
-        if tail_reads_buffer {
+        if tail_reads_buffer || !returns_own_field && self.refers_into_its_own_store(v, ctx.ret) {
             return RetPromotion::SkipJoinArm;
         }
         // loft#938 gate 5 of 5 — the classification that EMITS the delivery into `__retbuf`.
@@ -982,6 +982,23 @@ impl Parser {
             return RetPromotion::AwaitReservedBuffer;
         }
         RetPromotion::Grow
+    }
+
+    /// `@FR-H-RefHome`, `@FR-F-Ret` — does local `v`, whose own record a return of `ret` answers
+    /// beside an earlier one that took the buffer, hold a reference that may name a part of that
+    /// record (`a = made(1); b = made(2); if c { return a; } b`, a `Bag { doc: reference<Doc> }`)?
+    /// A copy in the buffer would name the original, which ends here: `v` is handed back in the
+    /// store it has.  A view is copied, and the scope pass judges what it refers to.
+    fn refers_into_its_own_store(&self, v: u16, ret: &Type) -> bool {
+        matches!(ret.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
+            && self.return_buffer().is_some_and(|(_, buf)| buf != v)
+            && self
+                .vars
+                .tp(v)
+                .depend()
+                .iter()
+                .all(|&d| self.vars.is_compiler_generated(d) && !self.vars.is_argument(d))
+            && crate::data::type_holds_stored_ref(&self.data, ret)
     }
 
     /// `@FR-O-Witness` with `@FR-O-Buffer` — is `v` a nullable record local that some bind in
@@ -2209,6 +2226,7 @@ impl Parser {
                         || self.return_copies_a_leasing_value(&v)
                         || self.return_views_a_capture(ls, std::slice::from_ref(&v))
                         || self.return_reads_a_stored_reference(&v)
+                        || self.lends_on_a_circle(ls, std::slice::from_ref(&v))
                     {
                         // The returned expression points INTO something this
                         // function frees — a field of an inline call's temporary
@@ -2264,6 +2282,7 @@ impl Parser {
                         self.ref_return(&[w], std::slice::from_mut(&mut v), RetSite::MidReturn);
                     } else if self.return_projects_into_local(&v)
                         || self.return_copies_a_leasing_value(&v)
+                        || self.lends_on_a_circle(ls, std::slice::from_ref(&v))
                     {
                         // `(H-Copy-Lease)` — a parameter, a member or a view of one returned as a
                         // struct-enum of a type that declares `OpCopy` is a copy, materialised here

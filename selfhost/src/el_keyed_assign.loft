@@ -9,57 +9,20 @@
 use el_ex_base::*;
 use ir;
 use syntax::*;
-use lex;
 use el;
 use el_ir;
-use fold;
 use el_vars;
 use el_types;
 use el_schema;
-use el_convert;
-use frame;
-use el_length;
-use el_par;
-use el_definitions;
-use el_dispatch;
-use el_trace;
 use own;
 use binds;
 use el_ex_object;
-use el_ex_member;
-use el_ex_store;
-use el_ex_builtin;
-use el_ex_call;
-use el_ex_format;
-use el_ex_null;
-use el_ex_if;
-use el_head_cells;
-use el_ex_return;
 use el_ex_deliver_exit;
-use el_ex_match;
-use el_ex_cast;
-use el_ex_link;
-use el_ex_loop;
-use el_ex_pattern;
-use el_ex_literal;
-use el_ex_for;
-use el_ex_vector;
-use el_cell;
-use diagnostics;
-use el_ex_closure;
 use el_ex_tuple;
-use el_ex_name;
 use el_ex_bind;
-use el_ex_into;
-use el_ex_proof;
-use el_ex_iter_attr;
-use el_walk_replace;
-use el_vp_census;
-use el_diag;
-use el_ex_parallel;
-use el_standard;
-use el_loop_walk;
 use el_ex_assign::*;
+use el_expr::*;
+use el_ir_ask;
 
 // Is `n` a chain of field reads off what a loft function answers?
 fn out_of_an_answer(e: el::El, n: ir::Node) -> boolean {
@@ -109,11 +72,11 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
   plain_args = true;
   for ca in el::def(e, cd).attributes {
     cb = el_types::base(ca.typedef[0] ?? ir::TyVoid);
-    if !(is_scalar(cb) || cb is TyText) {
+    if !(el_ir_ask::is_scalar(cb) || cb is TyText) {
       plain_args = false;
     }
   }
-  if plain_args && el_ex_link::gives_away_its_store(e, x.code) && len(el_types::deps(x.tp)) == 0 {
+  if plain_args && el_ir_ask::gives_away_its_store(e, x.code) && len(el_types::deps(x.tp)) == 0 {
     el_vars::drop_use(vars, v);
     kt = el_schema::keyed_type(e, el_types::base(kcur));
     return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt + 32768 }])] }, ir::TyVoid);
@@ -181,7 +144,7 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
     el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
     return ex(el_ir::v_set(v, x.code), ir::TyVoid);
   }
-  if (el::def(e, cd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0) || reads_a_capture_whole(e, x.code) {
+  if (el::def(e, cd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0) || el_ir_ask::reads_a_capture_whole(e, x.code) {
     return keyed_whole_copy(e, vars, v, x, kcur, kg);
   }
   // (`@FR-B-Copy`: a member of a call's answer, bound once, views the lifted answer, as a vector member does.
@@ -318,7 +281,7 @@ pub fn keyed_join_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
 }
 
 pub fn keyed_link_write(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, copy: ir::Node) -> ir::Node {
-  d = struct_ref(e, vb);
+  d = el_types::struct_ref(e, vb);
   if d < 0 {
     return copy;
   }
@@ -342,7 +305,7 @@ pub fn keyed_link_write(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::Type
       _ => []
     };
     for knm in names {
-      ka = attr_nr(def, knm);
+      ka = el_types::attr_nr(def, knm);
       if ka >= 0 && !keys.contains(ka) {
         keys += [ka];
       }
@@ -430,7 +393,7 @@ pub fn assign_amp_keyed_replace(e: el::El, vars: el_vars::Vars, v: integer, kcur
         guarded += [gs];
       }
     }
-  } else if el_ex_link::gives_away_its_store(e, x.code) {
+  } else if el_ir_ask::gives_away_its_store(e, x.code) {
     frees = true;
   }
   kbit = if frees { 32768 } else { 0 };

@@ -578,12 +578,19 @@ pub struct Parser {
     /// A sandboxed script may mutate host data only via allow-listed `*.write`
     /// ops, never a raw field/element assignment.  Keyed by def_nr (idempotent).
     pub(crate) sandbox_raw_writes: HashMap<u32, crate::lexer::Position>,
+    /// The first of those that does more than add to a collection with `+=`, which an `append`
+    /// right does not cover (`@FR-Cap-Write`).
+    pub(crate) sandbox_raw_changes: HashMap<u32, crate::lexer::Position>,
     /// `@FR-Cap-Write` — the first call in a sandboxed def of a library function that writes the
     /// host's list it is called on (`v.sort()`): the function's name and where.
     pub(crate) sandbox_list_writes: HashMap<u32, (String, crate::lexer::Position)>,
     /// `@FR-Cap-Own` — in a sandboxed def, each local bound with `&` and the variable the place
     /// lies in, `(def, link, root)`: a write of the link is a write there (`Parser::note_link`).
     pub(crate) sandbox_links: HashSet<(u32, u16, u16)>,
+    /// The locals of a sandboxed function bound to the record a stored reference leads to, which
+    /// no copy is made of (`w = h.r`), `(def, local)`.  In a loop a write of the name may stand
+    /// before the bind; a whole assignment binds the name anew.
+    pub(crate) sandbox_views: HashSet<(u32, u16)>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -600,6 +607,13 @@ pub struct Parser {
     /// `fs.read` groups).  Parser-side (off the IR), idempotent across passes; IR
     /// persistence for a warm-cached stdlib is P6.8.
     pub(crate) declared_capabilities: HashSet<String>,
+    /// `@FR-Cap-Own`, `@FR-L-Upgrade-Routine` — where a sandboxed `upgrade` routine first writes
+    /// the new record it fills.  That record is its own data only where a load hands it over, so
+    /// a routine the program calls by itself is refused for this write
+    /// (`Parser::sandbox_raw_writes`).
+    pub(crate) sandbox_item_writes: HashMap<u32, crate::lexer::Position>,
+    /// The functions called `upgrade` that the program uses as a value.
+    pub(crate) upgrades_as_values: HashSet<u32>,
     /// @PLN86 P6.4 — capability links on struct fields, keyed by `(struct def_nr,
     /// field name)` → the `group#right` tokens written after the field's type
     /// (`health: int stats#read stats#update`).  The admission walk gates a
@@ -613,6 +627,16 @@ pub struct Parser {
     /// token the profile does not grant.  Reads are default-allow, so only a field
     /// the host marked with a `#read` link is ever recorded here.
     pub(crate) sandbox_field_reads: HashMap<u32, Vec<(String, crate::lexer::Position)>>,
+    /// `@FR-Cap-Read`, `@FR-G-Mono` — where a sandboxed TEMPLATE reads a value whole (printed,
+    /// compared) of a type that names a type variable, keyed by the template: which fields
+    /// that reads is known per instance (`Parser::all_field_reads`).
+    pub(crate) sandbox_open_reads: HashMap<u32, Vec<crate::lexer::Position>>,
+    /// The same for a member a template reads whose type is a type variable, by the member's name:
+    /// an instance may hold a function there (`Parser::note_open_field`).
+    pub(crate) sandbox_open_fields: HashMap<u32, Vec<(String, crate::lexer::Position)>>,
+    /// The instances of a template's lambdas, as `instance_origins` keeps those of the template:
+    /// each with the lambda it was made of and what the type variables are.
+    pub(crate) sandbox_lambda_forms: crate::fxhash::FxHashMap<u32, (u32, Vec<(u32, Type)>)>,
     /// `@FR-Cap-Own` — in a sandboxed def, the locals every assignment of which is a struct
     /// LITERAL, keyed `(def, var)` → still literal-only.  Filled on pass 1, which sees the whole
     /// body, and read on pass 2: such a local is data the script BUILT, so reading a `#read`
@@ -1332,6 +1356,9 @@ pub struct Parser {
     /// is not: a call of a callee in the caller's own group takes its work buffers from a pool
     /// of their own (`pooled_work_buffer`, `@FR-R-WorkBuffer`).
     pub(crate) work_buffer_group: Vec<u32>,
+    /// `@FR-O-Owner` — the functions on a circle of calls that hand back records of their own
+    /// (`Parser::settle_circle_returns`); empty on the first pass.
+    pub(crate) answering_circles: HashSet<u32>,
     /// @PLN167 C3 — some call handed a text field or element to a `&text` parameter, so
     /// `after_pass2` owes the store instances (`store_text.rs`).
     store_text_args: bool,
@@ -3098,12 +3125,19 @@ impl Parser {
             def_sandbox: HashMap::new(),
             sandbox_unbounded_loops: HashMap::new(),
             sandbox_raw_writes: HashMap::new(),
+            sandbox_raw_changes: HashMap::new(),
             sandbox_list_writes: HashMap::new(),
             sandbox_links: HashSet::new(),
+            sandbox_views: HashSet::new(),
             sandbox_fn_refs: HashMap::new(),
             declared_capabilities: HashSet::new(),
             member_access: HashMap::new(),
             sandbox_field_reads: HashMap::new(),
+            sandbox_item_writes: HashMap::new(),
+            upgrades_as_values: HashSet::new(),
+            sandbox_open_reads: HashMap::new(),
+            sandbox_open_fields: HashMap::new(),
+            sandbox_lambda_forms: crate::fxhash::FxHashMap::default(),
             sandbox_built: HashMap::new(),
             sandbox_field_updates: HashMap::new(),
             sandbox_field_appends: HashMap::new(),
@@ -3218,6 +3252,7 @@ impl Parser {
             work_buffer_pool: None,
             work_buffer_pool_kept: std::collections::HashMap::new(),
             work_buffer_group: Vec::new(),
+            answering_circles: HashSet::new(),
             store_text_args: false,
             par_worker_defs: std::collections::HashSet::new(),
             par_deferred: Vec::new(),

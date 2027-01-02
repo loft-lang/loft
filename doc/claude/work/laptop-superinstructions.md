@@ -10,8 +10,21 @@ Merge `origin/tuxedo-merger` before you go on.
 2. **Tree copies that need not be made.**  A third of what loft in loft does is copying trees.  `speed` makes the copy itself
    cheaper and writes down which routines make the copies, in the commit text of its offer.  Yours is the step after it: which of those
    copies can go, by your own rule for a lent answer.  Measure `lil_elab` and `lil_middle` before and after.
+   The two faster forms are in the line: a copied list of choices leaves out the walk for a variant that owns nothing, and
+   `builds_a_closure` and `built_lambda` read the tree where it lies.  The second was never measured; measure it first, with tools
+   GitHub built.  What is left, as a share of all instructions of `lil_elab` and `lil_middle` on `164-view-field`, before those two:
+   - `scope_fn::children` answers a copy of all children: 7.0 % and 9.0 %.  Its callers in `lil_elab`:
+     `binds_a_returned_place_walk` 1.5, `check_path_eligibility_walk` 1.1.  In `lil_middle`: `note_over` 0.9, `handed` 0.5.
+   - Others in `lil_elab`: `finish_body` 3.0, `base` 1.9, `splice` 1.1, `check_path_eligibility_walk` 1.0, `text_dest` 0.9,
+     `retarget_in` 0.9.  In `lil_middle`: `base` 1.2, `check_with_ivs` 1.0, `convert` 0.9, `vf_field` 0.8, `view_field_reads` 0.8.
+   - The cure has the form of `reads_var` in `scope_fn.loft`: match the node, walk each child where it lies.
+   - To measure: `ulimit -s 262144`; `lil_elab --emit-std STD default`; then `perf record -F 300 --call-graph dwarf,4096 -e
+     instructions:u` on `lil_elab --batch-tests DIR P1 STD PROG.loft` or `lil_middle --batch-close P1 P2 STD`; then `perf script -F
+     ip,sym`, and for each sample with `loft_copy*` or `loft_child*` on top count the first `n_…` or `t_…` function below it.
+   - `cloud-no-rust` cuts the `scope_*` files at this moment: offer a change there small and soon.
 3. Issue #3778 (sealed datagrams on Windows).
 
+Offer them in parts: a few chapters each are joined the same evening.  A chapter you did not finish stays unticked.
 What blocks a release stands in `doc/claude/RELEASE.md` § What a release must hold.
 A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`.
 

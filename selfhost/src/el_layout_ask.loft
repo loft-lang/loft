@@ -1,0 +1,241 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What is asked of a type's layout once it is registered: its fields, the key an element is found by, whether
+// a field holds a record, and whether it lies in the record or beside it.  It reads the table of types and
+// changes nothing.  `@I59`.
+
+use ir;
+use el;
+use el_types;
+use own;
+
+// `Stores::names`: the schema type of that name, or -1.
+pub fn schema_type(e: el::El, name: text) -> integer { el::type_named(e.b, name) }
+
+// A record type's fields: a struct's or an enum variant's.
+pub fn struct_fields(e: el::El, s: integer) -> vector<ir::DbField> {
+  r: vector<ir::DbField> = [];
+  if s < 0 || s >= len(e.b.types) || len(e.b.types[s].parts) == 0 { return r; }
+  match e.b.types[s].parts[0] {
+    PtStruct { fields } => { r = fields; },
+    PtEnumValue { fields } => { r = fields; },
+    _ => {}
+  }
+  r
+}
+
+// The element store type of a collection store type, or -1 (`Stores::content`).
+pub fn element_of(e: el::El, t: integer) -> integer {
+  match e.b.types[t].parts[0] {
+    PtVector { content } => content,
+    PtArray { content } => content,
+    PtSorted { content } => content,
+    PtOrdered { content } => content,
+    PtHash { content } => content,
+    PtIndex { content } => content,
+    PtRadix { content } => content,
+    PtTrie { content } => content,
+    _ => -1
+  }
+}
+
+// The store type of field `name` in store type `t` as the schema laid it out, or -1.  A
+// `vector<i32>` FIELD is its narrow `vector<int<…>>` row there, where a local's is the library's
+// `vector<integer>`.
+pub fn field_content(e: el::El, t: integer, name: text) -> integer {
+  if t < 0 || t == el::NO_TYPE {
+    return -1;
+  }
+  for f in struct_fields(e, t) {
+    if f.name == name {
+      return f.content;
+    }
+  }
+  -1
+}
+
+// `Stores::field_holds`: does byte `offset` of a record of store type `tp` lie in its field
+// `name`?
+pub fn field_holds(e: el::El, tp: integer, name: text, offset: integer) -> boolean {
+  for f in struct_fields(e, tp) {
+    if f.name == name {
+      size = if f.content >= 0 && f.content < len(e.b.types) { e.b.types[f.content]!.size } else { 1 };
+      return offset >= f.position && offset < f.position + max(size, 1);
+    }
+  }
+  false
+}
+
+pub fn fields_hold(e: el::El, x: ir::Definition, host: integer, seen: vector<integer>) -> boolean {
+  for a in x.attributes {
+    t = a.typedef[0] ?? ir::TyVoid;
+    inner = match el_types::base(t) {
+      TyReference { n, dep } => if dep.contains(el_types::MARKER) { -1 } else { n },
+      TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+      _ => -1
+    };
+    if inner >= 0 && holds_record(e, inner, host, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does a value of definition `d` (a struct, or a struct enum through its variants) hold a record
+// of `host` inline, through its fields?
+pub fn holds_record(e: el::El, d: integer, host: integer, seen: vector<integer>) -> boolean {
+  if d == host {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return false;
+  }
+  if fields_hold(e, el::def(e, d), host, seen) {
+    return true;
+  }
+  if own::has_variants(el::def(e, d)) {
+    for x in e.b.data.definitions {
+      if x.parent == d && x.def_type == el::DT_ENUM_VALUE && (x#index == host || fields_hold(e, x, host, seen)) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// `Stores::key_base`: where that owner sits inside the stored record — the `payload` field's
+// position after a `__nullable<S>`'s discriminant, 0 for any other element.
+pub fn key_base(e: el::El, c: integer) -> integer {
+  some = nullable_some_type(e, c);
+  if some >= 0 {
+    for f in struct_fields(e, some) {
+      if f.name == "payload" {
+        return f.position;
+      }
+    }
+  }
+  0
+}
+
+// `Stores::key_holding`: the element type and the key field of the keyed collection type `db_tp`
+// that byte `offset` of an element lies in, as `T.field`; "" for no key's byte or no keyed
+// collection.
+pub fn key_holding(e: el::El, db_tp: integer, offset: integer) -> text {
+  if db_tp < 0 || db_tp >= len(e.b.types) {
+    return "";
+  }
+  content = -1;
+  nrs: vector<integer> = [];
+  match e.b.types[db_tp]!.parts[0] ?? ir::PtBase {
+    PtHash { content: hc, fields } => { content = hc; nrs = fields; },
+    PtRadix { content: rc, fields } => { content = rc; nrs = fields; },
+    PtTrie { content: tc, key } => { content = tc; nrs = [key]; },
+    PtSorted { content: sc, keys } => { content = sc; nrs = [for k in keys { k.nr }]; },
+    PtOrdered { content: oc, keys } => { content = oc; nrs = [for k in keys { k.nr }]; },
+    PtIndex { content: ic, keys } => { content = ic; nrs = [for k in keys { k.nr }]; },
+    _ => {}
+  }
+  if content < 0 {
+    return "";
+  }
+  owner = key_owner(e, content);
+  at = offset - key_base(e, content);
+  fields_o = struct_fields(e, owner);
+  for nr in nrs {
+    f = fields_o[nr];
+    if f != null && field_holds(e, owner, f.name, at) {
+      return "{ir::declared_name(e.b.types[owner]!.name)}.{f.name}";
+    }
+  }
+  ""
+}
+
+// `Stores::key_owner`: the type whose fields hold a keyed element's keys — a `__nullable<S>`
+// element's `Some` variant `payload` (a dense `S`), any other element itself.
+pub fn key_owner(e: el::El, c: integer) -> integer {
+  some = nullable_some_type(e, c);
+  if some >= 0 {
+    for f in struct_fields(e, some) {
+      if f.name == "payload" {
+        return f.content;
+      }
+    }
+  }
+  c
+}
+
+// `Stores::nullable_some_variant`: the `Some` variant's store type of a `__nullable<S>`, or -1.
+pub fn nullable_some_type(e: el::El, c: integer) -> integer {
+  if c < 0 || c >= len(e.b.types) || !starts_with(ir::declared_name(e.b.types[c]!.name), "__nullable<") {
+    return -1;
+  }
+  schema_type(e, "{e.b.types[c]!.name}::Some")
+}
+
+pub fn on_size_cycle(e: el::El, d: integer) -> boolean {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return false;
+  }
+  for x in e.b.data.definitions {
+    if x#index == d || (x.parent == d && x.def_type == el::DT_ENUM_VALUE) {
+      for a in x.attributes {
+        if a.constant {
+          continue;
+        }
+        t = a.typedef[0] ?? ir::TyVoid;
+        inner = match el_types::base(t) {
+          TyReference { n, dep } => if dep.contains(el_types::MARKER) { -1 } else { n },
+          TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+          _ => -1
+        };
+        if inner >= 0 && holds_record(e, inner, d, []) {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
+// `Data::field_is_out_of_line` (`@FR-L-OutOfLine`, @C159): attribute `a` of `d` is a record or
+// a struct enum — `S` or `S?`, no pointer — whose fields reach `d` again inline, so it cannot
+// lie inside its host.
+pub fn out_of_line(e: el::El, d: integer, a: integer) -> boolean {
+  at = e.b.data.definitions[d]!.attributes[a];
+  if at == null || at!.constant {
+    return false;
+  }
+  ft = at!.typedef[0] ?? ir::TyVoid;
+  sd = out_of_line_content(e, ft);
+  if sd >= 0 && holds_record(e, sd, d, []) {
+    return true;
+  }
+  if at!.name == "payload" && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && starts_with(el::def(e, el::def(e, d).parent).name, "__nullable<") {
+    match el_types::base(ft) {
+      TyReference { n: t } => { return payload_has_home(e, t); },
+      _ => {}
+    }
+  }
+  (ft is TyOptional) && sd >= 0 && on_size_cycle(e, sd)
+}
+
+// The definition an out-of-line field of type `t` would hold: a plain struct's, or a struct
+// enum's (its row is the content: the child is any of its variants), not a pointer's and not
+// a compiler's own type; -1 for any other type.
+pub fn out_of_line_content(e: el::El, t: ir::TypeT) -> integer {
+  sd = match el_types::base(t) {
+    TyReference { n, dep } => if dep.contains(el_types::MARKER) || el::def(e, n).def_type != el::DT_STRUCT { -1 } else { n },
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  if sd >= 0 && !starts_with(el::def(e, sd).name, "__") { sd } else { -1 }
+}
+
+pub fn payload_has_home(e: el::El, sd: integer) -> boolean {
+  sd >= 0 && e.stored_ref_targets.contains(sd) && !on_size_cycle(e, sd)
+}

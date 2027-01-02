@@ -1174,7 +1174,17 @@ pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
       }
     }
   }
-  holders = [for p in r.params { p }];
+  // A return buffer the answer is not in holds nothing the caller reads: it only releases it.
+  attrs = r.b.data.definitions[r.d_nr]!.attributes;
+  holders: vector<integer> = [];
+  for i in 0..len(r.params) {
+    p = r.params[i]!;
+    left_behind = i < len(attrs) && attrs[i]!.hidden && !pts_has(value.pts, pt_unknown())
+      && len(pts_inter(state_pts(s, p), value.pts)) == 0;
+    if !left_behind {
+      holders += [p];
+    }
+  }
   if answer != null {
     holders += [answer!];
   }
@@ -1305,7 +1315,7 @@ pub fn normalize_state(r: Run, st: State) {
 // `Run::value_answer` (`@FR-O-Opaque`, @PLN239 P4 S7): a function a call through a value
 // reaches (a lambda, or a function's value body `__vb_…`) answers a record (or an enum whose
 // variants hold fields) in the buffer the call hands it, never a store one of its parameters holds — the caller of the value frees what
-// it answers (`scope_variants::value_call_answers_owned`), and the parameter's owner would free
+// it answers (`scope_inline_returns::value_call_answers_owned`), and the parameter's owner would free
 // it again.  A vector is copied into the buffer where its return is lowered, after the IR read
 // here, so it is not judged; a place return answers a place.
 // `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.

@@ -12,10 +12,10 @@ use ir;
 use el;
 use el_ir;
 use el_types;
-use el_convert;
 use scope_fn;
 use written_params;
 use diagnostics;
+use el_type_text;
 
 struct ApiParam {
   slot: integer,
@@ -512,7 +512,7 @@ pub fn advise_api_per_call_work(e: el::El, b: ir::Bundle, std_end: integer) {
     if out_g >= 0 {
       g_def = b.data.definitions[out_g]!;
       g_shown = api_shown_name(g_def.name);
-      built = el_convert::source_type_name(e, el_types::base(g_def.returned[0] ?? ir::TyVoid));
+      built = el_type_text::source_type_name(e, el_types::base(g_def.returned[0] ?? ir::TyVoid));
       pname = "?";
       for pm in params {
         if pm.slot == out_p {

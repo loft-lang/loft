@@ -15,6 +15,8 @@ use binds;
 use lower;
 use cgen_tables;
 use cgen_names;
+use cgen_place;
+use opt_names;
 use cgen_natives;
 use cgen_types;
 use cgen_cx::*;
@@ -365,10 +367,36 @@ fn dispatch_arm(x: Cx, value: integer, d: integer, ret: text, buf: boolean, plac
     }
   }
   mask = mask ^ (mask & text_bits);
-  arm = cgen_names::plain(callee);
-  arm.places = mask;
+  // The variables that go with a place to the form other files call (`cgen_place::spill`).
+  put: vector<cgen_place::Spilled> = [];
+  to_address = "";
+  if mask != 0 {
+    all_places = cgen_place::form(x, callee);
+    answer_at = cgen_place::answered(x, d);
+    for a in def.attributes {
+      i = a#index;
+      if i > 62 || all_places & (1 << i) == 0 || mask & (1 << i) != 0 {
+        continue;
+      }
+      if answer_at == i {
+        to_address = args[i]!;
+      }
+      tp = opt_names::peel_link(a.typedef[0]!);
+      put += [cgen_place::Spilled { address: args[i]!, tp: tp, shape: cgen_types::ctype(tp) ?? "", place: "p{i}" }];
+      args[i] = "p{i}";
+    }
+    mask = mask | all_places;
+  }
+  arm = cgen_place::twin(callee, mask);
   if mask != 0 {
     request_twin(x, arm);
+  }
+  around = cgen_place::Spill { before: [], after: [], why: "" };
+  if len(put) > 0 {
+    around = cgen_place::spill("ps", put);
+    if around.why != "" {
+      return around.why;
+    }
   }
   call = "{cgen_names::twin_name_mode(x.b, x.dups, arm, x.per_file)}({cx_args(args)})";
   out += "    case INT64_C({value}): {{";
@@ -386,10 +414,22 @@ fn dispatch_arm(x: Cx, value: integer, d: integer, ret: text, buf: boolean, plac
     cgen_tables::copy_type(x, vec_tp);
     out += " loft_ref hb = loft_ref_null(cx); loft_database_wrapper(cx, loft_types, &hb, {x.b.types[vec_tp]!.size}, {type_number(x, vec_tp)});";
   }
+  if len(put) > 0 {
+    out += " loft_ref ps;";
+    for v in put {
+      out += " loft_ref {v.place};";
+    }
+    out += " {around.before.join(" ")}";
+  }
   if ret == "void" {
     out += " {call};";
+  } else if to_address != "" {
+    out += " {call}; {held(ret)} r = {to_address};";
   } else {
     out += " {held(ret)} r = {call};";
+  }
+  if len(put) > 0 {
+    out += " {around.after.join(" ")}";
   }
   for w in buffers {
     out += " loft_text_free(cx, &{w});";

@@ -2,3 +2,5 @@ uncarried	0
 port	selfhost/src/scope_scan.loft
 port	selfhost/src/scope_scan_set.loft
 port	selfhost/src/scope_inline_returns.loft
+port	selfhost/src/scope_state.loft
+port	selfhost/src/scope_closure_keep.loft

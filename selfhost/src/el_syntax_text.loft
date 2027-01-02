@@ -1,0 +1,266 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// An expression as it is written: where it starts, the words between two tokens for a message that
+// quotes them, and whether two expressions are spelled alike.  `@I58`.
+
+use syntax::*;
+use el;
+use el_ir_ask;
+use el_length;
+use el_types;
+use ir;
+
+// The first token of an expression: the leftmost node's own.
+pub fn node_start(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SStmt { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SArg { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SPostfix { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SMember { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    STupleGet { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SIndex { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SAs { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SCall { f } => if f == null { 0 } else { node_start(e, f!) },
+    SBin { l } => node_start(e, l),
+    SAssign { at, target: x } => {
+      sa = node_start(e, x);
+      if sa > 0 { sa } else { at }
+    },
+    SName { at } => at,
+    SInt { at } => at,
+    SParen { at } => at,
+    // (A value that begins at its own token: a literal, a prefix form.)
+    SString { at } => at,
+    SText { at } => at,
+    SBool { at } => at,
+    SNull { at } => at,
+    SFloat { at } => at,
+    SSingle { at } => at,
+    SChar { at } => at,
+    SLong { at } => at,
+    SVecLit { at } => at,
+    STupleLit { at } => at,
+    SStructLit { at } => at,
+    SUnary { at } => at,
+    SLambda { at } => at,
+    SIf { at } => at,
+    SMatch { at } => at,
+    SVarAttr { at } => at,
+    SRange { at, lo } => if lo == null { at } else { node_start(e, lo!) },
+    SIs { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SIterWrap { at } => at,
+    SRepeat { at } => at,
+    SComprehension { at } => at,
+    SSizeof { at } => at,
+    SIntrinsic { at } => at,
+    SVectorParse { at } => at,
+    SDollar { at } => at,
+    SWide { at } => at,
+    SDouble { at } => at,
+    _ => 0
+  }
+}
+
+// `Lexer::text_between`: the program's text from one token's start to another's, on one line,
+// trimmed; "a value" across lines.
+pub fn source_between(e: el::El, from: integer, to: integer) -> text {
+  l1 = e.p.line[from] ?? 0;
+  l2 = e.p.line[to] ?? 0;
+  c1 = e.p.col[from] ?? 0;
+  c2 = e.p.col[to] ?? 0;
+  if l1 != l2 || l1 < 1 || c1 < 1 || c2 < c1 || l1 > e.cur_lines_len() {
+    return "a value";
+  }
+  ln = e.cur_line_at(l1 - 1);
+  if c2 - 1 > len(ln) {
+    return "a value";
+  }
+  ln[c1 - 1..c2 - 1].trim()
+}
+
+// `n` without the parentheses around it.
+pub fn unparen(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SParen { e: pe } => if pe == null { n } else { unparen(e, pe!) },
+    _ => n
+  }
+}
+
+// The operand of `n` read first: `parse_operators`' first primary, through a binary chain's
+// left side, a member's receiver, an index's subject and a postfix's operand.
+pub fn leftmost(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SBin { l } => leftmost(e, l),
+    SMember { e: re } => if re == null { n } else { leftmost(e, re!) },
+    SIndex { e: ie } => if ie == null { n } else { leftmost(e, ie!) },
+    SPostfix { e: pe } => if pe == null { n } else { leftmost(e, pe!) },
+    SParen { e: pe } => if pe == null { n } else { leftmost(e, pe!) },
+    _ => n
+  }
+}
+
+// Do `a` and `b` spell one place: a name, a field of one, an element at a plain index?
+pub fn same_spelling(e: el::El, a: integer, b: integer) -> boolean {
+  x = unparen(e, a);
+  y = unparen(e, b);
+  match e.p.nodes[x] {
+    SName { name: xn, member: xm } => match e.p.nodes[y] { SName { name: yn, member: ym } => xn == yn && xm == ym, _ => false },
+    SInt { v: xv } => match e.p.nodes[y] { SInt { v: yv } => xv == yv, _ => false },
+    SMember { e: xe, name: xf, call: xc } => match e.p.nodes[y] {
+      SMember { e: ye, name: yf, call: yc } => !xc && !yc && xf == yf && xe != null && ye != null && same_spelling(e, xe!, ye!),
+      _ => false
+    },
+    SIndex { e: xe, keys: xk, range: xr } => match e.p.nodes[y] {
+      SIndex { e: ye, keys: yk, range: yr } => {
+        if xr || yr || xe == null || ye == null || len(xk) != len(yk) {
+          return false;
+        }
+        for k in xk {
+          if !same_spelling(e, k, yk[k#index]!) {
+            return false;
+          }
+        }
+        same_spelling(e, xe!, ye!)
+      },
+      _ => false
+    },
+    _ => false
+  }
+}
+
+// Does the syntax under `n` spell one of `names` as a bare name?
+pub fn names_any(e: el::El, n: integer, names: vector<text>) -> boolean {
+  match e.p.nodes[n] {
+    SName { name: nm, member } => { if member == "" && names.contains(nm) { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if names_any(e, c, names) {
+      return true;
+    }
+  }
+  false
+}
+
+// An assignment to the plain local `name` (`=` or an append `+=`), its value node, or -1.
+pub fn assigns(e: el::El, n: integer, name: text, ops: vector<text>) -> integer {
+  match e.p.nodes[n] {
+    SAssign { op, target, e: av } => {
+      if av == null || !ops.contains(op) {
+        return -1;
+      }
+      match e.p.nodes[target] { SName { name: tn, member } => if tn == name && member == "" { av! } else { -1 }, _ => -1 }
+    },
+    // (A typed bind `name: τ = …` is an `=`.)
+    SLet { name: ln, e: lv } => if ln == name && lv != null && ops.contains("=") { lv! } else { -1 },
+    _ => -1
+  }
+}
+
+// Is the local `name` bound anywhere under `n` to a part of a part (`w = make().a.xs`,
+// `w = make().rows[0]!.xs`)?  Its holder is itself read in place, so the bind stays a view of it
+// wherever it stands.
+pub fn bound_deeper(e: el::El, n: integer, name: text) -> boolean {
+  if n < 0 || e.p.nodes[n] is SLambda {
+    return false;
+  }
+  av = assigns(e, n, name, ["="]);
+  if av >= 0 {
+    outer = part_of(e, av);
+    if outer >= 0 && part_of(e, outer) >= 0 {
+      return true;
+    }
+  }
+  for c in el_length::children(e, n) {
+    if bound_deeper(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+// The value of the first `=` that binds the local `name` under `n`, or -1.  Of the binds
+// to a part of a local it alone can leave a vector local viewing what it reads: a later
+// `w = m.xs` clears `w` and appends the elements, so Rust's IR holds no bind for
+// `var_defined_by_projection` to read there.
+pub fn first_bind(e: el::El, n: integer, name: text) -> integer {
+  if n < 0 || e.p.nodes[n] is SLambda {
+    return -1;
+  }
+  av = assigns(e, n, name, ["="]);
+  if av >= 0 {
+    return av;
+  }
+  for c in el_length::children(e, n) {
+    found = first_bind(e, c, name);
+    if found >= 0 {
+      return found;
+    }
+  }
+  -1
+}
+
+// What a field or element read is a part of, read past a parenthesis and a discharge; -1 for any
+// other expression.
+pub fn part_of(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SMember { e: me, call } => if call { -1 } else { me ?? -1 },
+    SIndex { e: ie, range } => if range { -1 } else { ie ?? -1 },
+    SParen { e: pe } => if pe == null { -1 } else { part_of(e, pe!) },
+    SPostfix { op, e: qe } => if (op == "!" || op == "?") && qe != null { part_of(e, qe!) } else { -1 },
+    _ => -1
+  }
+}
+
+pub fn peel_postfix(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SPostfix { e: pe } => if pe != null { peel_postfix(e, pe!) } else { n },
+    _ => n
+  }
+}
+
+// The capitalised name a pattern that is one bare name spells, or "": it never binds.
+pub fn capital_name(e: el::El, pn: integer) -> text {
+  match e.p.nodes[pn] {
+    PName { name, member, fields, braces } => {
+      first = name[0..1];
+      if member == "" && len(fields) == 0 && !braces && first >= "A" && first <= "Z" { name } else { "" }
+    },
+    _ => ""
+  }
+}
+
+// `@FR-P-Position`, the NAME clause — is `pn` a bare CONSTANT, over a value of the scalar type
+// `t` it is compared with?  Judged by the spelling (`Parser::peek_constant_pattern`): pass 1
+// has not declared a constant written below its use.  False over any other type, where a
+// capitalised name is a variant or a struct.
+pub fn constant_pattern(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
+  nm = capital_name(e, pn);
+  if nm == "" || !(el_ir_ask::scalar(el_types::base(t)) || el_types::base(t) is TyText) || el_types::base(t) is TyEnum {
+    return false;
+  }
+  // (`S`, a struct's own name, is spelled as a constant is and names none: `struct_over_value`.)
+  nr = el::def_nr(e, nm);
+  if nr >= 0 && el::def(e, nr).def_type == el::DT_STRUCT {
+    return false;
+  }
+  for c in nm {
+    if c.is_lowercase() {
+      return false;
+    }
+  }
+  true
+}
+
+// `field_pattern_rename` / `is_binding_name`: the name a sub-pattern that is one binding name
+// binds its field as, or "".
+pub fn rename_of(e: el::El, pat: integer) -> text {
+  match e.p.nodes[pat] {
+    PName { name, member, fields, braces } => {
+      first = name[0..1];
+      if member == "" && len(fields) == 0 && !braces && name != "_" && (first == "_" || (first >= "a" && first <= "z")) { name } else { "" }
+    },
+    _ => ""
+  }
+}

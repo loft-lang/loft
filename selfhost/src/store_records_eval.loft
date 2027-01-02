@@ -843,8 +843,18 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
         }
         // `@FR-H-Copy-Refuse`: a function hands back neither the droppable it was lent nor one it
         // captured, so what a call through a function value answers is its callee's own, and its
-        // copy, whose source is freed bare, is a move.
+        // copy, whose source is freed bare, is a move.  So is the copy of a named function's answer
+        // where that function hands back nothing its caller holds and the bind frees the source
+        // (`h.own = may(n)`, `may` answering `D?`).
         NdCallRef => return,
+        NdCall => {
+          callee = binds::callee_of(r.b, r.defs, val);
+          if callee != null
+              && binds::call_return_frees_source(r.b, r.ops.own_ops, r.d_nr, r.defs, val)
+              && !binds::may_return_a_borrow(r.b, r.ops.own_ops, callee!) {
+            return;
+          }
+        }
         _ => {}
       }
       if own_lease {
@@ -854,7 +864,7 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
         r,
         "copied-lease",
         UMAX,
-        "`{var_name(r, x)}` is a copy the code generator makes of a `{r.b.data.definitions[def]!.name}`, which owns a droppable and declares no OpCopy: the copy and its source each run the drop hook"
+        "`{var_name(r, x)}` is a copy the code generator makes of a `{r.b.data.definitions[def]!.name}`, which owns a droppable and declares no `operator copy`: the copy and its source each run the drop hook"
       );
     }
     _ => {}
@@ -864,15 +874,20 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
 // The store a collection's null gives it: a placeholder (`State.placeholders`) until something is put in.
 fn empty_store(r: Run, st: State, node: ir::Node, node_nid: integer) -> Val {
   val = copied_store(r, st, node, node_nid);
-  if !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
-    for k in stores_of(val.pts) {
-      site = r.sites[skey_site(k)]!;
-      site.of_null = true;
-      r.sites[skey_site(k)] = site;
-      st.placeholders = iset_add(st.placeholders, k);
-    }
+  for k in stores_of(val.pts) {
+    stands_empty(r, st, k);
   }
   val
+}
+
+// `k` is the store a null gave a collection: a placeholder until something is put in.
+fn stands_empty(r: Run, st: State, k: integer) {
+  if !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
+    site = r.sites[skey_site(k)]!;
+    site.of_null = true;
+    r.sites[skey_site(k)] = site;
+    st.placeholders = iset_add(st.placeholders, k);
+  }
 }
 
 pub fn copied_store(r: Run, st: State, node: ir::Node, node_nid: integer) -> Val {
@@ -1384,6 +1399,7 @@ fn reassign_special(r: Run, node: ir::Node, node_nid: integer, x: integer, val: 
     s = clone_state(st);
     site = add_site(r, unspan_nid(node, node_nid), OR_MINT, 0);
     nk = fresh_store(s, site);
+    stands_empty(r, s, nk);
     bind_var(r, s, x, Val { pts: [pt_store(nk)], corr: [nk] });
     return SpecialRes { handled: true, out: StepOut { st: s, val: val_null() }, st: s };
   }
@@ -1869,6 +1885,13 @@ fn args_inner(r: Run, args: vector<ir::Node>, arg_nids: vector<integer>, st: Sta
     match ua {
       NdVar { n: xv } => {
         use_var(r, s2, xv, "a call");
+        // A tuple is handed over by its members: each is read where the tuple is (loft#3793).
+        // `LOFT_RECORDS_NO_TUPLE_USE=1` reads the name alone.
+        if !env_on("LOFT_RECORDS_NO_TUPLE_USE") {
+          for m in members_of(s2, xv) {
+            use_var(r, s2, m.v, "a call");
+          }
+        }
       }
       NdBlock { block: _ } => {
         tv = tail_var(a);

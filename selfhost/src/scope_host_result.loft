@@ -10,7 +10,6 @@
 
 use ir;
 use scope_fn;
-use scope_args;
 use binds;
 use ir_pass_tree;
 

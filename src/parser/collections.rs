@@ -1125,6 +1125,9 @@ impl Parser {
                             "is iterable",
                             "zero iterations",
                         );
+                    } else if matches!(is_type.base(), Type::Never) {
+                        // Refused where it stands, which is the one error.
+                        self.source_refused = true;
                     } else {
                         diagnostic!(
                             self.lexer,
@@ -2701,14 +2704,7 @@ impl Parser {
             // A vector element (and any other four-byte fn-ref slot) has no
             // `__closure_rec` half to receive a captured environment: the same
             // refusal the collection LITERAL gives, from its one home.
-            if !self.first_pass && self.fn_ref_source_captures(val) {
-                self.refuse_capturing_closure_in_collection();
-                return Value::Null;
-            }
-            let (dnr_val, mut ops) = self.fn_ref_slot_dnr(val, f_type);
-            let write = self.cl("OpSetInt4", &[host, pos, dnr_val]);
-            ops.push(write);
-            return v_block(ops, Type::Void, "fn_ref_slot_set");
+            return self.fn_element_write(host, pos, val, f_type);
         }
         if crate::parser::vectors::is_collection(f_type) {
             if let Value::Var(nr) = to.unspan() {
@@ -3148,9 +3144,12 @@ impl Parser {
     /// `@FR-Cap-Write` — `x#remove` changes the collection behind `place`.  No right names a
     /// removal, so a sandboxed function may make one in its own data alone (`@FR-Cap-Own`).
     fn judge_removal(&mut self, place: &Value) {
-        if self.in_sandbox && !self.first_pass && self.place_is_the_hosts(place) {
-            let pos = *self.lexer.peek_pos();
-            self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+        if !self.in_sandbox || self.first_pass {
+            return;
+        }
+        self.note_item_write(place);
+        if self.place_is_the_hosts(place) {
+            self.note_raw_write(false);
         }
     }
 
@@ -3997,7 +3996,7 @@ use #count instead"
     /// A call of the text-returning function `d_nr` with its visible arguments, the hidden
     /// `&text` result buffer each such function takes supplied from the caller-buffer pool, as
     /// an ordinary call's is (`try_bound_to_text_call`).
-    fn text_fn_call(&mut self, d_nr: u32, visible: Vec<Value>) -> Value {
+    pub(super) fn text_fn_call(&mut self, d_nr: u32, visible: Vec<Value>) -> Value {
         let mut visible = visible.into_iter();
         let mut args = Vec::new();
         for a in 0..self.data.attributes(d_nr) {
@@ -4845,6 +4844,33 @@ use #count instead"
                     if !self.first_pass {
                         let name = crate::data::Data::type_var_spelling(self.data.def(d_nr).name())
                             .to_string();
+                        // `@FR-G-Companion` — a companion's bound stands in its interface, which
+                        // a program can not change where the standard library declares it.
+                        if let Some((iface, item)) = name.split_once('.') {
+                            let owner = self.data.def_nr(iface);
+                            if owner != u32::MAX
+                                && self.data.def(owner).source == crate::data::STD_SOURCE
+                            {
+                                diagnostic!(
+                                    self.lexer,
+                                    Level::Error,
+                                    "companion type {name} cannot be formatted — `{iface}` gives \
+                                     it no bound that renders it; take a function that writes it \
+                                     as a parameter: `write: fn(T.{item}) -> text`, `T` being the \
+                                     type bounded by `{iface}`"
+                                );
+                            } else {
+                                diagnostic!(
+                                    self.lexer,
+                                    Level::Error,
+                                    "companion type {name} cannot be formatted — `\"{{…}}\"` needs \
+                                     a bound that renders it; write `type {item}: Printable;` in \
+                                     `interface {iface}` (every built-in satisfies it, and a user \
+                                     type does by defining `operator to_text(self: …) -> text`)"
+                                );
+                            }
+                            return;
+                        }
                         diagnostic!(
                             self.lexer,
                             Level::Error,
@@ -4880,16 +4906,15 @@ use #count instead"
                 let fmt = format.clone();
                 let e_tp = self.data.def(d_nr).known_type();
                 if e_tp == u16::MAX || !is_ref {
-                    // A scalar enum is a byte, not a record, so it never reaches
-                    // the record walker below: it is cast to text HERE, before
-                    // the format spec is applied, which is why `:j` on a bare
-                    // scalar enum still renders the unquoted name (loft#768's
-                    // residual).  Carrying the JSON-ness into the cast is not
-                    // enough — `Str` is a borrowed view, and the quoted form has
-                    // nowhere to live now that the Str-lifetime scratch buffer
-                    // is retired.  The fix is a destination-passing op that
-                    // appends into the work buffer, as `OpFormatDatabase` does.
-                    let e_val = self.cl("OpCastTextFromEnum", &[fmt, Value::Int(i32::from(e_tp))]);
+                    // A scalar enum is a byte, not a record, so it never reaches the record
+                    // walker below: it is cast to text here, and `:j` puts its name in the
+                    // object that the walker writes for it inside a list (`@FR-F-Mode`).
+                    let mut e_val =
+                        self.cl("OpCastTextFromEnum", &[fmt, Value::Int(i32::from(e_tp))]);
+                    if state.radix < 0 && !self.first_pass {
+                        e_val =
+                            self.text_fn_call(self.data.def_nr("n___variant_as_json"), vec![e_val]);
+                    }
                     self.append_data_text(list, start, var, e_val, state);
                 } else {
                     list.push(self.cl(
@@ -5198,7 +5223,7 @@ use #count instead"
             Some(names) => self.destructure_binders(names, for_var, &var_tp),
             None => Vec::new(),
         };
-        let mut if_step = self.loop_filter();
+        let mut if_step = self.loop_filter(for_var);
         let mut create_iter = expr;
         let slice_spec = crate::parser::convert::slice_iter_ivar(&create_iter)
             .and_then(|iv| self.slice_cursors.remove(&(self.context, iv)));
@@ -9891,7 +9916,9 @@ use #count instead"
         // answered the INNER element's 8: `reverse` on a `vector<vector<integer>>` emptied
         // all but one element, `[a, .., z]` read `z` as `[]`, and `insert` slid the
         // elements past each other.
-        if matches!(elm.base(), Type::Vector(..))
+        // A function value's element is its number alone (`fn_ref_slot_dnr`), not the number and
+        // closure record a local of the type holds (loft#3737).
+        if matches!(elm.base(), Type::Vector(..) | Type::Function(..))
             && let Some(row) = self.data.vector_element_type(elm, &mut self.database)
         {
             return i32::from(self.database.size(row));
@@ -10343,6 +10370,14 @@ use #count instead"
             scalar if crate::data::is_scalar(scalar) => {
                 let t = self.create_unique("ins_val", elm_tp);
                 self.vars.defined(t);
+                steps.push(v_set(t, elem));
+                Value::Var(t)
+            }
+            // A function value: one that holds captures is refused where the element is written.
+            Type::Function(..) if !self.fn_ref_source_captures(&elem) => {
+                let t = self.create_unique("ins_val", &elm_tp.without_deps());
+                self.vars.defined(t);
+                self.vars.set_skip_free(t);
                 steps.push(v_set(t, elem));
                 Value::Var(t)
             }

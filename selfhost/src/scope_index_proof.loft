@@ -14,9 +14,9 @@
 
 use ir;
 use scope_fn;
-use scope_args;
 use opt_vr_disturb;
 use opt_vr_shape;
+use scope_ask;
 
 // The loop variables that hold the element a walk read at index `ix`.
 struct LoopView {
@@ -28,12 +28,12 @@ struct LoopView {
 // followed for (-1 none), `walked_v` / `walked_depth` the place each walk index's walk walks
 // (-1 none), `views` the loop variables per walk index.
 pub struct Proven {
-  set_ix: vector<integer>,
-  walked_v: vector<integer>,
-  walked_depth: vector<integer>,
-  views: vector<LoopView>,
+  pub set_ix: vector<integer>,
+  pub walked_v: vector<integer>,
+  pub walked_depth: vector<integer>,
+  pub views: vector<LoopView>,
   // The calls of `walk follow call` blocks, each with the walk index moved beside it.
-  calls: vector<FollowedCall>
+  pub calls: vector<FollowedCall>
 }
 
 struct FollowedCall {
@@ -58,7 +58,7 @@ fn none(n: integer) -> Proven {
 // `element_read_index_at`: the argument position of the index in a read of a vector's
 // element, in line (`OpGetVector…(v, size, i)`) or linked (`OpVectorRef…(v, i)`); -1 otherwise.
 fn element_read_index_at(b: ir::Bundle, d: integer) -> integer {
-  nm = scope_args::def_name(b, d);
+  nm = scope_ask::def_name(b, d);
   if nm == "OpGetVectorNullable" || nm == "OpGetVector" {
     2
   } else if nm == "OpVectorRefNullable" || nm == "OpVectorRef" {
@@ -275,7 +275,7 @@ fn is_move_name(nm: text) -> boolean {
 
 fn set_call_name(b: ir::Bundle, n: ir::Node) -> text {
   match scope_fn::unspan(n) {
-    NdSet { inner } => match scope_fn::unspan(inner) { NdCall { def_nr } => scope_args::def_name(b, def_nr), _ => "" },
+    NdSet { inner } => match scope_fn::unspan(inner) { NdCall { def_nr } => scope_ask::def_name(b, def_nr), _ => "" },
     _ => ""
   }
 }
@@ -422,7 +422,7 @@ fn fact(b: ir::Bundle, p: Proven, cond: ir::Node) -> integer {
       if x < 0 || y < 0 {
         return -1;
       }
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       ix = if nm == "OpLtInt" { x } else if nm == "OpGtInt" { y } else { -1 };
       k = if nm == "OpLtInt" { y } else { x };
       if ix >= 0 && is_walk_ix(p, ix) && ix != k { ix * 65536 + k } else { -1 }
@@ -469,7 +469,7 @@ fn head_facts(b: ir::Bundle, p: Proven, ops: vector<ir::Node>) -> vector<integer
     }
     return match u {
       NdIf { cond, t } => match scope_fn::unspan(cond) {
-        NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpNot" && breaks(t) && len(args) > 0 { facts(b, p, args[0]!) } else { [] },
+        NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpNot" && breaks(t) && len(args) > 0 { facts(b, p, args[0]!) } else { [] },
         _ => []
       },
       _ => []
@@ -481,7 +481,7 @@ fn head_facts(b: ir::Bundle, p: Proven, ops: vector<ir::Node>) -> vector<integer
 // Is `rhs` `v - 1`?
 fn lowers(b: ir::Bundle, v: integer, rhs: ir::Node) -> boolean {
   match scope_fn::unspan(rhs) {
-    NdCall { def_nr, args } => scope_args::def_name(b, def_nr) == "OpMinInt" && len(args) == 2 && var_of(args[0]!) == v
+    NdCall { def_nr, args } => scope_ask::def_name(b, def_nr) == "OpMinInt" && len(args) == 2 && var_of(args[0]!) == v
       && (match scope_fn::unspan(args[1]!) { NdInt { n } => n == 1, _ => false }),
     _ => false
   }
@@ -491,7 +491,7 @@ fn lowers(b: ir::Bundle, v: integer, rhs: ir::Node) -> boolean {
 fn by_reference(b: ir::Bundle, arg: ir::Node) -> integer {
   match scope_fn::unspan(arg) {
     NdCall { def_nr, args } => {
-      nm = scope_args::def_name(b, def_nr);
+      nm = scope_ask::def_name(b, def_nr);
       if (nm == "OpCreateStack" || nm == "OpVarRef") && len(args) > 0 { var_of(args[0]!) } else { -1 }
     },
     _ => -1
@@ -581,7 +581,7 @@ fn prove(b: ir::Bundle, p: Proven, n: ir::Node, live: vector<integer>) {
       prove(b, p, inner, live);
       // A removal under a fact `ix < k` on its index lies after the walk's current element.
       match scope_fn::unspan(inner) {
-        NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpRemoveVector" && len(args) > 2 && v >= 0 && v < len(p.set_ix) {
+        NdCall { def_nr, args } => if scope_ask::def_name(b, def_nr) == "OpRemoveVector" && len(args) > 2 && v >= 0 && v < len(p.set_ix) {
           k = var_of(args[2]!);
           for fc in live {
             if k >= 0 && fact_k(fc) == k {
@@ -625,7 +625,7 @@ fn moves_ix(b: ir::Bundle, p: Proven, n: ir::Node, acc: integer) -> integer {
     NdSpan { inner } => return moves_ix(b, p, inner, acc),
     NdSet { var: x, inner } => {
       match scope_fn::unspan(inner) {
-        NdCall { def_nr, args } => if is_move_name(scope_args::def_name(b, def_nr)) {
+        NdCall { def_nr, args } => if is_move_name(scope_ask::def_name(b, def_nr)) {
           ix = if x >= 0 && x < len(p.set_ix) { p.set_ix[x]! } else { -1 };
           if ix < 0 || (acc >= 0 && acc != ix) || len(args) == 0 {
             return -2;
@@ -645,7 +645,7 @@ fn moves_ix(b: ir::Bundle, p: Proven, n: ir::Node, acc: integer) -> integer {
       return moves_ix(b, p, inner, acc);
     },
     NdCall { def_nr, args } => {
-      if is_move_name(scope_args::def_name(b, def_nr)) {
+      if is_move_name(scope_ask::def_name(b, def_nr)) {
         return -2;
       }
       r = acc;

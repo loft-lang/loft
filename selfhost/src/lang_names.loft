@@ -5,9 +5,7 @@
 // @I91 — what each name in a file means, for an editor: read from the tree and from what the elaborator
 // told of its nodes (`El::told`).  So two locals of one name are two things, and `p.x` is no local `x`.
 use el;
-use el_ex_base;
 use el_ex_member;
-use el_ex_substitute;
 use el_length;
 use el_types;
 use ir;
@@ -92,7 +90,7 @@ fn type_at(e: el::El, n: integer) -> ir::TypeT {
     SMember { e: of, name } => {
       d = if of == null { -1 } else { record_of(e, type_at(e, of!)) };
       if d >= 0 {
-        a = el_ex_base::attr_nr(el::def(e, d), name);
+        a = el_types::attr_nr(el::def(e, d), name);
         if a >= 0 { return el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid; }
       }
       ir::TyVoid
@@ -118,13 +116,13 @@ fn element(t: ir::TypeT) -> ir::TypeT {
 
 fn bare(t: ir::TypeT) -> ir::TypeT { el_types::base(match el_types::base(t) { TyRefVar { inner } => inner, _ => t }) }
 
-fn record_of(e: el::El, t: ir::TypeT) -> integer { el_ex_substitute::type_def_nr(e, bare(t)) }
+fn record_of(e: el::El, t: ir::TypeT) -> integer { el_types::type_def_nr(e, bare(t)) }
 
 fn member(e: el::El, w: Walk, tok: integer, of: integer, name: text) {
   t = type_at(e, of);
   d = record_of(e, t);
   if d < 0 { return; }
-  a = el_ex_base::attr_nr(el::def(e, d), name);
+  a = el_types::attr_nr(el::def(e, d), name);
   r = if a < 0 { -1 } else { match el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 } };
   if a >= 0 && r < 0 {
     see(w, e, tok, name, FIELD, d, a);

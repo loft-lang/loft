@@ -9,7 +9,7 @@ use syntax::*;
 use ir;
 use diagnostics;
 use el;
-use el_dispatch;
+use el_overloads;
 
 // `Data::claim_own_names`: what the file with these `items` declares.  A wildcard applied before (an
 // earlier line of a session) gives its binding of such a name back.
@@ -86,15 +86,15 @@ pub fn hide_overload_set(e: el::El, name: text, types: vector<ir::TypeT>, pos: i
   if e.source == el::STD_SOURCE {
     return;
   }
-  set = el_dispatch::own_set(e, name);
+  set = el_overloads::own_set(e, name);
   if set < 0 || el::def(e, set).source == e.source {
     return;
   }
-  free = [for m in el_dispatch::set_members(e, set) if !el::def(e, m).name.starts_with("t_") { m }];
+  free = [for m in el_overloads::set_members(e, set) if !el::def(e, m).name.starts_with("t_") { m }];
   // (A second pass asks this again, when the file's own definitions have joined.)
   members = [for m in free if el::def(e, m).source != e.source { m }];
-  full = el_dispatch::full_spelling(e, types);
-  if len([for m in members if el_dispatch::full_spelling(e, [for a in el::def(e, m).attributes if !a.hidden { a.typedef[0] ?? ir::TyVoid }]) == full { 1 }]) == 0 {
+  full = el_overloads::full_spelling(e, types);
+  if len([for m in members if el_overloads::full_spelling(e, [for a in el::def(e, m).attributes if !a.hidden { a.typedef[0] ?? ir::TyVoid }]) == full { 1 }]) == 0 {
     return;
   }
   lib = wildcard_of(e, name, name, set);
@@ -109,7 +109,7 @@ pub fn hide_overload_set(e: el::El, name: text, types: vector<ir::TypeT>, pos: i
   }
   el::note_hidden(e, e.source, name, lib);
   for m in free {
-    if el::def(e, m).source == e.source { el_dispatch::admit_overload_set(e, name, m, pos); }
+    if el::def(e, m).source == e.source { el_overloads::admit_overload_set(e, name, m, pos); }
   }
 }
 
@@ -166,7 +166,7 @@ fn own_definition(e: el::El, source: integer, name: text) -> integer {
       best = d;
       if el::def(e, d).def_type == el::DT_DYNAMIC {
         best = len(e.b.data.definitions);
-        for m in el_dispatch::set_members(e, d) { if !el::def(e, m).name.starts_with("t_") && m < best { best = m; } }
+        for m in el_overloads::set_members(e, d) { if !el::def(e, m).name.starts_with("t_") && m < best { best = m; } }
         if best == len(e.b.data.definitions) { best = d; }
       }
       return best;

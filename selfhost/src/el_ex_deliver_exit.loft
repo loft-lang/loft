@@ -19,7 +19,6 @@ use el_ex_link;
 use el_ex_vector;
 use el_expressions;
 use el_ex_copy;
-use el_ex_instance;
 use ir_pass_tree;
 use scope_fn;
 use binds;
@@ -30,6 +29,7 @@ use el_ex_deliver_arms;
 use el_ex_text_return;
 use el_ex_tail_view;
 use el_ex_return;
+use el_ir_ask;
 
 // Is a body's last statement `return <vector literal or comprehension>`?
 pub fn trailing_literal_return(e: el::El, body: integer) -> boolean {
@@ -111,7 +111,7 @@ pub fn ends_in_return(code: ir::Node) -> boolean {
 // literal built in its own `__ref_p2_N` builds it into the hidden `__retbuf` instead.  The body is
 // typed as the declared result.  Null for any other tail.
 pub fn build_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
-  if !el_ex_link::fully_written_by_literal(e, heap_def(el_vars::tp(vars, rb))) {
+  if !el_ex_link::fully_written_by_literal(e, el_ir_ask::heap_def(el_vars::tp(vars, rb))) {
     return null;
   }
   match code {
@@ -372,7 +372,7 @@ fn sets_before_end(n: ir::Node, v: integer) -> integer {
     NdLoop { block } => sets_in_list(block[0].operators, v),
     NdInsert { items } => sets_in_list(items, v),
     NdIf { cond, t, f } => sets_before_end(cond, v) + sets_before_end(t, v) + sets_before_end(f, v),
-    _ => el_ex_base::sets(n, v)
+    _ => el_ir_ask::sets(n, v)
   }
 }
 
@@ -511,7 +511,7 @@ pub fn forward_copy_tail(e: el::El, vars: el_vars::Vars, bl: ir::Block, tail: ir
   }
   // (An arm that leaves delivers through a `__fwd` of its own: the tail's then takes another name.)
   fc_fwd_tp = ir::TyVector { inner: fc_elm, dep: [] };
-  fc_leaves = el_ex_instance::has_return(tail);
+  fc_leaves = el_ir::has_return(tail);
   fc_fwd = if fc_leaves { el_vars::create_unique(vars, "__fwd", fc_fwd_tp) } else { el_vars::add_variable(vars, "__fwd", fc_fwd_tp, el_vars::Made) };
   el_vars::set_defined(vars, fc_fwd);
   fc_tail = if fc_leaves { el_ex_base::mid_deliver(e, vars, tail, rb, fc_tp) } else { tail };
@@ -573,14 +573,14 @@ fn rewrite_forwarder_bind(e: el::El, n: ir::Node, v: integer, fwd: integer, rec_
 pub fn fill_buffer_at_exits(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
   buf = el_ex_return::vector_buffer(e, vars);
   def = el::def(e, e.context);
-  if buf < 0 || def.def_type == el::DT_GENERIC || !el_ex_base::exits_fill_the_buffer() {
+  if buf < 0 || def.def_type == el::DT_GENERIC || !el_ir_ask::exits_fill_the_buffer() {
     return code;
   }
   bl = match code { NdBlock { block } => block[0], _ => return code };
   elm = match el_types::base(def.returned[0] ?? ir::TyVoid) { TyVector { inner } => inner, _ => return code };
   // (No row is asked for on the first pass: a tuple laid out before `fill_all` stores its `S?`
   // member without the tag that says it is absent, `@FR-L-Null-Tag`.)
-  row = if e.first_pass { el_schema::NO_TYPE } else { el_ex_vector::append_row(e, elm) };
+  row = if e.first_pass { el::NO_TYPE } else { el_ex_vector::append_row(e, elm) };
   at = Exits { buf: buf, elm: elm, rec_tp: row, filled: 0 };
   bl.operators = [for o in bl.operators { fill_returns(e, vars, at, o) }];
   before = at.filled;
@@ -594,7 +594,7 @@ pub fn fill_buffer_at_exits(e: el::El, vars: el_vars::Vars, code: ir::Node) -> i
     bl.result = [answers_buffer_type(at, bl.result[0] ?? ir::TyVoid)];
   }
   ret = def.returned[0] ?? ir::TyVoid;
-  attr = attr_nr(def, el_vars::name_of(vars, buf));
+  attr = el_types::attr_nr(def, el_vars::name_of(vars, buf));
   if attr >= 0 && len(el_types::deps(ret)) == 0 {
     e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, [attr])];
   }
@@ -618,13 +618,13 @@ pub fn own_list_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   if el_ex_base::calls_through_a_value(vars, n) {
     return env_variable("LOFT_NO_VALUE_CALL_ARM_COPY") == null;
   }
-  el_ex_base::exits_fill_the_buffer() && el_ex_base::answers_beside_buffer(e, vars, n)
+  el_ir_ask::exits_fill_the_buffer() && el_ex_base::answers_beside_buffer(e, vars, n)
 }
 
 // The call the body's tail `tail` hands on, itself or behind `return`, where it answers a list of
 // its own.
 pub fn own_list_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> boolean {
-  el_ex_base::exits_fill_the_buffer() && el_ex_base::answers_beside_buffer(e, vars, match tail { NdReturn { inner } => el_ir::unspan(inner), _ => tail })
+  el_ir_ask::exits_fill_the_buffer() && el_ex_base::answers_beside_buffer(e, vars, match tail { NdReturn { inner } => el_ir::unspan(inner), _ => tail })
 }
 
 // Is the tail a written block whose every exit can be copied into the buffer?
@@ -782,7 +782,7 @@ pub fn capture_tail_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
     NdVar { n: lv } => !vars.vars[lv].argument && (el_ex_tail_view::ls_views_local(e, vars, [lv]) || el_ex_copy::views_an_argument(vars, lv) || (e.closure_var >= 0 && el_types::deps(el_vars::tp(vars, lv)).contains(e.closure_var))),
     _ => false
   };
-  td = heap_def(el_vars::tp(vars, rb));
+  td = el_ir_ask::heap_def(el_vars::tp(vars, rb));
   if !rooted || td < 0 {
     return null;
   }
@@ -799,7 +799,7 @@ pub fn capture_tail_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   }
   bl.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [tail]), el::cl(e, "OpNullRefSentinel", []), copy);
   d = e.context;
-  ba = attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
+  ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
   ret = el::def(e, d).returned[0];
   if ba >= 0 && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -820,7 +820,7 @@ pub fn ncc_capture_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: inte
   if nb.name != "ncc" || len(nb.operators) == 0 {
     return null;
   }
-  td = heap_def(el_vars::tp(vars, rb));
+  td = el_ir_ask::heap_def(el_vars::tp(vars, rb));
   if td < 0 {
     return null;
   }
@@ -843,7 +843,7 @@ pub fn ncc_capture_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: inte
   nb.result = [owned];
   bl.operators[-1] = el_ir::respan(bl.operators[-1]!, ir::NdBlock { block: [nb] });
   d = e.context;
-  ba = attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
+  ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
   ret = el::def(e, d).returned[0];
   if ba >= 0 && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -864,7 +864,7 @@ pub fn capture_if_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   last = el_ir::unspan(bl.operators[-1]!);
   returned = last is NdReturn;
   body = match last { NdReturn { inner } => el_ir::unspan(inner), _ => last };
-  td = heap_def(el_vars::tp(vars, rb));
+  td = el_ir_ask::heap_def(el_vars::tp(vars, rb));
   if td < 0 {
     return null;
   }
@@ -898,7 +898,7 @@ pub fn capture_if_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
             ab.result = [owned];
           }
           arms += [ir::NdBlock { block: [ab] }];
-        } else if heap_def(ab.result[0] ?? ir::TyVoid) == td && len(el_types::deps(ab.result[0] ?? ir::TyVoid)) == 0 {
+        } else if el_ir_ask::heap_def(ab.result[0] ?? ir::TyVoid) == td && len(el_types::deps(ab.result[0] ?? ir::TyVoid)) == 0 {
           arms += [el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [arm, b, kt]), b], owned, "materialized_view_return")];
         } else {
           return null;
@@ -920,7 +920,7 @@ pub fn capture_if_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   ni = el_ir::v_if(cond, arms[0]!, arms[1]!);
   bl.operators[-1] = if returned { ir::NdReturn { inner: ni } } else { ni };
   d = e.context;
-  ba = attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
+  ba = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
   ret = el::def(e, d).returned[0];
   if ba >= 0 && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -1092,7 +1092,7 @@ fn build_literal_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer,
 // The buffer a literal exit may be built into: the unpromoted `__retbuf` (`rbuf`), or the one only
 // chain exits renamed (`el_ex_link::chain_buffer`); -1 where the body took it for its own.
 pub fn exit_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rbuf: integer) -> integer {
-  if attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
+  if el_types::attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
     return rbuf;
   }
   match code {
@@ -1119,13 +1119,13 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
   if rb < 0 {
     return code;
   }
-  td = heap_def(el_vars::tp(vars, rb));
-  if td < 0 || td != heap_def(el::def(e, e.context).returned[0] ?? ir::TyVoid) || !el_ex_link::fully_written_by_literal(e, td) {
+  td = el_ir_ask::heap_def(el_vars::tp(vars, rb));
+  if td < 0 || td != el_ir_ask::heap_def(el::def(e, e.context).returned[0] ?? ir::TyVoid) || !el_ex_link::fully_written_by_literal(e, td) {
     return code;
   }
   params: vector<integer> = [];
   for a in el::def(e, e.context).attributes {
-    if !a.hidden && heap_def(a.typedef[0] ?? ir::TyVoid) == td {
+    if !a.hidden && el_ir_ask::heap_def(a.typedef[0] ?? ir::TyVoid) == td {
       pv = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
       if pv >= 0 && vars.vars[pv].argument {
         params += [pv];
@@ -1143,7 +1143,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
   tail_exit = (tail is NdIf || tail is NdBlock) && fresh_literal_ref(tail) < 0 && exit_arms(e, tail, params, rb, tarms);
   if tail_exit {
     for w in tarms {
-      if w != rb && el_vars::is_compiler_generated(vars, w) && heap_def(el_vars::tp(vars, w)) == td && !refs.contains(w) {
+      if w != rb && el_vars::is_compiler_generated(vars, w) && el_ir_ask::heap_def(el_vars::tp(vars, w)) == td && !refs.contains(w) {
         refs += [w];
       }
     }
@@ -1155,7 +1155,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
         if w == rb {
           continue;
         }
-        if el_vars::is_compiler_generated(vars, w) && heap_def(el_vars::tp(vars, w)) == td {
+        if el_vars::is_compiler_generated(vars, w) && el_ir_ask::heap_def(el_vars::tp(vars, w)) == td {
           if !refs.contains(w) {
             refs += [w];
           }
@@ -1382,7 +1382,7 @@ pub fn param_proj_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Nod
         match el_ir::unspan(inner) {
           NdCall { def_nr } => {
             proot = place_root(e, el_ir::unspan(inner));
-            if projection_op(el::def(e, def_nr).name) && proot >= 0 && proot < len(vars.vars) && vars.vars[proot]!.argument && !hidden_param(e, vars, proot) {
+            if projection_op(el::def(e, def_nr).name) && proot >= 0 && proot < len(vars.vars) && vars.vars[proot]!.argument && !el_ir_ask::hidden_param(e, vars, proot) {
               r += 1;
             }
           },
@@ -1490,7 +1490,7 @@ pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
         bl.result = [el_types::without_deps(el_types::base(result))];
       }
       d = e.context;
-      ba = attr_nr(el::def(e, d), "__retbuf");
+      ba = el_types::attr_nr(el::def(e, d), "__retbuf");
       ret = el::def(e, d).returned[0];
       if ba >= 0 && !el_types::deps(ret).contains(ba) {
         e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -1514,7 +1514,7 @@ pub fn checked_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     NdCall { def_nr, args } => if el_walk::native_here(e, def_nr) || el_ex_text_return::forwards_foreign_store(e, def_nr, 0) { -1 } else { match el_ir::unspan(args[-1] ?? ir::NdNull) { NdVar { n } => n, _ => -1 } },
     _ => -1
   };
-  ba = attr_nr(el::def(e, e.context), "__retbuf");
+  ba = el_types::attr_nr(el::def(e, e.context), "__retbuf");
   if held < 0 || own < 0 || ba < 0 || vars.vars[own]!.argument || !starts_with(el_vars::label(vars, own), "__ref_") {
     return null;
   }
@@ -1596,7 +1596,7 @@ fn named_arm_lists(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
 // Is `n` a part of the record a local of this frame holds (`d.v`), or of one a call answered (`boxed(i)!.w`)?
 pub fn part_of_a_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   part = peel_tail_blocks(n);
-  if !calls(e, part, "OpGetField") { return false; }
+  if !el_ir_ask::calls(e, part, "OpGetField") { return false; }
   root = place_root(e, part);
   root < 0 || !vars.vars[root]!.argument
 }
@@ -1707,7 +1707,7 @@ pub fn template_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: intege
   if !join {
     bl.operators[-1] = el_ex_deliver_arms::vector_arms_into(e, vars, bl.operators[-1]!, rb, row, consumed);
   }
-  delivered = ir::TyVector { inner: elem, dep: [attr_nr(el::def(e, e.context), "__retbuf")] };
+  delivered = ir::TyVector { inner: elem, dep: [el_types::attr_nr(el::def(e, e.context), "__retbuf")] };
   e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: delivered } } else { delivered }];
   ir::NdBlock { block: [bl] }
 }

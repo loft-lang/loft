@@ -7,47 +7,27 @@
 use el_ex_base::*;
 use ir;
 use syntax::*;
-use lex;
 use el;
 use el_ir;
-use scope_fn;
-use fold;
 use el_vars;
 use el_types;
 use el_schema;
-use el_convert;
-use frame;
-use el_length;
-use el_par;
-use el_definitions;
-use el_dispatch;
 use el_trace;
-use own;
 use el_ex_assign;
 use el_left_values;
 use el_group;
 use el_group_several;
-use el_vp_census;
 use el_ex_instance_rewrite;
 use el_ex_format;
-use el_ex_match;
-use el_ex_link;
-use el_ex_loop;
-use el_ex_literal;
-use el_ex_name;
-use el_ex_into;
-use el_ex_builtin::*;
-use el_diag;
-use diagnostics;
-use el_ex_operator;
-use el_ex_if;
 use el_ex_member;
 use el_ex_null;
 use el_ex_object;
 use el_ex_vector;
 use el_ex_tuple;
-use el_ex_substitute;
 use el_ex_report;
+use el_type_text;
+use el_expr::*;
+use el_captures;
 
 // `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
 // bytes `x` occupies — a vector's or a sorted collection's elements times their stride
@@ -143,13 +123,13 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
   if el_types::base(coll) is TyVector {
     elem_s = match el_types::base(coll) { TyVector { inner: ins } => ins, _ => ir::TyVoid };
     given = types[2] ?? ir::TyVoid;
-    if !el_types::is_unknown(given) && !el_types::is_unknown(elem_s) && (el_convert::plain_scalar(given) || given is TyText) && (el_convert::plain_scalar(elem_s) || elem_s is TyText) {
-      en = el_convert::source_type_name(e, elem_s);
-      el::diag_error(e, -1, "insert cannot store {el_convert::source_type_name(e, given)} in a vector<{en}>; cast it explicitly with 'as {en}'");
+    if !el_types::is_unknown(given) && !el_types::is_unknown(elem_s) && (el_types::plain_scalar(given) || given is TyText) && (el_types::plain_scalar(elem_s) || elem_s is TyText) {
+      en = el_type_text::source_type_name(e, elem_s);
+      el::diag_error(e, -1, "insert cannot store {el_type_text::source_type_name(e, given)} in a vector<{en}>; cast it explicitly with 'as {en}'");
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
-  refuse_known(e, coll, "an `insert` into this collection or of this element: {type_kind(coll)}");
+  refuse_known(e, coll, "an `insert` into this collection or of this element: {el_types::type_kind(coll)}");
   ex(ir::NdNull, ir::TyVoid)
 }
 
@@ -180,7 +160,18 @@ fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, place: ir::Node, index
   }
   eb = el_types::base(elm_tp);
   rd = record_elem_def(e, eb);
-  if eb is TyText || eb is TyTuple || el_convert::plain_scalar(eb) || match eb { TyEnum { is_ref } => !is_ref, _ => false } {
+  if eb is TyFunction {
+    if !e.first_pass && el_captures::fn_ref_source_captures(e, vars, elem) {
+      // Refused where it is written.
+      return StagedInsert { steps: steps, index: idx, elem: elem, staged: false };
+    }
+    t4 = el_vars::create_unique(vars, "ins_val", elm_tp);
+    el_vars::set_defined(vars, t4);
+    el_vars::set_skip_free(vars, t4, "stage_insert_arguments");
+    steps += [el_ir::v_set(t4, elem)];
+    return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t4 }, staged: true };
+  }
+  if eb is TyText || eb is TyTuple || el_types::plain_scalar(eb) || match eb { TyEnum { is_ref } => !is_ref, _ => false } {
     t2 = el_vars::create_unique(vars, "ins_val", elm_tp);
     el_vars::set_defined(vars, t2);
     steps += [el_ir::v_set(t2, elem)];
@@ -244,7 +235,7 @@ fn shares_a_variable(n: ir::Node, elem: ir::Node) -> boolean {
 fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyEnum { n, is_ref } => if is_ref && n >= 0 { n } else { -1 },
-    _ => struct_ref(e, t)
+    _ => el_types::struct_ref(e, t)
   }
 }
 
@@ -262,10 +253,10 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
       xel = ux!;
     }
   }
-  val0 = stored(e, vars, xel, inner);
+  val0: ir::Node? = if ib is TyFunction { xel.code } else { stored(e, vars, xel, inner) };
   stride = el_ex_member::elem_stride(e, inner);
   db = el_schema::content_type(e, ib);
-  ed = el_ex_substitute::type_def_nr(e, ib);
+  ed = el_types::type_def_nr(e, ib);
   if val0 == null || stride < 0 || db < 0 || ed < 0 {
     return null;
   }
@@ -327,6 +318,8 @@ fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, place: ir:
         // (A record — a struct or a struct enum — is copied into the element.)
         k = ir::NdInt { n: el::def(e, record_elem_def(e, ib)).known_type };
         set = el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, k]), k]);
+      } else if ib is TyFunction {
+        set = el_ex_object::fn_element_write(e, vars, at, ir::NdInt { n: 0 }, val, it);
       } else {
         set = el_ex_instance_rewrite::primitive_setter(e, it, at, val);
       }
@@ -371,7 +364,7 @@ pub fn reverse_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
     },
     _ => {}
   }
-  refuse_known(e, coll, "a `reverse` of this collection: {type_kind(coll)}");
+  refuse_known(e, coll, "a `reverse` of this collection: {el_types::type_kind(coll)}");
   ex(ir::NdNull, ir::TyVoid)
 }
 
@@ -412,7 +405,7 @@ pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
   }
   stride = match coll { TyVector { inner } => el_ex_member::elem_stride(e, inner), _ => -1 };
   if len(list) != 2 || !(el_types::base(types[1] ?? ir::TyVoid) is TyInteger) || stride < 0 {
-    refuse_known(e, coll, "a `reserve` of this collection or with these arguments: {type_kind(coll)}");
+    refuse_known(e, coll, "a `reserve` of this collection or with these arguments: {el_types::type_kind(coll)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   // (Rust's call route leaves the op inside a span of the call's own, as `len(ix)`'s.)

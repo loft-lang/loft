@@ -8,23 +8,21 @@
 // dependency/lifetime tracker (@I60).
 
 use ir;
-use binds;
 use scope_fn;
-use scope_scan;
-use scope_free_vars;
 use scope_get_free_vars;
 use ir_pass_tree;
+use scope_state;
 
 // port: release_lifts_on_exits — release the temps `var_order` holds from `from` on at each exit of
 // the operands that run after the bind of the temp, in `preamble` and in `ls`.
 // `LOFT_NO_EXIT_LIFT_RELEASE=1` leaves every exit as it is.
-pub fn release_lifts_on_exits(s: scope_scan::Scopes, b: ir::Bundle, from: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
+pub fn release_lifts_on_exits(s: scope_state::Scopes, b: ir::Bundle, from: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
   if from >= len(s.var_order) || env_variable("LOFT_NO_EXIT_LIFT_RELEASE") != null || !(any_leaves(preamble, 0) || any_leaves(ls, 0)) {
     return;
   }
   order: vector<integer> = [for v in s.var_order { v }];
   for lift in order[from..] {
-    if scope_scan::get(s.var_scope, lift) != s.scope {
+    if scope_state::get(s.var_scope, lift) != s.scope {
       continue;
     }
     bound = -1;
@@ -40,7 +38,7 @@ pub fn release_lifts_on_exits(s: scope_scan::Scopes, b: ir::Bundle, from: intege
     // The sweep of the scope the temp lives in, asked of this temp alone.
     s.var_order.clear();
     s.var_order += [lift];
-    frees = scope_get_free_vars::get_free_vars(s, b, f, s.scope, ir::TyVoid, scope_fn::NONE, scope_free_vars::no_delivery());
+    frees = scope_get_free_vars::get_free_vars(s, b, f, s.scope, ir::TyVoid, scope_fn::NONE, no_delivery());
     s.var_order.clear();
     s.var_order += order;
     if len(frees) == 0 {
@@ -113,4 +111,8 @@ fn ahead_of_exits(op: ir::Node, frees: vector<ir::Node>, depth: integer) -> ir::
     }
   }
   ir_pass_tree::with_children(op, out)
+}
+
+pub fn no_delivery() -> scope_get_free_vars::Delivered {
+  scope_get_free_vars::Delivered { sources: [], arm_dropped: [], moved_x: -1, moved_holders: [] }
 }

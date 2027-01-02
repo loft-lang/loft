@@ -149,7 +149,9 @@ Decided 2026-07-15, amended 2026-09-25 — [record](DESIGN_DECISIONS-history.md#
 
 **Decision.** A run without a usable C compiler falls back to the interpreter silently; the
 explanation prints only when native was explicitly asked for (`--native`), and stays in `--help`
-and the release `QUICKSTART.md`.  Every fallback still records `native_fallback_reason`, which
+and the release `QUICKSTART.md`.  So does a plain run of a program the C backend refuses, however it
+was built: no whole build is made in place of one file by file.  Asked for native code (`--native`,
+`--ship`, `--out`), a refusal stops the command with exit 2, the file, the function and the reason.  Every fallback still records `native_fallback_reason`, which
 `LOFT_REQUIRE_NATIVE=1` turns into a hard error.  A source checkout without a C compiler still
 explains itself, because there the message is actionable.  The developer's own moments name a
 missing C compiler instead of staying silent: the second line of `loft --version`
@@ -161,7 +163,9 @@ file was rejected because a fresh container has no `~/.loft`.
 **Revisit when.** No trigger recorded.  Decided 2026-07-24 — [record](DESIGN_DECISIONS-history.md#c102--a-release-binary-says-nothing-when-it-falls-back-to-the-interpreter).
 **Holds at:** `src/main.rs`'s fallback arm (`BuildError::NoCompiler`); `c_driver::native_toolchain`;
 `tests/exit_codes.rs::a_missing_c_compiler_falls_back_to_the_interpreter_unless_native_is_required`
-and `::a_missing_c_compiler_is_named_where_the_developer_looks`.
+and `::a_missing_c_compiler_is_named_where_the_developer_looks`; the two refusal arms beside
+`per_file_build::refusal`; `lil_cli.loft`'s `refused_run`;
+`tests/per_file_build.rs::a_refused_build_says_where_and_why_and_builds_nothing_else`.
 
 ## C106 — `#c` has ONE arity ceiling for both backends, and it was raised rather than lowered
 

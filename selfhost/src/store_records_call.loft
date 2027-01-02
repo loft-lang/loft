@@ -410,7 +410,7 @@ fn reads_no_element(name: text, args: vector<ir::Node>) -> boolean {
     return match binds::unspan_node(args[-1]!) { NdInt { n } => n == 0, _ => false };
   }
   name == "OpGetField" || name == "OpPreAllocVector" || name == "OpLengthVector" || name == "OpVectorIsNull"
-    || name == "OpConvBoolFromRef" || name == "OpFreeRef" || name == "t_6vector_len"
+    || name == "OpConvBoolFromRef" || name == "OpDistinctStore" || name == "OpFreeRef" || name == "t_6vector_len"
 }
 
 // The type of the list a hook or a free is given as a tuple's member (`t.0`), or void.
@@ -796,6 +796,20 @@ pub struct PreCallRes {
   pub st: State,
 }
 
+// Where the source of a record copy stands in `args`, or -1 for another op; the destination is the other
+// of the first two.  `OpSetChildRec` writes its source as a record of its own behind the field that names
+// it, in the store of the field's record (`scope_join_rewrite::copied_source_at`): the lease moves as it
+// does with `OpCopyRecord`.
+fn copied_source_at(r: Run, d: integer, args: vector<ir::Node>) -> integer {
+  if d == r.ops.copy_record && len(args) > 0 {
+    0
+  } else if d == r.ops.set_child_rec && len(args) == 3 {
+    1
+  } else {
+    -1
+  }
+}
+
 // Handles everything in `Run::call` BEFORE argument evaluation.
 #long "inherited"
 pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, st_in: State) -> PreCallRes {
@@ -830,12 +844,13 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
     }
     hand_offs_emptied(r, cleared, st);
   }
-  if d == r.ops.copy_record && len(args) > 0 {
-    from_ks = stores_of(copy_source_pts(st, args[0]!));
+  copied = copied_source_at(r, d, args);
+  if copied >= 0 {
+    from_ks = stores_of(copy_source_pts(st, args[copied]!));
     carried: integer? = null;
     for sk in from_ks {
       // An ELEMENT copied out of a vector takes that element's lease alone (loft#3008).
-      if !element_of_a_vector(r, st, args[0]!, sk) {
+      if !element_of_a_vector(r, st, args[copied]!, sk) {
         st.dropped = iset_add(st.dropped, sk);
         st.owed = iset_rem(st.owed, sk);
       }
@@ -843,7 +858,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
         carried = lease_get(st.lease_copied, sk);
       }
     }
-    dst_v = first_var(args, 1);
+    dst_v = first_var(args, 1 - copied);
     if dst_v != null {
       for sk in stores_of(state_pts(st, dst_v!)) {
         st.dropped = iset_rem(st.dropped, sk);
@@ -1910,14 +1925,15 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
   }
 
-  if d == r.ops.copy_record && len(args) > 0 && len(vals) > 0 {
-    u0 = binds::unspan_node(args[0]!);
+  copied_from = copied_source_at(r, d, args);
+  if copied_from >= 0 && len(vals) > copied_from {
+    u0 = binds::unspan_node(args[copied_from]!);
     if (u0 is NdBlock) || (u0 is NdInsert) {
-      for sk in stores_of(vals[0]!.pts) {
+      for sk in stores_of(vals[copied_from]!.pts) {
         s.dropped = iset_add(s.dropped, sk);
       }
-      built_in = tail_var(args[0]!);
-      into = if len(args) > 1 { holder_root(r, args[1]!) } else { null };
+      built_in = tail_var(args[copied_from]!);
+      into = if len(args) > 1 { holder_root(r, args[1 - copied_from]!) } else { null };
       if built_in != null && into != null {
         r.placed_in += [PlacedIn { host: into!, built: built_in! }];
       }
@@ -1926,14 +1942,14 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   // The lease of what a copied CALL answers moves with the copy (`[mk(2), mk(3)]` of vectors: each answer
   // is copied into its element, and the buffer it came in is freed bare).  A read of a place is no
   // answer: its host still releases what it reads.
-  if d == r.ops.copy_record && len(args) > 0 && len(vals) > 0 && !env_on("LOFT_RECORDS_NO_COPIED_ANSWER_LEASE") {
-    answers = match binds::unspan_node(args[0]!) {
+  if copied_from >= 0 && len(vals) > copied_from && !env_on("LOFT_RECORDS_NO_COPIED_ANSWER_LEASE") {
+    answers = match binds::unspan_node(args[copied_from]!) {
       NdCall { def_nr: ad } => !starts_with(r.b.data.definitions[ad]!.name, "Op"),
       NdCallRef => true,
       _ => false
     };
     if answers {
-      for sk in stores_of(vals[0]!.pts) {
+      for sk in stores_of(vals[copied_from]!.pts) {
         s.dropped = iset_add(s.dropped, sk);
         s.owed = iset_rem(s.owed, sk);
       }
@@ -1941,9 +1957,9 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   }
   // A member read out of a record variable leaves the record whole: its cascade still releases the
   // member, so the copy shares its lease (`@FR-H-Lease`).
-  if d == r.ops.copy_record && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) {
-    ms = member_copy_source(r, args[0]!);
-    md = holder_root(r, args[1]!);
+  if copied_from >= 0 && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) {
+    ms = member_copy_source(r, args[copied_from]!);
+    md = holder_root(r, args[1 - copied_from]!);
     if ms != null && md != null && element_shares_a_lease(r, md!) {
       for mk in stores_of(state_pts(s, ms!)) {
         s.lease_copied = lease_put(s.lease_copied, mk, md!);

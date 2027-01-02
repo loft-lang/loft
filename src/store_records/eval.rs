@@ -1180,8 +1180,14 @@ impl Run<'_> {
         }
         // `@FR-H-Copy-Refuse`: a function hands back neither the droppable it was lent nor one it
         // captured, so what a call through a function value answers is its callee's own, and its
-        // copy, whose source is freed bare, is a move.
+        // copy, whose source is freed bare, is a move.  So is the copy of a named function's answer
+        // where that function hands back nothing its caller holds and the bind frees the source
+        // (`h.own = may(n)`, `may` answering `D?`).
+        let minted = crate::use_analysis::call_return_frees_source(data, self.d_nr, val)
+            && crate::use_analysis::callee_of(data, self.d_nr, val)
+                .is_some_and(|f| !crate::use_analysis::may_return_a_borrow(data, f));
         if own_lease
+            || minted
             || matches!(val.unspan(), Value::CallRef(..))
             || matches!(val.unspan(), Value::Var(src)
                 if function.var(crate::variables::VarName::made(&format!("__hoff_{}", function.name(*src)))) != u16::MAX)
@@ -1584,13 +1590,18 @@ impl Run<'_> {
     /// The store a collection local's null init gives it: empty until something is stored in it.
     fn null_init_store(&mut self, s: &mut State, node: &Value) -> Val {
         let val = self.copied(s, node);
-        if super::placeholder_on() {
-            for k in Self::stores_of(&val.pts) {
-                self.sites[k.site as usize].of_null = true;
-                s.placeholders.insert(k);
-            }
+        for k in Self::stores_of(&val.pts) {
+            self.stands_empty(s, k);
         }
         val
+    }
+
+    /// `k` is the store a null gave a collection: a placeholder until something is put in.
+    fn stands_empty(&mut self, s: &mut State, k: SKey) {
+        if super::placeholder_on() {
+            self.sites[k.site as usize].of_null = true;
+            s.placeholders.insert(k);
+        }
     }
 
     /// [`Self::assign`] once a tuple local's members are settled.
@@ -2269,6 +2280,7 @@ impl Run<'_> {
             let mut st = st;
             let site = self.site(node, Origin::Mint);
             let k = Self::fresh(&mut st, site);
+            self.stands_empty(&mut st, k);
             let minted = Val {
                 pts: [Pt::Store(k)].into(),
                 corr: [k].into(),
@@ -3109,6 +3121,13 @@ impl Run<'_> {
             self.shapes_arg(&mut s2, a);
             if let Value::Var(x) = a.unspan() {
                 self.use_var(&s2, *x, "a call");
+                // A tuple is handed over by its members: each is read where the tuple is
+                // (loft#3793).  `LOFT_RECORDS_NO_TUPLE_USE=1` reads the name alone.
+                if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TUPLE_USE").is_some()) {
+                    for (m, _) in Self::members(&s2, *x) {
+                        self.use_var(&s2, m, "a call");
+                    }
+                }
             } else if matches!(a.unspan(), Value::Block(_))
                 && let Some(x) = Self::tail_var(a)
                 && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TAIL_USE").is_some())

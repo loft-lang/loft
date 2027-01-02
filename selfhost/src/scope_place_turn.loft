@@ -17,15 +17,11 @@
 // lifetime tracker (`@I60`).
 
 use ir;
-use binds;
-use el_ir;
 use ir_pass_tree;
-use scope_args;
 use scope_fn;
 use scope_held_places;
-use scope_link_keep;
-use scope_scan;
 use scope_tuple_slots;
+use scope_state;
 
 // What goes ahead of a value: `link` is the type of the place a `-> &T` call answers, null where
 // `scope_held_places::lift_indices` takes the start.
@@ -134,7 +130,7 @@ fn moves_a_list(b: ir::Bundle, v: ir::Node, f: ir::Function, disturbs: vector<bo
   }
   match v {
     NdCall { def_nr: d, args } => for a in args {
-      if scope_link_keep::moves_through_a_name(b, d, a#index, -1, []) {
+      if scope_held_places::moves_through_a_name(b, d, a#index, -1, []) {
         return true;
       }
     },
@@ -175,7 +171,7 @@ fn taken_ahead(b: ir::Bundle, place: ir::Node, values: vector<ir::Node>, f: ir::
 }
 
 // `place` with its start and its indices in temps, bound in `turn`.
-fn turned(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, ahead: Ahead, turn: vector<ir::Node>, f: ir::Function) -> ir::Node {
+fn turned(s: scope_state::Scopes?, b: ir::Bundle, place: ir::Node, ahead: Ahead, turn: vector<ir::Node>, f: ir::Function) -> ir::Node {
   if ahead.link == null {
     return scope_held_places::lift_indices(s, b, place, turn, f, true, tests: true);
   }
@@ -192,7 +188,7 @@ fn turned(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, ahead: Ahead, 
 // port: turn_copied_place — the operands of a record copy, `ls[0]` into `ls[1]`: what the place's path
 // starts at and its indices go to `preamble` ahead of what was hoisted out of the value.  `written` is
 // the place before the scan, and `hoisted_from` where each operand's part of `preamble` starts.
-pub fn turn_copied_place(s: scope_scan::Scopes, b: ir::Bundle, written: ir::Node, hoisted_from: vector<integer>, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) -> boolean {
+pub fn turn_copied_place(s: scope_state::Scopes, b: ir::Bundle, written: ir::Node, hoisted_from: vector<integer>, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) -> boolean {
   if !takes_a_turn(b, written) {
     return false;
   }

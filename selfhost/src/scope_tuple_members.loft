@@ -4,28 +4,29 @@
 // @PLN91 — tuple MEMBERS that own their element: the
 // frees a tuple local owes per member, which members a call minted (`tuple_call_mint`), the
 // claimant work-refs a member's assignments make, and a member assignment over an element the
-// tuple owns alone.  Facts keyed by member are kept as `t * 65536 + i` (`scope_scan::TMap`).
+// tuple owns alone.  Facts keyed by member are kept as `t * 65536 + i` (`scope_state::TMap`).
 // Part of the scope and lifetime tracker (`@I60`).
 
 use gen_facts;
 use ir;
 use type_hooks;
 use scope_fn;
-use scope_scan;
 use scope_backings;
 use binds;
 use own;
 use yield_hand;
 use store_records_unbuilt;
+use scope_ask;
+use scope_state;
 
 // What the scan knows about a tuple's members when
 // it releases them; all empty is `MemberFacts::NONE`, the bare release.
 pub struct Facts {
-  pub mints: vector<scope_scan::TMap>,
+  pub mints: vector<scope_state::TMap>,
   pub handed: vector<integer>,
-  pub moved: vector<scope_scan::TMap>,
+  pub moved: vector<scope_state::TMap>,
   pub returned: vector<integer>,
-  pub claimants: vector<scope_scan::VarList>
+  pub claimants: vector<scope_state::VarList>
 }
 
 pub fn no_facts() -> Facts {
@@ -33,8 +34,8 @@ pub fn no_facts() -> Facts {
 }
 
 // The scan's facts for tuple `v`.
-pub fn facts_of(s: scope_scan::Scopes, v: integer) -> Facts {
-  at = scope_scan::tmap_at(s.tuple_call_mint, v);
+pub fn facts_of(s: scope_state::Scopes, v: integer) -> Facts {
+  at = scope_state::tmap_at(s.tuple_call_mint, v);
   Facts {
     mints: if at >= 0 { [s.tuple_call_mint[at]!] } else { [] },
     handed: s.drop_transferred,
@@ -143,7 +144,7 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
       continue;
     }
     deps = scope_fn::depend(elems[idx]!);
-    claim = if len(facts.mints) > 0 { scope_scan::tmap_get(facts.mints, v, idx) } else { -2 };
+    claim = if len(facts.mints) > 0 { scope_state::tmap_get(facts.mints, v, idx) } else { -2 };
     minted = claim != -2 && (claim == -1 || !scope_fn::has(deps, claim));
     if scope_fn::is_skip_free(f, v) || (!minted && len(deps) > 0) || scope_fn::base(elems[idx]!) is TyText {
       continue;
@@ -160,7 +161,7 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
         cascade = store_records_unbuilt::release_cascade_nr(b, elems[idx]!);
         if cascade != type_hooks::NONE {
           hook = ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpConvBoolFromRef"), args: [elem] }, t: ir::NdCall { def_nr: cascade, args: [elem] }, f: ir::NdNull };
-          flag = scope_scan::tmap_get(facts.moved, 0, key(v, idx));
+          flag = scope_state::tmap_get(facts.moved, 0, key(v, idx));
           // The next pass of a loop gives the member a value of its own.
           out += if flag >= 0 { [ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: hook }, scope_fn::v_set(flag, ir::NdBoolean { b: false })] } else { [hook] };
         }
@@ -182,12 +183,12 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
 // `except`, set to the sentinel where it names the store the member's free releases.  Without
 // the disarm the claimant still names the freed store, the re-free the store records report
 // (STORE_RECORDS.md § The checks).
-fn claimant_disarms(b: ir::Bundle, claimants: vector<scope_scan::VarList>, v: integer, idx: integer, except: integer) -> vector<ir::Node> {
+fn claimant_disarms(b: ir::Bundle, claimants: vector<scope_state::VarList>, v: integer, idx: integer, except: integer) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   if env_variable("LOFT_NO_CLAIMANT_DISARM") != null {
     return out;
   }
-  for w in scope_scan::list_of(claimants, key(v, idx)) {
+  for w in scope_state::list_of(claimants, key(v, idx)) {
     if w == except {
       continue;
     }
@@ -200,7 +201,7 @@ fn claimant_disarms(b: ir::Bundle, claimants: vector<scope_scan::VarList>, v: in
   out
 }
 
-fn claimants_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<scope_scan::VarList>) {
+fn claimants_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<scope_state::VarList>) {
   match n { NdSpan { inner } => { claimants_walk(b, inner, f, out); return; }, _ => {} }
   match n {
     NdSet { var: t, inner } => if scope_fn::base(scope_fn::tp(f, t)) is TyTuple {
@@ -210,7 +211,7 @@ fn claimants_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<scope
         for idx in m.keys {
           w = m.vals[idx#index]!;
           if w >= 0 {
-            scope_scan::list_add(out, key(t, idx), w);
+            scope_state::list_add(out, key(t, idx), w);
           }
         }
       }
@@ -238,8 +239,8 @@ fn claimants_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<scope
 
 // Every `(tuple, member) → work-refs` claim the
 // assignments in `code` make.
-pub fn tuple_claimants_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<scope_scan::VarList> {
-  out: vector<scope_scan::VarList> = [];
+pub fn tuple_claimants_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<scope_state::VarList> {
+  out: vector<scope_state::VarList> = [];
   claimants_walk(b, code, f, out);
   out
 }
@@ -266,14 +267,14 @@ fn record_with_deps(t: ir::TypeT) -> boolean {
   }
 }
 
-fn count_member_mints(b: ir::Bundle, n: ir::Node, f: ir::Function, binds: vector<scope_scan::TMap>) {
+fn count_member_mints(b: ir::Bundle, n: ir::Node, f: ir::Function, binds: vector<scope_state::TMap>) {
   match n {
     NdSet { var: t, inner } => if !f.variables[t]!.argument {
       elems = match scope_fn::base(scope_fn::tp(f, t)) { TyTuple { elems: te } => te, _ => [] };
       if len([for m in elems if record_with_deps(m) { 1 }]) > 0 {
-        at = scope_scan::tmap_at(binds, t);
+        at = scope_state::tmap_at(binds, t);
         if at < 0 {
-          binds += [scope_scan::TMap { t: t, keys: [-1], vals: [0] }];
+          binds += [scope_state::TMap { t: t, keys: [-1], vals: [0] }];
           at = len(binds) - 1;
         }
         binds[at].vals[0] += 1;
@@ -315,7 +316,7 @@ pub fn settle_rebound_tuples(b: ir::Bundle, code: ir::Node, f: ir::Function) {
   if env_variable("LOFT_NO_REBOUND_TUPLE_OWNS") != null || len([for v in f.variables if v#index < scope_fn::count(f) && !v.argument && (scope_fn::base(scope_fn::tp(f, v#index)) is TyTuple) { 1 }]) == 0 {
     return;
   }
-  binds: vector<scope_scan::TMap> = [];
+  binds: vector<scope_state::TMap> = [];
   count_member_mints(b, code, f, binds);
   for m in binds {
     total = m.vals[0]!;
@@ -344,7 +345,7 @@ pub fn settle_rebound_tuples(b: ir::Bundle, code: ir::Node, f: ir::Function) {
 // The members of a tuple-literal RHS minted by
 // their own initializing call: member → claimant (-1 for a sole owner).  Null for any other RHS.
 // A tuple an advance produces is the consumer's whole, every member a sole owner (`@FR-G-Own`).
-pub fn tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> scope_scan::TMap? {
+pub fn tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> scope_state::TMap? {
   u = scope_fn::unspan(rhs);
   match u {
     NdCall { def_nr, args } => if def_nr == scope_fn::def_nr(b, "OpCoroutineNext") && len(args) > 0 {
@@ -353,7 +354,7 @@ pub fn tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> scope_
         match scope_fn::base(scope_fn::tp(f, g)) {
           TyIterator { step } => match scope_fn::base(step) {
             TyTuple { elems } => if yield_hand::handed_over(step) {
-              return scope_scan::TMap { t: 0, keys: [for e in elems { e#index }], vals: [for e in elems { -1 }] };
+              return scope_state::TMap { t: 0, keys: [for e in elems { e#index }], vals: [for e in elems { -1 }] };
             },
             _ => {}
           },
@@ -384,7 +385,7 @@ pub fn tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> scope_
     NdTuple { items } => items,
     _ => return null
   };
-  out = scope_scan::TMap { t: 0, keys: [], vals: [] };
+  out = scope_state::TMap { t: 0, keys: [], vals: [] };
   for m in members {
     c = member_mint(b, m, f);
     if c != -3 {
@@ -434,7 +435,7 @@ fn null_member(b: ir::Bundle, end: ir::Node, idx: integer, sentinel_nr: integer)
 
 // What `branch_tuple_call_mints` answers: the joined mints and the claimants to disarm.
 pub struct BranchMints {
-  pub mints: scope_scan::TMap,
+  pub mints: scope_state::TMap,
   pub disarms: vector<ir::Node>
 }
 
@@ -443,7 +444,7 @@ pub struct BranchMints {
 pub fn branch_tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function, sentinel_nr: integer) -> BranchMints? {
   ends: vector<ir::Node> = [];
   tails(rhs, ends);
-  maps: vector<scope_scan::TMap> = [];
+  maps: vector<scope_state::TMap> = [];
   for e in ends {
     m = tuple_call_mints(b, e, f);
     if m == null {
@@ -460,14 +461,14 @@ pub fn branch_tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function, se
     }
   }
   indices = sorted_ints(indices);
-  out = scope_scan::TMap { t: 0, keys: [], vals: [] };
+  out = scope_state::TMap { t: 0, keys: [], vals: [] };
   claimants: vector<integer> = [];
   for idx in indices {
     // Each arm's claim, -3 for an arm whose member is null.
     claims: vector<integer> = [];
     complete = true;
     for m in maps {
-      c = scope_scan::tmap_get([m], 0, idx);
+      c = scope_state::tmap_get([m], 0, idx);
       if c != -2 {
         claims += [c];
       } else if null_member(b, ends[m#index]!, idx, sentinel_nr) {
@@ -524,13 +525,13 @@ pub fn sorted_ints(v: vector<integer>) -> vector<integer> {
 // One member's mint: a claimant work-ref (>= 0), -1
 // for a call that adopts a fresh store (the member is the record's only name), -3 for none.
 fn member_mint(b: ir::Bundle, m: ir::Node, f: ir::Function) -> integer {
-  w = scope_backings::delivered_work_ref(b, m, f);
+  w = scope_ask::delivered_work_ref(b, m, f);
   if w >= 0 {
     return w;
   }
   u = scope_fn::unspan(m);
   if u is NdBlock && env_variable("LOFT_NO_NULL_MEMBER_OWNED") == null {
-    t = scope_backings::block_tail_var(m);
+    t = scope_ask::block_tail_var(m);
     if t >= 0 && binds::owns_literal_backing_store(scope_fn::fn_label(f, t)) && !scope_fn::is_skip_free(f, t) {
       return t;
     }
@@ -760,7 +761,7 @@ fn collect_tuple_node_backings(node: ir::Node, tp: ir::TypeT, f: ir::Function, g
         NdBlock { block } => {
           bnm = block[0]!.name;
           if bnm == "tuple_member_copy" || bnm == "tuple_member_move" {
-            w = scope_backings::block_tail_var(node);
+            w = scope_ask::block_tail_var(node);
             if w >= 0 { dep = w; }
           } else if bnm == "Vector" {
             k = len(block[0]!.operators);
@@ -791,7 +792,7 @@ fn collect_tuple_node_backings(node: ir::Node, tp: ir::TypeT, f: ir::Function, g
   }
 }
 
-fn join_tuple_backings(m: vector<scope_scan::VarList>, v: integer, inc: vector<integer>) {
+fn join_tuple_backings(m: vector<scope_state::VarList>, v: integer, inc: vector<integer>) {
   for e in m {
     if e.v == v {
       if len(e.items) != len(inc) {
@@ -808,10 +809,10 @@ fn join_tuple_backings(m: vector<scope_scan::VarList>, v: integer, inc: vector<i
       return;
     }
   }
-  m += [scope_scan::VarList { v: v, items: [for x in inc { x }] }];
+  m += [scope_state::VarList { v: v, items: [for x in inc { x }] }];
 }
 
-fn tuple_backings_walk(n: ir::Node, f: ir::Function, get_field: integer, out: vector<scope_scan::VarList>) {
+fn tuple_backings_walk(n: ir::Node, f: ir::Function, get_field: integer, out: vector<scope_state::VarList>) {
   match n { NdSpan { inner } => { tuple_backings_walk(inner, f, get_field, out); return; }, _ => {} }
   match n {
     NdSet { var: root, inner } => if root >= 0 && root < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, root)) is TyTuple {
@@ -854,8 +855,8 @@ fn tuple_backings_walk(n: ir::Node, f: ir::Function, get_field: integer, out: ve
 
 // Reconstruct `Vars::tuple_backings` from `code`: per tuple local, each heap leaf's own backing
 // (`scope_fn::NONE` where unnamed or where two assignments disagree).
-pub fn tuple_backings_in(code: ir::Node, f: ir::Function, get_field: integer) -> vector<scope_scan::VarList> {
-  out: vector<scope_scan::VarList> = [];
+pub fn tuple_backings_in(code: ir::Node, f: ir::Function, get_field: integer) -> vector<scope_state::VarList> {
+  out: vector<scope_state::VarList> = [];
   tuple_backings_walk(code, f, get_field, out);
   out
 }
@@ -863,9 +864,9 @@ pub fn tuple_backings_in(code: ir::Node, f: ir::Function, get_field: integer) ->
 // loft#1532: a member assignment over an
 // element the tuple owns ALONE releases what it displaces, without its hook (`@FR-H-Drop-Not`),
 // and disarms the claimant of the value written; anything else keeps the plain put.
-pub fn member_write(s: scope_scan::Scopes, b: ir::Bundle, v: integer, idx: integer, value: ir::Node, f: ir::Function) -> ir::Node {
+pub fn member_write(s: scope_state::Scopes, b: ir::Bundle, v: integer, idx: integer, value: ir::Node, f: ir::Function) -> ir::Node {
   put = ir::NdTuplePut { var: v, idx: idx, inner: value };
-  if scope_scan::tmap_get(s.tuple_call_mint, v, idx) != -1 {
+  if scope_state::tmap_get(s.tuple_call_mint, v, idx) != -1 {
     return put;
   }
   elems: vector<ir::TypeT> = match scope_fn::base(scope_fn::tp(f, v)) {
@@ -889,14 +890,14 @@ pub fn member_write(s: scope_scan::Scopes, b: ir::Bundle, v: integer, idx: integ
     ops += release;
   }
   ops += [put];
-  flag = scope_scan::tmap_get(s.tuple_moved, 0, key(v, idx));
+  flag = scope_state::tmap_get(s.tuple_moved, 0, key(v, idx));
   if flag >= 0 {
     ops += [scope_fn::v_set(flag, ir::NdBoolean { b: false })];
   }
   if claim >= 0 {
     ops += [scope_fn::v_set(claim, sentinel(b))];
   } else if claim == -3 && !writes_null {
-    scope_scan::tmap_unput(s.tuple_call_mint, v, idx);
+    scope_state::tmap_unput(s.tuple_call_mint, v, idx);
   }
   ir::NdInsert { items: ops }
 }

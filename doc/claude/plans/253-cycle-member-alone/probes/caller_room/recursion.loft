@@ -1,0 +1,49 @@
+// (b), `loft --native recursion.loft`: an inner answer becomes part of the new node.  A chain of `deep` nodes with a list of 50 numbers
+// each; one copy of a subtree per level makes the time grow with the square of the depth.
+struct Node { v: integer, pad: vector<integer>, kids: vector<Node> }
+fn today(n: Node) -> Node {
+  if len(n.kids) == 0 { return n; }
+  ks: vector<Node> = [];
+  for i in 0..len(n.kids) { ks += [today(n.kids[i]!)]; }
+  Node { v: n.v + 1, pad: [for p in n.pad { p }], kids: ks }
+}
+// The inner call gets a room of its own; the part is copied out of it.
+fn own_room(n: Node, r: &Node, keep: boolean) -> boolean {
+  if len(n.kids) == 0 { if keep { r = n; } return keep; }
+  ks: vector<Node> = [];
+  for i in 0..len(n.kids) {
+    t = Node { v: 0, pad: [], kids: [] };
+    if own_room(n.kids[i]!, t, false) { ks += [t]; } else { ks += [n.kids[i]!]; }
+  }
+  r = Node { v: n.v + 1, pad: [for p in n.pad { p }], kids: ks };
+  true
+}
+// The inner call gets the place where its answer will stand, and builds it there.
+fn slot_room(n: Node, r: &Node, keep: boolean) -> boolean {
+  if len(n.kids) == 0 { if keep { r = n; } return keep; }
+  r.v = n.v + 1;
+  r.pad = [for p in n.pad { p }];
+  for i in 0..len(n.kids) {
+    r.kids += [Node { v: 0, pad: [], kids: [] }];
+    at = len(r.kids) - 1;
+    p = &r.kids[at]!;
+    slot_room(n.kids[i]!, p, true);
+  }
+  true
+}
+fn chain(deep: integer) -> Node {
+  n = Node { v: 0, pad: [for i in 0..50 { i }], kids: [] };
+  for i in 1..deep { n = Node { v: i, pad: [for j in 0..50 { j }], kids: [n] }; }
+  n
+}
+fn total(n: Node) -> integer { s = n.v + len(n.pad); for k in n.kids { s += total(k); } s }
+fn main() {
+  for deep in [200, 400, 800, 1600] {
+    n = chain(deep);
+    want = deep * (deep - 1) / 2 + deep - 1 + 50 * deep;
+    a = ticks(); x = today(n); b = ticks();
+    r1 = Node { v: 0, pad: [], kids: [] }; own_room(n, r1, true); c = ticks();
+    r2 = Node { v: 0, pad: [], kids: [] }; slot_room(n, r2, true); d = ticks();
+    println("{deep}: today {b - a} own {c - b} slot {d - c} us; right {total(x) == want} {total(r1) == want} {total(r2) == want}");
+  }
+}

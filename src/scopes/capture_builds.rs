@@ -2330,9 +2330,8 @@ pub(super) fn capture_stores(builds: &CaptureBuilds, c: u16) -> Vec<u16> {
 /// freed one (`store_nr == u16::MAX`, `OpRefIsNull`).  `if is_null { false } else { has_rec }`
 /// is how `&&` lowers.
 ///
-/// `witness` is the local's OWNER WITNESS where it has one (`@FR-O-Witness`): the sweep
-/// releases that separately, so the release here declines by store identity where the two
-/// would name one store.  Without the witness the free is plain.
+/// Not for a local with an OWNER WITNESS (`@FR-O-Witness`): that one names the store where no
+/// build took it, and the sweep releases it (loft#3801).
 ///
 /// `hook` is the release's drop (`@FR-H-Drop`), run ahead of the free on the same path.
 ///
@@ -2342,18 +2341,11 @@ pub(super) fn capture_stores(builds: &CaptureBuilds, c: u16) -> Vec<u16> {
 pub(super) fn free_unless_record_built(
     v: u16,
     records: &[u16],
-    witness: Option<u16>,
     hook: Option<Value>,
     data: &Data,
 ) -> Value {
     let present = any_record_built(records, data);
-    let release = match witness {
-        Some(w) => Value::Call(
-            data.def_nr("OpFreeRefIfDistinct"),
-            vec![Value::Var(v), Value::Var(w)],
-        ),
-        None => call("OpFreeRef", v, data),
-    };
+    let release = call("OpFreeRef", v, data);
     let release = match hook {
         Some(hook) => Value::Insert(vec![hook, release]),
         None => release,
@@ -2611,6 +2603,32 @@ pub(super) fn captured_local(
             })
     });
     taken.unwrap_or_else(|| named(&name))
+}
+
+/// Is captured local `c` a copy that a closure build took for its record (`loop_captures`)?  Named
+/// as what it copies, and the record's to release: the frame has no free of it.
+pub(super) fn copied_for_a_build(function: &Function, c: u16) -> bool {
+    !crate::keys::displaced_owner_release_off()
+        && function.is_skip_free(c)
+        && function.is_captured(c)
+        && !function.label(c).is_empty()
+        && !function.label(c).starts_with('_')
+}
+
+/// Did the build of `record_local` put such a copy in slot `a`?  [`captured_local`] answers the
+/// program's own local of that name.
+pub(super) fn captured_a_copy(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    record_local: u16,
+    record: u32,
+    a: usize,
+) -> bool {
+    let name = capture_name(data, function, record, a);
+    builds.adopted.get(&record_local).is_some_and(|caps| {
+        (caps.iter()).any(|c| copied_for_a_build(function, c.0) && goes_by(function, c.0, &name))
+    })
 }
 
 /// The slot of closure record `record` that captures local `c`, or the one beside it that

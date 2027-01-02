@@ -7,15 +7,15 @@
 
 use el;
 use el_ask_registry;
-use el_def_package;
 use lil_registry_hint;
+use el_package_files;
 
 fn ensure_loaded(e: el::El) {
   if e.reg_index_loaded {
     return;
   }
   e.reg_index_loaded = true;
-  path = "{el_def_package::registry_dir()}/index.json";
+  path = "{el_package_files::registry_dir()}/index.json";
   raw = el_ask_registry::index_text(e.registry.kept, path);
   if raw == "" {
     return;

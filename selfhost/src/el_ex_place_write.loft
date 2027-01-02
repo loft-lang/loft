@@ -4,16 +4,14 @@
 // Expression elaboration, part: whether a place may be written: `const` values and parameters, and the
 // fields whose declaration says what they accept.
 // Part of `const` parameters and values (`@F18`).
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_call;
-use el_ex_substitute;
-use el_schema;
+use el_layout_ask;
+use el_ir_ask;
 
 fn is_keyed_field_in_defs(_e: el::El, _d_nr: integer, _fname: text) -> boolean {
   false
@@ -88,7 +86,7 @@ pub fn guard_const_write(e: el::El, vars: el_vars::Vars, at: integer, target: in
         return;
       }
       vbase = el_types::base(el_vars::tp(vars, v));
-      collapses = el_ex_base::is_scalar(vbase) || (vbase is TyRefVar);
+      collapses = el_ir_ask::is_scalar(vbase) || (vbase is TyRefVar);
       if vars.const_bindings.contains(v) && (op == "=" || collapses) {
         report_const_write(e, vars, at, v);
         return;
@@ -96,7 +94,7 @@ pub fn guard_const_write(e: el::El, vars: el_vars::Vars, at: integer, target: in
       if vars.vars[v].value_const {
         is_amp_rhs = rhs != null && (match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false });
         writes_through_link = (el_vars::tp(vars, v) is TyRefVar || vars.amp_places.contains(v) || vars.vec_links.contains(v) || vars.text_links.contains(v)) && !is_amp_rhs;
-        if op != "=" || writes_through_link || el_ex_base::is_scalar(vbase) {
+        if op != "=" || writes_through_link || el_ir_ask::is_scalar(vbase) {
           report_const_write(e, vars, at, v);
         }
       }
@@ -176,7 +174,7 @@ fn leaf_field_owner_def(e: el::El, vars: el_vars::Vars, place_host: integer, p_c
         base_n = el_ir::unspan(args[0]!);
         match base_n {
           NdVar { n: bv } => if bv >= 0 && bv < len(vars.vars) {
-            return el_ex_substitute::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, bv))));
+            return el_types::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, bv))));
           },
           NdCall { def_nr: bd, args: ba } => if el::def(e, bd).name == "OpGetField" && len(ba) == 3 {
             kt = match el_ir::unspan(ba[2]!) { NdInt { n: k } => k, _ => -1 };
@@ -202,7 +200,7 @@ fn leaf_field_owner_def(e: el::El, vars: el_vars::Vars, place_host: integer, p_c
         SName { name: rnm, member: rmm, made: rmade } => if rmm == "" {
           rv = el_vars::var(vars, rnm, el_vars::node_kind(rmade));
           if rv >= 0 {
-            return el_ex_substitute::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, rv))));
+            return el_types::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, rv))));
           }
         },
         _ => {}
@@ -377,7 +375,7 @@ fn key_of_lookup(e: el::El, host: ir::Node, offset: integer, frames: vector<KeyF
         return "";
       }
       db_tp = match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
-      el_schema::key_holding(e, db_tp, offset)
+      el_layout_ask::key_holding(e, db_tp, offset)
     },
     NdVar { n: v } => {
       if len(frames) == 0 {
@@ -403,7 +401,7 @@ pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target:
     return;
   }
   refuse_looked_up_key_write(e, at, p_code);
-  frz = el_ex_base::frozen_field_origin(e, vars, p_code, false);
+  frz = el_ir_ask::frozen_field_origin(e, vars, p_code, false);
   if frz != "" {
     if frz.starts_with("closure:") {
       cap_nm = frz[8..];
@@ -436,7 +434,7 @@ pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target:
     SMember { name: fname, call: mcall } => if !mcall {
       d_nr = leaf_field_owner_def(e, vars, place_host, p_code, tcur);
       if d_nr >= 0 {
-        a = attr_nr(el::def(e, d_nr), fname);
+        a = el_types::attr_nr(el::def(e, d_nr), fname);
         if a >= 0 {
           at_def = el::def(e, d_nr).attributes[a]!;
           ft = at_def.typedef[0] ?? ir::TyVoid;
@@ -463,7 +461,7 @@ pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target:
             }
           }
           if at_def.value_const {
-            collapses = el_ex_call::scalar(el_types::base(ft));
+            collapses = el_ir_ask::scalar(el_types::base(ft));
             if op != "=" || collapses {
               el::diag_error(e, at, "cannot mutate value-const field '{fname}' of {owner_kind} '{el::def(e, d_nr).name}' — its value is read-only (rebind with '=' to re-point, or drop 'const')");
             }

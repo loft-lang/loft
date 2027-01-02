@@ -21,8 +21,8 @@ use binds;
 use scope_fn;
 use ir_pass_tree;
 use scope_closure_copy;
-use scope_wrapped_builds;
 use scope_reshape_refusals;
+use scope_value_names;
 
 // Parameter `closure` of a function is called by a closure that parameter `holder` holds after a call,
 // or, with `itself`, is that closure on some of its paths.
@@ -201,7 +201,7 @@ fn note_set(b: ir::Bundle, p: Places, t: integer, rhs: ir::Node) {
     return;
   }
   match scope_fn::unspan(rhs) {
-    NdCall { def_nr, args } => for q in scope_wrapped_builds::wrapped_params(b, def_nr) {
+    NdCall { def_nr, args } => for q in scope_value_names::wrapped_params(b, def_nr) {
       c = source(args[q] ?? ir::NdNull, b);
       if c.kind != 0 {
         put(p, c, t, false, -1);
