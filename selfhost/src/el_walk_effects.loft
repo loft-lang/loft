@@ -12,7 +12,6 @@ use el_ir;
 use el_walk_places;
 use el_walk_rec;
 use own;
-use per_file;
 
 pub struct WalkOpIds {
   pub valid: boolean,

@@ -26,9 +26,9 @@ use el_ex_call;
 use el_ex_cast;
 use el_ex_loop;
 use el_ex_member;
-use el_ex_null;
 use el_ex_parallel;
-use diagnostics;
+use el_expr::*;
+use el_type_text;
 
 // `Parser::collected_cursor`: the cursor of the stage `src` is, when `src` is the vector the
 // last `map` or `filter` collected and nothing has named it since.  Taking it empties the
@@ -402,7 +402,7 @@ pub fn report_callback_writes(e: el::El) {
     }
     item = def.attributes[slot]!;
     it = el_types::peel_link(item.typedef[0] ?? ir::TyVoid);
-    heap = heap_def(el_types::base(it)) >= 0 || el_types::base(it) is TyVector || keyed_kind(it);
+    heap = heap_def(el_types::base(it)) >= 0 || el_types::base(it) is TyVector || el_types::keyed_kind(it);
     writes: vector<integer> = [];
     if !heap || item.value_const || !el_ex_parallel::callee_writes_param(e, d, slot, writes) {
       continue;
@@ -411,7 +411,7 @@ pub fn report_callback_writes(e: el::El) {
     if len([for dg in e.diags.entries if dg.code == "const-to-plain-parameter" && dg.line == pos.line && dg.file == pos.file { 1 }]) > 0 {
       continue;
     }
-    whose = if def.name.find("__lambda_") != null { "the callback" } else { "`{el_dispatch::original_name(def.name)}`" };
+    whose = if def.name.find("__lambda_") != null { "the callback" } else { "`{el_type_text::original_name(def.name)}`" };
     el::diag_error(e, s.at, "{s.taker}: {whose} writes its parameter `{item.name}` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = {item.name};`)");
   }
 }

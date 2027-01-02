@@ -8,24 +8,22 @@ use ir;
 use syntax::*;
 use el;
 use el_ir;
-use el_ex_base;
-use el_ex_compound;
-use el_ex_null;
-use el_ex_tuple;
 use diagnostics;
+use el_syntax_text;
+use el_types;
 
 // Do `a` and `b` name one variable, or one field, element or tuple member of it?
 pub fn same_named(e: el::El, a: integer, b: integer) -> boolean {
-  x = el_ex_base::unparen(e, a);
-  y = el_ex_base::unparen(e, b);
+  x = el_syntax_text::unparen(e, a);
+  y = el_syntax_text::unparen(e, b);
   match e.p.nodes[x] {
     SVarAttr { var: xv, attr: xa, arg: null } => match e.p.nodes[y] { SVarAttr { var: yv, attr: ya, arg: null } => xv == yv && xa == ya, _ => false },
     STupleGet { e: xe, index: xi } => match e.p.nodes[y] {
-      STupleGet { e: ye, index: yi } => xi == yi && xe != null && ye != null && el_ex_compound::same_spelling(e, xe!, ye!),
+      STupleGet { e: ye, index: yi } => xi == yi && xe != null && ye != null && el_syntax_text::same_spelling(e, xe!, ye!),
       _ => false
     },
     SInt { at: _ } => false,
-    _ => el_ex_compound::same_spelling(e, x, y)
+    _ => el_syntax_text::same_spelling(e, x, y)
   }
 }
 
@@ -58,8 +56,8 @@ fn calls_own(e: el::El, n: ir::Node) -> boolean {
 // became: one that calls an operator of the program's own is the program's to answer.
 pub fn compared_with_itself(e: el::El, op: text, r: integer, code: ir::Node) {
   if !told() || calls_own(e, code) { return; }
-  at = el_ex_null::node_start(e, r);
-  name = el_ex_null::source_between(e, at, el::past_node(e, r));
+  at = el_syntax_text::node_start(e, r);
+  name = el_syntax_text::source_between(e, at, el::past_node(e, r));
   equality = op == "==" || op == "!=";
   hint = if equality { " — write `{name} != null` to test that a value is there" } else { "" };
   el::diag_warn(e, "self-compare", at, "`{name}` is compared with itself, so the answer is always the same{hint}");
@@ -77,8 +75,8 @@ pub fn given_itself(e: el::El, to: ir::Node, tp: ir::TypeT) {
   last = len(e.open_assigns) - 1;
   rhs = e.open_assigns[last]!.same;
   e.open_assigns[last].same = -1;
-  if rhs < 0 || e.p.src[el::past_node(e, rhs)] is KwElse || !told() || !of_variable(to) || el_ex_tuple::leases_whole_type(e, tp) { return; }
-  at = el_ex_null::node_start(e, rhs);
-  el::diag_warn(e, "self-assign", at, "`{el_ex_null::source_between(e, at, el::past_node(e, rhs))}` is assigned to itself, which changes nothing");
+  if rhs < 0 || e.p.src[el::past_node(e, rhs)] is KwElse || !told() || !of_variable(to) || el_types::leases_whole_type(e, tp) { return; }
+  at = el_syntax_text::node_start(e, rhs);
+  el::diag_warn(e, "self-assign", at, "`{el_syntax_text::source_between(e, at, el::past_node(e, rhs))}` is assigned to itself, which changes nothing");
   diagnostics::fix_last(e.diags, "delete the statement, or name the other value", "only you know which value was meant", "assignment · @F15");
 }

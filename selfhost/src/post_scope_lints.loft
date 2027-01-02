@@ -44,7 +44,7 @@ use scope_view_walk;
 use scope_fn;
 use vp_census;
 use c_signature;
-use el_ex_base;
+use el_type_text;
 
 struct VarMove {
   name: text,
@@ -1906,7 +1906,7 @@ fn place_return_fix(e: el::El, b: ir::Bundle, d: integer) {
   if d >= 0 {
     def = &b.data.definitions[d]!;
     nm = shown_name(def.name);
-    diagnostics::fix_last(e.diags, "declare `{nm}`'s return `-> &{el_ex_base::display_type_name(e, def.returned[0] ?? ir::TyVoid)}`", "every caller of `{nm}` means to reach the element: a plain bind of its result then views the element instead of copying it", "reference · @F21");
+    diagnostics::fix_last(e.diags, "declare `{nm}`'s return `-> &{el_type_text::display_type_name(e, def.returned[0] ?? ir::TyVoid)}`", "every caller of `{nm}` means to reach the element: a plain bind of its result then views the element instead of copying it", "reference · @F21");
   }
 }
 
@@ -2664,7 +2664,7 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
       }
       seen += [key];
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "view-written-back", "'{name}' is a view of the place it is written back into, and line {wb.written_at} wrote that place after '{name}' was bound — the write-back copies the new value onto itself, so the place keeps it.", def_file, line, 0);
-      shown_type = el_ex_base::display_type_name(e, scope_fn::tp(def_body.variables, wb.view));
+      shown_type = el_type_text::display_type_name(e, scope_fn::tp(def_body.variables, wb.view));
       cut = shown_type.find("<") ?? -1;
       diagnostics::fix_last(
         e.diags,

@@ -5,7 +5,6 @@
 // step hands to a binding that borrows.
 
 use ir;
-use binds;
 use held;
 use scope_fn;
 use scope_inline_returns;

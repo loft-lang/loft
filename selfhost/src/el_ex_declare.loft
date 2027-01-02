@@ -24,7 +24,6 @@ use el_ex_member;
 use el_keyed_assign;
 use el_ex_object;
 use el_ex_call;
-use el_ex_null;
 use el_ex_if;
 use el_ex_loop;
 use el_ex_literal;
@@ -40,6 +39,9 @@ use diagnostics;
 use el_ex_tail_view;
 use el_ex_slot;
 use el_ex_place_literal;
+use el_type_text;
+use el_syntax_text;
+use el_expr::*;
 
 pub fn bind_text_link_kind(e: el::El, vars: el_vars::Vars, at: integer, v: integer, store: boolean) {
   if e.first_pass || v < 0 || v >= len(vars.vars) {
@@ -108,7 +110,7 @@ fn equals_token(e: el::El, tn: integer, rhs: integer) -> integer {
   while eq_tok < len(e.p.src) && lex::spell(e.p.src[eq_tok]) != "=" {
     eq_tok += 1;
   }
-  if eq_tok < len(e.p.src) { eq_tok } else { el_ex_null::node_start(e, rhs) - 1 }
+  if eq_tok < len(e.p.src) { eq_tok } else { el_syntax_text::node_start(e, rhs) - 1 }
 }
 
 // `name: &T = place` (`@FR-B-Ref-Intro`): the local is a link to the place, typed `&T`, bound as
@@ -136,7 +138,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
       bad_els = [for rm in rel if (rm is TyOptional) || (el_types::base(rm) is TyFunction) || (el_types::base(rm) is TyRoutine) || (el_types::base(rm) is TyTuple) { rm }];
       rok = len(rel) > 0 && len(bad_els) == 0;
       if !rok && !e.first_pass && len(bad_els) > 0 {
-        el::diag_error(e, e.p.nodes[tn].at, "a `&` reference tuple cannot hold a `{el_convert::source_type_name(e, bad_els[0]!)}` element — a nullable, fn-ref or nested-tuple element has no record form the reference can address; take the tuple by value and return a new one, or use a struct");
+        el::diag_error(e, e.p.nodes[tn].at, "a `&` reference tuple cannot hold a `{el_type_text::source_type_name(e, bad_els[0]!)}` element — a nullable, fn-ref or nested-tuple element has no record form the reference can address; take the tuple by value and return a new one, or use a struct");
       }
       rtd = if rok { el_types::tuple_def_of(e, rel) } else { -1 };
       if rtd >= 0 {
@@ -282,7 +284,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     }
     cx = el_ex_assign::expression(e, vars, rhs!);
     if ended_const >= 0 && ended_const == cv {
-      cv = el_rebind::split_ended_bind(e, vars, cv, cx.tp, el_ex_null::node_start(e, rhs!) - 1, true);
+      cv = el_rebind::split_ended_bind(e, vars, cv, cx.tp, el_syntax_text::node_start(e, rhs!) - 1, true);
     }
     el_vars::record_binding(vars, cv);
     if el_ir::unspan(cx.code) is NdVar {
@@ -426,7 +428,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       match declared! {
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
-          vs = el_ex_null::node_start(e, rhs!);
+          vs = el_syntax_text::node_start(e, rhs!);
           if nm != "" && vs > 0 && el_schema::wants_vector_def(e, nm, inner) {
             el_schema::make_vector_def(e, inner, nm, el::pos_at(e, vs - 1), true, narrow_early: false);
           }
@@ -436,7 +438,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     }
   }
   // (A keyed local is filed record by record from a vector of its own: `comprehension_filed`.)
-  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) {
+  if e.p.nodes[rhs!] is SComprehension && el_types::keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) {
     return el_ex_loop::comprehension_filed(e, vars, rhs!, declared!, [el_ir::v_set(v, ir::NdNull)], ir::NdVar { n: v });
   }
   // A `vector<T>?` is built in place as its base is.
@@ -454,8 +456,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     // A NULLABLE keyed local (`c: hash<H[k]>? = [H { … }]`) keeps its declared type, no deps:
     // its store is minted where it holds none (`build_vector_list`'s guarded mint,
     // `OpVectorIsNull`), then each item is a record made through it.
-    opt_keyed = match declared! { TyOptional { inner: oki } => keyed_kind(oki), _ => false };
-    if (keyed_kind(declared!) && !(declared! is TyOptional)) || (opt_keyed && !vars.vars[v].argument) {
+    opt_keyed = match declared! { TyOptional { inner: oki } => el_types::keyed_kind(oki), _ => false };
+    if (el_types::keyed_kind(declared!) && !(declared! is TyOptional)) || (opt_keyed && !vars.vars[v].argument) {
       // A keyed local starts with no store; each item is a record made through it.
       ops = el_ex_vector::keyed_items(e, vars, v, rhs!);
       if ops == null {
@@ -539,7 +541,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   outer_slice = vars.slice_node;
   vars.slice_node = if declared! is TyVector { el_ex_vector::slice_target(e, rhs!) } else { -1 };
   outer_into = vars.read_into;
-  vars.read_into = leftmost(e, rhs!);
+  vars.read_into = el_syntax_text::leftmost(e, rhs!);
   outer_part = vars.reads_part;
   vars.reads_part = steps_out_of_paren(e, rhs!);
   outer_copy = vars.copy_into;
@@ -665,10 +667,10 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // other here, though a call converts it.
   scalar_to = el_types::base(declared!) is TyBoolean || el_convert::plain_enum(el_types::base(declared!));
   given_b = el_types::base(x.tp);
-  if !e.first_pass && scalar_to && (el_convert::plain_enum(given_b) || (el_convert::plain_scalar(given_b) && !el_types::is_same(given_b, el_types::base(declared!)))) && !el_types::is_equal(e, el_types::without_deps(given_b), el_types::without_deps(el_types::base(declared!))) {
-    dcl = el_convert::source_type_name(e, declared!);
+  if !e.first_pass && scalar_to && (el_convert::plain_enum(given_b) || (el_types::plain_scalar(given_b) && !el_types::is_same(given_b, el_types::base(declared!)))) && !el_types::is_equal(e, el_types::without_deps(given_b), el_types::without_deps(el_types::base(declared!))) {
+    dcl = el_type_text::source_type_name(e, declared!);
     if el_convert::foreign_variant(e, declared!, x.tp, e.at) { return ex(ir::NdNull, ir::TyVoid); }
-    el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {dcl} to {el_convert::source_type_name(e, x.tp)}; it is declared `{dcl}` — cast the value with `as {dcl}`");
+    el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {dcl} to {el_type_text::source_type_name(e, x.tp)}; it is declared `{dcl}` — cast the value with `as {dcl}`");
     return ex(ir::NdNull, ir::TyVoid);
   }
   // `parse_declared`: `if !narrow_store_checks(…) { convert(…) }` — a `??` the narrow slot guards
@@ -677,7 +679,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   vars.assign_seam = true;
   prev_at = e.at;
   prev_what = e.nstore_what;
-  rhs_first = el_ex_null::node_start(e, rhs!);
+  rhs_first = el_syntax_text::node_start(e, rhs!);
   errs_before = len([for de0 in e.diags.entries if de0.level >= diagnostics::DG_ERROR { 1 }]);
   e.at = if rhs_first > 0 { rhs_first } else { e.p.nodes[rhs!].at };
   e.nstore_what = if (declared! is TyTuple) && !(x.tp is TyOptional) { "this tuple" } else { "the local `{name}`" };
@@ -761,8 +763,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // `@FR-Op-EnumNum`: a plain enum is no integer, a local declared `integer` included — refused
   // with the cure where the value starts, as Rust's `refuse_enum_as_number` reports it.
   if c == null && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::base(x.tp)) && el_types::base(declared!) is TyInteger {
-    dn = el_convert::source_type_name(e, el_types::base(declared!));
-    el::diag_error(e, el_ex_null::node_start(e, rhs!), "expected {dn}, got {el_convert::source_type_name(e, el_types::base(x.tp))} on `{name}`, declared `{dn}`{el_convert::enum_number_cure(e, x.tp, declared!)}");
+    dn = el_type_text::source_type_name(e, el_types::base(declared!));
+    el::diag_error(e, el_syntax_text::node_start(e, rhs!), "expected {dn}, got {el_type_text::source_type_name(e, el_types::base(x.tp))} on `{name}`, declared `{dn}`{el_convert::enum_number_cure(e, x.tp, declared!)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   if c == null && cursor_vector_mismatch(e, x, declared!) {
@@ -772,7 +774,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     if len([for de1 in e.diags.entries[diag_rhs0..] if de1.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
       if (!e.first_pass || num_settled) && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {
         cure = if fewer != "" { fewer } else if declared! is TySingle && x.tp is TyFloat { "; a bare decimal literal is `float` — write it with the `f` suffix (`1.5f`), or cast the value with `as single`" } else { "; use a new variable name or cast with 'as'" };
-        el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {el_convert::source_type_name(e, declared!)} to {el_convert::source_type_name(e, x.tp)}{cure}");
+        el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {el_type_text::source_type_name(e, declared!)} to {el_type_text::source_type_name(e, x.tp)}{cure}");
       } else {
         refuse_known(e, x.tp, "a value its declared type converts: {el_types::type_kind(x.tp)} to {el_types::type_kind(declared!)}");
       }
@@ -797,16 +799,16 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   el_vars::drop_use(vars, v);
   // A declared keyed local bound from a loft function's CALL — dense or `τ?` — is replaced into, as
   // a plain bind is (`assign_keyed_rebind`'s call arm: `dn = null; OpReplaceKeyed(mk(5), dn, …)`).
-  if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && match el_ir::unspan(c!) { NdCall { def_nr: dcd } => !starts_with(el::def(e, dcd).name, "Op"), _ => false } {
+  if !e.first_pass && el_types::keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && match el_ir::unspan(c!) { NdCall { def_nr: dcd } => !starts_with(el::def(e, dcd).name, "Op"), _ => false } {
     return el_keyed_assign::keyed_call_copy(e, vars, v, ex(c!, x.tp), el_vars::tp(vars, v), []);
   }
-  if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && !el_ex_bind::is_link(e, rhs!) {
+  if !e.first_pass && el_types::keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && !el_ex_bind::is_link(e, rhs!) {
     out_of_place = el_keyed_assign::declared_place_copy(e, vars, v, ex(c!, x.tp), el_vars::tp(vars, v));
     if out_of_place != null {
       return out_of_place!;
     }
   }
-  if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && !el_ex_bind::is_link(e, rhs!) {
+  if !e.first_pass && el_types::keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && !el_ex_bind::is_link(e, rhs!) {
     match el_ir::unspan(c!) {
       NdVar { n: ksrc } => if ksrc != v {
         if el_ex_assign::copied_place(e, c!) {
@@ -822,7 +824,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // A declared keyed local bound from a JOIN of keyed literals or owned locals copies it into a
   // store of its own (`assign_keyed_rebind`: `v = null; OpReplaceKeyed(join, v, type)`), borrowing
   // nothing.
-  if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && el_ir::unspan(c!) is NdIf && el_ex_tail_view::keyed_owned_leaves(e, vars, el_ir::unspan(c!)) {
+  if !e.first_pass && el_types::keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && el_ir::unspan(c!) is NdIf && el_ex_tail_view::keyed_owned_leaves(e, vars, el_ir::unspan(c!)) {
     el_vars::set_var_type(vars, v, el_types::without_deps(declared!));
     return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [c!, ir::NdVar { n: v }, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(el_types::base(declared!))) }])] }, ir::TyVoid);
   }

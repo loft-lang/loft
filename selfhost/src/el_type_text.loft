@@ -1,0 +1,247 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// A type as a programmer writes it: what every message of the elaborator calls it.  It asks the
+// table of definitions alone, so any file may name a type without reaching the expressions.
+// `@I58`.
+
+use ir;
+use el;
+use el_types;
+
+// `type_name_with`, named.
+// A type as its reader writes it: an integer by its source spelling, inside a collection or a
+// function type too (loft#1824); an instance of a generic struct as its template applied to its
+// arguments, never by its key, which no program can write (loft#2072); any other type by its name.
+pub fn display_type_name(e: el::El, t: ir::TypeT) -> text {
+  match t {
+    TyOptional { inner } => "{display_type_name(e, inner)}?",
+    TyUnknown { n: _ } => "unknown",
+    TyNull => "null",
+    TyVoid => "void",
+    TyNever => "never",
+    TyInteger { spec } => integer_spec_name(e, spec),
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyText { dep: _ } => "text",
+    TyKeys => "keys",
+    TyEnum { n } => instance_display(e, n),
+    TyReference { n } => instance_display(e, n),
+    TyRefVar { inner } => "&{display_type_name(e, inner)}",
+    TyVector { inner } => "vector<{display_type_name(e, inner)}>",
+    TySorted { n } => "sorted<{el::def(e, n).name}>",
+    TyIndex { n } => "index<{el::def(e, n).name}>",
+    TyHash { n } => "hash<{el::def(e, n).name}>",
+    TyRoutine { n: _ } => "fn",
+    TyFunction { args, result, consts } => {
+      ps_d = join([for a in args { if ((consts >> a#index) & 1) == 1 { "const {display_type_name(e, a)}" } else { display_type_name(e, a) } }], ", ");
+      ret_ref_d = ((consts >> 32) & 1) == 1;
+      ret_const_d = ((consts >> 33) & 1) == 1;
+      res_d = if ret_ref_d { match result { TyRefVar { inner: rvi_d } => rvi_d, _ => result } } else { result };
+      pref_d = "{if ret_const_d { \"const \" } else { \"\" }}{if ret_ref_d { \"&\" } else { \"\" }}";
+      if result is TyVoid { "fn({ps_d})" } else { "fn({ps_d}) -> {pref_d}{display_type_name(e, res_d)}" }
+    },
+    TyIterator { step, keeps } => {
+      ks_d: vector<text> = [];
+      if (keeps & 1) != 0 { ks_d += ["#count"]; }
+      if (keeps & 16) != 0 { ks_d += ["#index"]; }
+      if (keeps & 2) != 0 { ks_d += ["#last"]; }
+      if (keeps & 4) != 0 { ks_d += ["#break"]; }
+      if (keeps & 8) != 0 { ks_d += ["#remove"]; }
+      if len(ks_d) == 0 {
+        "iterator<{display_type_name(e, step)}>"
+      } else {
+        ks_txt = join(ks_d, ", ");
+        "iterator<{display_type_name(e, step)}[{ks_txt}]>"
+      }
+    },
+    TyRewritten { inner } => display_type_name(e, inner),
+    TyRadix { n } => "spatial<{el::def(e, n).name}>",
+    TyTrie { n, key } => "trie<{el::def(e, n).name}[{key}]>",
+    TyTuple { elems } => "({join([for x in elems { display_type_name(e, x) }], ", ")})"
+  }
+}
+
+pub fn instance_display(e: el::El, n: integer) -> text {
+  d = el::def(e, n);
+  if d.instance_of < 0 {
+    return d.name;
+  }
+  "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { display_type_name(e, a) }], ", ")}>"
+}
+
+// All sources.
+// The first type alias of exactly this range and width, the standard library's first; "" for
+// none.  The range and the width identify the type (a slot's not-null claim does not), the width
+// the alias's own `size(N)` where its range is plain (loft#1938); a user's alias is the fallback,
+// so a message names a spelling the reader can type back (loft#1641).
+pub fn integer_alias_any_source(e: el::El, s: ir::IntegerSpec) -> text {
+  for pass in [true, false] {
+    for d in e.b.data.definitions {
+      if d.def_type != el::DT_TYPE || (pass && d.source != el::STD_SOURCE) {
+        continue;
+      }
+      match el_types::base(d.returned[0] ?? ir::TyVoid) {
+        TyInteger { spec } => {
+          w = if spec.forced_size > 0 { spec.forced_size } else { d.forced_size };
+          if spec.min == s.min && spec.max == s.max && w == s.forced_size {
+            return d.name;
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  ""
+}
+
+// An integer's source spelling: `integer` / `byte` for the templates (`IntegerSpec::
+// source_name`), a width alias by its range — never by width and sign alone (loft#1247) — else
+// an alias some source declares, else the range.
+pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
+  if s.forced_size == 0 {
+    if s.min == -2147483647 && (s.max == 2147483647 || s.max == 4294967295) {
+      return "integer";
+    }
+    if s.min == 0 && s.max == 256 {
+      return "byte";
+    }
+    a = integer_alias_any_source(e, s);
+    return if a != "" { a } else { "integer limit({s.min}, {s.max})" };
+  }
+  if s.min == 0 && s.max == 255 { return "u8"; }
+  if s.min == -128 && s.max == 127 { return "i8"; }
+  if s.min == 0 && s.max == 65535 { return "u16"; }
+  if s.min == -32768 && s.max == 32767 { return "i16"; }
+  if s.min == 0 && s.max == 4294967295 { return "u32"; }
+  if s.min <= -2147483647 && s.max == 2147483647 { return "i32"; }
+  a = integer_alias_any_source(e, s);
+  if a != "" { a } else { "integer limit({s.min}, {s.max})" }
+}
+
+// loft#1786: a type as its author writes it back, a keyed collection with its keys (`hash<Elm[name]>`).
+pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
+  match tp {
+    TyInteger { spec } => integer_spec_name(e, spec),
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyText { dep: _ } => "text",
+    TyVoid => "void",
+    TyNull => "null",
+    TyOptional { inner } => "{source_type_name(e, inner)}?",
+    TyRefVar { inner } => "&{source_type_name(e, inner)}",
+    TyRewritten { inner } => source_type_name(e, inner),
+    TyVector { inner, dep: _ } => if inner is TyUnknown { "vector" } else { "vector<{source_type_name(e, inner)}>" },
+    TyTuple { elems } => "({[for x in elems { source_type_name(e, x) }].join(", ")})",
+    TyFunction { args, result, consts } => {
+      pnames = [for a in args { "{if ((consts >> a#index) & 1) == 1 { "const " } else { "" }}{source_type_name(e, a)}" }];
+      // (`-> &T` and `-> const T` are other types than `-> T`, @FR-B-RefType-Return.)
+      placed = ((consts >> 32) & 1) == 1;
+      answer = if placed { el_types::peel_link(result) } else { result };
+      mark = "{if ((consts >> 33) & 1) == 1 { "const " } else { "" }}{if placed { "&" } else { "" }}";
+      "fn({pnames.join(", ")}){if (result is TyVoid) { "" } else { " -> {mark}{source_type_name(e, answer)}" }}"
+    },
+    TyIterator { step, keeps } => {
+      ks: vector<text> = [];
+      if (keeps & 1) != 0 { ks += ["#count"]; }
+      if (keeps & 16) != 0 { ks += ["#index"]; }
+      if (keeps & 2) != 0 { ks += ["#last"]; }
+      if (keeps & 4) != 0 { ks += ["#break"]; }
+      if (keeps & 8) != 0 { ks += ["#remove"]; }
+      if len(ks) == 0 {
+        "iterator<{source_type_name(e, step)}>"
+      } else {
+        "iterator<{source_type_name(e, step)}[{ks.join(", ")}]>"
+      }
+    },
+    TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) {
+      dnm = el::def(e, n).name;
+      if dnm.starts_with("__tuple<") {
+        "({[for a in el::def(e, n).attributes { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ")})"
+      } else if dnm.starts_with("__nullable<") {
+        "{instance_display(e, el_types::nullable_payload(e, n))}?"
+      } else if el_types::is_type_var_placeholder(e, n) {
+        // (A second header's `T` is held as `T#4`; the reader wrote `T`.)
+        dnm[0..dnm.find("#") ?? len(dnm)]
+      } else {
+        instance_display(e, n)
+      }
+    } else { "reference" },
+    // (`__nullable<R>` is how a list or a field stores the `R?` the author wrote.)
+    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { if starts_with(el::def(e, n).name, "__nullable<") { "{instance_display(e, el_types::nullable_payload(e, n))}?" } else { instance_display(e, n) } } else { "enum" },
+    TyHash { n, names } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      ks = [for nr in names { nr.name }];
+      "hash<{nm}[{ks.join(", ")}]>"
+    }
+    TySorted { n, keys } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      ks = [for k in keys { if k.asc { k.name } else { "-{k.name}" } }];
+      "sorted<{nm}[{ks.join(", ")}]>"
+    }
+    TyIndex { n, keys } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      ks = [for k in keys { if k.asc { k.name } else { "-{k.name}" } }];
+      "index<{nm}[{ks.join(", ")}]>"
+    }
+    TyTrie { n, key } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      "trie<{nm}[{key}]>"
+    }
+    TyRadix { n, names } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      "spatial<{nm}[{[for nr in names { nr.name }].join(", ")}]>"
+    }
+    _ => display_type_name(e, tp)
+  }
+}
+
+// The name a definition key was written as (`source_name_of_key`), by which one is found and made:
+// a method's or a free overload's rest, an instance key's template key read again.  An operator's
+// keeps its mark (`#drop`): the dispatcher of a hook written on a variant is found by it.
+pub fn source_name(key: text) -> text {
+  k = key;
+  for _step in 0..len(key) {
+    if k.starts_with("n_") {
+      at = k.find("@");
+      return if at != null { k[2..at!] } else { k[2..] };
+    }
+    if !(k.starts_with("t_") || k.starts_with("f_") || k.starts_with("i_")) {
+      break;
+    }
+    body = k[2..];
+    digits = 0;
+    #decreases len(body) - digits
+    while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
+      digits += 1;
+    }
+    if digits == 0 {
+      break;
+    }
+    rest = body[digits + (body[0..digits] as integer ?? 0)..];
+    if rest.starts_with("#g") {
+      us = rest.find("_");
+      if us != null {
+        return rest[us! + 1..];
+      }
+    }
+    if !rest.starts_with("_") {
+      break;
+    }
+    if !k.starts_with("i_") {
+      return rest[1..];
+    }
+    k = rest[1..];
+  }
+  if len(k) > 2 { k[2..] } else { k }
+}
+
+// The name of a definition key as a message shows it: an operator's without the mark of its key.
+pub fn original_name(key: text) -> text {
+  r = source_name(key);
+  if r.starts_with("#") { r[1..] } else { r }
+}

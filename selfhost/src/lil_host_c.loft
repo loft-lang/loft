@@ -9,7 +9,6 @@
 // `loft_host_unit_free_str`, and `loft_host_unit_fini` (`selfhost/front/loft_host.h`).
 
 use ir;
-use load;
 use ir_c_names;
 
 pub fn split_unit() -> text {

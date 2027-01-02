@@ -15,7 +15,6 @@
 // hands them over, and is left alone.
 
 use ir;
-use type_hooks;
 use binds;
 use own;
 use ir_pass_tree;

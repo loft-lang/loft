@@ -13,9 +13,6 @@
 // Part of the parser (`@I58`).
 use diagnostics;
 use el;
-use el_closure_flow;
-use el_convert;
-use el_dispatch;
 use el_types;
 use ir;
 use own;
@@ -23,6 +20,7 @@ use scope_closure_copy;
 use scope_closure_keeps;
 use scope_made_closures;
 use scope_fn;
+use el_type_text;
 
 // How a message says whose closure is given, and the way out.
 struct GivenName {
@@ -94,8 +92,8 @@ fn calls_it(e: el::El, f: text, tp: ir::TypeT) -> text {
   match el_types::base(tp) {
     TyFunction { args, result } => {
       names = [for a in args { "{"abcdefghijklmnopqrstuvwxyz"[a#index % 26] ?? 'z'}{[for _i in 0..a#index / 26 { "a" }].join("")}" }];
-      written = [for a in args { "{names[a#index]!}: {el_convert::source_type_name(e, a)}" }];
-      answers = if el_types::base(result) is TyVoid { "" } else { " -> {el_convert::source_type_name(e, result)}" };
+      written = [for a in args { "{names[a#index]!}: {el_type_text::source_type_name(e, a)}" }];
+      answers = if el_types::base(result) is TyVoid { "" } else { " -> {el_type_text::source_type_name(e, result)}" };
       "`fn({written.join(", ")}){answers} {{ {f}({names.join(", ")}) }}`"
     },
     _ => "fn() {{ {f}() }}"
@@ -150,7 +148,7 @@ fn mixed_answer(e: el::El, d: integer, of: scope_closure_copy::Gives) -> text {
   if own_at < 0 { own_at = at.line; }
   if given < 0 { given = at.line; }
   g = given_name(e, d, of);
-  who = if is_lambda(def.name) { "this closure" } else { "`{el_dispatch::original_name(def.name)}`" };
+  who = if is_lambda(def.name) { "this closure" } else { "`{el_type_text::original_name(def.name)}`" };
   where_at = if given == own_at { "{g.what} or one it makes (line {given})" } else { "{g.what} on line {given} and one it makes on line {own_at}" };
   "{who} answers {where_at}: its caller cannot tell which of them to release. Answer {g.way_out} in place of the given one"
 }
@@ -185,7 +183,7 @@ fn refuse_keepers(e: el::El, values: vector<integer>, ats: vector<ir::Position>)
       told += [d];
       refuse(e, def.position, "this closure {keeps}. Store {calls} in a struct field instead");
     } else {
-      refuse(e, ats[d#index]!, "`{el_dispatch::original_name(def.name)}` cannot be used as a value: it {keeps}. Call it by its name, or let it store {calls} in a struct field");
+      refuse(e, ats[d#index]!, "`{el_type_text::original_name(def.name)}` cannot be used as a value: it {keeps}. Call it by its name, or let it store {calls} in a struct field");
     }
   }
 }
@@ -265,7 +263,7 @@ pub fn check_given_answers(e: el::El) {
       refused += [d];
       refuse(e, def.position, "this closure answers {g.what}, and its caller cannot tell whose that is. Answer {g.way_out} instead");
     } else {
-      refuse(e, ats[d#index]!, "`{el_dispatch::original_name(def.name)}` cannot be used as a value: it answers {g.what}, and a call through a function value cannot tell whose that is. Call it by its name, or let it answer {g.way_out}");
+      refuse(e, ats[d#index]!, "`{el_type_text::original_name(def.name)}` cannot be used as a value: it answers {g.what}, and a call through a function value cannot tell whose that is. Call it by its name, or let it answer {g.way_out}");
     }
   }
 }

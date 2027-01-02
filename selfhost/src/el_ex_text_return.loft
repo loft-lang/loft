@@ -18,7 +18,6 @@ use el_ex_if;
 use el_ex_copy;
 use el_ex_deliver_syntax;
 use el_ex_into;
-use el_ex_instance;
 use el_expressions;
 use el_ex_substitute;
 use el_walk;
@@ -157,7 +156,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
   stack = ir::TyRefVar { inner: ir::TyText { dep: [] } };
   for v in ls {
     nm = el_vars::name_of(vars, v);
-    a = attr_nr(el::def(e, d), nm);
+    a = el_types::attr_nr(el::def(e, d), nm);
     if a >= 0 {
       if !dep.contains(a) {
         dep += [a];
@@ -229,7 +228,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
         held = true;
       }
     }
-    wa = attr_nr(el::def(e, d), "__work_ret");
+    wa = el_types::attr_nr(el::def(e, d), "__work_ret");
     if e.first_pass && !held && wa < 0 {
       na = el::attribute("__work_ret", stack);
       na.hidden = true;
@@ -415,7 +414,7 @@ pub fn default_text_ref(e: el::El, vars: el_vars::Vars) -> ir::Node {
 // in the body keeps every one, a coarser test than Rust's).
 pub fn prune_copied_tail_params(e: el::El, ops: vector<ir::Node>) {
   for op in ops[..-1] {
-    if el_ex_instance::has_return(op) {
+    if el_ir::has_return(op) {
       return;
     }
   }
@@ -432,7 +431,7 @@ pub fn prune_copied_tail_params(e: el::El, ops: vector<ir::Node>) {
 // build (`BuildIntoBuffer`) or is refused there.
 #long "inherited"
 pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) {
-  if attr_nr(el::def(e, e.context), "__retbuf") < 0 || el_expressions::buffer_bound(e) {
+  if el_types::attr_nr(el::def(e, e.context), "__retbuf") < 0 || el_expressions::buffer_bound(e) {
     return;
   }
   tail = el_expressions::body_tail(code);
@@ -585,7 +584,7 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
         ret = el::def(e, d).returned[0];
         dep = el_types::deps(ret);
         for p in ps {
-          a = attr_nr(el::def(e, d), el_vars::name_of(vars, p));
+          a = el_types::attr_nr(el::def(e, d), el_vars::name_of(vars, p));
           if a >= 0 && !el::def(e, d).attributes[a].hidden && !dep.contains(a) {
             dep += [a];
           }

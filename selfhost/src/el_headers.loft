@@ -767,10 +767,10 @@ fn placed_declaration(
         decl.known_type = thit.def_nr;
       } else {
         // Allocate a matching `DbType` shell if not laid out yet; `el_schema` lays out structs/enums in `between_passes`.
-        decl.known_type = el_schema::NO_TYPE;
+        decl.known_type = el::NO_TYPE;
       }
     } else {
-      decl.known_type = el_schema::NO_TYPE;
+      decl.known_type = el::NO_TYPE;
     }
   }
   if decl.parent >= 0 {

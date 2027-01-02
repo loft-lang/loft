@@ -9,8 +9,8 @@ use syntax::*;
 use el;
 use el_ir;
 use el_types;
-use el_ex_base;
-use el_ex_null;
+use el_syntax_text;
+use el_expr;
 
 // `Parser::chain_read`: the `?`s inside the chain `n`, first to last; none where nothing stands behind the last one.  An
 // index and a `!` have an absence of their own, so what stands before them is no matter.
@@ -41,7 +41,7 @@ pub fn lost(
   op: text,
   n: integer,
   marks: vector<integer>,
-  x: el_ex_base::Ex,
+  x: el_expr::Ex,
   other: integer
 ) {
   if len(marks) == 0 || x.tp is TyOptional || el_types::is_unknown(x.tp) { return; }
@@ -50,9 +50,9 @@ pub fn lost(
     NdCall { def_nr } => (el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyOptional, _ => false
   } { return; }
   if op == "??" && gives_the_same(e, n, x.tp, other) { return; }
-  from = el_ex_null::node_start(e, n);
+  from = el_syntax_text::node_start(e, n);
   mark = marks[-1]!;
-  absent = el_ex_null::source_between(e, from, mark);
+  absent = el_syntax_text::source_between(e, from, mark);
   where = if absent == "a value" { "where the value before it is absent" } else {
     "where `{absent}` is absent"
   };
@@ -60,7 +60,7 @@ pub fn lost(
   for i in 0..=len(marks) {
     a = if i == 0 { from } else { marks[i - 1]! + 1 };
     part = if i == len(marks) { to_the_end(e, a, el::past_node(e, n) - 1) } else {
-      el_ex_null::source_between(e, a, marks[i]!)
+      el_syntax_text::source_between(e, a, marks[i]!)
     };
     if part == "a value" {
       without = ""; break;
@@ -94,7 +94,7 @@ pub fn lost(
 // The program's text from token `a` (from the start of the node `a` where `whole`) up to the end of token `b`, where they
 // stand on one line.
 fn to_the_end(e: el::El, a: integer, b: integer, whole: boolean = false) -> text {
-  first = if whole { el_ex_null::node_start(e, a) } else { a };
+  first = if whole { el_syntax_text::node_start(e, a) } else { a };
   // (A `return`, a `break` or a `continue` starts at its own word.)
   from = if first > 0 { first } else { e.p.nodes[a].at };
   l = e.p.line[from] ?? 0;

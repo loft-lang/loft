@@ -8,48 +8,33 @@ use el_ex_record_answers;
 use el_ex_base::*;
 use ir;
 use syntax::*;
-use lex;
 use el;
 use el_ir;
 use binds;
 use el_ex_vector;
 use scope_fn;
-use fold;
 use el_vars;
 use el_types;
 use el_variant_answers;
 use el_ex_assign_link;
 use el_schema;
 use el_convert;
-use frame;
-use el_length;
-use el_par;
 use el_definitions;
 use el_dispatch;
-use el_trace;
 use own;
 use el_ex_assign;
-use el_vp_census;
 use el_handover;
 use el_ex_instance;
 use el_ex_format;
-use el_ex_match;
-use el_ex_link;
-use el_ex_loop;
 use el_ex_literal;
-use el_ex_name;
-use el_ex_into;
-use el_ex_builtin::*;
-use el_diag;
-use diagnostics;
 use el_ex_operator;
-use el_ex_if;
 use el_ex_object;
 use el_ex_tuple;
 use el_ex_closure;
 use el_drop;
 use el_tret;
 use el_ex_substitute;
+use el_expr::*;
 
 // `argument_hint` of `callee_param_hint(d, i)`, for a short lambda: the `fn(…)` parameter `i` of
 // `d` declares types a `|…|` argument there.  A template's parameter (closed over its bindings,
@@ -208,7 +193,7 @@ pub fn open_literal(e: el::El, vars: el_vars::Vars, node: integer, t: ir::TypeT)
 // the variables, which is dropped with whatever the read reported: the build reads it again.
 pub fn literal_item_type(e: el::El, vars: el_vars::Vars, it: integer) -> ir::TypeT {
   if e.p.nodes[it] is SInt {
-    return ir::TyInteger { spec: i32_spec() };
+    return ir::TyInteger { spec: el_types::i32_spec() };
   }
   sd = struct_literal_def(e, it);
   if sd >= 0 {
@@ -339,7 +324,7 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
       }
     }
     // (An `if` or a `match` hands the collection to its arms, `arm_expect`.)
-    k_lit = d >= 0 && !starts_with(el::def(e, d).name, "i_") && (e.p.nodes[node] is SVecLit || e.p.nodes[node] is SComprehension || e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch) && keyed_kind(el_types::base(hpt)) && !(el_types::base(hpt) is TyVector);
+    k_lit = d >= 0 && !starts_with(el::def(e, d).name, "i_") && (e.p.nodes[node] is SVecLit || e.p.nodes[node] is SComprehension || e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch) && el_types::keyed_kind(el_types::base(hpt)) && !(el_types::base(hpt) is TyVector);
     if e.p.nodes[node] is SVecLit && !k_lit {
       vars.bare_literal = node;
     }
@@ -398,7 +383,7 @@ pub fn hinted_literal(e: el::El, d: integer, args: vector<integer>, first: integ
             at = el::def(e, d).attributes[a#index + first];
             if len(items) > 0 && at != null {
               pt = at!.typedef[0] ?? ir::TyVoid;
-              if keyed_kind(el_types::base(pt)) && starts_with(el::def(e, d).name, "i_") {
+              if el_types::keyed_kind(el_types::base(pt)) && starts_with(el::def(e, d).name, "i_") {
                 el::refuse(e, "a vector literal argument built as its parameter's keyed collection");
                 return true;
               }
@@ -406,7 +391,7 @@ pub fn hinted_literal(e: el::El, d: integer, args: vector<integer>, first: integ
                 TyVector { inner } => {
                   hinted = built[a#index] ?? ir::TyUnknown { n: 0 };
                   same = !el_types::is_unknown(hinted) && el_types::is_equal(e, hinted, inner);
-                  if !same && (inner is TySingle || (inner is TyInteger && el_convert::narrowing_int(ir::TyInteger { spec: i32_spec() }, inner))) {
+                  if !same && (inner is TySingle || (inner is TyInteger && el_convert::narrowing_int(ir::TyInteger { spec: el_types::i32_spec() }, inner))) {
                     el::refuse(e, "a vector literal argument built at its parameter's element type");
                     return true;
                   }
@@ -467,7 +452,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
   // (`resolve_type_var_in`'s `value`).
   // `@FR-L-Null`: a `__nullable<S>` value binds a type variable to the `S?` its author wrote.
   if value && el_types::is_nullable_wrapper(e, a) {
-    npay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(a));
+    npay = el_types::nullable_payload(e, el_types::struct_enum_def(a));
     if npay >= 0 {
       bind_type_vars(e, p, ir::TyOptional { inner: ir::TyReference { n: npay, dep: [] } }, b, value);
       return;
@@ -493,7 +478,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
     // The element of a `vector<T?>` binds `T` to what the argument's element may lack.
     ev = el_types::element_holder_var(e, tv);
     if ev >= 0 {
-      pay = if el_types::is_nullable_wrapper(e, a) { el_ex_into::nullable_payload(e, el_types::struct_enum_def(a)) } else { -1 };
+      pay = if el_types::is_nullable_wrapper(e, a) { el_types::nullable_payload(e, el_types::struct_enum_def(a)) } else { -1 };
       held = match el_types::base(a) { TyReference { n: ahn } => el_types::element_holder_var(e, ahn), _ => -1 };
       bind_type_vars(e, ir::TyReference { n: ev, dep: [] }, if pay >= 0 { ir::TyReference { n: pay, dep: [] } } else if held >= 0 { ir::TyReference { n: held, dep: [] } } else { el_types::base(a) }, b, value);
       return;
@@ -776,7 +761,7 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
           return if r is TyOptional { ir::TyOptional { inner: ir::TyReference { n: rtd, dep: [] } } } else { ir::TyReference { n: rtd, dep: [] } };
         }
       }
-    } else if el_convert::plain_scalar(rb) || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
+    } else if el_types::plain_scalar(rb) || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
       return ir::TyRefVar { inner: r };
     }
     return r;
@@ -994,7 +979,7 @@ pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, hs: vec
   wnm = match welem {
     TyTuple { elems: wte } => {
       wtd_tup = el_types::tuple_def(e, wte, wpos);
-      if wtd_tup >= 0 && el::def(e, wtd_tup).known_type == el_schema::NO_TYPE && !el_types::is_open_instance(e, wtd_tup) {
+      if wtd_tup >= 0 && el::def(e, wtd_tup).known_type == el::NO_TYPE && !el_types::is_open_instance(e, wtd_tup) {
         el_schema::lay_out_late(e, wtd_tup);
       }
       wsp = el_types::tuple_spelling_e(e, wte, ", ");
@@ -1009,10 +994,10 @@ pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, hs: vec
     }
   }
   wmd = el_schema::wrapper_def_of(e, welem, wnm);
-  if wmd >= 0 && el::def(e, wmd).known_type == el_schema::NO_TYPE {
+  if wmd >= 0 && el::def(e, wmd).known_type == el::NO_TYPE {
     el_schema::lay_out_late(e, wmd);
   }
-  if wtd_tup >= 0 && el::def(e, wtd_tup).known_type != el_schema::NO_TYPE {
+  if wtd_tup >= 0 && el::def(e, wtd_tup).known_type != el::NO_TYPE {
     wtv_nm = "vector<{e.b.types[el::def(e, wtd_tup).known_type].name}>";
     wtv_k = el_schema::schema_type(e, wtv_nm);
     if wtv_k >= 0 && el::def_nr(e, wtv_nm) < 0 {
@@ -1021,7 +1006,7 @@ pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, hs: vec
       e.b.data.definitions[wcv].known_type = wtv_k;
     }
   }
-  if wmd < 0 || el::def(e, wmd).known_type == el_schema::NO_TYPE {
+  if wmd < 0 || el::def(e, wmd).known_type == el::NO_TYPE {
     return -1;
   }
   if el::def(e, wd).known_type != el::NO_TYPE {
@@ -1076,7 +1061,7 @@ fn tuple_member_copy_fits(e: el::El, ops: vector<ir::Node>, tp: ir::TypeT) -> bo
         } else if nm == "OpAppendVector" || nm == "OpReplaceVector" {
           fits = fits || (tb is TyVector);
         } else if nm == "OpReplaceKeyed" {
-          fits = fits || (keyed_kind(tb) && !(tb is TyVector));
+          fits = fits || (el_types::keyed_kind(tb) && !(tb is TyVector));
         }
       },
       NdBlock { block } => {
@@ -1410,7 +1395,7 @@ pub fn lambda_instance_returns_own(e: el::El, inst: integer) {
         el_schema::make_vector_def(e, ve, vnm, ir::Position { ..el::def(e, inst).position }, true, narrow_early: false);
       }
       wmd = el_schema::wrapper_def_of(e, ve, vnm);
-      if wmd >= 0 && el::def(e, wmd).known_type == el_schema::NO_TYPE {
+      if wmd >= 0 && el::def(e, wmd).known_type == el::NO_TYPE {
         el_schema::lay_out_late(e, wmd);
       }
       el_ex_vector::append_row(e, ve)
@@ -1537,7 +1522,7 @@ pub fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn:
         }
       }
       // The copy a block hands up is the bound name's store.
-      if own && (el_types::base(el_vars::tp(vars, v)) is TyVector || el_ex_base::keyed_kind(el_types::base(el_vars::tp(vars, v)))) {
+      if own && (el_types::base(el_vars::tp(vars, v)) is TyVector || el_types::keyed_kind(el_types::base(el_vars::tp(vars, v)))) {
         w = el_ex_record_answers::view_copy_yielded(inner);
         if w >= 0 && !el_types::deps(el_vars::tp(vars, v)).contains(w) {
           el_vars::depend(vars, v, w);
@@ -1582,7 +1567,7 @@ fn is_projection(e: el::El, n: ir::Node) -> boolean {
 // The copy of the collection `leaf`, of type `src`, into the local `v`; null where `src` is none.
 pub fn collection_copy(e: el::El, v: integer, leaf: ir::Node, src: ir::TypeT) -> ir::Node? {
   rec = match src { TyVector { inner: elm } => el_ex_vector::append_row(e, elm), _ => -1 };
-  if src is TyVector || el_ex_base::keyed_kind(src) { replace_view_leaf_op(e, leaf, v, src, rec) } else { null }
+  if src is TyVector || el_types::keyed_kind(src) { replace_view_leaf_op(e, leaf, v, src, rec) } else { null }
 }
 
 // The bind of `v` to a store of its own that `replace` fills; its `first` one declares it.  (A list
@@ -1679,7 +1664,7 @@ pub fn owned_return_views(e: el::El, vars: el_vars::Vars, d: integer, g: integer
   }
   ret = el::def(e, d).returned[0] ?? ir::TyVoid;
   rb = el_types::base(ret);
-  if !(rb is TyVector || (el_ex_base::keyed_kind(rb) && !(rb is TyVector))) {
+  if !(rb is TyVector || (el_types::keyed_kind(rb) && !(rb is TyVector))) {
     return false;
   }
   if !has_view_return_leaf(e, vars, code, true) {
@@ -1764,7 +1749,7 @@ pub fn copy_returned_views_into(e: el::El, vars: el_vars::Vars, node: ir::Node, 
       ir::NdInsert { items: [for op in items { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, views, tail && op#index + 1 == n) }] }
     },
     // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
-    _ => if el_ex_instance::has_return(node) { el_ir::with_kids(node, [for c in el_ir::children(node) { copy_returned_views_into(e, vars, c, copy, owned, rec_tp, views, false) }]) } else { node }
+    _ => if el_ir::has_return(node) { el_ir::with_kids(node, [for c in el_ir::children(node) { copy_returned_views_into(e, vars, c, copy, owned, rec_tp, views, false) }]) } else { node }
   }
 }
 
@@ -1801,7 +1786,7 @@ pub fn arity_error_result(e: el::El, def: ir::Definition, rtp0: ir::TypeT, tok: 
     }
   }
   rtp = el_types::without_deps(rtp0);
-  code = if el_convert::plain_scalar(rtp) { el_ex_object::to_default(e, rtp) } else { ir::NdNull };
+  code = if el_types::plain_scalar(rtp) { el_ex_object::to_default(e, rtp) } else { ir::NdNull };
   ex(code, rtp)
 }
 
@@ -1841,7 +1826,7 @@ pub fn inst_attr_type(e: el::El, t0: ir::TypeT, pos: ir::Position) -> ir::TypeT 
         if el_ex_base::ref_tuple_record_ok(clean) {
           td = el_types::tuple_def(e, clean, pos);
           if td >= 0 {
-            if !e.first_pass && el::def(e, td).known_type == el_schema::NO_TYPE {
+            if !e.first_pass && el::def(e, td).known_type == el::NO_TYPE {
               el_schema::lay_out_late(e, td);
             }
             ir::TyRefVar { inner: if inner is TyOptional { ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } } } else { ir::TyReference { n: td, dep: [] } } }

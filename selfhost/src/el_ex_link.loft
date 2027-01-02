@@ -6,35 +6,20 @@
 use el_ex_base::*;
 use ir;
 use syntax::*;
-use lex;
 use el;
 use el_ir;
 use binds;
-use fold;
 use el_vars;
 use el_types;
 use el_ex_assign_link;
 use el_schema;
 use el_convert;
-use frame;
-use el_length;
-use el_par;
-use el_definitions;
-use el_dispatch;
-use el_trace;
 use own;
-use el_ex_assign;
 use el_ex_call;
-use el_ex_null;
 use el_ex_literal;
 use el_ex_vector;
-use el_ex_copy;
 use el_head_cells;
 use el_ex_proof;
-use el_ex_bind;
-use el_ex_closure;
-use el_ex_into;
-use el_ex_match;
 use el_ex_tuple;
 use el_expressions;
 use diagnostics;
@@ -42,6 +27,8 @@ use el_ex_substitute;
 use types;
 use el_ex_slot;
 use el_ex_compound;
+use el_type_text;
+use el_expr::*;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
 // `__ref_N` the body names nowhere but inside a `one_buffer_chain`, or as the buffer its tail
@@ -323,7 +310,7 @@ pub fn scalar_link(vars: el_vars::Vars, v: integer) -> boolean {
   match el_vars::tp(vars, v) {
     // (A nullable scalar, a plain enum and a nullable text are written whole the same way:
     // the value converted to the place's type, `null` its null.)
-    TyRefVar { inner } => el_convert::plain_scalar(el_types::base(inner)) || el_convert::plain_enum(el_types::base(inner)) || (inner is TyOptional && el_types::base(inner) is TyText),
+    TyRefVar { inner } => el_types::plain_scalar(el_types::base(inner)) || el_convert::plain_enum(el_types::base(inner)) || (inner is TyOptional && el_types::base(inner) is TyText),
     _ => false
   }
 }
@@ -638,7 +625,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // scalar is.)
     by_val_tuple = match place { NdTupleGet { var: btv } => el_types::base(el_vars::tp(vars, btv)) is TyTuple, _ => false };
     tuple_same = !el_types::is_unknown(at) && el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(at));
-    if tuple_same && (!narrow || by_val_tuple) && (el_convert::plain_scalar(el_types::base(inner)) || (by_val_tuple && el_types::base(inner) is TyText)) && place is NdTupleGet {
+    if tuple_same && (!narrow || by_val_tuple) && (el_types::plain_scalar(el_types::base(inner)) || (by_val_tuple && el_types::base(inner) is TyText)) && place is NdTupleGet {
       match place {
         NdTupleGet { var: btv_in, idx: bti0 } => {
           btv0 = btv_in;
@@ -655,7 +642,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // and a `&τ` one a `τ?` read — nullability is asked where the value lands, not here.  A
     // narrow place is linked as a wide one is: the link holds the field's encoding.)
     base_same = !el_types::is_unknown(at) && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
-    if base_same && (el_convert::plain_scalar(el_types::base(inner)) || el_convert::plain_enum(el_types::base(inner))) && !(place is NdTupleGet) {
+    if base_same && (el_types::plain_scalar(el_types::base(inner)) || el_convert::plain_enum(el_types::base(inner))) && !(place is NdTupleGet) {
       sp = el_ex_vector::scalar_place(e, place);
       if sp != null && scalar_read(e, place) {
         return sp;
@@ -678,8 +665,8 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // matches, the work ref holds what the place holds.)
     opt_both = at is TyOptional && inner is TyOptional && base_same;
     // (And a collection of such an element, `add(xs[nxt(k)].es)`.)
-    opt_list = at is TyOptional && base_same && !el_types::is_nullable_wrapper(e, at) && (el_types::base(at) is TyVector || keyed_kind(el_types::base(at)));
-    if (same || senum_opt_slot || opt_record || opt_both || opt_list) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
+    opt_list = at is TyOptional && base_same && !el_types::is_nullable_wrapper(e, at) && (el_types::base(at) is TyVector || el_types::keyed_kind(el_types::base(at)));
+    if (same || senum_opt_slot || opt_record || opt_both || opt_list) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || el_types::keyed_kind(el_types::base(at))) {
       // (Typed as the place's read with its `?` peeled: `convert` peels a nullable source
       // before it reaches the link arm, so the work ref is `ref(S)["t"]`, never `…?`.)
       return place_carrier(e, vars, arg, at, reason);
@@ -1168,7 +1155,7 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
     },
     _ => {}
   }
-  if keyed_kind(ib) {
+  if el_types::keyed_kind(ib) {
     if len(pm) == 2 {
       wv = match pm[0]! { NdVar { n: wn } => wn, _ => -1 };
       view = pm[1]!;
@@ -1226,7 +1213,7 @@ pub fn settle_parametric_amp_links(e: el::El, d: integer, tmpl_vars: ir::Functio
               clean = [for m in elems { el_types::without_deps(m) }];
               synth = el_types::tuple_def(e, clean, ir::Position { ..el::def(e, d).position });
               if synth >= 0 {
-                if el::def(e, synth).known_type == el_schema::NO_TYPE {
+                if el::def(e, synth).known_type == el::NO_TYPE {
                   el_schema::lay_out_late(e, synth);
                 }
                 el_vars::set_var_type(vars, av, ir::TyRefVar { inner: ir::TyReference { n: synth, dep: [] } });
@@ -1367,7 +1354,7 @@ pub fn link_slot_kt(e: el::El, returned: ir::TypeT, ret_ref: boolean, ret_const:
     return -1;
   }
   kt = el::def(e, s).known_type;
-  if kt > 0 && kt != el_schema::NO_TYPE { kt } else { -1 }
+  if kt > 0 && kt != el::NO_TYPE { kt } else { -1 }
 }
 
 pub fn declare_tagged_place_returns(e: el::El) {
@@ -2504,13 +2491,13 @@ pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, 
     return false;
   }
   tau = if slot {
-    pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(ret));
-    if pay >= 0 { el::def(e, pay).name } else { display_type_name(e, ret_base) }
+    pay = el_types::nullable_payload(e, el_types::struct_enum_def(ret));
+    if pay >= 0 { el::def(e, pay).name } else { el_type_text::display_type_name(e, ret_base) }
   } else {
-    display_type_name(e, ret_base)
+    el_type_text::display_type_name(e, ret_base)
   };
   why_sub = why.replace("{{tau}}", tau);
-  fn_name = el_dispatch::original_name(def.name);
+  fn_name = el_type_text::original_name(def.name);
   sp = match leaf { NdSpan { pos } => pos, _ => def.position };
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'{fn_name}' returns {what} as a writable `&{tau}?` — the `?` of a writable place return is what the place holds{why_sub}", sp.file, sp.line, sp.pos);
   true
@@ -2609,8 +2596,8 @@ pub fn amp_decl_rhs(e: el::El, vars: el_vars::Vars, v: integer, declared: ir::Ty
         TyInteger { spec: gs } => {
           // loft#1639: a `&` link annotated at another integer range than its target's is refused.
           if ws.min != gs.min || ws.max != gs.max || ws.forced_size != gs.forced_size {
-            want_nm = el_convert::source_type_name(e, wb);
-            got_nm = el_convert::source_type_name(e, gb);
+            want_nm = el_type_text::source_type_name(e, wb);
+            got_nm = el_type_text::source_type_name(e, gb);
             el::diag_error(e, e.at, "a `&` link takes its target's type, so the annotation `&{want_nm}` cannot re-type a link to a `{got_nm}` — they are different ranges, and the link would read the stored bytes at the wrong width. Drop the annotation (`p = &x` takes the target's type), or write `&{got_nm}`");
             if el_convert::narrowing_int(gb, wb) {
               _ = el_convert::convert_store(e, vars, ir::NdVar { n: v }, gb, wb);

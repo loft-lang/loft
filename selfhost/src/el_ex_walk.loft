@@ -313,7 +313,7 @@ fn value_may_hold(e: el::El, vars: el_vars::Vars, arg: ir::Node, goals: vector<i
 // loop item view is open, which would leave a view to materialise (`@FR-H-Materialise`)?
 pub fn disturbance_in(e: el::El, vars: el_vars::Vars, body: ir::Node, walked: ir::TypeT) -> boolean {
   wb = el_types::base(walked);
-  concrete = wb is TyVector || keyed_kind(wb);
+  concrete = wb is TyVector || el_types::keyed_kind(wb);
   goals: vector<ir::TypeT> = [walked];
   disturbance_walk(e, vars, body, concrete, goals)
 }
@@ -464,7 +464,7 @@ pub fn resume_by_key_step(
   f_nrs: vector<integer> = [];
   tps: vector<ir::TypeT> = [];
   for kn in knames {
-    fa = attr_nr(el::def(e, el_d), kn);
+    fa = el_types::attr_nr(el::def(e, el_d), kn);
     if fa < 0 || len(el::def(e, el_d).attributes[fa]!.typedef) == 0 {
       return plain;
     }
@@ -549,7 +549,7 @@ pub fn resume_range(
     if i >= len(knames) {
       return plain;
     }
-    fa = attr_nr(el::def(e, el_d), knames[i]!);
+    fa = el_types::attr_nr(el::def(e, el_d), knames[i]!);
     if fa < 0 || len(el::def(e, el_d).attributes[fa]!.typedef) == 0 {
       return plain;
     }
@@ -651,7 +651,7 @@ pub fn item_absent_node(e: el::El, lv: integer, tp: ir::TypeT) -> ir::Node {
   }
   b = el_types::base(cur);
   v = ir::NdVar { n: lv };
-  if b is TyVector || keyed_kind(b) {
+  if b is TyVector || el_types::keyed_kind(b) {
     return el::cl(e, "OpVectorIsNull", [v]);
   }
   if b is TyFloat {

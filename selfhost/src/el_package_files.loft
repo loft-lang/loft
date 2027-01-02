@@ -1,0 +1,100 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Where packages stand on the disk: the folder a file belongs to, the folders a library is looked for
+// in, and the single words read from a `loft.toml`.  It knows paths alone, no program.  `@I58`.
+
+use el;
+use semver;
+use lil_manifest;
+
+// `packages::script_dir`: everything before the last `/`.
+pub fn script_dir(f: text) -> text {
+  i = size(f) - 1;
+  while i >= 0 && f[i] != '/' {
+    i -= 1;
+  }
+  if i < 0 { "" } else { f[..i] }
+}
+
+// The directory holding a `loft.toml` at or above `f`'s, or "".
+pub fn package_root(f: text) -> text {
+  d = script_dir(f);
+  #decreases len(d)
+  while d != "" {
+    if exists("{d}/loft.toml") {
+      return d;
+    }
+    d = script_dir(d);
+  }
+  ""
+}
+
+// The last name of a path.
+pub fn file_name_of(p: text) -> text {
+  d = script_dir(p);
+  if d == "" { p } else { p[size(d) + 1..] }
+}
+
+// The directory of the user, "" where nothing says it.  (Windows names it by a variable of its own, and
+// Git's shell there by both.)
+pub fn user_home() -> text { env_variable("HOME") ?? env_variable("USERPROFILE") ?? "" }
+
+// `LOFT_HOME`, else `HOME` (`registry_index::cache_dir`'s home).
+pub fn home_dir() -> text {
+  h = env_variable("LOFT_HOME") ?? "";
+  if h != "" { h } else if user_home() != "" { user_home() } else { "." }
+}
+
+pub fn registry_dir() -> text {
+  "{home_dir()}/.loft/registry"
+}
+
+// The directories an environment variable lists, separated as `PATH` is.
+pub fn search_dirs(name: text) -> vector<text> {
+  el::directories(env_variable(name) ?? "", el::on_windows())
+}
+
+// The versions of `id` the cache holds, oldest first (`registry_index::cached_versions`).
+pub fn cached_versions(id: text) -> vector<text> {
+  out: vector<text> = [];
+  for ent in file(registry_dir()).files() {
+    name = file_name_of(ent.path);
+    if starts_with(name, "{id}-") {
+      v = name[size(id) + 1..];
+      if v != "" && v[0] >= '0' && v[0] <= '9' && is_dir(ent.path) {
+        before = [for o in out if semver::semver_cmp(o, v) <= 0 { o }];
+        after = [for o in out if semver::semver_cmp(o, v) > 0 { o }];
+        out = before + [v] + after;
+      }
+    }
+  }
+  out
+}
+
+// A raw TOML string value without its quotes ("" for no quoted string).
+pub fn toml_unquote(v: text) -> text {
+  lil_manifest::quoted_text(v)
+}
+
+// One `key = value` line of the TOML file at `path`: the raw value (quotes kept, trimmed) of the
+// first `key` in a section named `section` (`[package]`, or `[[package]]` with `at` the index of
+// the block among those of that name), "" where there is none.
+pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
+  cur = "";
+  block = -1;
+  for ln in lil_manifest::statements(file(path).content() ?? "") {
+    if starts_with(ln, "[") {
+      cur = ln;
+      if cur == section {
+        block += 1;
+      }
+      continue;
+    }
+    eq = ln.find("=");
+    if cur == section && block == at && eq != null && ln[..eq!].trim() == key {
+      return ln[eq! + 1..].trim();
+    }
+  }
+  ""
+}

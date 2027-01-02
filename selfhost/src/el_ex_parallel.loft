@@ -3,7 +3,6 @@
 //
 // Expression elaboration, part: the `parallel { … }` expression, whose arms run in workers of
 // their own.
-use el_ex_base::*;
 use ir;
 use el;
 use el_ir;
@@ -13,6 +12,7 @@ use el_ex_assign;
 use el_ex_tuple;
 use binds;
 use scope_par_writes;
+use el_expr;
 
 fn is_mutating_op(nm: text) -> boolean {
   starts_with(nm, "OpSet") || starts_with(nm, "OpPush")
@@ -265,7 +265,7 @@ fn leaves_an_arm(e: el::El, word: text, what: text, file: text, line: integer, p
 // block `Parallel(arms)` typed void.  An arm runs in an isolated worker: reading an enclosing
 // non-parameter local is legal; capturing a parameter or mutating an enclosing variable (directly
 // or via a writing callee) is a compile error.
-pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> el_ex_base::Ex {
+pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> el_expr::Ex {
   encl: vector<boolean> = [for vi in 0..len(vars.vars) { (vars.defined[vi] ?? false) || vars.vars[vi].argument }];
   arms: vector<ir::Node> = [];
   for it in items {
@@ -312,5 +312,5 @@ pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> 
       reject_leaving_an_arm(e, a, 0, e.file, e.line, 1);
     }
   }
-  el_ex_base::ex(ir::NdParallel { arms: arms }, ir::TyVoid)
+  el_expr::ex(ir::NdParallel { arms: arms }, ir::TyVoid)
 }

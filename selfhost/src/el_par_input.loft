@@ -9,7 +9,6 @@ use ir;
 use el;
 use el_ir;
 use el_types;
-use el_walk_places;
 use scope_call_writes;
 
 // The closures a piece of code runs or hands on: the function values it names, and the function
@@ -44,7 +43,7 @@ fn field_of(e: el::El, n: ir::Node, op: text) -> FieldAt? {
 
 fn has_field(run: Run, at: FieldAt) -> boolean {
   for p in run.places {
-    if run.offsets[p#index] == at.off && el_walk_places::nodes_equal_unspanned(p, at.place) {
+    if run.offsets[p#index] == at.off && el_ir::nodes_equal_unspanned(p, at.place) {
       return true;
     }
   }
@@ -76,7 +75,7 @@ fn fills_field(e: el::El, build: ir::Node, at: FieldAt) -> boolean {
   match build {
     NdCall { args } => if len(args) == 3 && el_ir::unspan(args[2]!) is NdFnRefDnr {
       put = field_of(e, build, "OpSetInt4");
-      if put != null && put!.off == at.off && el_walk_places::nodes_equal_unspanned(put!.place, at.place) {
+      if put != null && put!.off == at.off && el_ir::nodes_equal_unspanned(put!.place, at.place) {
         return true;
       }
     },

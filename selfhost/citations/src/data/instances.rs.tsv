@@ -41,3 +41,4 @@ port	selfhost/src/scope_pure_reuse.loft
 port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_scan.loft
 port	selfhost/src/scope_tuple_members.loft
+port	selfhost/src/el_type_text.loft

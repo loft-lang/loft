@@ -18,7 +18,6 @@ use frame;
 use narrow;
 use natives;
 use binds;
-use lower;
 use scope;
 use lil_literal;
 

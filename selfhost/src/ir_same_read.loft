@@ -10,7 +10,6 @@ use ir;
 use scope_fn;
 use ir_pass_tree;
 use lower;
-use own;
 use cgen_types;
 
 // The operator families that read or compute without writing anything.  Checked arithmetic is

@@ -10,12 +10,12 @@ use ir;
 use el;
 use el_own_files;
 use el_ir;
-use el_ex_base;
 use scope_fn;
 use scope_survival;
 use opt_length;
 use opt_lease;
 use diagnostics;
+use el_type_text;
 
 fn author_var_name(f: ir::Function, v: integer) -> text {
   raw = scope_fn::name(f, v);
@@ -313,7 +313,7 @@ fn copy_row(e: el::El, b: ir::Bundle, w: scope_survival::SurvivalWalk, def: ir::
   if c.moved || fate.bucket == "implicit" || fate.bucket == "internal" {
     return null;
   }
-  ty = el_ex_base::display_type_name(e, scope_fn::tp(f, c.src));
+  ty = el_type_text::display_type_name(e, scope_fn::tp(f, c.src));
   CopyRow { place: scope_survival::copy_place(c), fun: def.name, ty: if c.projection { "a field of {ty}" } else { ty }, avoidable: fate.bucket == "AVOIDABLE", reason: fate.reason }
 }
 
@@ -440,7 +440,7 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
       }
       seen_sites += [site_key];
 
-      ty = el_ex_base::display_type_name(e, scope_fn::tp(f, src));
+      ty = el_type_text::display_type_name(e, scope_fn::tp(f, src));
       src_nm = author_var_name(f, src);
       msg = "copy of {ty} — `{src_nm}` is used again at line {use_line}, so it could not be moved";
       cfile = if cand.file == "" { def_file } else { cand.file };

@@ -436,7 +436,7 @@ pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target:
     SMember { name: fname, call: mcall } => if !mcall {
       d_nr = leaf_field_owner_def(e, vars, place_host, p_code, tcur);
       if d_nr >= 0 {
-        a = attr_nr(el::def(e, d_nr), fname);
+        a = el_types::attr_nr(el::def(e, d_nr), fname);
         if a >= 0 {
           at_def = el::def(e, d_nr).attributes[a]!;
           ft = at_def.typedef[0] ?? ir::TyVoid;
