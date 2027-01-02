@@ -16,7 +16,6 @@ use el_ir;
 use el_length;
 use el_own_files;
 use el_schema;
-use syntax;
 use diagnostics;
 use scope_fn;
 use scope_pure;

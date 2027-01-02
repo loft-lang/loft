@@ -11,17 +11,14 @@
 use ir;
 use own;
 use component_rows;
-use sandbox_policy;
 use sandbox_policy::*;
 use syntax;
 use el;
-use el_ir;
 use el_types;
 use el_length;
 use el_dispatch;
 use el_ex_substitute;
 use file_name;
-use diagnostics;
 use sandbox_total;
 use scope_fn;
 use upgrade_names;

@@ -26,7 +26,6 @@ use el_schema;
 use el_ex_base;
 use el_ex_name;
 use el_ex_vector;
-use el_ex_object;
 use el_ex_generic;
 use el_dispatch;
 use el_walk_places;

@@ -5,14 +5,11 @@
 // and operator calls (`call_op_as`,
 // `call_nr`), elaborated from the syntax tree.  Each answers the IR it built and its
 // type, as the Rust functions fill `code` and return the type.
-use el_rows;
 use el_ex_base::*;
 use ir;
 use syntax::*;
-use lex;
 use el;
 use el_ir;
-use fold;
 use el_vars;
 use el_types;
 use el_variant_answers;
@@ -20,11 +17,6 @@ use el_refhome;
 use el_read_values;
 use el_schema;
 use el_convert;
-use frame;
-use el_length;
-use el_par;
-use el_definitions;
-use el_dispatch;
 use el_trace;
 use own;
 use binds;
@@ -33,7 +25,6 @@ use el_ex_null;
 use el_ex_operator;
 use el_ex_if;
 use el_ex_return;
-use el_ex_match;
 use el_ex_link;
 use el_ex_vector;
 use el_ex_copy;
@@ -43,7 +34,6 @@ use el_ex_deliver_syntax;
 use el_ex_deliver_arms;
 use el_ex_tuple;
 use el_ex_into;
-use el_ex_name;
 use el_materialize;
 use el_ex_instance;
 use el_ex_closure;

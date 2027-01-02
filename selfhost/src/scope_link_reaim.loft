@@ -12,7 +12,6 @@
 use ir;
 use type_hooks;
 use scope_fn;
-use binds;
 use own;
 use scope_ask;
 use scope_state;

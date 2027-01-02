@@ -20,7 +20,6 @@ use el_ex_closure;
 use el_ex_tuple;
 use el_fraction;
 use scope_fn;
-use el_ex_into;
 use el_type_text;
 use el_expr;
 

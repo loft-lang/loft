@@ -19,7 +19,6 @@ use el_walk_effects;
 use el_walk_places;
 use el_walk_rec;
 use ir_pass_tree;
-use own;
 use per_file;
 use scope_acting_links;
 use scope_by_index;

@@ -4,7 +4,6 @@
 // @F16 — Functions & declarations, part: a statement that does nothing (`@FR-F-Unread`, @C201,
 // loft#3671).  Its value is read by nobody, and its code calls no routine and writes nothing but what
 // the compiler made for it.
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;

@@ -3,7 +3,6 @@
 //
 // Expression elaboration, part: the `parallel { … }` expression, whose arms run in workers of
 // their own.
-use el_ex_base::*;
 use ir;
 use el;
 use el_ir;

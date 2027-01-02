@@ -14,7 +14,6 @@ use el_ex_base;
 use el_ex_assign;
 use el_ex_match;
 use el_ex_loop;
-use el_ex_object;
 use el_ex_generic;
 use el_ex_call;
 use el_ex_instance;

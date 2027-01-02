@@ -9,8 +9,6 @@
 // file that is current, and `leave` puts that one back.
 
 use el;
-use syntax;
-use lex;
 use diagnostics;
 
 // The file that was current when another was entered.

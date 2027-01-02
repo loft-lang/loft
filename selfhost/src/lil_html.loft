@@ -13,7 +13,6 @@ use process;
 use crt;
 use lil_manifest;
 use lil_shim;
-use lil_app_files;
 use lil_wasm;
 
 // One `[[font]]`; "" for what it does not say.

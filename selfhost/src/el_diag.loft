@@ -9,7 +9,6 @@
 // active `for` loop, format-spec mismatches, and `@FR-I-Narrow` / `@FR-N-Reserve` / `@FR-N-Store`
 // store-type checks.
 
-use scope_capture_adoption;
 use scope_fn;
 use lex::*;
 use ir;

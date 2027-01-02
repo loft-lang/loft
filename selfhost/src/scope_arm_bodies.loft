@@ -10,7 +10,6 @@
 // that places a release.  Made a function ahead of those passes, it is released, hooked and given
 // slots as any other is.
 use ir;
-use own;
 use scope_fn;
 use scope_loop_names;
 use scope_by_index;

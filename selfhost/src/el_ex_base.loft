@@ -26,7 +26,6 @@ use el_trace;
 use el_walk;
 use diagnostics;
 use binds;
-use types;
 use el_buffer_exits;
 use own;
 use el_ex_substitute;

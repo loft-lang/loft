@@ -5,7 +5,6 @@
 // default there.  The call fills it as a direct call does; whether the variable can hold anything else
 // is asked once its body has been read, so an assignment further down counts too.  Part of the parser
 // (`@I58`).
-use el_ex_base::*;
 use ir;
 use el;
 use el_ir;

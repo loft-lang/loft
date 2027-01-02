@@ -9,7 +9,6 @@
 // once (`scope_place_turn`) and followed once (`el_place_fixup`).
 // Part of the scope pass (`@I60`).
 use ir;
-use binds;
 use el_ir;
 use scope_fn;
 

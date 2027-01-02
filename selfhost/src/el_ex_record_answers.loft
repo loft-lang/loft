@@ -18,7 +18,6 @@ use el_ex_generic;
 use el_ex_handed;
 use el_ex_instance;
 use el_ex_instance_rewrite;
-use el_ex_substitute;
 use el_ex_tail_view;
 use el_ex_tuple;
 

@@ -14,7 +14,6 @@ use ir;
 use ir_pass_tree;
 use own;
 use scope_fn;
-use vp_census;
 use binds;
 use scope_scan_set;
 use scope_branches;

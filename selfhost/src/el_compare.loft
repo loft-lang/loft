@@ -13,7 +13,6 @@ use el_types;
 use el_ex_null;
 use el_ex_operator;
 use el_ex_tuple;
-use el_ex_base::*;
 use el_expr::*;
 
 // `Parser::tuple_compare` — two tuples compared element by element (`==`, `!=`, `<`, `<=`, `>`,

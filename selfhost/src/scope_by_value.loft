@@ -20,10 +20,8 @@
 use ir;
 use own;
 use binds;
-use per_file;
 use scope_fn;
 use ir_pass_tree;
-use ir_value_record;
 use scope_variants;
 use scope_closure_copy;
 use scope_displaced_closure;

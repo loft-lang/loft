@@ -15,8 +15,6 @@ use own;
 use el;
 use el_types;
 use syntax::*;
-use narrow;
-use type_names;
 use type_key;
 use el_convert;
 use el_diag;

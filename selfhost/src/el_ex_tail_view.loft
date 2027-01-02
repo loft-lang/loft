@@ -20,7 +20,6 @@ use el_ex_assign;
 use el_ex_return;
 use el_ex_copy;
 use el_ex_deliver_syntax;
-use el_ex_into;
 use el_ex_null;
 use el_ex_instance;
 use el_retpromo;

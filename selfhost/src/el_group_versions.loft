@@ -21,7 +21,6 @@ use el_group;
 use el_captured_slot;
 use el_definitions;
 use el_dispatch;
-use el_link_records;
 use lex;
 use per_file;
 use diagnostics;

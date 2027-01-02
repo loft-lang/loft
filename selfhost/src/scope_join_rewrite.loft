@@ -15,7 +15,6 @@ use type_hooks;
 use own;
 use binds;
 use scope_fn;
-use opt_names;
 use scope_ask;
 
 JOIN_ARM_OWNER = "join-arm-owner";

@@ -19,7 +19,6 @@ use ir;
 use per_file;
 use binds;
 use type_hooks;
-use own;
 use scope_fn;
 use ir_pass_tree;
 use scope_call_writes;

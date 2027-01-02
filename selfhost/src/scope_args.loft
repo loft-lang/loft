@@ -30,7 +30,6 @@ use scope_place_result;
 use scope_place_turn;
 use scope_exit_lifts;
 use held;
-use ir_pass_tree;
 use scope_witness;
 use scope_ask;
 use scope_state;

@@ -20,7 +20,6 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_schema;
-use el_expressions;
 use el_ex_base;
 use el_ex_frame_release;
 use el_ex_substitute;

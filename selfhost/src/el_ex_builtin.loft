@@ -17,7 +17,6 @@ use el_trace;
 use el_ex_assign;
 use el_group;
 use el_group_several;
-use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_call;

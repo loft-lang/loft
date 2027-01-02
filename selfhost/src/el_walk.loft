@@ -18,7 +18,6 @@
 use el;
 use el_rows;
 use binds;
-use per_file;
 use ir;
 use syntax::*;
 use lex;

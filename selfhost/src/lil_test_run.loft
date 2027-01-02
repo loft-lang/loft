@@ -26,7 +26,6 @@ use el_rows;
 use el_definitions;
 use el_ex_instance;
 use el_ex_closure;
-use el_ex_match;
 use el_ex_match_checks;
 use el_loop_walk;
 use el_buffers;

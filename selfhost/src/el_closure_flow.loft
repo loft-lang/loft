@@ -12,7 +12,6 @@
 
 use ir;
 use el;
-use el_ir;
 use el_vars;
 use el_types;
 use el_dispatch;
@@ -21,7 +20,6 @@ use el_ex_object;
 use scope_fn;
 use scope_par_writes;
 use binds;
-use own;
 use diagnostics;
 use scope_closure_keeps;
 

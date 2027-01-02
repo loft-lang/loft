@@ -4,7 +4,6 @@
 // @I59 — advice on linked groups (`@FR-Col-Group`): two collections over one element type in one record
 // are two routes to the same records, and the declaration is the only place that shows it.
 use el;
-use el_dispatch;
 use el_types;
 use ir;
 use syntax::*;

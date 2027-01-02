@@ -22,7 +22,6 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_ex_null;
 use own;
 use scope_fn;
 

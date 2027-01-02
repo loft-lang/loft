@@ -19,7 +19,6 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_ex_if;
-use el_ex_object;
 use el_group;
 use el_group_several;
 use el_schema;

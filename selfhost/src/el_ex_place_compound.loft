@@ -32,7 +32,6 @@ use el_vp_census;
 use el_ex_text_return;
 use el_ex_substitute;
 use el_link_records;
-use scope_capture_keep;
 use el_ex_place_record;
 use el_ex_place_type;
 use el_type_text;

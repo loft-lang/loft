@@ -9,7 +9,6 @@ use syntax::*;
 use el;
 use el_ir;
 use el_types;
-use el_ex_base;
 use el_syntax_text;
 use el_expr;
 
