@@ -38,6 +38,11 @@ arm and a literal in the other leaves the literal with its hidden buffer, so the
 the wrong record.  Run its program on today's loft first; the answer may have changed since it was filed.  It answers wrong and
 says nothing, and it is one of the five oldest issues without a cure.  Then the tree of files, and row 45 of `PORT_WORK.md`.
 
+**The tree of files is nearly finished; do not design it again.**  `git fetch origin refs/keep/tree-of-files` has it in both
+halves (`src/parser/use_tree.rs`, `selfhost/src/use_tree.loft`, `el_use_tree.loft`) with its tests.  Owed: cells in the language
+suite that compare the whole output, a comparison of both halves, the static checks, and one commit in place of the steps.  Read it
+against your own design of the check on missing `use` lines and say what you would change before you change it.
+
 **Your cure of the copied program is joined**, and the next integration pass builds the tools from it: measure the writing of
 `tools/fmt/fmt.loft` on those, and say whether it is back at what it took before the cut.  The cause is wider than your file: naming a
 part of a record (`b = x.b`) became a copy of the whole part because the record holds function values.  The plain spelling should be
