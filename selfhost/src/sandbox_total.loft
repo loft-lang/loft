@@ -12,6 +12,7 @@ use ir;
 use el;
 use el_ir;
 use el_types;
+use el_dispatch;
 use ir_vr_shape;
 use upgrade_names;
 
@@ -71,7 +72,7 @@ fn aborts(name: text) -> boolean {
 
 pub fn shown_name(b: ir::Bundle, nr: integer) -> text {
   n = b.data.definitions[nr]!.name;
-  if n.starts_with("n_") { n[2..] } else { n }
+  if n.starts_with("n_") { n[2..] } else if n.starts_with("i_") { el_dispatch::original_name(n) } else { n }
 }
 
 fn judged_at(all: vector<Judged>, nr: integer) -> boolean {

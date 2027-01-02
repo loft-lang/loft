@@ -199,15 +199,15 @@ fn wrap_list(l: vector<ir::Node>, loads: vector<integer>, drain: integer, regist
 }
 
 // One `upgrade` routine: `fn upgrade(from: Release, old: O, item: T)`, its definition and its structs'.
-struct Routine {
-  routine: integer,
-  version: integer,
-  old: integer,
-  item: integer
+pub struct Routine {
+  pub routine: integer,
+  pub version: integer,
+  pub old: integer,
+  pub item: integer
 }
 
 // `upgrade_routine_defs`: one routine is a plain function, several are an overload set.
-fn upgrade_routines(e: el::El) -> vector<Routine> {
+pub fn upgrade_routines(e: el::El) -> vector<Routine> {
   candidates = el_dispatch::overload_routines(e, "upgrade");
   single = el::def_nr(e, "n_upgrade");
   if single >= 0 && !candidates.contains(single) {

@@ -40,19 +40,98 @@ impl Parser {
     /// IS such a def's code — made after parsing (`@FR-R-PureReuse`'s shared-call clause), so
     /// the parse never saw it to designate (loft#2158).  Read as an undesignated helper, it
     /// was refused, or, behind an allowed library, would have escaped the walk.
+    ///
+    /// `@FR-G-Mono`, `@FR-Disp-Trigger` — so are an instance of a designated template, and the
+    /// dispatcher the compiler writes over functions that are ALL designated: a policy names
+    /// what the author wrote.  A form with a source that is not designated stays outside.
     fn designations(&self) -> std::borrow::Cow<'_, HashMap<u32, String>> {
-        let adopted: Vec<(u32, String)> = self
-            .data
-            .twins
-            .ir_origins()
-            .filter_map(|(v, o)| self.def_sandbox.get(&o).map(|p| (v, p.clone())))
-            .collect();
-        if adopted.is_empty() {
+        if self.def_sandbox.is_empty() {
             return std::borrow::Cow::Borrowed(&self.def_sandbox);
         }
         let mut all = self.def_sandbox.clone();
-        all.extend(adopted);
-        std::borrow::Cow::Owned(all)
+        let mut dispatchers: Vec<u32> = (0..self.data.definitions.len() as u32)
+            .filter(|&d| self.data.is_written_dispatcher(d))
+            .collect();
+        // A dispatcher may lead to an instance, a variant be one of either, and an instance come
+        // from a variant: each round adopts what the last one made known.
+        loop {
+            let known = all.len();
+            for (&d, (origin, _)) in self
+                .instance_origins
+                .iter()
+                .chain(&self.sandbox_lambda_forms)
+            {
+                if let Some(p) = all.get(origin).cloned() {
+                    all.entry(d).or_insert(p);
+                }
+            }
+            for (v, o) in self.data.twins.ir_origins() {
+                if let Some(p) = all.get(&o).cloned() {
+                    all.insert(v, p);
+                }
+            }
+            dispatchers.retain(|&d| {
+                let leads_to = crate::sandbox::dispatched_to(&self.data, d);
+                let Some(first) = leads_to.first().and_then(|f| all.get(f)).cloned() else {
+                    return true;
+                };
+                let whole = leads_to.iter().all(|f| all.contains_key(f));
+                if whole {
+                    all.entry(d).or_insert(first);
+                }
+                !whole
+            });
+            if all.len() == known {
+                return std::borrow::Cow::Owned(all);
+            }
+        }
+    }
+
+    /// Record the sandbox profile of the function being parsed, whose author calls it `name`, so
+    /// the admission walk and the nesting guard know it is restricted; its body is parsed
+    /// restricted from here on.  The host decides, by `fn:<name>` or a path selector matching the
+    /// source file (#631), never the source: a script cannot mark itself.  Derived anew on every
+    /// pass (`def_sandbox` is cleared at parse start).
+    pub(super) fn designate(&mut self, name: &str) {
+        let file = self.data.def(self.context).position().file;
+        let profile = (self.sandbox.designation_for(name, file.as_str())).map(str::to_string);
+        self.in_sandbox = profile.is_some();
+        if let Some(profile) = profile {
+            self.def_sandbox.insert(self.context, profile);
+        }
+    }
+
+    /// `@FR-Cap-Read` — the sandboxed reads of a `#read` field: those recorded where they stand,
+    /// and those of a whole value a template types by a variable, which are known per instance
+    /// ([`Parser::sandbox_open_reads`]).
+    fn all_field_reads(
+        &self,
+        designated: &HashMap<u32, String>,
+    ) -> HashMap<u32, Vec<(String, crate::lexer::Position)>> {
+        let mut all = self.sandbox_field_reads.clone();
+        for (d, (origin, bindings)) in self
+            .instance_origins
+            .iter()
+            .chain(&self.sandbox_lambda_forms)
+        {
+            let Some(places) = self.sandbox_open_reads.get(origin) else {
+                continue;
+            };
+            if !designated.contains_key(d) {
+                continue;
+            }
+            let (mut seen, mut links) = (std::collections::HashSet::new(), Vec::new());
+            for (_, bound) in bindings {
+                self.collect_read_links(bound, &mut seen, &mut links);
+            }
+            let reads = all.entry(*d).or_default();
+            // Filling the instance read the value at its type too, at the place of the call.
+            reads.retain(|(t, _)| !links.contains(t));
+            for at in places {
+                reads.extend(links.iter().map(|t| (t.clone(), *at)));
+            }
+        }
+        all
     }
 
     /// @PLN86 step 1.3 — the sandbox-reachable set: every def reachable from the
@@ -132,7 +211,52 @@ impl Parser {
     /// goes through an allow-listed `*.write` op.
     #[must_use]
     pub fn sandbox_raw_writes(&self) -> Vec<crate::sandbox::RawWriteViolation> {
-        crate::sandbox::raw_write_violations(&self.designations(), &self.sandbox_raw_writes)
+        let mut writes = self.sandbox_raw_writes.clone();
+        for (&routine, at) in &self.sandbox_item_writes {
+            if self.upgrades_as_values.contains(&routine)
+                || crate::sandbox::called_beside_a_load(&self.data, routine)
+            {
+                writes.entry(routine).or_insert(*at);
+            }
+        }
+        crate::sandbox::raw_write_violations(&self.designations(), &writes)
+    }
+
+    /// `@FR-Cap-Own`, `@FR-L-Upgrade-Routine` — the new record of the `upgrade` routine being
+    /// read, its parameter `item`: the load makes that record for the routine to fill, as a
+    /// function makes one of its own.  `None` in any other function, and for a record that holds a
+    /// `reference<T>`: what that names is not the routine's, and no load converts such a record.
+    pub(crate) fn upgrade_item(&self) -> Option<u16> {
+        if !self.in_sandbox || self.context == u32::MAX {
+            return None;
+        }
+        let def = self.data.def(self.context);
+        if def.source_name() != "upgrade"
+            || !Self::upgrade_routine_defs(&self.data)
+                .iter()
+                .any(|r| r.routine == self.context)
+        {
+            return None;
+        }
+        let item = def.attributes.get(2)?;
+        if crate::data::type_holds_stored_ref(&self.data, &item.typedef) {
+            return None;
+        }
+        self.vars
+            .arguments()
+            .into_iter()
+            .find(|&v| self.vars.name(v) == item.name)
+    }
+
+    /// Remember that the `upgrade` routine being read writes `place`, where that lies in the
+    /// record it fills ([`Parser::sandbox_item_writes`]).
+    pub(crate) fn note_item_write(&mut self, place: &Value) {
+        if let Some(item) = self.upgrade_item()
+            && self.place_lies_in(place, &[item])
+        {
+            let pos = *self.lexer.peek_pos();
+            self.sandbox_item_writes.entry(self.context).or_insert(pos);
+        }
     }
 
     /// @PLN86 P6.1 — true iff `group` (the part before `#` in a `group#right`
@@ -256,10 +380,11 @@ impl Parser {
                 .map(|(def, callee, at)| {
                     crate::sandbox::describe_list_write_violation(&self.data, def, &callee, &at)
                 });
+        let designated = self.designations();
         let field_reads = crate::sandbox::field_read_violations(
             &self.sandbox,
-            &self.designations(),
-            &self.sandbox_field_reads,
+            &designated,
+            &self.all_field_reads(&designated),
         )
         .into_iter()
         .map(|v| crate::sandbox::describe_field_read_violation(&self.data, &v));
@@ -310,6 +435,8 @@ impl Parser {
         )
         .into_iter()
         .map(|v| crate::sandbox::describe_self_allow_list_violation(&self.data, &v));
+        // What a template does, each of its instances does at the same place: it is said once.
+        let mut said = std::collections::HashSet::new();
         self_allow
             .chain(caps)
             .chain(totality)
@@ -321,6 +448,7 @@ impl Parser {
             .chain(param_locks)
             .chain(undeclared)
             .chain(data_env)
+            .filter(|e| said.insert(e.clone()))
             .collect()
     }
 
@@ -389,6 +517,9 @@ impl Parser {
     /// VALUE (a function name used as a value).  No-op outside sandboxed code.
     /// Called at the fn-ref creation site so every flow is caught.
     pub(crate) fn record_sandbox_fn_ref(&mut self, fn_d_nr: u32) {
+        if self.data.def(fn_d_nr).source_name() == "upgrade" {
+            self.upgrades_as_values.insert(fn_d_nr);
+        }
         if self.in_sandbox {
             self.sandbox_fn_refs
                 .entry(self.context)

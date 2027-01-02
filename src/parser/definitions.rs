@@ -3866,25 +3866,7 @@ impl Parser {
                 );
             }
         }
-        // @PLN86 step 1.2 — record the sandbox profile for a host-designated
-        // function so the admission walk (and the nesting guard, 0.1) know this
-        // def is restricted.  Designation is host-controlled — `fn:<name>`, or a
-        // path selector matching this def's source file (#631) — never from the
-        // source, so a script cannot mark itself.  Re-derived on every pass
-        // (def_sandbox is cleared at parse start).
-        let src_file = self.data.def(self.context).position().file;
-        if let Some(profile) = self
-            .sandbox
-            .designation_for(&fn_name, src_file.as_str())
-            .map(str::to_string)
-        {
-            self.def_sandbox.insert(self.context, profile);
-            // @PLN86 step 0.1 — enter restricted parsing for this def's body: the
-            // nesting guard activates and its depth state starts fresh.
-            self.in_sandbox = true;
-        } else {
-            self.in_sandbox = false;
-        }
+        self.designate(&fn_name);
         // Every def's nesting is counted from its own body (`crate::limits::LIMIT`).
         self.parse_depth = 0;
         self.depth_overflowed = false;
@@ -9061,6 +9043,7 @@ impl Parser {
             std::mem::replace(&mut self.cur_type_vars, vec![("Self".to_string(), holder)]);
         let saved_fn_has_body = self.fn_has_body;
         self.context = tmpl_nr;
+        self.designate(method_name);
         self.fn_has_body = true;
         self.parse_depth = 0;
         self.depth_overflowed = false;
@@ -9199,6 +9182,7 @@ impl Parser {
         self.data.bodies[tmpl_nr as usize]
             .variables
             .append(&mut self.vars);
+        self.in_sandbox = false;
         self.vars = saved_vars;
         self.cur_type_vars = saved_type_vars;
         self.fn_has_body = saved_fn_has_body;

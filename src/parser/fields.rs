@@ -5260,10 +5260,16 @@ impl Parser {
         let mut seen = std::collections::HashSet::new();
         let mut reads = Vec::new();
         self.collect_read_links(tp, &mut seen, &mut reads);
+        let pos = *self.lexer.peek_pos();
+        if self.data.mentions_type_var(tp) {
+            self.sandbox_open_reads
+                .entry(self.context)
+                .or_default()
+                .push(pos);
+        }
         if reads.is_empty() {
             return;
         }
-        let pos = *self.lexer.peek_pos();
         let entry = self.sandbox_field_reads.entry(self.context).or_default();
         for t in reads {
             entry.push((t, pos));
@@ -5282,7 +5288,7 @@ impl Parser {
         self.sandbox_read_whole(tp, subject);
     }
 
-    fn collect_read_links(
+    pub(crate) fn collect_read_links(
         &self,
         tp: &Type,
         seen: &mut std::collections::HashSet<u32>,

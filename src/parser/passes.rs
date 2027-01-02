@@ -157,6 +157,10 @@ impl Parser {
         self.declared_capabilities.clear();
         self.member_access.clear();
         self.sandbox_field_reads.clear();
+        self.sandbox_open_reads.clear();
+        self.sandbox_item_writes.clear();
+        self.upgrades_as_values.clear();
+        self.sandbox_lambda_forms.clear();
         self.sandbox_field_updates.clear();
         self.sandbox_field_appends.clear();
         self.last_field_target = None;
@@ -3078,6 +3082,10 @@ impl Parser {
         self.declared_capabilities.clear();
         self.member_access.clear();
         self.sandbox_field_reads.clear();
+        self.sandbox_open_reads.clear();
+        self.sandbox_item_writes.clear();
+        self.upgrades_as_values.clear();
+        self.sandbox_lambda_forms.clear();
         self.sandbox_field_updates.clear();
         self.sandbox_field_appends.clear();
         self.last_field_target = None;

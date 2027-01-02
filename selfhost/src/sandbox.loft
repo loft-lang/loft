@@ -19,10 +19,12 @@ use el_ir;
 use el_types;
 use el_length;
 use el_dispatch;
+use el_ex_substitute;
 use file_name;
 use diagnostics;
 use sandbox_total;
 use upgrade_names;
+use el_upgrade;
 
 // Before each refusal, where refusals stand among other errors.
 pub const ADMISSION = "Sandbox admission: ";
@@ -67,6 +69,8 @@ struct DesigFn {
   def_nr: integer,
   fn_name: text,
   profile: text,
+  // (`upgrade_item`)
+  item: text = ""
 }
 
 fn syn_type_is_collection(p: syntax::Syntax, tp_idx: integer?) -> boolean {
@@ -236,6 +240,11 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
 // What its author named a definition: the word a refusal says, and what the selector `fn:<name>` of a designation
 // names (loft#3593).
 fn display_def_name(nm: text) -> text {
+  // The default of an interface's method goes by the method's name (`@FR-G-Default`).
+  default_of = el_ex_substitute::iface_default_method(if nm.starts_with("__iface_dflt_") { "n_{nm}" } else { nm });
+  if default_of != "" {
+    return default_of;
+  }
   if nm.starts_with("n_") {
     return nm[2..nm.size()];
   }
@@ -252,7 +261,36 @@ fn display_def_name(nm: text) -> text {
       return nm[i + tlen + 1..nm.size()];
     }
   }
-  nm
+  // A lambda of a template goes by one name in every instance.
+  if nm.starts_with("__lambda_") {
+    at = nm.find("_in_i_");
+    return if at == null { nm } else { nm[0..at!] };
+  }
+  // An instance of a template, and a free overload.
+  if nm.starts_with("i_") || nm.starts_with("f_") { display_def_name(el_dispatch::original_name(nm)) } else { nm }
+}
+
+// The same for a definition of the program: a function the compiler wrote to choose among the overloads
+// of one name goes by that name.
+fn author_name(d: ir::Definition) -> text {
+  nm = display_def_name(d.name);
+  if !chooses_overload(d) { return nm; }
+  nm[..nm.find("__dyn_") ?? (nm.find("__sel_") ?? len(nm))]
+}
+
+// `Data::is_written_dispatcher`, but for the dispatcher of an enum's method, which has the method's name.
+fn chooses_overload(d: ir::Definition) -> boolean {
+  given = [for a in d.attributes if !a.hidden { a.name_made }];
+  d.def_type == el::DT_FUNCTION && (d.name.contains("__dyn_") || d.name.contains("__sel_")) && len(given) > 0
+    && !given.contains(false)
+}
+
+// `@FR-G-Mono` — what a bound of a template promises is no function: it has no body, and each instance
+// calls the one its type has and is judged by that.
+fn promised_by_bound(b: ir::Bundle, nr: integer) -> boolean {
+  d = b.data.definitions[nr]!;
+  d.name.starts_with("t_") && d.name.contains("#g") && d.native == "" && d.c_sig == "" && d.cap == ""
+    && (b.data.bodies[nr]!.code[0] ?? ir::NdNull) is NdNull
 }
 
 // The library a definition belongs to, which `allow_libs` admits whole: its file without the number a
@@ -272,7 +310,7 @@ fn cap_of_def(b: ir::Bundle, d_nr: integer, cap_info: SyntaxCapInfo) -> text {
     return def.cap;
   }
   // `@FR-Cap-Call` — an instance is its template at these types, behind the same gate.
-  fnm = if def.name.starts_with("i_") { el_dispatch::original_name(def.name) } else { display_def_name(def.name) };
+  fnm = display_def_name(def.name);
   for fc in cap_info.fn_caps {
     if fc.selector == fnm {
       return fc.profile;
@@ -401,6 +439,9 @@ fn check_sandboxed_syn_body(
       }
     }
   }
+
+  // The record an `upgrade` routine fills is its own, and so is a name for a part of it.
+  if dfn.item != "" { def.attributes[2]!.hidden = true; }
 
   body_idx: integer? = match p.nodes[fn_syn_idx]! { SFn { body } => body, _ => null };
   if body_idx == null {
@@ -607,7 +648,7 @@ fn list_write_refusal(
   } else if w.whole {
     name_written(def, def_body, links, w.root, "+=")
   } else {
-    write_reaches_host(e, b, def, def_body, prof, has_prof, links, w.root)
+    write_reaches_host(e, b, dfn, def, def_body, prof, has_prof, links, w.root)
   };
   if !hosts {
     return null;
@@ -652,7 +693,7 @@ fn written_place(
   match p.nodes[target]! {
     SMember { e: recv, name: fname, call: mcall } => {
       root_var = root_ident_of(p, recv);
-      if mcall || (root_var != "" && !write_reaches_host(e, b, def, def_body, prof, has_prof, links, root_var)) {
+      if mcall || (root_var != "" && !write_reaches_host(e, b, dfn, def, def_body, prof, has_prof, links, root_var)) {
         return out;
       }
       sname = if recv != null { expr_struct_name(b, p, recv!, param_names, param_struct, local_struct) } else { "" };
@@ -676,7 +717,7 @@ fn written_place(
     }
     SIndex { e: recv } => {
       root_var = root_ident_of(p, recv);
-      if root_var == "" || write_reaches_host(e, b, def, def_body, prof, has_prof, links, root_var) {
+      if root_var == "" || write_reaches_host(e, b, dfn, def, def_body, prof, has_prof, links, root_var) {
         out += [raw_write_refusal(dfn, pos_str)];
       }
     }
@@ -692,7 +733,7 @@ fn written_place(
       host = if held {
         name_written(def, def_body, links, root_var, "=")
       } else {
-        root_var == "" || write_reaches_host(e, b, def, def_body, prof, has_prof, links, root_var)
+        root_var == "" || write_reaches_host(e, b, dfn, def, def_body, prof, has_prof, links, root_var)
       };
       if host {
         out += [raw_write_refusal(dfn, pos_str)];
@@ -768,6 +809,20 @@ fn loops_walked(p: syntax::Syntax, nodes: vector<integer>) -> vector<PlaceLink> 
   out
 }
 
+// `Parser::upgrade_item`: the new record of the `upgrade` routine `nr`, its parameter `item`, which the
+// load makes for the routine to fill (`@FR-Cap-Own`, `@FR-L-Upgrade-Routine`); "" for any other function,
+// for a routine the program itself calls or names as a value, which may be handed any record, and for a
+// record that holds a `reference<T>`, which no load converts.
+fn upgrade_item(e: el::El, b: ir::Bundle, nr: integer) -> text {
+  if display_def_name(b.data.definitions[nr]!.name) != "upgrade" { return ""; }
+  if len([for r in el_upgrade::upgrade_routines(e) if r.routine == nr { 1 }]) == 0 { return ""; }
+  for d in b.data.definitions {
+    if !ir::def_label(d).starts_with("n___upgrade_") && sandbox_total::named_in(b, d#index).contains(nr) { return ""; }
+  }
+  item = b.data.definitions[nr]!.attributes[2]!;
+  if own::type_holds_stored_ref(b, item.typedef[0] ?? ir::TyVoid) { "" } else { item.name }
+}
+
 // Is `def`'s variable `nr` one its caller hands it?  The buffer the compiler adds for the answer is not.
 fn given(def: ir::Definition, def_body: ir::Body, nr: integer) -> boolean {
   vr = def_body.variables.variables[nr];
@@ -824,12 +879,14 @@ fn reaches_parameter(def: ir::Definition, def_body: ir::Body, links: vector<Plac
 fn write_reaches_host(
   e: el::El,
   b: ir::Bundle,
+  dfn: DesigFn,
   def: ir::Definition, def_body: ir::Body,
   prof: SandboxProfile,
   has_prof: boolean,
   links: vector<PlaceLink>,
   name: text
 ) -> boolean {
+  if dfn.item != "" && name == dfn.item { return false; }
   known = false;
   for vr in def_body.variables.variables {
     if vr.name != name {
@@ -1166,7 +1223,7 @@ fn check_reached_symbol(
   if sym.name.starts_with("Op") || ir::def_label(sym).starts_with("n___") || upgrade_names::compiler_wrote(sym) || (sym.name.starts_with("n_parallel_") && sym.source == el::STD_SOURCE) {
     return;
   }
-  sym_name = display_def_name(sym.name);
+  sym_name = author_name(sym);
   at = sandbox_total::place_of(b, from_nr, sym_nr);
   pos_str = if at == "" { def_pos } else { at };
   lib = def_lib_name(e, b, sym_nr);
@@ -1294,6 +1351,7 @@ fn judge_reached(e: el::El, b: ir::Bundle, cfg: SandboxConfig, cap_info: SyntaxC
   }
   // (Another designated function is judged under its own profile, not under its caller's.)
   for sym_nr in called {
+    if promised_by_bound(b, sym_nr) { continue; }
     if !desig_nrs.contains(sym_nr) && (!hooks || b.data.definitions[sym_nr]!.name.ends_with("_#drop")) {
       check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, dfn.def_nr, cap_errs);
     }
@@ -1311,16 +1369,26 @@ pub fn judge_releases(e: el::El, b: ir::Bundle, cfg: SandboxConfig, cap_info: Sy
   [for err in sort_cap_errors(errs) { "{ADMISSION}{err}" }]
 }
 
-// The functions of the program that a line of the policy names, by themselves or by their file.
+// The functions of the program that a line of the policy names, by themselves or by their file.  An
+// instance of a template and the function that chooses among overloads go by the name and the file their
+// author wrote (`@FR-G-Mono`, `@FR-Disp-Trigger`); each overload chosen from is then judged as its own.
 fn designated_in(e: el::El, b: ir::Bundle, cfg: SandboxConfig) -> vector<DesigFn> {
   out: vector<DesigFn> = [];
   for d in b.data.definitions {
-    if d.def_type != 1 || d.name.starts_with("Op") || d.name.starts_with("n___") { continue; }
-    fnm = display_def_name(d.name);
+    template = d.def_type == el::DT_GENERIC;
+    if (d.def_type != el::DT_FUNCTION && !template) || d.name.starts_with("Op") || (d.name.starts_with("n___") && el_ex_substitute::iface_default_method(d.name) == "") { continue; }
+    fnm = author_name(d);
     prof_name = designation_for(cfg, fnm, if d.position.file != "" { d.position.file } else { e.file });
-    if prof_name != "" { out += [DesigFn { def_nr: d#index, fn_name: fnm, profile: prof_name }]; }
+    if prof_name != "" && (template || d.name.starts_with("i_")) && declared_in_std(b, d.position.file) { continue; }
+    if prof_name != "" { out += [DesigFn { def_nr: d#index, fn_name: fnm, profile: prof_name, item: upgrade_item(e, b, d#index) }]; }
   }
   out
+}
+
+// Is `d` the function that node `item` of the file writes, or made from it?
+fn written_at(e: el::El, d: ir::Definition, item: integer) -> boolean {
+  (d.position.file == "" || d.position.file == e.file) && d.position.line >= (e.p.line[e.p.nodes[item]!.at] ?? 0)
+    && d.position.line <= (e.p.eline[e.p.ends[item] ?? 0] ?? 0)
 }
 
 // Run `[sandbox]` admission over `e` + `b` when a `[sandbox]` policy is active, returning formatted
@@ -1357,12 +1425,21 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
   // 2. Check syntax-level field reads/updates/appends, raw writes, `par`, fn-refs, and locked params.
   if tree >= 0 && tree < len(e.p.nodes) {
     items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
+    // A method an interface gives a default is written inside the interface.
+    defaults: vector<integer> = [];
+    for item in items {
+      if e.p.nodes[item]! is SInterface { members } {
+        defaults += [for m in members { m }];
+      }
+    }
+    items += defaults;
     for item in items {
       if e.p.nodes[item]! is SFn { name } {
-        for dfn in designated {
-          if dfn.fn_name == name {
-            check_sandboxed_syn_body(e, b, cfg, cap_info, dfn, item, desig_names, raw_errs);
-          }
+        named = [for dfn in designated if dfn.fn_name == name && !chooses_overload(b.data.definitions[dfn.def_nr]!) { dfn }];
+        // Several functions may have one name: the one written here, with its instances.
+        here = [for dfn in named if written_at(e, b.data.definitions[dfn.def_nr]!, item) { dfn }];
+        for dfn in if len(here) > 0 { here } else { named } {
+          check_sandboxed_syn_body(e, b, cfg, cap_info, dfn, item, desig_names, raw_errs);
         }
       }
     }
@@ -1389,6 +1466,11 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
 
   raw_errs += sandbox_total::envelope(b, judged, [for p in cfg.profiles { sandbox_total::Envelope { name: p.name, budget: p.data_budget, max_n: p.max_input_n, max_string: p.max_string_len } }]);
 
-  formatted: vector<text> = [for err in raw_errs { "{ADMISSION}{err}" }];
+  // What a template does, each of its instances does at the same place: it is said once.
+  formatted: vector<text> = [];
+  for err in raw_errs {
+    line = "{ADMISSION}{err}";
+    if !formatted.contains(line) { formatted += [line]; }
+  }
   SandboxCheckResult { policy_seen: true, checked_file: true, errors: formatted, complexity: sandbox_total::complexity(b, judged) }
 }

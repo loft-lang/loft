@@ -587,6 +587,13 @@ pub struct Parser {
     /// `fs.read` groups).  Parser-side (off the IR), idempotent across passes; IR
     /// persistence for a warm-cached stdlib is P6.8.
     pub(crate) declared_capabilities: HashSet<String>,
+    /// `@FR-Cap-Own`, `@FR-L-Upgrade-Routine` — where a sandboxed `upgrade` routine first writes
+    /// the new record it fills.  That record is its own data only where a load hands it over, so
+    /// a routine the program calls by itself is refused for this write
+    /// (`Parser::sandbox_raw_writes`).
+    pub(crate) sandbox_item_writes: HashMap<u32, crate::lexer::Position>,
+    /// The functions called `upgrade` that the program uses as a value.
+    pub(crate) upgrades_as_values: HashSet<u32>,
     /// @PLN86 P6.4 — capability links on struct fields, keyed by `(struct def_nr,
     /// field name)` → the `group#right` tokens written after the field's type
     /// (`health: int stats#read stats#update`).  The admission walk gates a
@@ -600,6 +607,13 @@ pub struct Parser {
     /// token the profile does not grant.  Reads are default-allow, so only a field
     /// the host marked with a `#read` link is ever recorded here.
     pub(crate) sandbox_field_reads: HashMap<u32, Vec<(String, crate::lexer::Position)>>,
+    /// `@FR-Cap-Read`, `@FR-G-Mono` — where a sandboxed TEMPLATE reads a value whole (printed,
+    /// compared) of a type that names a type variable, keyed by the template: which fields
+    /// that reads is known per instance (`Parser::all_field_reads`).
+    pub(crate) sandbox_open_reads: HashMap<u32, Vec<crate::lexer::Position>>,
+    /// The instances of a template's lambdas, as `instance_origins` keeps those of the template:
+    /// each with the lambda it was made of and what the type variables are.
+    pub(crate) sandbox_lambda_forms: crate::fxhash::FxHashMap<u32, (u32, Vec<(u32, Type)>)>,
     /// `@FR-Cap-Own` — in a sandboxed def, the locals every assignment of which is a struct
     /// LITERAL, keyed `(def, var)` → still literal-only.  Filled on pass 1, which sees the whole
     /// body, and read on pass 2: such a local is data the script BUILT, so reading a `#read`
@@ -3085,6 +3099,10 @@ impl Parser {
             declared_capabilities: HashSet::new(),
             member_access: HashMap::new(),
             sandbox_field_reads: HashMap::new(),
+            sandbox_item_writes: HashMap::new(),
+            upgrades_as_values: HashSet::new(),
+            sandbox_open_reads: HashMap::new(),
+            sandbox_lambda_forms: crate::fxhash::FxHashMap::default(),
             sandbox_built: HashMap::new(),
             sandbox_field_updates: HashMap::new(),
             sandbox_field_appends: HashMap::new(),

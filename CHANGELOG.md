@@ -1415,6 +1415,16 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A policy that names a generic function covers it for every type.**  A sandboxed function could not call a generic
+function of its own program, nor a method that an enum's variants each have, or an overload chosen at run time, even
+when the policy named that function or its whole file: the refusal spoke of a function nobody had written.  Each form
+is judged like any other designated function, by what it does for that type (loft#3330).
+
+**A sandboxed function can load a store through an `upgrade` routine.**  The routine fills its new record by writing
+fields, and a sandboxed function may not write a field of a record it was given, so no such load was possible.  The
+record `item` counts as the routine's own now.  The routine is still named in the policy, and it may not write
+anything else; one that the program also calls itself is refused as before (loft#3331).
+
 **A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
 showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
 also in an arm and in a block (#3761).

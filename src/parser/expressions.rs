@@ -10791,6 +10791,9 @@ use a separate collection or add after the loop"
         if !self.in_sandbox || self.first_pass {
             return;
         }
+        if op != "=" || !matches!(code.unspan(), Value::Var(_)) {
+            self.note_item_write(code);
+        }
         if let Value::Var(v) = code.unspan() {
             // `r = &…` names a place and writes none (`note_link`).
             let binds_link = op == "=" && self.lexer.peek_token("&");
@@ -10933,6 +10936,7 @@ use a separate collection or add after the loop"
         if !self.in_sandbox || self.first_pass {
             return;
         }
+        self.note_item_write(place);
         let hosts = match place.unspan() {
             Value::Var(v) => self.whole_write_is_host_owned(*v, "+="),
             // A list no variable names is the answer of a function or a literal: the host's where
@@ -11035,14 +11039,21 @@ use a separate collection or add after the loop"
             let name = self.vars.name(v);
             !attributes.iter().any(|a| a.hidden && a.name == name)
         });
+        if let Some(item) = self.upgrade_item() {
+            args.retain(|&v| v != item);
+        }
         args
     }
 
     /// Does `place` lie in a parameter, or in what a link or a view of one names?  One that names
     /// no variable counts as the host's.
     pub(crate) fn place_is_the_hosts(&self, place: &Value) -> bool {
-        Self::root_of_place(place)
-            .is_none_or(|r| self.root_aliases_argument(r, &self.given_params()))
+        self.place_lies_in(place, &self.given_params())
+    }
+
+    /// The same for the variables `args`.
+    pub(crate) fn place_lies_in(&self, place: &Value, args: &[u16]) -> bool {
+        Self::root_of_place(place).is_none_or(|r| self.root_aliases_argument(r, args))
     }
 
     /// @PLN86 2.4 — does this field/index write LHS target HOST data (reject) vs
@@ -11062,6 +11073,9 @@ use a separate collection or add after the loop"
         // A PARAMETER root is host data — `v[i] = …` / `e.f = …` on a parameter mutates the
         // CALLER's value (proven: `fn f(v){ v[0]=99 }` leaves the caller's `orig[0]==99`).
         let args = self.given_params();
+        if self.upgrade_item() == Some(root) {
+            return false;
+        }
         if args.contains(&root) {
             return true;
         }

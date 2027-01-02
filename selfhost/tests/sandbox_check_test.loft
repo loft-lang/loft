@@ -112,6 +112,60 @@ fn test_a_load_needs_the_grants_of_the_defaults_it_runs() {
   assert(s.code == 0, "a default that computes: {s.out}");
 }
 
+// `@FR-G-Mono`, `@FR-Disp-Trigger`: a policy that names a generic function, or a function several variants or
+// overloads have, covers the form that is called, and each form is judged by what it does.
+fn test_a_designation_covers_every_form_of_what_it_names() {
+  first = "fn first<T>(ts: vector<T>) -> integer {{ len(ts) }}\nfn go() -> integer {{ first([1, 2]) + first([\"a\"]) }}\n";
+  s = checked("\"fn:go\", \"fn:first\"", "", first);
+  assert(s.code == 0, "a template: {s.out}");
+  s = checked("\"fn:go\"", "", first);
+  assert(s.code == 1 && s.out.contains("sandboxed `go` reaches `first`, a helper"), "not named: {s.out}");
+  clock = "fn twice<T>(ts: vector<T>) -> integer {{ f = fn(n: integer) -> integer {{ now() * n * len(ts) }}; f(2) }}\nfn go() -> integer {{ twice([1]) }}\n";
+  s = checked("\"fn:go\", \"fn:twice\"", "", clock);
+  assert(s.code == 1 && len(s.out.split("which needs capability `time#read`")) == 2, "a lambda, told once: {s.out}");
+  s = checked_with("\"time#read\"", "\"fn:go\", \"fn:twice\"", "", clock);
+  assert(s.code == 0, "a lambda, granted: {s.out}");
+  default = "interface Named {{ fn nm(self: Self) -> text\n  fn hi(self: Self) -> text {{ \"hi {{self.nm()}}\" }} }}\nstruct W {{ n: integer }}\nfn nm(self: W) -> text {{ \"w{{self.n}}\" }}\nfn greet<T: Named>(x: T) -> text {{ x.hi() }}\nfn go() -> text {{ greet(W {{ n: 7 }}) }}\n";
+  s = checked("\"fn:go\", \"fn:greet\", \"fn:nm\", \"fn:hi\"", "", default);
+  assert(s.code == 0, "a default: {s.out}");
+  s = checked("\"fn:go\", \"fn:greet\", \"fn:nm\"", "", default);
+  assert(s.code == 1 && s.out.contains("reaches `hi`, a helper"), "a default not named: {s.out}");
+  s = checked("\"fn:go\", \"fn:greet\", \"fn:nm\", \"fn:hi\"", "", default.replace("hi {{self.nm()}}", "hi {{now()}}"));
+  assert(s.code == 1 && s.out.contains("sandboxed `hi` reaches `now`"), "a default, gated: {s.out}");
+  show = "capability game\nstruct Host {{ open: integer, secret: integer game#read }}\nfn show<T: Printable>(x: T) -> text {{ \"{{x}}\" }}\nfn go(h: Host) -> text {{ show(h) }}\n";
+  s = checked("\"fn:go\", \"fn:show\"", "", show);
+  assert(s.code == 1 && s.out.contains("needs capability `game#read`"), "printed whole: {s.out}");
+  s = checked_with("\"game#read\"", "\"fn:go\", \"fn:show\"", "", show);
+  assert(s.code == 0, "printed whole, granted: {s.out}");
+  put = "struct W {{ n: integer }}\nfn put<T>(v: &vector<T>, x: T) {{ v[0] = x; }}\nfn go(v: &vector<W>) {{ put(v, W {{ n: 9 }}); }}\n";
+  s = checked("\"fn:go\", \"fn:put\"", "", put);
+  assert(s.code == 1 && len(s.out.split("performs a raw write")) == 2, "a raw write, told once: {s.out}");
+  meet = "enum Shape {{ Box {{ w: integer }}, Dot {{ r: integer }} }}\nfn meet(a: Box, b: Dot) -> integer {{ a.w + b.r }}\nfn meet(a: Dot, b: Box) -> integer {{ a.r - b.w }}\nfn meet(a: Shape, b: Shape) -> integer {{ if a == b {{ 1 }} else {{ 0 }} }}\nfn go(s: Shape, t: Shape) -> integer {{ meet(s, t) }}\n";
+  s = checked("\"fn:go\", \"fn:meet\"", "", meet);
+  assert(s.code == 0, "overloads: {s.out}");
+  s = checked("\"fn:go\"", "", meet);
+  assert(s.code == 1 && s.out.contains("sandboxed `go` reaches `meet`, a helper"), "overloads, not named: {s.out}");
+}
+
+// `@FR-Cap-Own`, `@FR-L-Upgrade-Routine`: a designated `upgrade` routine writes the record it fills, and no other.
+fn test_an_upgrade_routine_writes_the_record_it_fills_alone() {
+  types = "struct Pt {{ x: integer }}\nstruct Item {{ id: integer, n: integer, pt: Pt, tags: vector<integer> }}\nstruct Items {{ list: vector<Item> }}\nstruct Old {{ label: text }}\n";
+  load = "fn load_all(r: Items) -> boolean {{ store_load(r, \"a.store\") }}\n";
+  names = "\"fn:load_all\", \"fn:upgrade\", \"fn:fill\"";
+  for body in ["item.n = len(old.label) + from.major;", "item.pt.x = 1;", "item.tags += [1]; item.tags[0] = 2;", "item.tags.sort();", "l = &item.n; l = 1;", "p = &item.pt; p.x = 1;"] {
+    s = checked_with("\"fs#read\"", names, "", "{types}fn upgrade(from: Release, old: Old, item: Item) {{ {body} }}\n{load}");
+    assert(s.code == 0, "{body}: {s.out}");
+  }
+  fill = "fn fill(x: Item) {{ x.n = 1; }}\n";
+  by = "fn by(x: Item) {{ upgrade(Release {{ major: 1, minor: 0, patch: 0 }}, Old {{ label: \"\" }}, x); }}\n";
+  for body in ["old.label = \"x\";", "from.major = 3;", "fill(item);", "item.n = now();"] {
+    s = checked_with("\"fs#read\"", names, "", "{types}{fill}fn upgrade(from: Release, old: Old, item: Item) {{ {body} }}\n{load}");
+    assert(s.code == 1, "{body}: {s.out}");
+  }
+  s = checked_with("\"fs#read\"", "\"fn:load_all\", \"fn:upgrade\"", "", "{types}fn upgrade(from: Release, old: Old, item: Item) {{ item.n = 1; }}\n{by}{load}");
+  assert(s.code == 1 && s.out.contains("sandboxed `upgrade` performs a raw write"), "the program calls it too: {s.out}");
+}
+
 fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
   s = checked("\"fn:f\"", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
   assert(s.code == 1 && s.out.contains("Rejected: 1 admission violation(s):") && !s.out.contains("RAN"), s.out);

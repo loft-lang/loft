@@ -629,6 +629,41 @@ fn compiler_wrote(data: &Data, d: u32) -> bool {
             .any(|s| name.ends_with(s)))
 }
 
+/// The functions a dispatcher the compiler wrote ([`Data::is_written_dispatcher`]) leads to: what
+/// its body calls beside the operators it chooses by.
+#[must_use]
+pub fn dispatched_to(data: &Data, d: u32) -> Vec<u32> {
+    let mut named = HashSet::new();
+    referenced_by_body(data, d, &mut named, &mut Vec::new());
+    let mut out: Vec<u32> = named
+        .into_iter()
+        .filter(|&f| !data.def(f).is_operator())
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Does anything beside a load call the `upgrade` routine `d`: a function of the program, itself
+/// included?  A load calls it through the one the compiler wrote for it
+/// ([`upgrade_names::routine_name`]).
+#[must_use]
+pub fn called_beside_a_load(data: &Data, d: u32) -> bool {
+    (0..data.definitions.len() as u32).any(|f| {
+        let mut named = HashSet::new();
+        referenced_by_body(data, f, &mut named, &mut Vec::new());
+        named.contains(&d) && !data.def(f).name().starts_with("n___upgrade_")
+    })
+}
+
+/// Is `d` a declaration alone: no body, no native code behind it and no gate?
+fn bodiless(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    matches!(data.body(d).code.unspan(), Value::Null)
+        && def.native().is_empty()
+        && def.c_sig.is_empty()
+        && def.cap().is_empty()
+}
+
 /// Does a call of `d` make values of what a store file or a text says?
 fn loads_values(data: &Data, d: u32) -> bool {
     let name = data.def(d).name();
@@ -971,6 +1006,11 @@ pub fn admit_capabilities(
             if sandboxed.contains_key(&symbol) || compiler_wrote(data, symbol) {
                 continue;
             }
+            // `@FR-G-Mono` — what a bound of a template promises is no function: it has no body,
+            // and each instance calls the one its type has and is judged by that.
+            if Data::is_bound_stub_name(data.def(symbol).name()) && bodiless(data, symbol) {
+                continue;
+            }
             // LIBRARY-FIRST: a wholesale-allowed library admits every symbol in
             // it — untagged functions AND native bridges — the host vetted it.
             if let Some(lib) = def_library(data, symbol)
@@ -1101,10 +1141,33 @@ fn display_name(data: &Data, def_nr: u32) -> String {
     {
         return "for … par(…)".to_string();
     }
-    if n.starts_with("t_") {
-        return data.def(def_nr).original_name();
+    let instance = n.starts_with("t_") || n.starts_with("i_");
+    let written = if instance {
+        data.def(def_nr).original_name()
+    } else {
+        n.strip_prefix("n_").unwrap_or(n).to_string()
+    };
+    // The default of an interface's method goes by the method's name (`@FR-G-Default`).
+    if let Some((_, _, method)) = Data::parse_iface_default_fn(&format!("n_{written}")) {
+        return method.to_string();
     }
-    n.strip_prefix("n_").unwrap_or(n).to_string()
+    if instance {
+        return written;
+    }
+    let n = written.as_str();
+    // A lambda of a template goes by one name in every instance.
+    if n.starts_with("__lambda_")
+        && let Some(at) = n.find("_in_i_")
+    {
+        return n[..at].to_string();
+    }
+    // The function that chooses among the overloads of one name goes by that name.
+    if data.is_written_dispatcher(def_nr)
+        && let Some(at) = n.find("__dyn_").or_else(|| n.find("__sel_"))
+    {
+        return n[..at].to_string();
+    }
+    n.to_string()
 }
 
 /// @PLN86 step 2.5 — the source position of the FIRST reference to `symbol` in

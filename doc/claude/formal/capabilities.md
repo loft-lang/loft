@@ -95,7 +95,13 @@ profile may call it (`Cap-Safe`): every stdlib function that reaches the host ca
 `index/stdlib_ungated.txt` is the reviewed list of the rest, held by a guard.  An INSTANCE of a
 generic function is that function at the program's types (`G-Mono`): it is of its template's
 library and behind its template's gate, so an instance of an ungated stdlib generic (`map`
-over a cursor) is `Cap-Safe` and an instance of a gated one is judged by `Cap-Call`.  A function the
+over a cursor) is `Cap-Safe` and an instance of a gated one is judged by `Cap-Call`.  Where the
+policy designates a generic function, each of its instances, and of its lambdas, is designated too:
+the host names what the author wrote.  An instance is then judged by what it calls and reads at its
+own types, so a value it prints or compares whole is read with its private fields (`Cap-Read`).  The
+function that chooses among the methods of an enum's variants, or among overloads, by the value at run
+time (`Disp-Trigger`) is designated when every function it may choose is; with one that is not, the
+call is refused.  A function the
 compiler writes for a program (the one a default is computed in, the release of a list whose elements
 have a hook) has no gate and no name a policy could list, so what its body reaches is judged as
 part of the function that calls it.  A load of a
@@ -119,6 +125,13 @@ is spelled (`=`, `+=`, an element, a member of an unpacked tuple), and wherever 
 was made.  `x#remove` in a loop writes the collection the loop walks; no right names a removal, so a
 script removes from its own data alone.  A copy of a parameter (`c = v`), a by-value tuple and what
 a function builds for its answer are the script's own.
+
+The record an `upgrade` routine fills, its parameter `item` (`L-Upgrade-Routine`), is the routine's own
+as well: the load makes it for the routine.  A designated routine writes it and what it holds, by any
+spelling above, and nothing else: `from` and `old` are parameters like any other, a function it hands
+`item` to writes a parameter of its own, and every call it makes is judged as usual.  This holds where
+only loads call the routine.  A routine the program calls itself, or uses as a value, can be handed any
+record, so its `item` is the host's.
 
 `sort`, `sort_by`, `reverse`, `insert`, `remove` and `clear` write the list they are called on.  Where
 the script may write `v += [9]` it may call them, and on a list it was given it may not, except under the `update`
