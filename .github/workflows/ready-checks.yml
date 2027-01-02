@@ -381,6 +381,9 @@ jobs:
       - name: What the comparison with the last release reports
         if: always()
         run: python3 scripts/release_compare_test.py
+      - name: What the examples of the open bugs say beside the last release
+        if: always()
+        run: python3 scripts/release_issues_test.py
       - name: What a push to main puts on the daily pre-release
         if: always()
         run: python3 scripts/daily_release_test.py
