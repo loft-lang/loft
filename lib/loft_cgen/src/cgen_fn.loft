@@ -872,6 +872,11 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   // A function of another file is handed every link as a store place, or none (`cgen_place`).
   spilled = 0;
   if places != 0 && native == "" && !cgen_seen::body_seen(x, w.index, d) {
+    why = cgen_place::refused(x, d);
+    if why != "" {
+      refuse(w, why);
+      return none();
+    }
     all_places = cgen_place::form(x, d);
     spilled = all_places ^ (all_places & places);
     places = places | all_places;

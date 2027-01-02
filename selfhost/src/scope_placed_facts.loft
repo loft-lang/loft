@@ -12,6 +12,7 @@ use scope_buffer_exits;
 use scope_closure_keeps;
 use scope_refhome;
 use binds;
+use opt_mixed_link;
 use opt_native_refusal;
 use opt_non_sentinel;
 use opt_tuple_reads;
@@ -60,6 +61,9 @@ pub const FACT_HANDS_ON = "hands_on";
 pub const FACT_TELLS_COPY = "tells_copy";
 // A call of the function may run code no body names (`unseen_code`).
 pub const FACT_RUNS_UNSEEN = "runs_unseen";
+// The function has no form that takes its `&` parameters as store places, itself or through a callee
+// (`opt_mixed_link::carries_none`).
+pub const FACT_NO_PLACE_FORM = "no_place_form";
 pub const FACT_REASSIGNS_REF = "reassigns_ref";
 pub const FACT_FRAME_RECORDS = "frame_records";
 // The function got its text buffer after the second pass, when its callers were already read
@@ -117,6 +121,7 @@ pub const ALL_FACT_NAMES = [
   "hands_on",
   "tells_copy",
   "runs_unseen",
+  "no_place_form",
   "removes",
   "par_write",
   "c_refuses",
@@ -412,6 +417,9 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   }
   if program.unseen[d]! {
     out += [FactPair { name: FACT_RUNS_UNSEEN, answer: "" }];
+  }
+  if opt_mixed_link::carries_none(b, d) {
+    out += [FactPair { name: FACT_NO_PLACE_FORM, answer: "" }];
   }
   add_answer(out, FACT_REMOVES, program.removes, d);
   add_answer(out, FACT_PAR_WRITE, program.par_write, d);

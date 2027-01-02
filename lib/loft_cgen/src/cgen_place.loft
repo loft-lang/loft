@@ -19,6 +19,7 @@ use cgen_seen;
 use cgen_types;
 use cgen_units;
 use ir;
+use opt_mixed_link;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -103,7 +104,8 @@ fn place_ops(tp: ir::TypeT, shape: text) -> text {
 }
 
 // The parameters that are store places in the form of `d` its file writes for the others, as a
-// mask, or 0 for no such form.  A `&text` place has an instance of its own (`@st`).
+// mask, or 0 for no such form.  A `&text` place has an instance of its own (`@st`).  A function with a
+// link that names a handed place and a variable has none (`opt_mixed_link`).
 pub fn form(x: Cx, d: integer) -> integer {
   attrs = x.b.data.definitions[d]!.attributes;
   if !x.split_units || !x.per_file || len(attrs) > 63 {
@@ -123,7 +125,16 @@ pub fn form(x: Cx, d: integer) -> integer {
       mask = mask | (1 << a#index);
     }
   }
-  mask
+  if mask == 0 || opt_mixed_link::carries_none(x.b, d) { 0 } else { mask }
+}
+
+// Why a call may not hand a store place to `d`, a function of another file; "" where it may.
+pub fn refused(x: Cx, d: integer) -> text {
+  file = cgen_seen::split_file(x, d);
+  if !x.split_units || !x.per_file || file == null || file! == cgen_units::SPLIT_COPY || !opt_mixed_link::carries_none(x.b, d) {
+    return "";
+  }
+  "a field or an element handed to {cgen_names::original_name(x.b.data.definitions[d]!)} of another file, which names it and a variable by one link"
 }
 
 // The twin of `d` with the store places `places`.
