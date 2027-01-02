@@ -830,7 +830,7 @@ pub(super) struct ViewWalk<'a> {
     /// What the calls write through closures, asked in the same walk.
     closures: Option<(
         &'a super::closure_reach::ClosureReach<'a>,
-        crate::parser::par_input::Frame<'a>,
+        crate::closure_frame::Frame<'a>,
     )>,
     /// The captures `scopes::capture_keep` moved to a copy: no event reaches their bind.
     kept: HashSet<u16>,
@@ -1085,7 +1085,7 @@ impl ViewWalk<'_> {
             true,
         );
         walk.keeps = Some(super::capture_keep::CaptureKeeps::default());
-        walk.closures = closures.map(|c| (c, crate::parser::par_input::Frame::of(data, d)));
+        walk.closures = closures.map(|c| (c, crate::closure_frame::Frame::of(data, d)));
         walk.walk_block(std::slice::from_ref(code));
         walk.keeps.unwrap_or_default()
     }

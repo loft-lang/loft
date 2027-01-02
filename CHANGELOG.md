@@ -54,6 +54,7 @@ the same loop in a closure ran, where no worker saw the write.  It is refused no
 body calls a captured closure that writes the value.  In a function three ways to write were missed and are refused
 too: by the variable of a loop (`for e in bag.l { e.hp += 1; }`), by a name that a `match` binds, and by the element of
 the loop where a worker is handed the whole list.  Take a copy before the loop, as the message says (#3335).
+
 **A record that refers into another record the function made is refused where only one of them is returned.**  In
 `a = made(1); b = Bag { doc: a.doc }; if c { return a; } b` the `doc` of `a` ends with `a`, and the caller read `null`
 from `b.doc`, in silence.  Give `b` a document of its own, `Bag { doc: Doc { n: a.doc.n } }` (loft#3687).

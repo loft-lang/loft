@@ -3280,6 +3280,11 @@ fn place_holds_memo(cache: VWCache, b: ir::Bundle, holder: ir::TypeT, fld: integ
   h
 }
 
+struct FieldAt {
+  name: text,
+  position: integer
+}
+
 struct HandedCalls {
   calls: vector<ir::Node>,
   other: boolean

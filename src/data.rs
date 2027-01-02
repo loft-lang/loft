@@ -968,7 +968,7 @@ pub struct Data {
     droppable_memo: ScopedCell,
     /// `@PLN226` — the parameter-write summary (`parser::param_writes_summary`).
     pub(crate) param_writes: ScopedCell,
-    /// The functions that build each closure (`parser::par_input::builders_summary`).
+    /// The functions that build each closure (`closure_frame::builders_summary`).
     pub(crate) closure_builders: ScopedCell,
     /// `@PLN226` — the written-parameter summary (`use_analysis::written_params_summary`).
     pub(crate) written_params: ScopedCell,

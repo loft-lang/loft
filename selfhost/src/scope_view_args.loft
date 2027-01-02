@@ -7,10 +7,10 @@
 // hold, and the value an argument passes once the blocks and the link around it are taken off.
 
 use ir;
-use scope_fn;
-use scope_ask;
-use own;
 use opt_vr_disturb;
+use own;
+use scope_ask;
+use scope_fn;
 
 pub fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {
   match arg { NdSpan { inner } => { return peel_stack_ref(b, inner); }, _ => {} }
@@ -88,11 +88,6 @@ pub fn place_type(b: ir::Bundle, holder: ir::TypeT, fld: integer) -> ir::TypeT {
     }
   }
   tp
-}
-
-struct FieldAt {
-  name: text,
-  position: integer
 }
 
 // `reshape_refusals::may_name_element`: can a parameter of type `ptype` name an element of a

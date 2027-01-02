@@ -9,14 +9,14 @@
 //! where its variable was made ([`Origin`]): two closures of one function that captured `a` write
 //! one place, whichever of them calls the other.
 //!
-//! Which function a value is, [`Frame`] answers (`parser::par_input`).  One it cannot name, an
+//! Which function a value is, [`Frame`] answers (`closure_frame`).  One it cannot name, an
 //! element of a list or the answer of a call, may be any closure that writes the variable.
 
 use super::disturbance::{CAPTURE_SLOT_BIT, ContainerAt, DisturbedParams, ParamDisturbance};
 use super::places::{ParamPlace, compose_param_at};
+use crate::closure_frame::{Frame, Functions, builders};
 use crate::data::{Data, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
-use crate::parser::par_input::{Frame, Functions, builders};
 use crate::use_analysis::ANY_FIELD;
 use std::cell::RefCell;
 

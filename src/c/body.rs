@@ -9924,6 +9924,9 @@ impl FnWriter<'_> {
         // A function of another file is handed every link as a store place, or none (`place_form`).
         let mut spilled = 0;
         if places != 0 && !native && !cx.body_seen(self.d, d) {
+            if let Some(why) = cx.place_refused(d) {
+                return Err(why);
+            }
             let all = cx.place_form(d);
             spilled = all & !places;
             places |= all;

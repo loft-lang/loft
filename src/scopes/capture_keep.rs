@@ -436,7 +436,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
     let removed = super::disturbance::removed_params_map(data);
     let disturbed = crate::keys::callee_disturb_enabled()
         .then(|| super::disturbance::nulled_params_map(data, Some(database)));
-    let builders = crate::parser::par_input::builders_summary(data);
+    let builders = crate::closure_frame::builders_summary(data);
     let closures = disturbed
         .as_ref()
         .and_then(|found| ClosureReach::of(data, found));

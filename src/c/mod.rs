@@ -39,6 +39,7 @@ mod units;
 pub use link::{
     DROP_CLOSURE, NET_DEFINE, SIDECAR_OPEN, TYPE_NAMED, adopt_seed_types, dispatcher_code,
 };
+pub use place_form::carries_none as no_place_form;
 pub use units::COPY_MARK;
 mod wide_ledger;
 
