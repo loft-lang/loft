@@ -791,7 +791,7 @@ pub fn check_concrete_format_spec(e: el::El, at: integer, bound: ir::TypeT, pf: 
       if pf.radix != 1 {
         el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
       }
-    } else if bb is TyReference || bb is TyVector || bb is TyEnum || bb is TySorted || bb is TyIndex || bb is TyHash || bb is TyRadix || bb is TyTrie {
+    } else if bb is TyReference || bb is TyTuple || bb is TyVector || bb is TyEnum || bb is TySorted || bb is TyIndex || bb is TyHash || bb is TyRadix || bb is TyTrie {
       if pf.radix != -1 {
         el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
       }
