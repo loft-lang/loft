@@ -888,7 +888,7 @@ pub fn file_read(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, tp:
 fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, after_tp: integer, written: text, rt: ir::TypeT, width: integer, size: ir::Node) {
   whole = match rt { TyInteger { spec: _ } => true, TyOptional { inner } => inner is TyInteger, _ => false };
   real = match rt { TyFloat => true, TySingle => true, TyOptional { inner } => inner is TyFloat || inner is TySingle, _ => false };
-  n = el_convert::const_int(e, size);
+  n = el_expr::const_int(e, size);
   if e.first_pass || written == "" || !(whole || real) || n == null || n! == width {
     return;
   }
@@ -978,7 +978,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
       return ex(ir::NdNull, rt);
     }
     db_tp = el::def(e, rd_read).known_type;
-    if db_tp == el_schema::NO_TYPE {
+    if db_tp == el::NO_TYPE {
       el::refuse(e, "a file read of a value with no byte layout: {el_types::type_kind(rt)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

@@ -36,6 +36,7 @@ use el_ex_place_record;
 use el_ex_place_type;
 use el_type_text;
 use el_expr::*;
+use el_syntax_text;
 
 pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
   pl = match el_types::base(place_tp) { TyRefVar { inner } => inner, _ => place_tp };
@@ -479,14 +480,14 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el_vars::drop_use(vars, v);
     return ex(ir::NdInsert { items: [tinit, el_ir::v_loop(tbody, "Slice materialise")] }, ir::TyVoid);
   }
-  urhs_cat = el_ex_base::unparen(e, rhs);
+  urhs_cat = el_syntax_text::unparen(e, rhs);
   app_concat = bin == "+" && (vt is TyVector || linked_vec) && (match e.p.nodes[urhs_cat] { SBin { op: cbo } => cbo == "+", _ => false });
   if app_concat {
     vars.concat_dest = v;
     vars.append_dest = v;
   }
   outer_into = vars.read_into;
-  vars.read_into = leftmost(e, rhs);
+  vars.read_into = el_syntax_text::leftmost(e, rhs);
   outer_part = vars.reads_part;
   vars.reads_part = steps_out_of_paren(e, rhs);
   x = el_ex_assign::expression(e, vars, rhs);
@@ -725,7 +726,7 @@ pub fn key_fields(e: el::El, d: integer) -> vector<integer> {
   }
   for a in 0..len(el::def(e, d).attributes) {
     at = el::def(e, d).attributes[a]!;
-    if !at.mutable && !at.hidden && el_ex_base::field_position(e, d, at.name) != el_schema::NO_TYPE {
+    if !at.mutable && !at.hidden && el_ex_base::field_position(e, d, at.name) != el::NO_TYPE {
       keys += [a];
     }
   }

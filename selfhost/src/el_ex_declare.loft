@@ -541,7 +541,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   outer_slice = vars.slice_node;
   vars.slice_node = if declared! is TyVector { el_ex_vector::slice_target(e, rhs!) } else { -1 };
   outer_into = vars.read_into;
-  vars.read_into = leftmost(e, rhs!);
+  vars.read_into = el_syntax_text::leftmost(e, rhs!);
   outer_part = vars.reads_part;
   vars.reads_part = steps_out_of_paren(e, rhs!);
   outer_copy = vars.copy_into;

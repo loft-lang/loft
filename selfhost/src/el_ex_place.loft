@@ -19,7 +19,6 @@ use el_types;
 use el_schema;
 use el_convert;
 use el_length;
-use el_dispatch;
 use el_expressions;
 use el_ex_assign;
 use el_group;
@@ -59,6 +58,7 @@ use el_ex_place_type;
 use el_ex_place_compound;
 use el_type_text;
 use el_expr::*;
+use el_syntax_text;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
@@ -417,7 +417,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     };
     if el_ex_link::call_is_const_place_ref(e, vars, cp_check) {
       cp_fn = match el_ir::unspan(cp_check) {
-        NdCall { def_nr: cpfd } => el_dispatch::original_name(el::def(e, cpfd).name),
+        NdCall { def_nr: cpfd } => el_type_text::original_name(el::def(e, cpfd).name),
         NdCallRef { var: cpfv } => el_vars::written_name_of(vars, cpfv),
         _ => "fn"
       };
@@ -607,7 +607,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // (`tuple_field_set_via_assign`), a tuple being the record of its members (`@FR-T-Record`).
   tuple_reads = match el_ir::unspan(p.code) { NdTuple { items: ti } => ti, _ => [] };
   if len(tuple_reads) > 0 && p.tp is TyTuple {
-    return el_ex_tuple::assign_tuple_field(e, vars, op, p, tuple_reads, rhs, element: e.p.nodes[unparen(e, target_in)] is SIndex);
+    return el_ex_tuple::assign_tuple_field(e, vars, op, p, tuple_reads, rhs, element: e.p.nodes[el_syntax_text::unparen(e, target_in)] is SIndex);
   }
   // loft#821 (`@FR-T-Cons`): a whole tuple written into a `vector<(…)>` element is set
   // member by member in the element's record (`emit_tuple_set_ops` at the element), whichever
@@ -811,14 +811,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     vop = el_ir::unspan(p.code);
     vrecv = match vop { NdCall { def_nr: vfd, args: vfa } => if el::def(e, vfd).name == "OpGetField" && len(vfa) == 3 { match el_ir::unspan(vfa[0]!) { NdVar { n: vrv } => vrv, _ => -1 } } else { -1 }, _ => -1 };
     // (An empty one is a clear of the list, whatever record holds it.)
-    if (vrecv >= 0 && !(el_vars::tp(vars, vrecv) is TyOptional)) || el_ex_place_literal::vec_lit_len(e, unparen(e, rhs)) == 0 {
+    if (vrecv >= 0 && !(el_vars::tp(vars, vrecv) is TyOptional)) || el_ex_place_literal::vec_lit_len(e, el_syntax_text::unparen(e, rhs)) == 0 {
       p.tp = el_types::base(p.tp);
     }
   }
   // An empty literal into a vector place empties it where it lies (`clear_vector_field`, an
   // insert of `OpClearVector` the block splices, its end marked): the place's type is the
   // literal's, which on its own has none.
-  if op == "=" && p.tp is TyVector && el_ex_place_literal::vec_lit_len(e, unparen(e, rhs)) == 0 {
+  if op == "=" && p.tp is TyVector && el_ex_place_literal::vec_lit_len(e, el_syntax_text::unparen(e, rhs)) == 0 {
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }

@@ -41,24 +41,12 @@ use el_ex_bind;
 use el_ex_into;
 use el_ex_if;
 use diagnostics;
-use opt_lease;
 use el_ex_text_return;
 use el_ex_slot;
 use el_place_write;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
-
-// `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
-// copy takes a lease (its type, or a member's, declares `operator copy`).
-pub fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
-  hd = match el_types::base(tp) {
-    TyReference { n } => n,
-    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-    _ => -1
-  };
-  hd >= 0 && opt_lease::leases_whole(e.b, hd)
-}
 
 // A tuple type with a `fn(…)` member at any depth: the declared type a nested tuple literal
 // passes on, so a short lambda inside it can read its parameter types.
@@ -218,7 +206,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (…but a parameter of a type that declares `OpCopy` is copied like any other source: the
     // member takes a lease of its own, `@FR-H-Copy-Lease` — `Parser::tuple_member_copy`'s
     // `leases_whole` test.)
-    param_member = match el_ir::unspan(x.code) { NdVar { n: pmv } => vars.vars[pmv].argument && !leases_whole_type(e, x.tp), _ => false };
+    param_member = match el_ir::unspan(x.code) { NdVar { n: pmv } => vars.vars[pmv].argument && !el_types::leases_whole_type(e, x.tp), _ => false };
     // (…and so is a FIELD of one, `(d.items, k)`: a projection rooted at a local.  Rooted at a
     // PARAMETER it is a view of the parameter, as the parameter member itself is.  A `&S?`
     // parameter is the link outside its `?`, so the bare `TyRefVar` test sees it, `@FR-N-Shape`.)
@@ -245,7 +233,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     copyable_local = !is_ptr_ref && (xb is TyReference || el_convert::struct_enum(xb) || el_types::keyed_kind(xb) || xb is TyVector || (xb is TyTuple && len([for tm in (match xb { TyTuple { elems: te } => te, _ => [] }) if !is_scalar(el_types::base(tm)) { 1 }]) > 0));
     local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, NdBlock { block: tgb } => tgb[0].name == "tuple_tmp", _ => false };
     rec_d = match xb { TyReference { n: rdn } => rdn, TyEnum { n: edn, is_ref: er } => if er { edn } else { -1 }, _ => -1 };
-    comp_copy_ok = !el_types::type_owns(e, x.tp, []) && (rec_d < 0 || !el_types::owns_droppable(e, rec_d, []) || leases_whole_type(e, x.tp));
+    comp_copy_ok = !el_types::type_owns(e, x.tp, []) && (rec_d < 0 || !el_types::owns_droppable(e, rec_d, []) || el_types::leases_whole_type(e, x.tp));
     // (A tuple literal's own members were copied where it was built.)
     comp_place = comp_copy_ok && !(el_ir::unspan(x.code) is NdVar) && !(el_ir::unspan(x.code) is NdTuple) && !field_member && !child_member && !local_tup_get && compound_answers_place(e, vars, x.code);
     copies_here = !in_boxed_tail || xb is TyTuple || (!e.first_pass && !boxed_tagged);
@@ -307,7 +295,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     match x.tp {
       TyEnum { n: en, is_ref } => {
         pv = match el_ir::unspan(x.code) { NdVar { n: v0 } => v0, _ => -1 };
-        if is_ref && pv >= 0 && vars.vars[pv].argument && !leases_whole_type(e, x.tp) {
+        if is_ref && pv >= 0 && vars.vars[pv].argument && !el_types::leases_whole_type(e, x.tp) {
           items += [x.code];
           tps += [ir::TyEnum { n: en, is_ref: true, dep: [pv] }];
           continue;
@@ -338,10 +326,10 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // A tuple of plain values as a member (`((1, 2), 3)`) is held as the tuple it is.
     // (A text member of it was handled where the inner literal was built: `((1, "a1"), 2)`.)
     // (An inner tuple LITERAL had each of its members built here already: `((a, 1), 2)`.)
-    plain_inner = !(unboxed[-1]! is NdNull) || match x.tp { TyTuple { elems: ie } => len(ie) > 0 && (len([for it in ie if !is_scalar(it) { it }]) == 0 || el_ir::unspan(x.code) is NdTuple || (e.first_pass && !(e.p.nodes[unparen(e, n)] is STupleLit)) || match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "tuple_unbox", _ => false }), _ => false };
+    plain_inner = !(unboxed[-1]! is NdNull) || match x.tp { TyTuple { elems: ie } => len(ie) > 0 && (len([for it in ie if !is_scalar(it) { it }]) == 0 || el_ir::unspan(x.code) is NdTuple || (e.first_pass && !(e.p.nodes[el_syntax_text::unparen(e, n)] is STupleLit)) || match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "tuple_unbox", _ => false }), _ => false };
     // `@FR-T-Cons`, `@FR-B-Copy`: a tuple read off a record a local reaches is the tuple of its
     // members' copies.  (Off a parameter each member keeps the parameter's view.)
-    if plain_inner && !e.first_pass && !(e.p.nodes[unparen(e, n)] is STupleLit) {
+    if plain_inner && !e.first_pass && !(e.p.nodes[el_syntax_text::unparen(e, n)] is STupleLit) {
       reads = match el_ir::unspan(x.code) { NdTuple { items: ri } => ri, _ => [] };
       rtps = match x.tp { TyTuple { elems: re } => re, _ => [] };
       rroot = if len(reads) > 0 { reads_root(e, reads) } else { -1 };
@@ -352,7 +340,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // A record or vector a call answers fresh is held as that call (`(mk(11), 2)`, `(od_inc(k.0), 2)`).
     ux_tp = el_types::unrewritten(x.tp);
     // (`(mk(4))` is that call, and so is one through a function value or of a generic's instance.)
-    un = unparen(e, n);
+    un = el_syntax_text::unparen(e, n);
     is_call_syn = (e.p.nodes[un] is SCall) || (e.p.nodes[un] is SAs) || match e.p.nodes[un] { SMember { call: mc } => mc, _ => false };
     is_user_call = if e.first_pass { is_call_syn } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => binds::loft_named(el::def(e, cd).name) || el::def(e, cd).name == "OpCastVectorFromText" || el::def(e, cd).name == "OpCastVectorFromTextStrict" || binds::is_loft_defined(el::def(e, cd), el::body(e, cd)), NdCallRef { args: _ } => true, _ => false } };
     call_rec = (ux_tp is TyReference || el_convert::struct_enum(ux_tp) || el_types::keyed_kind(ux_tp) || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference || el_convert::struct_enum(el_types::unrewritten(inner)) || el_types::keyed_kind(el_types::unrewritten(inner)), _ => false }) && is_user_call;
@@ -2636,7 +2624,7 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
       }
       kt = el::def(e, n).known_type;
       dtp = el::def(e, n).def_type;
-      if (dtp != el::DT_STRUCT && dtp != el::DT_ENUM_VALUE) || kt == el_schema::NO_TYPE {
+      if (dtp != el::DT_STRUCT && dtp != el::DT_ENUM_VALUE) || kt == el::NO_TYPE {
         el::refuse(e, "a tuple member copy of a record of this kind");
         return null;
       }
@@ -2656,7 +2644,7 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
           return ex(ir::NdNull, et);
         }
         ekt = el::def(e, n).known_type;
-        if ekt == el_schema::NO_TYPE {
+        if ekt == el::NO_TYPE {
           el::refuse(e, "a tuple member copy of a record of this kind");
           return null;
         }
@@ -2924,7 +2912,7 @@ fn out_of_the_tuple(member: Ex) -> Ex {
 // other.  The code of one is a list of values, as that of a tuple read from a record is; there the members are places on
 // one path, and the members beside the one that is read are not run.
 fn literal_written(e: el::El, n: integer) -> integer {
-  at = unparen(e, n);
+  at = el_syntax_text::unparen(e, n);
   match e.p.nodes[at] {
     STupleLit => at,
     STupleGet { e: inner, index } => {
@@ -3474,7 +3462,7 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
           return returned;
         }
         td0 = el_types::tuple_def(e, clean, pos);
-        if !e.first_pass && td0 >= 0 && el::def(e, td0).known_type == el_schema::NO_TYPE {
+        if !e.first_pass && td0 >= 0 && el::def(e, td0).known_type == el::NO_TYPE {
           el_schema::lay_out_late(e, td0);
         }
         return if td0 < 0 { returned } else { ir::TyReference { n: td0, dep: [] } };
@@ -3483,7 +3471,7 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
       has_fn = len([for m in clean if (el_types::base(m) is TyFunction) { 1 }]) > 0;
       if has_lc || (wide && !has_fn) {
         td = el_types::tuple_def(e, clean, pos);
-        if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
+        if !e.first_pass && td >= 0 && el::def(e, td).known_type == el::NO_TYPE {
           el_schema::lay_out_late(e, td);
         }
         return if td < 0 { returned } else { ir::TyReference { n: td, dep: [] } };
@@ -3793,7 +3781,7 @@ pub fn promote_monomorph_tuple_return(e: el::El, d: integer) {
       if len([for op in bl.operators if yields_stack_tuple(e, op, vars, true) { 1 }]) == 0 {
         return;
       }
-      if el::def(e, synth).known_type == el_schema::NO_TYPE {
+      if el::def(e, synth).known_type == el::NO_TYPE {
         el_schema::lay_out_late(e, synth);
       }
       saved_ctx = e.context;
@@ -4634,7 +4622,7 @@ fn first_member_offset(e: el::El, elems: vector<ir::TypeT>) -> integer {
     return 0;
   }
   a0 = el::def(e, td).attributes[0]!;
-  off = el_schema::field_position(e, el::def(e, td).known_type, a0.name);
+  off = el_types::field_position(e, el::def(e, td).known_type, a0.name);
   match el_types::base(a0.typedef[0] ?? ir::TyVoid) {
     TyTuple { elems: sub } => off + first_member_offset(e, sub),
     _ => off

@@ -287,8 +287,8 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   }
   // `parse_in_range_body`: a bound that folds to a constant is the constant; any other is held
   // in `_range_start_N` / `_range_end_N`.
-  lc = el_convert::const_int(e, l.code);
-  hc = el_convert::const_int(e, h.code);
+  lc = el_expr::const_int(e, l.code);
+  hc = el_expr::const_int(e, h.code);
   // (The counters keep the start's type; the loop variable holds every value the range yields,
   // the union of its bounds' types (`@FR-I-Join`) unless the last value fits the start's type,
   // `end_fits_start`.)
@@ -502,7 +502,7 @@ fn walk_last(e: el::El, end: ir::Node, inclusive: boolean) -> integer? {
   if inclusive {
     return match end { NdInt { n } => n, _ => null };
   }
-  c = el_convert::const_int(e, end);
+  c = el_expr::const_int(e, end);
   if c == null { null } else { c! - 1 }
 }
 
@@ -704,7 +704,7 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, binds
                   }
                 }
                 if sd >= 0 && el::def(e, sd).def_type == el::DT_STRUCT && !starts_with(el::def(e, sd).name, "__tuple<") {
-                  if el::def(e, sd).known_type == el_schema::NO_TYPE {
+                  if el::def(e, sd).known_type == el::NO_TYPE {
                     el_schema::lay_out_late(e, sd);
                   }
                   before = len(vars.vars);

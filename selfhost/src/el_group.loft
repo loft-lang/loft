@@ -71,7 +71,7 @@ fn holders_read(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<Holder
           if od >= 0 && el::def(e, od).def_type == el::DT_ENUM {
             return holders(e, vars, read);
           }
-          if od >= 0 && el::def(e, od).known_type != el_schema::NO_TYPE {
+          if od >= 0 && el::def(e, od).known_type != el::NO_TYPE {
             return field_holder(e, read, el::def(e, od).known_type);
           }
         }
@@ -93,7 +93,7 @@ fn holders_read(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<Holder
         return variants;
       }
       rd = el_ex_append::resolve_field_owner_def(e, vars, place, el_ir::unspan(args[0]!));
-      if rd >= 0 && el::def(e, rd).known_type != el_schema::NO_TYPE {
+      if rd >= 0 && el::def(e, rd).known_type != el::NO_TYPE {
         return field_holder(e, place, el::def(e, rd).known_type);
       }
       site = el_ex_object::keyed_field_site(e, vars, place);
@@ -139,7 +139,7 @@ fn variant_holders(e: el::El, vars: el_vars::Vars, read: ir::Node, base: ir::Nod
   }
   out: vector<Holder> = [];
   for v in e.b.data.definitions {
-    if v.def_type != el::DT_ENUM_VALUE || v.parent != en || v.known_type == el_schema::NO_TYPE {
+    if v.def_type != el::DT_ENUM_VALUE || v.parent != en || v.known_type == el::NO_TYPE {
       continue;
     }
     ord = el_ex_member::variant_ord(e, v#index);
@@ -637,7 +637,7 @@ pub fn forget(vars: el_vars::Vars, link: integer) {
 
 // `Parser::owes_a_group`: is the list `bind` names a member of a linked group?
 pub fn owes_a_group(e: el::El, bind: el::LinkBind) -> boolean {
-  if bind.def < 0 || el::def(e, bind.def).known_type == el_schema::NO_TYPE {
+  if bind.def < 0 || el::def(e, bind.def).known_type == el::NO_TYPE {
     return false;
   }
   if bind.target >= 0 {

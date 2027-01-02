@@ -1690,7 +1690,7 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
     }
     for ua in el::def(e, rd).attributes {
       shares = match el_types::base(ua.typedef[0] ?? ir::TyVoid) { TyReference { n: _, dep: ud } => len(ud) > 0, _ => false };
-      upos = el_schema::field_position(e, kt, ua.name);
+      upos = el_types::field_position(e, kt, ua.name);
       if shares && upos != el::NO_TYPE && !written.contains(upos) {
         unwritten += [upos];
       }
@@ -1974,7 +1974,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
   td = el_types::tuple_def_of(e, elems);
   if td < 0 && !e.first_pass {
     td = el_types::tuple_def(e, elems, el::pos_at(e, if e.at >= 0 { e.at } else { 0 }));
-    if td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
+    if td >= 0 && el::def(e, td).known_type == el::NO_TYPE {
       el_schema::lay_out_late(e, td);
     }
   }
@@ -2700,7 +2700,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       match el_ir::unspan(x.code) {
         NdTuple { items: mits } => {
           mi = mits[i] ?? ir::NdNull;
-          if is_scalar(et) && (el_convert::const_int(e, mi) != null || match el_ir::unspan(mi) { NdFloat { f: _ } => true, NdSingle { f: _ } => true, NdBoolean { b: _ } => true, _ => false }) {
+          if is_scalar(et) && (el_expr::const_int(e, mi) != null || match el_ir::unspan(mi) { NdFloat { f: _ } => true, NdSingle { f: _ } => true, NdBoolean { b: _ } => true, _ => false }) {
             mread = mi;
           }
         },
@@ -2777,7 +2777,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       match el_ir::unspan(x.code) {
         NdTuple { items: dits } => {
           di = dits[i] ?? ir::NdNull;
-          if is_scalar(et) && (el_convert::const_int(e, di) != null || match el_ir::unspan(di) { NdFloat { f: _ } => true, NdSingle { f: _ } => true, NdBoolean { b: _ } => true, _ => false }) {
+          if is_scalar(et) && (el_expr::const_int(e, di) != null || match el_ir::unspan(di) { NdFloat { f: _ } => true, NdSingle { f: _ } => true, NdBoolean { b: _ } => true, _ => false }) {
             dsrc = di;
           }
         },

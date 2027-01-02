@@ -1016,7 +1016,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (el_types::base(result) is TyVector || el_types::keyed_kind(el_types::base(result))) {
-      if e.first_pass && (e.p.nodes[unparen(e, x!)] is SBlock || member_of_a_run(e, x!)) && !(result is TyOptional && el_ex_deliver_syntax::returned_last(e, vars, x!)) && !e.owed_buffer.contains(e.context) {
+      if e.first_pass && (e.p.nodes[el_syntax_text::unparen(e, x!)] is SBlock || member_of_a_run(e, x!)) && !(result is TyOptional && el_ex_deliver_syntax::returned_last(e, vars, x!)) && !e.owed_buffer.contains(e.context) {
         e.owed_buffer += [e.context];
       }
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
@@ -1028,7 +1028,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     }
     // (A trailing `return { … };` of a `vector<T>?` body is delivered at the body's end through
     // its block spine, as `{ { … } }` is, so any store built inside the block is released.)
-    from_block = (e.p.nodes[unparen(e, x!)] is SBlock || member_of_a_run(e, x!)) && match el_ir::unspan(v.code) { NdBlock => true, _ => false };
+    from_block = (e.p.nodes[el_syntax_text::unparen(e, x!)] is SBlock || member_of_a_run(e, x!)) && match el_ir::unspan(v.code) { NdBlock => true, _ => false };
     if from_block && result is TyOptional && el_types::base(result) is TyVector && el_ex_deliver_syntax::returned_last(e, vars, x!) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
@@ -2765,7 +2765,7 @@ pub fn template_body(e: el::El) -> boolean {
 // Is `x` a member read off a tuple literal (`return (f(), b).1;`)?  Where another member runs its
 // value is the block `{ f(); b }` (`@FR-T-Cons`), delivered as a written one is.
 fn member_of_a_run(e: el::El, x: integer) -> boolean {
-  e.p.nodes[unparen(e, x)] is STupleGet
+  e.p.nodes[el_syntax_text::unparen(e, x)] is STupleGet
 }
 
 // `return { f(); b };` is `{ f(); return b; }`, and so is a member of a tuple literal whose others
@@ -2784,15 +2784,15 @@ fn returned_of_a_block(e: el::El, vars: el_vars::Vars, x: integer, v: Ex, result
       }
       ops = block[0].operators;
       last = ops[len(ops) - 1]!;
-      written = match e.p.nodes[unparen(e, x)] {
-        SBlock => el_ex_deliver_syntax::tail_syntax(e, unparen(e, x)),
+      written = match e.p.nodes[el_syntax_text::unparen(e, x)] {
+        SBlock => el_ex_deliver_syntax::tail_syntax(e, el_syntax_text::unparen(e, x)),
         STupleGet { at, e: whole, index } => match el_ir::unspan(last) {
           NdVar { n: lv } => {
             e.p.nodes += [SName { at: at, name: el_vars::name_of(vars, lv), member: "", made: true }];
             len(e.p.nodes) - 1
           },
           _ => if whole == null { -1 } else {
-            match e.p.nodes[unparen(e, whole!)] { STupleLit { elems } => elems[index] ?? -1, _ => -1 }
+            match e.p.nodes[el_syntax_text::unparen(e, whole!)] { STupleLit { elems } => elems[index] ?? -1, _ => -1 }
           }
         },
         _ => -1

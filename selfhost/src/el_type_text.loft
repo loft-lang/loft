@@ -199,3 +199,49 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     _ => display_type_name(e, tp)
   }
 }
+
+// The name a definition key was written as (`source_name_of_key`), by which one is found and made:
+// a method's or a free overload's rest, an instance key's template key read again.  An operator's
+// keeps its mark (`#drop`): the dispatcher of a hook written on a variant is found by it.
+pub fn source_name(key: text) -> text {
+  k = key;
+  for _step in 0..len(key) {
+    if k.starts_with("n_") {
+      at = k.find("@");
+      return if at != null { k[2..at!] } else { k[2..] };
+    }
+    if !(k.starts_with("t_") || k.starts_with("f_") || k.starts_with("i_")) {
+      break;
+    }
+    body = k[2..];
+    digits = 0;
+    #decreases len(body) - digits
+    while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
+      digits += 1;
+    }
+    if digits == 0 {
+      break;
+    }
+    rest = body[digits + (body[0..digits] as integer ?? 0)..];
+    if rest.starts_with("#g") {
+      us = rest.find("_");
+      if us != null {
+        return rest[us! + 1..];
+      }
+    }
+    if !rest.starts_with("_") {
+      break;
+    }
+    if !k.starts_with("i_") {
+      return rest[1..];
+    }
+    k = rest[1..];
+  }
+  if len(k) > 2 { k[2..] } else { k }
+}
+
+// The name of a definition key as a message shows it: an operator's without the mark of its key.
+pub fn original_name(key: text) -> text {
+  r = source_name(key);
+  if r.starts_with("#") { r[1..] } else { r }
+}

@@ -10,6 +10,7 @@ use narrow;
 use type_names;
 use el_ir;
 use type_key;
+use opt_lease;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
 // marker (`Deps::is_pointer_marker`).
@@ -2480,4 +2481,33 @@ pub fn plain_scalar(t: ir::TypeT) -> boolean {
     TyBoolean => true,
     _ => false
   }
+}
+
+// `Stores::position`: a field's byte offset in store type `t`, `u16::MAX` when it has none.
+pub fn field_position(e: el::El, t: integer, name: text) -> integer {
+  match e.b.types[t].parts[0] {
+    PtStruct { fields } => for f in fields {
+      if f.name == name {
+        return f.position;
+      }
+    },
+    PtEnumValue { fields } => for f in fields {
+      if f.name == name {
+        return f.position;
+      }
+    },
+    _ => {}
+  }
+  el::NO_TYPE
+}
+
+// `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
+// copy takes a lease (its type, or a member's, declares `operator copy`).
+pub fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
+  hd = match base(tp) {
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  hd >= 0 && opt_lease::leases_whole(e.b, hd)
 }

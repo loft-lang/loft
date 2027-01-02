@@ -14,7 +14,6 @@ use el_types;
 use el_schema;
 use el_convert;
 use el_length;
-use el_dispatch;
 use el_ex_assign;
 use el_ex_absent;
 use el_group;
@@ -41,6 +40,7 @@ use el_ex_slot;
 use el_ex_name;
 use el_type_text;
 use el_expr::*;
+use el_syntax_text;
 
 // `field += [items]` on a collection field of a record local (`parse_vector_inner` with
 // `is_field`): no room made first; a scalar item pushed onto the field's place; a text or a
@@ -1388,7 +1388,7 @@ fn holds_an_element_of(e: el::El, vars: el_vars::Vars, n: integer, rname: text, 
     _ => -1
   };
   if subject >= 0 {
-    match e.p.nodes[unparen(e, subject)] {
+    match e.p.nodes[el_syntax_text::unparen(e, subject)] {
       SIndex { e: base, range } => if !range && base != null && el_ex_into::syntax_names(e, base!, rname) {
         elem = match el_types::base(chain_type(e, vars, base!)) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
         if heap_def(elem) == rd {
@@ -2141,7 +2141,7 @@ pub fn resolve_field_owner_def(e: el::El, vars: el_vars::Vars, place: ir::Node, 
       _ => {}
     }
     for vd in e.b.data.definitions {
-      if vd.def_type == el::DT_ENUM_VALUE && vd.parent == pd && vd.known_type != el_schema::NO_TYPE {
+      if vd.def_type == el::DT_ENUM_VALUE && vd.parent == pd && vd.known_type != el::NO_TYPE {
         for vf in el_schema::struct_fields(e, vd.known_type) {
           if vf.position == pos && (content < 0 || vf.content == content) {
             return vd#index;
@@ -2427,7 +2427,7 @@ fn answers_own_value(e: el::El, n: integer) -> boolean {
   }
   found = false;
   for d in e.b.data.definitions {
-    if d.def_type == el::DT_FUNCTION && (starts_with(d.name, "t_") || starts_with(d.name, "f_") || starts_with(d.name, "i_")) && ends_with(d.name, "_{name}") && el_dispatch::original_name(d.name) == name {
+    if d.def_type == el::DT_FUNCTION && (starts_with(d.name, "t_") || starts_with(d.name, "f_") || starts_with(d.name, "i_")) && ends_with(d.name, "_{name}") && el_type_text::original_name(d.name) == name {
       if !el_ex_elsewhere::own_answer(d) {
         return false;
       }
@@ -2480,7 +2480,7 @@ fn gives_to_a_writer(e: el::El, vars: el_vars::Vars, n: integer, name: text, pla
             may_write = false;
             msuf = "_{fname}";
             for d in e.b.data.definitions {
-              if d.def_type == el::DT_FUNCTION && (starts_with(d.name, "t_") || starts_with(d.name, "f_") || starts_with(d.name, "i_")) && ends_with(d.name, msuf) && el_dispatch::original_name(d.name) == fname {
+              if d.def_type == el::DT_FUNCTION && (starts_with(d.name, "t_") || starts_with(d.name, "f_") || starts_with(d.name, "i_")) && ends_with(d.name, msuf) && el_type_text::original_name(d.name) == fname {
                 found_method = true;
                 if (d.source != el::STD_SOURCE && may_write_param(d, a#index)) || (a#index < len(d.attributes) && (d.attributes[a#index]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
                   may_write = true;

@@ -7,7 +7,6 @@ use diagnostics;
 use ir;
 use el;
 use el_ir;
-use el_convert;
 use el_syntax_text;
 use el_expr;
 
@@ -27,8 +26,8 @@ pub fn note_division(e: el::El, at: integer, l: integer, r: integer, x: el_expr:
     },
     _ => return
   };
-  over = el_convert::const_int(e, sides[0]!);
-  by = el_convert::const_int(e, sides[1]!);
+  over = el_expr::const_int(e, sides[0]!);
+  by = el_expr::const_int(e, sides[1]!);
   if over != null && by != null && by! != 0 && (over! % by!)! == 0 { return; }
   e.whole_divisions += [el::WholeDivision {
     at: el::pos_at(e, at),

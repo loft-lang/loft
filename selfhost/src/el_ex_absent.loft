@@ -21,6 +21,7 @@ use el_ex_literal;
 use el_ex_loop;
 use el_ex_vector;
 use el_expr::*;
+use el_syntax_text;
 
 // A member of a tuple local, at any depth (`t.1.0`).
 pub struct MemberPlace {
@@ -266,7 +267,7 @@ pub fn member_append(e: el::El, vars: el_vars::Vars, target: integer, rhs: integ
   if !(bmt is TyVector) && !keyed || el_types::is_unknown(elm) {
     return null;
   }
-  value = el_ex_base::unparen(e, rhs);
+  value = el_syntax_text::unparen(e, rhs);
   nested = match e.p.nodes[target] { STupleGet { e: up } => e.p.nodes[up ?? -1] is STupleGet, _ => false };
   literal = e.p.nodes[value] is SVecLit;
   items = match e.p.nodes[value] { SVecLit { items: its } => its, _ => [] };

@@ -96,7 +96,7 @@ fn element(e: el::El, h: el_group::Holder) -> integer {
     PtSorted { content } => content,
     PtHash { content } => content,
     PtIndex { content } => content,
-    _ => el_schema::NO_TYPE
+    _ => el::NO_TYPE
   }
 }
 
@@ -248,7 +248,7 @@ fn respelled(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node {
   match node {
     NdCall { def_nr, args } => {
       op = el::def(e, def_nr).name;
-      alone = len(args) >= 3 && el_ir::unspan(args[-1]!) == ir::NdInt { n: el_schema::NO_TYPE };
+      alone = len(args) >= 3 && el_ir::unspan(args[-1]!) == ir::NdInt { n: el::NO_TYPE };
       if op != "OpAppendVector" && op != "OpReplaceVector" && op != "OpAppendCopy" && !(alone && (op == "OpNewRecord" || op == "OpFinishRecord")) {
         return node;
       }

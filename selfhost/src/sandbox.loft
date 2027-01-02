@@ -16,7 +16,6 @@ use syntax;
 use el;
 use el_types;
 use el_length;
-use el_dispatch;
 use el_ex_substitute;
 use file_name;
 use sandbox_total;
@@ -25,6 +24,7 @@ use upgrade_names;
 use el_upgrade;
 use library_origin;
 use file_paths;
+use el_type_text;
 
 // Before each refusal, where refusals stand among other errors.
 pub const ADMISSION = "Sandbox admission: ";
@@ -298,7 +298,7 @@ fn display_def_name(nm: text) -> text {
     return if at == null { nm } else { nm[0..at!] };
   }
   // An instance of a template, and a free overload.
-  if nm.starts_with("i_") || nm.starts_with("f_") { display_def_name(el_dispatch::original_name(nm)) } else { nm }
+  if nm.starts_with("i_") || nm.starts_with("f_") { display_def_name(el_type_text::original_name(nm)) } else { nm }
 }
 
 // The same for a definition of the program: a function the compiler wrote to choose among the overloads

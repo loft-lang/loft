@@ -353,19 +353,19 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
         cvd = if narrow { -1 } else { el::def_nr(e, "vector<{cnm}>") };
         // (Nothing else in the program may have made this vector's row: the cast registers it, as
         // `check_vector` does.)
-        if cvd >= 0 && el::def(e, cvd).known_type == el_schema::NO_TYPE {
+        if cvd >= 0 && el::def(e, cvd).known_type == el::NO_TYPE {
           cvk = el_schema::content_type(e, cvi);
-          if cvk >= 0 && cvk != el_schema::NO_TYPE {
+          if cvk >= 0 && cvk != el::NO_TYPE {
             e.b.data.definitions[cvd].known_type = el_schema::vector_type(e, cvk);
           }
         }
         // A narrow element is stored at its width: the row is the element's, not its name's.  The
         // range its numbers are held to is the wrapper's (`@FR-L-Narrow-Spare`).
-        ckt = if narrow { el_schema::vector_type(e, el_schema::content_type(e, cvi)) } else if cvd < 0 { el_schema::NO_TYPE } else { el::def(e, cvd).known_type };
-        if ckt != el_schema::NO_TYPE {
+        ckt = if narrow { el_schema::vector_type(e, el_schema::content_type(e, cvi)) } else if cvd < 0 { el::NO_TYPE } else { el::def(e, cvd).known_type };
+        if ckt != el::NO_TYPE {
           ckt = el_schema::text_list_type(e, cvi, cnm, ckt, ctp_at);
         }
-        if ckt == el_schema::NO_TYPE {
+        if ckt == el::NO_TYPE {
           el::refuse(e, "a text cast to a vector of this element: {el_types::type_kind(cvi)}");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
@@ -1078,7 +1078,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
         },
         TyInteger { spec: rfs } => {
           if open_end || (el_types::base(el_types::peel_link(tx.tp)) is TyInteger) || el_types::is_unknown(tx.tp) {
-            hc = if open_end { null } else { el_convert::const_int(e, tx.code) };
+            hc = if open_end { null } else { el_expr::const_int(e, tx.code) };
             last_fit = hc != null && (if rinc { hc! } else { hc! - 1 }) <= rfs.max && (if rinc { hc! } else { hc! - 1 }) >= rfs.min;
             if open_end || last_fit || el_types::is_unknown(tx.tp) {
               item = pfb;
@@ -1308,7 +1308,7 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
             c_var = kv#index;
           }
         }
-        if op_stage >= 0 && coll_db_tp >= 0 && coll_db_tp != el_schema::NO_TYPE && c_var >= 0 && len(el::body(e, kcd).code) > 0 {
+        if op_stage >= 0 && coll_db_tp >= 0 && coll_db_tp != el::NO_TYPE && c_var >= 0 && len(el::body(e, kcd).code) > 0 {
           kdef = &e.b.data.bodies[kcd];
           new_kcode: vector<ir::Node> = [inject_keyed_stage_before_yield(el::body(e, kcd).code[0]!, op_stage, c_var, coll_db_tp)];
           kdef.code = new_kcode;

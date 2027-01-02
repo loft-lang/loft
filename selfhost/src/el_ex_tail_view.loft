@@ -21,13 +21,13 @@ use el_ex_return;
 use el_ex_copy;
 use el_ex_deliver_syntax;
 use el_ex_null;
-use el_ex_instance;
 use el_retpromo;
 use el_ex_text_return;
 use el_expressions;
 use el_ex_slot;
 use el_ex_tuple;
 use scope_closure_copy;
+use el_syntax_text;
 
 // The body's last statement as it stands (its span kept), `NdNull` for none.
 pub fn raw_tail(code: ir::Node) -> ir::Node {
@@ -349,7 +349,7 @@ fn reads_call_temp(e: el::El, vars: el_vars::Vars, ts: integer, body_tp: ir::Typ
     return false;
   }
   match e.p.nodes[ts] {
-    SBin { l } => e.p.nodes[leftmost(e, l)] is SCall,
+    SBin { l } => e.p.nodes[el_syntax_text::leftmost(e, l)] is SCall,
     _ => false
   }
 }
@@ -817,7 +817,7 @@ pub fn view_tail_of_answer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
     NdBlock { block: lvb } => lvb[0].name != "Object" && lvb[0].name != "EnumUnitLit",
     _ => false
   };
-  if el_ex_instance::has_return(value) && !leaving_br {
+  if el_ir::has_return(value) && !leaving_br {
     return null;
   }
   enum_result = el_types::struct_enum_def(result) >= 0;

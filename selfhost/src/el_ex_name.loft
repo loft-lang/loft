@@ -1144,7 +1144,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
       // A unit variant directly before a `{` (`if e == Owned { … }`): Rust's second pass first
       // reads it as an object literal, minting that literal's `__ref_p2_N`, and backs out —
       // the work ref stays declared, owning nothing (`clean_work_refs_p2`).
-      if !e.first_pass && el::def(e, d).known_type != el_schema::NO_TYPE {
+      if !e.first_pass && el::def(e, d).known_type != el::NO_TYPE {
         match e.p.nodes[vars.site] {
           SName { at: na, member: nm } => {
             if nm == "" && na + 1 < len(e.p.src) && e.p.src[na + 1] is LBrace {
@@ -1767,7 +1767,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
 // how a call site finds the literal's owner and hoists it out of an argument (loft#2385).
 pub fn unit_variant(e: el::El, vars: el_vars::Vars, en: integer, vd: integer) -> Ex {
   ret = ir::TyEnum { n: en, is_ref: true, dep: [] };
-  if e.first_pass || el::def(e, vd).known_type == el_schema::NO_TYPE {
+  if e.first_pass || el::def(e, vd).known_type == el::NO_TYPE {
     a = el_types::attr_nr(el::def(e, en), el::def(e, vd).name);
     return ex(if a < 0 { ir::NdNull } else { el::def(e, en).attributes[a]!.value[0] }, ret);
   }
@@ -1871,18 +1871,18 @@ pub fn reflect_type_id(e: el::El, tp: ir::TypeT) -> integer {
     TyReference { n } => {
       if n >= 0 && n < len(e.b.data.definitions) {
         if el::def(e, n).def_type == el::DT_ENUM_VALUE {
-          if el::def(e, n).known_type == el_schema::NO_TYPE && el::def(e, n).parent >= 0 {
+          if el::def(e, n).known_type == el::NO_TYPE && el::def(e, n).parent >= 0 {
             el_schema::fill_all(e, el::def(e, n).parent);
           }
           return el::def(e, n).known_type;
         }
-        if el::def(e, n).def_type == el::DT_STRUCT && el::def(e, n).known_type == el_schema::NO_TYPE {
+        if el::def(e, n).def_type == el::DT_STRUCT && el::def(e, n).known_type == el::NO_TYPE {
           el_schema::lay_out_late(e, n);
         }
       }
     },
     TyEnum { n } => {
-      if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).known_type == el_schema::NO_TYPE {
+      if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).known_type == el::NO_TYPE {
         el_schema::fill_all(e, n);
       }
     },
@@ -2197,7 +2197,7 @@ pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT, all: 
     cpd = match ct { TyEnum { n: cn } => cn, _ => pd };
     vd = el::variant_of(e, cpd, el::def(e, d).name);
     if vd >= 0 {
-      if !el_types::is_open_instance(e, cpd) && el::def(e, cpd).known_type == el_schema::NO_TYPE {
+      if !el_types::is_open_instance(e, cpd) && el::def(e, cpd).known_type == el::NO_TYPE {
         el_schema::fill_all(e, cpd);
       }
       return vd;
@@ -2206,7 +2206,7 @@ pub fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT, all: 
   }
   ct2 = el_schema::close_open(e, ir::TyReference { n: d, dep: [] }, tbinds);
   cd = match ct2 { TyReference { n: cn2 } => cn2, TyEnum { n: en2 } => en2, _ => d };
-  if cd >= 0 && !el_types::is_open_instance(e, cd) && el::def(e, cd).known_type == el_schema::NO_TYPE {
+  if cd >= 0 && !el_types::is_open_instance(e, cd) && el::def(e, cd).known_type == el::NO_TYPE {
     if el::def(e, cd).def_type == el::DT_STRUCT {
       el_schema::lay_out_late(e, cd);
     } else {
@@ -2386,7 +2386,7 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   }
   if (fb is TyReference && !el_types::is_pointer(ft)) || el_types::struct_enum_def(fb) >= 0 {
     kd = if fb is TyReference { struct_ref(e, fb) } else { el_types::struct_enum_def(fb) };
-    if kd >= 0 && el::def(e, kd).known_type != el_schema::NO_TYPE {
+    if kd >= 0 && el::def(e, kd).known_type != el::NO_TYPE {
       return el::cl(e, "OpCopyRecord", [val, el_ir::unspan(read), ir::NdInt { n: el::def(e, kd).known_type }]);
     }
   }

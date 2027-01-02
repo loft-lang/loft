@@ -16,7 +16,6 @@ use el_types;
 use el_schema;
 use el_ex_object;
 use el_ex_generic;
-use el_ex_instance;
 use el_ex_store;
 use el_ex_link;
 use el_ex_literal;
@@ -74,7 +73,7 @@ pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, s
   zero = ir::NdInt { n: 0 };
   b = el_types::base(elem);
   bd = match b { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
-  kt = if bd >= 0 { el::def(e, bd).known_type } else { el_schema::NO_TYPE };
+  kt = if bd >= 0 { el::def(e, bd).known_type } else { el::NO_TYPE };
   if el_types::is_nullable_wrapper(e, elem) {
     // An element handed on as it is stored (a slice's) is copied as it is.
     stored = match el_ir::unspan(value) { NdVar { n: vv } => el_types::is_nullable_wrapper(e, el_vars::tp(vars, vv)), _ => false };
@@ -462,7 +461,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
           _ => {}
         }
       }
-      if (el::def(e, def_nr).name == "OpNewRecord" || el::def(e, def_nr).name == "OpFinishRecord") && len(a2) >= 3 && a2[len(a2) - 2]! == ir::NdInt { n: el_schema::NO_TYPE } && a2[len(a2) - 1]! == ir::NdInt { n: el_schema::NO_TYPE } {
+      if (el::def(e, def_nr).name == "OpNewRecord" || el::def(e, def_nr).name == "OpFinishRecord") && len(a2) >= 3 && a2[len(a2) - 2]! == ir::NdInt { n: el::NO_TYPE } && a2[len(a2) - 1]! == ir::NdInt { n: el::NO_TYPE } {
         match el_ir::unspan(a2[0]!) {
           NdVar { n: nrv } => {
             match el_types::base(el_types::unlink(el_vars::tp(vars, nrv))) {
@@ -472,7 +471,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
                 match el_types::base(nrin) {
                   TyTuple { elems: nrte } => {
                     nrtd = el_types::tuple_def_of(e, [for nm0 in nrte { el_types::without_deps(nm0) }]);
-                    if nrtd >= 0 && !el_types::is_open_instance(e, nrtd) && el::def(e, nrtd).known_type == el_schema::NO_TYPE {
+                    if nrtd >= 0 && !el_types::is_open_instance(e, nrtd) && el::def(e, nrtd).known_type == el::NO_TYPE {
                       el_schema::lay_out_late(e, nrtd);
                     }
                   },
@@ -490,13 +489,13 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
           _ => {}
         }
       }
-      if (el::def(e, def_nr).name == "OpDatabase" && len(a2) == 2 && a2[1]! == ir::NdInt { n: el_schema::NO_TYPE }) || (el::def(e, def_nr).name == "OpGetField" && len(a2) == 3 && a2[1]! == ir::NdInt { n: 0 } && a2[2]! == ir::NdInt { n: el_schema::NO_TYPE }) {
+      if (el::def(e, def_nr).name == "OpDatabase" && len(a2) == 2 && a2[1]! == ir::NdInt { n: el::NO_TYPE }) || (el::def(e, def_nr).name == "OpGetField" && len(a2) == 3 && a2[1]! == ir::NdInt { n: 0 } && a2[2]! == ir::NdInt { n: el::NO_TYPE }) {
         match el_ir::unspan(a2[0]!) {
           NdVar { n: dbv } => {
             match el_types::base(el_vars::tp(vars, dbv)) {
               TyReference { n: dbd } => {
-                dbk = if dbd >= 0 && dbd < len(e.b.data.definitions) { el::def(e, dbd).known_type } else { el_schema::NO_TYPE };
-                if dbk != el_schema::NO_TYPE {
+                dbk = if dbd >= 0 && dbd < len(e.b.data.definitions) { el::def(e, dbd).known_type } else { el::NO_TYPE };
+                if dbk != el::NO_TYPE {
                   if el::def(e, def_nr).name == "OpDatabase" {
                     a2[1] = ir::NdInt { n: dbk };
                   } else {
@@ -521,7 +520,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
                 match el_types::base(gpin) {
                   TyTuple { elems: gpte } => {
                     gptd = el_types::tuple_def_of(e, [for gm in gpte { el_types::without_deps(gm) }]);
-                    if gptd >= 0 && !el_types::is_open_instance(e, gptd) && el::def(e, gptd).known_type == el_schema::NO_TYPE {
+                    if gptd >= 0 && !el_types::is_open_instance(e, gptd) && el::def(e, gptd).known_type == el::NO_TYPE {
                       el_schema::lay_out_late(e, gptd);
                     }
                   },
@@ -1037,7 +1036,7 @@ fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, p
       ir::NdInsert { items: out }
     },
     // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
-    _ => if el_ex_instance::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_into(e, vars, c, x, params, copy, rec, false, other, owned) }]) } else { n }
+    _ => if el_ir::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_into(e, vars, c, x, params, copy, rec, false, other, owned) }]) } else { n }
   }
 }
 

@@ -418,7 +418,7 @@ fn copy_returned_name(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, 
       ir::NdInsert { items: [for o in items { copy_returned_name(e, vars, o, td, tail && o#index + 1 == k, v, held) }] }
     },
     // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
-    _ => if el_ex_instance::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_name(e, vars, c, td, false, v, held) }]) } else { n }
+    _ => if el_ir::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_name(e, vars, c, td, false, v, held) }]) } else { n }
   }
 }
 
@@ -469,7 +469,7 @@ fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir:
       ir::NdInsert { items: [for o in items { copy_returned_params_in(e, vars, o, ret, tail && o#index + 1 == k, held) }] }
     },
     // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
-    _ => if el_ex_instance::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_params_in(e, vars, c, ret, false, held) }]) } else { n }
+    _ => if el_ir::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_params_in(e, vars, c, ret, false, held) }]) } else { n }
   }
 }
 

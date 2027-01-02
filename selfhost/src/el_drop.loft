@@ -403,7 +403,7 @@ fn cascade_keyed(e: el::El, t: integer) -> vector<integer> {
     }
     at = el_types::base(a.typedef[0] ?? ir::TyVoid);
     keyed = at is TyHash || at is TySorted || at is TyIndex || at is TyRadix || at is TyTrie;
-    if keyed && el_types::holds_generator(e, at, []) && el_schema::field_position(e, el::def(e, t).known_type, a.name) != el::NO_TYPE {
+    if keyed && el_types::holds_generator(e, at, []) && el_types::field_position(e, el::def(e, t).known_type, a.name) != el::NO_TYPE {
       r += [a#index];
     }
   }
@@ -447,7 +447,7 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
     if fd < 0 || !(el_types::owns_hook(e, fd, h.own, []) || (!h.forward && fd == it_def)) {
       continue;
     }
-    if el_schema::field_position(e, el::def(e, t).known_type, a.name) == el::NO_TYPE {
+    if el_types::field_position(e, el::def(e, t).known_type, a.name) == el::NO_TYPE {
       continue;
     }
     r += [a#index];
@@ -484,7 +484,7 @@ fn cascade_vectors(e: el::El, t: integer, h: Hook) -> vector<integer> {
     }
     match el_types::base(a.typedef[0] ?? ir::TyVoid) {
       TyVector { inner } => {
-        if element_def(e, inner, h) >= 0 && el_types::type_owns_hook(e, inner, h.own, []) && el_schema::field_position(e, el::def(e, t).known_type, a.name) != el::NO_TYPE {
+        if element_def(e, inner, h) >= 0 && el_types::type_owns_hook(e, inner, h.own, []) && el_types::field_position(e, el::def(e, t).known_type, a.name) != el::NO_TYPE {
           r += [a#index];
         }
       },
@@ -519,7 +519,7 @@ fn cascade_shared_vectors(e: el::El, t: integer, h: Hook) -> vector<integer> {
       continue;
     }
     inner = vector_element(st!);
-    if element_def(e, inner, h) >= 0 && el_types::type_owns_hook(e, inner, h.own, []) && el_schema::field_position(e, d.known_type, a.name) != el::NO_TYPE {
+    if element_def(e, inner, h) >= 0 && el_types::type_owns_hook(e, inner, h.own, []) && el_types::field_position(e, d.known_type, a.name) != el::NO_TYPE {
       r += [a#index];
     }
   }
@@ -636,7 +636,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
       ops += [ir::NdCall { def_nr: own, args: [me] }];
     }
     vs = cascade_variants(e, t, h);
-    disc_pos = el_schema::field_position(e, el::def(e, vs[0] ?? t).known_type, "enum");
+    disc_pos = el_types::field_position(e, el::def(e, vs[0] ?? t).known_type, "enum");
     disc = el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [me, ir::NdInt { n: disc_pos }])]);
     for v in vs {
       tg = target(e, v, h);
@@ -684,7 +684,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
     if field == null {
       return;
     }
-    voff = el_schema::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[a]!.name);
+    voff = el_types::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[a]!.name);
     ops += [skip_member(e, skip_v, depth_v, voff, elements_loop(e, vars, field!, n, inner, tg, at_var: at_v))];
   }
   // A closure record's shared vector captures, read through their `DbRef` and walked where
@@ -699,7 +699,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
       if tg < 0 {
         continue;
       }
-      svoff = el_schema::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[a]!.name);
+      svoff = el_types::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[a]!.name);
       slot = el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: svoff }]);
       ops += [skip_member(e, skip_v, depth_v, svoff, el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [slot]), elements_loop(e, vars, slot, len(vs) + n, inner, tg, at_var: at_v), ir::NdNull))];
     }
@@ -717,7 +717,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
       if kfield == null {
         return;
       }
-      koff = el_schema::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[ka]!.name);
+      koff = el_types::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[ka]!.name);
       ops += [skip_member(e, skip_v, depth_v, koff, ir::NdCall { def_nr: walk, args: [kfield!] })];
     }
   }
@@ -740,7 +740,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
     if tg < 0 {
       continue;
     }
-    foff = el_schema::field_position(e, el::def(e, t).known_type, at.name);
+    foff = el_types::field_position(e, el::def(e, t).known_type, at.name);
     field = if el_types::base(at.typedef[0] ?? ir::TyVoid) is TyTuple || el_types::base(at.typedef[0] ?? ir::TyVoid) is TyIterator {
       el::cl(e, "OpGetField", [me, ir::NdInt { n: foff }, ir::NdInt { n: el::def(e, fd).known_type }])
     } else {
@@ -774,7 +774,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
       if tg < 0 {
         continue;
       }
-      off = el_schema::field_position(e, el::def(e, t).known_type, "{fa.name}__closure_rec");
+      off = el_types::field_position(e, el::def(e, t).known_type, "{fa.name}__closure_rec");
       child = el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [me, ir::NdInt { n: off }, ir::NdInt { n: 0 }])]);
       ops += [skip_member(e, skip_v, depth_v, off, el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [child]), ir::NdCall { def_nr: tg, args: [child] }, ir::NdNull))];
     }
@@ -783,7 +783,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
   if !h.forward {
     for a in cascade_captures(e, t) {
       an = el::def(e, t).attributes[a]!.name;
-      slot = el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, an) }]);
+      slot = el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: el_types::field_position(e, el::def(e, t).known_type, an) }]);
       release: vector<ir::Node> = [];
       // (loft#1869: a captured function value's closure record whose lambda is a run-time fact,
       // `__fn_record`, releases what it adopted first, through the number beside it — as a
@@ -800,7 +800,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
       } else if held >= 0 && el::def(e, held).name == "__fn_record" && ((len(an) > 6 && ends_with(an, "__clos")) || (len(an) > 5 && ends_with(an, "__own"))) {
         fbase = if ends_with(an, "__clos") { an[..size(an) - 6] } else { an[..size(an) - 5] };
         fba = el_types::attr_nr(el::def(e, t), fbase);
-        doff = el_schema::field_position(e, el::def(e, t).known_type, fbase);
+        doff = el_types::field_position(e, el::def(e, t).known_type, fbase);
         ftp = if fba >= 0 { el::def(e, t).attributes[fba]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
         // (A function another file's closure captured is a plain number where that file is not read: the
         // program's own file writes its release.)
@@ -849,7 +849,7 @@ fn cascade_fn_fields(e: el::El, t: integer) -> vector<integer> {
     if rd < 0 || rd == el::NONE || len(cascade_captures(e, rd)) == 0 {
       continue;
     }
-    if el_schema::field_position(e, d.known_type, "{a.name}__closure_rec") != el::NO_TYPE {
+    if el_types::field_position(e, d.known_type, "{a.name}__closure_rec") != el::NO_TYPE {
       r += [a#index];
     }
   }
@@ -867,7 +867,7 @@ fn cascade_captures(e: el::El, t: integer) -> vector<integer> {
   for a in d.attributes {
     match el_types::base(a.typedef[0] ?? ir::TyVoid) {
       TyReference { n: _, dep } => {
-        if len(dep) > 0 && el_schema::field_position(e, d.known_type, a.name) != el::NO_TYPE {
+        if len(dep) > 0 && el_types::field_position(e, d.known_type, a.name) != el::NO_TYPE {
           r += [a#index];
         }
       },

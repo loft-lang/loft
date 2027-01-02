@@ -270,7 +270,7 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
         continue;
       }
       spelled = el_dispatch::type_var_spelling(el::def(e, tv2).name);
-      fnm = el_dispatch::original_name(tmpl.name);
+      fnm = el_type_text::original_name(tmpl.name);
       el::diag_error(e, -1, "`{fnm}` binds {spelled} to {el_dispatch::source_type_name(e, b0)} through `{vis_names[f0]!}` and to {el_dispatch::source_type_name(e, other)} through `{vis_names[pi2]!}` — a type variable is one type at a call; pass `{vis_names[pi2]!}` a value of the same type, or give the two parameters a variable each");
       return true;
     }
@@ -298,7 +298,7 @@ fn unnamed_vars(e: el::El, tmpl: ir::Definition, known: vector<integer>) -> vect
 // `@FR-G-Gen` — a call binds every variable of its generic: one that only a `null` stands at, or a lambda that
 // answers nothing else, is told by its name.
 fn names_no_type(e: el::El, g: integer, silent: vector<text>) {
-  el::diag_error(e, e.at, "`{el_dispatch::original_name(el::def(e, g).name)}` cannot tell what {silent.join(" and ")} is — no argument's type names it (a `null`, or a lambda that answers only `null`, names none)");
+  el::diag_error(e, e.at, "`{el_type_text::original_name(el::def(e, g).name)}` cannot tell what {silent.join(" and ")} is — no argument's type names it (a `null`, or a lambda that answers only `null`, names none)");
   e.reported_binding_clash = true;
 }
 
@@ -748,7 +748,7 @@ fn fn_result_boxes(e: el::El, t: ir::TypeT) -> boolean {
       TyTuple { elems: _ } => match el_types::base(el_types::box_fn_tuple_return(e, el_types::base(t))) {
         TyFunction { result: br } => match br {
           TyReference { n: btd } => {
-            if !e.first_pass && btd >= 0 && el::def(e, btd).known_type == el_schema::NO_TYPE {
+            if !e.first_pass && btd >= 0 && el::def(e, btd).known_type == el::NO_TYPE {
               el_schema::lay_out_late(e, btd);
             }
             true
@@ -846,11 +846,11 @@ fn tuples_laid_out(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::base(t) {
     TyTuple { elems } => {
       td = el_types::tuple_def_of(e, elems);
-      td >= 0 && el::def(e, td).known_type != el_schema::NO_TYPE
+      td >= 0 && el::def(e, td).known_type != el::NO_TYPE
     },
     TyVector { inner } => tuples_laid_out(e, inner),
     // (The record a call answers a tuple in is that tuple.)
-    TyReference { n } => !el_types::is_open_instance(e, n) || el::def(e, n).instance_of >= 0 || el::def(e, n).known_type != el_schema::NO_TYPE,
+    TyReference { n } => !el_types::is_open_instance(e, n) || el::def(e, n).instance_of >= 0 || el::def(e, n).known_type != el::NO_TYPE,
     _ => true
   }
 }
@@ -978,7 +978,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     gsd = match gst { TyReference { n: gn } => gn, TyEnum { n: gen } => gen, _ => -1 };
     gcd = match el_types::base(el_types::peel_link(el_types::base(t))) { TyReference { n: gc } => gc, TyEnum { n: gce } => gce, _ => -1 };
     if gsd >= 0 && gcd >= 0 && gsd != gcd && el_types::type_mentions(e, gst, h) {
-      if el::def(e, gcd).known_type == el_schema::NO_TYPE {
+      if el::def(e, gcd).known_type == el::NO_TYPE {
         el_schema::lay_out_late(e, gcd);
         el_schema::lay_out_late_enum(e, gcd);
       }
@@ -1286,7 +1286,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // row built elements of the placeholder's size (`@FR-H-Stride`).
   if !is_tv && !e.first_pass {
     for ci in el_schema::closed_instances(e, if origin >= 0 { origin } else { g }, left_hs, left_bounds) {
-      if el::def(e, ci.closed).known_type == el_schema::NO_TYPE {
+      if el::def(e, ci.closed).known_type == el::NO_TYPE {
         el_schema::lay_out_late(e, ci.closed);
         el_schema::lay_out_late_enum(e, ci.closed);
       }
@@ -2288,7 +2288,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         crec = el::def(e, ctx_d).closure_record;
         cvar = match el_ir::unspan(ops[0]!) { NdVar { n: cvn } => cvn, _ => -1 };
         cname = match el_ir::unspan(ops[1]!) { NdText { s: csn } => csn, _ => "" };
-        if cvar >= 0 && cname != "" && el::def(e, crec).known_type != el_schema::NO_TYPE {
+        if cvar >= 0 && cname != "" && el::def(e, crec).known_type != el::NO_TYPE {
           return el_ex_name::closure_capture_read(e, vars, crec, cvar, el_captured_slot::capture_slot(e, ctx_d, crec, cname), bl.result[0] ?? ir::TyVoid).code;
         }
       }
@@ -2308,7 +2308,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
         te_pos = if ctx_d >= 0 { ir::Position { ..el::def(e, ctx_d).position } } else { ir::Position { file: e.file, line: 1, pos: 1 } };
         tetd = el_types::tuple_def(e, [for tm in te_elems { el_types::without_deps(tm) }], te_pos);
-        if tetd >= 0 && el::def(e, tetd).known_type == el_schema::NO_TYPE {
+        if tetd >= 0 && el::def(e, tetd).known_type == el::NO_TYPE {
           el_schema::lay_out_late(e, tetd);
         }
         te_base = if len(ops) == 3 { match el_ir::unspan(ops[2]!) { NdInt { n: tbp } => tbp, _ => 0 } } else { 0 };
@@ -2419,7 +2419,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         tr_pos = if ctx_d >= 0 { ir::Position { ..el::def(e, ctx_d).position } } else { ir::Position { file: e.file, line: 1, pos: 1 } };
         trtd = if len(trelems) > 0 { el_types::tuple_def(e, [for tm in trelems { el_types::without_deps(tm) }], tr_pos) } else { -1 };
         if trtd >= 0 {
-          if el::def(e, trtd).known_type == el_schema::NO_TYPE {
+          if el::def(e, trtd).known_type == el::NO_TYPE {
             el_schema::lay_out_late(e, trtd);
           }
           saved_fp = e.first_pass;
@@ -2948,23 +2948,11 @@ pub fn text_instance_carried(e: el::El, g: integer, tmpl: ir::Definition, f: ir:
   ""
 }
 
-pub fn has_return(n: ir::Node) -> boolean {
-  if n is NdReturn {
-    return true;
-  }
-  for c in el_ir::children(n) {
-    if has_return(c) {
-      return true;
-    }
-  }
-  false
-}
-
 // A record instance whose body has no `return` and whose tail is a non-projection call (`a + b`)
 // or an owned non-argument local (`r = z; for e in v { r = r + e; }; r`) owns its result as built
 // (`Own::Owned`, `adopts_fresh` = 1): `derive_monomorph_return_deps` adds no borrow.
 fn fresh_record_tail(e: el::El, f: ir::Function, code: ir::Node, tail: ir::Node) -> boolean {
-  if has_return(code) {
+  if el_ir::has_return(code) {
     return false;
   }
   match tail {

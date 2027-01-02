@@ -24,7 +24,6 @@ use el_schema;
 use el_convert;
 use el_length;
 use el_definitions;
-use el_dispatch;
 use own;
 use borrow_reach;
 use el_ex_place_record;
@@ -54,6 +53,7 @@ use el_ex_substitute;
 use el_ex_slot;
 use el_ex_literal;
 use el_expr::*;
+use el_type_text;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -1228,8 +1228,8 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   if el::def(e, d).closure_record >= 0 && el::def(e, d).closure_record != el::NONE {
     rd = el::def(e, d).closure_record;
   }
-  kt = if rd < 0 { el_schema::NO_TYPE } else { el::def(e, rd).known_type };
-  if kt == el_schema::NO_TYPE {
+  kt = if rd < 0 { el::NO_TYPE } else { el::def(e, rd).known_type };
+  if kt == el::NO_TYPE {
     if el::def(e, d).def_type == el::DT_GENERIC && rd >= 0 {
       rt_t = ir::TyReference { n: rd, dep: [] };
       wt = if reuse_w >= 0 { reuse_w } else { el_vars::create_unique(vars, "__clos", rt_t) };
@@ -2804,7 +2804,7 @@ pub fn null_local_slot(e: el::El, vars: el_vars::Vars, v_nr: integer) -> vector<
         return [];
       }
       kt = el_schema::keyed_type(e, el_types::without_deps(base));
-      if kt < 0 || kt == el_schema::NO_TYPE {
+      if kt < 0 || kt == el::NO_TYPE {
         return [];
       }
       return [el_ir::v_if(v_null, ir::NdInsert { items: [
@@ -3457,7 +3457,7 @@ pub fn check_closure_keeps(e: el::El) {
     if keeps.contains(skey) && site.callee >= 0 && site.callee < len(e.b.data.definitions) {
       cdef = el::def(e, site.callee);
       if site.arg >= 0 && site.arg < len(cdef.attributes) {
-        callee_nm = el_dispatch::original_name(cdef.name);
+        callee_nm = el_type_text::original_name(cdef.name);
         param_nm = cdef.attributes[site.arg]!.name;
         diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee_nm}' as '{param_nm}': '{callee_nm}' keeps it in a collection, a struct field or a stored tuple, which holds a plain function — pass a function that captures nothing and reads its state from a struct field, or build the closure where it is stored", site.pos.file, site.pos.line, site.pos.pos);
       }
