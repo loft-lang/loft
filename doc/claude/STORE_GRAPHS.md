@@ -55,6 +55,10 @@ most of them — an unknown local draws no finding, so this too only drops findi
   gets the buffer's store back only through the answer (`@FR-O-Buffer`, loft#2727).  The <!-- doc-lint: ok -->
   joined records read every store a buffer holds as handed back (`exit`), so this one is
   judged per graph only (`LOFT_RECORDS_NO_BUFFER_LEFT=1` judges none);
+- a store still live at an exit that only a displaced closure record holds (`___oldrec_N`) is a `leak`: another
+  write of the field took that record's place, so the struct's cascade does not reach it, and the
+  joined records read it as ended there (`@FR-L-CapOwn`, `shape_displaced_left`;
+  `LOFT_RECORDS_NO_DISPLACED_LEFT=1` judges none).  Guard: `H-Drop/3803-…`;
 - an exit reads the store each `&` parameter names: the name is the caller's binding, so a
   store this frame freed there is read by the caller after its end (`@FR-B-Ref-Write`).  A
   plain `u = w` re-pointing a `&` parameter at a local, which the frame then frees, is the

@@ -251,7 +251,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_state::Ops, vw: scope_view_walk:
   }
   s.capture_build_backing = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, function, orig_code, s.views_to_materialise);
   s.capture_build_backing.stays_beside_a_leaver = scope_capture_leave::stays_beside_a_leaver(s, b, function, s.capture_build_backing, orig_code);
-  kept = scope_displaced_owner::kept_by_the_frame(b, function, orig_code);
+  kept = scope_displaced_owner::kept_by_the_frame(b, function, orig_code, ops.at_build);
   s.capture_build_backing.named_when_displaced = kept.named;
   s.capture_build_backing.handed_at_rebind = kept.handed_late;
   for lent in scope_closure_keep::captures_lent_to_a_call(b, function, orig_code) {
@@ -264,7 +264,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_state::Ops, vw: scope_view_walk:
       _ => {}
     }
   }
-  ops.frames += [scope_state::FrameRecords { d_nr: d_nr, stays_beside: s.capture_build_backing.stays_beside_a_leaver, borrowing: borrowing, handed_late: kept.handed_late }];
+  ops.frames += [scope_state::FrameRecords { d_nr: d_nr, stays_beside: s.capture_build_backing.stays_beside_a_leaver, borrowing: borrowing, handed_late: kept.handed_late, let_go: kept.let_go, at_build: ops.at_build }];
   if env_variable("LOFT_TRACE_CAPTURE_BUILDS") != null && scope_capture_builds::builds_closures(function) {
     t = scope_capture_builds::trace(b.data.definitions[d_nr]!.name, s.capture_build_backing);
     eprintln("{t}");
@@ -1869,6 +1869,12 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_state::Ops, d_nr: integer, borrowed:
   // The views the scope pass copied, as it settled them: the walk over the settled body would count
   // the releases it holds by now as disturbances too.
   mat = [for v in f.variables { if v.materialised { v#index } else { -1 } }];
+  ops.at_build = [];
+  for fr in ops.frames {
+    if fr.d_nr == d_nr {
+      ops.at_build = fr.at_build;
+    }
+  }
   s = new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
   builds = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, f, code, mat);
   // The body has its releases by now; which record borrows was settled before them.

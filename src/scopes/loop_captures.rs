@@ -95,6 +95,8 @@ struct Plan {
     /// a named value would be shared: each is a value of its own from its bind on, as that is.
     owned: Vec<u16>,
     refused: Vec<(u32, u16, u16, Why)>,
+    /// The record types, each with a local that the one closure over it takes at its build.
+    at_build: Vec<(u32, u16)>,
 }
 
 impl Plan {
@@ -126,6 +128,9 @@ pub(super) fn own_copy_per_build(
     let plan = plan(code, vars, data, database, disturbed);
     for &x in &plan.owned {
         own_from_bind(x, code, vars, data);
+    }
+    for &(record, x) in &plan.at_build {
+        vars.take_at_build(record, x);
     }
     if plan.copies.is_empty() && plan.unread.is_empty() {
         return;
@@ -334,7 +339,22 @@ fn plan(
                 displaced.mixed.contains(&(b.record, x))
             }
     };
-    let none = displaced.mixed.is_empty() && displaced.outlived.is_empty();
+    // Closures that one record type serves, over one value, in the fields of two structs: which of
+    // them is the last to hold it no write of either field tells.  Each takes a copy or none does.
+    let shared_record = |b: &Build| match vars.tp(b.record).base() {
+        Type::Reference(r, _) if b.field && data.def(*r).is_union_record() => Some(*r),
+        _ => None,
+    };
+    let over = |b: &Build, x: u16| shared_record(b).filter(|_| b.captures.iter().any(|c| c.1 == x));
+    let apart = |b: &Build, x: u16| {
+        let elsewhere = |o: &Build| !same_field(b.place.as_ref(), o.place.as_ref(), data);
+        displaced.replaced.contains(&x)
+            && over(b, x).is_some()
+            && (builds.iter()).any(|o| over(o, x) == over(b, x) && elsewhere(o))
+    };
+    let none = displaced.mixed.is_empty()
+        && displaced.outlived.is_empty()
+        && displaced.replaced.is_empty();
     if parts.is_empty() && none && builds.iter().all(|b| b.at.loops.is_empty()) {
         return plan;
     }
@@ -443,18 +463,44 @@ fn plan(
             plan.unread.insert(b.node, left_out.clone());
         }
         for &(_, x) in &b.captures {
+            if apart(b, x) {
+                let mut held = builds.iter().filter(|o| over(o, x).is_some());
+                if held.all(|o| copyable(o, x)) {
+                    plan.copies.entry(b.node).or_default().push(x);
+                    continue;
+                }
+                plan.at_build.push((*record, x));
+            }
             if unsettled(b, x) {
                 plan.copies.entry(b.node).or_default().push(x);
                 continue;
             }
             // (`@C219` keeps the closure's own writes with the closure: no copy either.)
-            if displaced.unsettled(data, vars, b.record, x)
-                && matches!(refused(code, b, x, &builds, vars, data), Some(Why::Written))
-            {
-                let field = (b.place.as_ref()).and_then(|p| place_name(p, vars, data, database));
-                let why = Why::SomePaths(field.map(|f| f.0));
-                plan.refused.push((b.at.line, u16::MAX, x, why));
-                continue;
+            let reads = |o: &&Build| o.captures.iter().any(|c| c.1 == x);
+            let united = data.def(*record).is_union_record();
+            let single = !b.at.loops.is_empty() || builds.iter().filter(reads).count() == 1;
+            let only_the_run_knows = !apart(b, x)
+                && displaced.unsettled(data, vars, b.record, x)
+                && match refused(code, b, x, &builds, vars, data) {
+                    Some(Why::Written) => true,
+                    // (A `drop` is named ahead of a write.)
+                    Some(Why::Drops) => {
+                        united && !single && written(code, b, x, &builds, vars, data)
+                    }
+                    _ => false,
+                };
+            if only_the_run_knows {
+                // In the record that the closures of one field share, the only one over `x` takes
+                // what it reads for good, and so do several that a loop makes.
+                if united && single {
+                    plan.at_build.push((*record, x));
+                } else {
+                    let place =
+                        (b.place.as_ref()).and_then(|p| place_name(p, vars, data, database));
+                    let why = Why::SomePaths(place.map(|f| f.0));
+                    plan.refused.push((b.at.line, u16::MAX, x, why));
+                    continue;
+                }
             }
             let part = nameless(x).is_some();
             let twin = twin(x);
@@ -553,6 +599,18 @@ fn refused(
     if data.type_owns_droppable_anywhere(vars.tp(x)) {
         return Some(Why::Drops);
     }
+    written(code, b, x, builds, vars, data).then_some(Why::Written)
+}
+
+/// Is `x`'s store written by a closure, or after `b`?
+fn written(
+    code: &Value,
+    b: &Build,
+    x: u16,
+    builds: &[Build],
+    vars: &Function,
+    data: &Data,
+) -> bool {
     let same = one_store(x, vars);
     let by_closure = builds.iter().any(|o| {
         o.captures
@@ -566,7 +624,7 @@ fn refused(
             .iter()
             .any(|w| same.contains(w))
     });
-    (by_closure || by_frame).then_some(Why::Written)
+    by_closure || by_frame
 }
 
 /// The locals that may name `x`'s store or a place in it.
@@ -722,6 +780,20 @@ fn place_name(
             Some((field, data.attr_type(*r, a).clone()))
         }
         _ => None,
+    }
+}
+
+/// Is `a` the field `b`: of one local, through the same fields?  An element is a place of the run.
+fn same_field(a: Option<&Value>, b: Option<&Value>, data: &Data) -> bool {
+    match (a.map(Value::unspan), b.map(Value::unspan)) {
+        (Some(Value::Var(a)), Some(Value::Var(b))) => a == b,
+        (Some(Value::Call(d, a)), Some(Value::Call(e, b))) => {
+            d == e
+                && data.def(*d).name() == "OpGetField"
+                && a.get(1).map(Value::unspan) == b.get(1).map(Value::unspan)
+                && same_field(a.first(), b.first(), data)
+        }
+        _ => false,
     }
 }
 

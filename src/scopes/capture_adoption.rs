@@ -323,6 +323,7 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
                 handed,
                 took: super::pass_handover::taken_by(&code, vars, data),
                 owns: super::displaced_owner::released_with_record(data, vars, &code, database),
+                ends: super::displaced_owner::released_behind_the_block(data, vars, &code),
             };
             patch_statement_lists(&mut code, &mut |list| {
                 ops.patch(list, data, vars, database, &plain, &own);
@@ -353,6 +354,8 @@ struct OwnBuilds {
     took: HashMap<u16, Vec<(u16, u16)>>,
     /// loft#3736 — the owner slots that end with each record (`displaced_owner`).
     owns: HashMap<u16, Vec<(i32, Type)>>,
+    /// The capture slots that end with a record, by the displaced record's local and the record's.
+    ends: HashMap<(u16, u16), Vec<(i32, Type)>>,
 }
 
 impl ReleaseOps {
@@ -523,6 +526,8 @@ impl ReleaseOps {
                     own.took.get(&w),
                     data,
                 );
+                let behind = own.ends.get(&(t, w)).map_or(&[][..], Vec::as_slice);
+                let emptied = super::displaced_owner::end_captures(t, behind, emptied, data);
                 let ends = own.owns.get(&w).map_or(&[][..], Vec::as_slice);
                 v_if(
                     Value::Call(self.eq_ref, vec![Value::Var(t), Value::Var(w)]),
@@ -2798,6 +2803,25 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
         .collect()
 }
 
+/// `@FR-L-CapOwn` — the `(record local, capture)` pairs of the structs that stay in the frame whose
+/// local still holds the captured value when the struct ends ("whichever outlives the other").
+pub(super) fn outlives_its_host(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> HashSet<(u16, u16)> {
+    let mut out = HashSet::default();
+    if crate::keys::stayer_witness_off() {
+        return out;
+    }
+    for b in field_host_builds(data, function, code) {
+        if !b.leaves {
+            out.extend(b.outlived_by.iter().map(|&c| (b.record_local, c)));
+        }
+    }
+    out
+}
+
 /// `@FR-L-CapOwn` — the closure-record locals of the frame that `code` gives a value.  A literal
 /// the parser reads twice leaves the record local of its first reading behind: no closure is ever
 /// in it, so it says nothing about where the closures of its type live.
@@ -4074,6 +4098,12 @@ pub(super) fn record_adopts_capture(
     record: u32,
     a: usize,
 ) -> bool {
+    // loft#3803 — a copy made for the build has no other owner, whatever the local it copies holds.
+    if !crate::keys::shared_owner_slots_off()
+        && super::capture_builds::captures_only_copies(data, function, builds, record, a)
+    {
+        return true;
+    }
     // loft#2885 — a record built in a fn field of a struct this frame hands to a call: the
     // callee may write the field again and release this record while the frame still names
     // what it captured, so the record does not outlive the capture's owner and borrows —
@@ -4184,6 +4214,7 @@ pub(super) fn record_adopts_capture(
     // local here), which the frame hands over as it does for any capture; everything else the
     // record owns arrives through the owner slot (`owner_slot_takes`).
     if function.owner_witness(v).is_some()
+        && !function.taken_at_build(record, v)
         && data.attr(record, &format!("{}__own", data.attr_name(record, a))) != usize::MAX
     {
         return builds

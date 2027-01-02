@@ -3098,7 +3098,22 @@ impl Run<'_> {
                 });
             }
         }
+        let text_or_scalar = |tp: &crate::data::Type| {
+            crate::data::is_scalar(tp)
+                || matches!(
+                    tp.base(),
+                    crate::data::Type::Text(_) | crate::data::Type::Void
+                )
+        };
+        let def = self.data.def(self.d_nr);
+        let vars = &self.data.body(self.d_nr).variables;
+        let hold: Vec<u16> = std::iter::once(RESULT)
+            .filter(|_| !text_or_scalar(def.returned()))
+            .chain((params.iter().copied()).filter(|p| !text_or_scalar(vars.tp(*p))))
+            .collect();
         self.shapes_map(st, |run, g| {
+            let heap = || hold.iter().map(|p| g.get(*p));
+            let sure = !heap().any(|t| t == Tgt::Unknown) && !g.reaches_unknown(heap());
             let roots: Vec<Tgt> = std::iter::once(g.get(RESULT))
                 .chain(g.args.values().copied())
                 .chain(params.iter().map(|p| g.get(*p)))
@@ -3113,10 +3128,46 @@ impl Run<'_> {
                     } else {
                         run.shape.exit_live.insert(site);
                     }
+                    if sure {
+                        run.shape_displaced_left(&g, n);
+                    }
                 }
             }
             vec![g]
         });
+    }
+
+    /// `@FR-L-CapOwn` at an exit: a store held by nothing but a closure record that another write of
+    /// its field displaced (`___oldrec_N`, loft#3803).  The cascade of the struct does not reach that
+    /// record, and the joined records, which know the record local alone, read the store as ended by
+    /// it.  `LOFT_RECORDS_NO_DISPLACED_LEFT=1` leaves it unjudged.
+    fn shape_displaced_left(&mut self, g: &Graph, n: u16) {
+        if g.nodes[n as usize].freed != LIVE
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DISPLACED_LEFT").is_some())
+        {
+            return;
+        }
+        let here = Tgt::Node(n);
+        // (A name of the store, or a record that is in a field still, has its own release.)
+        let mut holders = (0..g.nodes.len())
+            .filter(|&m| g.nodes[m].freed != FREED && g.nodes[m].slots.values().any(|s| *s == here))
+            .peekable();
+        let displaced = holders.peek().is_some()
+            && !g.names.values().any(|t| *t == here)
+            && holders.all(|m| {
+                let names = |(v, t): (&u16, &Tgt)| {
+                    matches!(t, Tgt::Node(k) if *k as usize == m)
+                        && self.var_name(*v).starts_with("___oldrec_")
+                };
+                g.names.iter().any(names)
+            });
+        if displaced {
+            let what = self.label(g, Tgt::Node(n));
+            self.shape_find(
+                "leak",
+                format!("{what} is live at the exit, held by a closure that another one replaced"),
+            );
+        }
     }
 
     /// The nodes of `g` that are this frame's stores (a site, no parameter) and may be live.

@@ -389,7 +389,16 @@ of a closure holds when another closure is written over it, and lets the closure
 gets another value (`src/scopes/displaced_owner.rs`).  The program then leaks a store per replaced closure, or frees one
 twice.  Guard: `L-CapOwn/3736-a-closure-written-over-in-a-field-lets-go-of-what-it-captured.loft`.
 
-**`LOFT_NO_OWNER_SLOT_BESIDE=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves a captured struct with the frame
-where the closure's record has no owner slot for it, as the record of a field that closures of two functions fill
-(`src/scopes/displaced_owner.rs`).  The frame and the next closure then both release the struct.  Guard:
+**`LOFT_NO_SHARED_OWNER_SLOTS=1`** (`@FR-L-CapOwn`, the parser and the scope pass, BOTH backends) gives the record that the
+closures of one struct field share no owner slots (`Parser::add_capture_owner_slots`), and takes what a closure owns from
+the local it copied, with or without a slot for it.  Two closures over one struct, written one after the other, then free it
+twice.  Guards: `L-CapOwn/3803-each-closure-written-into-a-field-lets-go-of-what-it-captured.loft`,
 `L-CapOwn/3736b-a-field-that-closures-of-two-functions-fill-releases-once.loft`.
+
+**`LOFT_NO_BLOCK_END_RELEASE=1`** (`@FR-L-CapOwn`, `@FR-H-Drop`, the scope pass, BOTH backends) leaves behind what a closure
+took over at the end of a local's block when a later write of the field displaces it (`src/scopes/displaced_owner.rs`).
+Guard: `H-Drop/3803-a-hook-runs-for-each-struct-that-the-closures-of-one-field-held.loft`.
+
+**`LOFT_NO_STAYER_WITNESS=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) lets a closure in a struct that ends before the
+captured local take the local's store, which the closure only borrows (`src/scopes/scan.rs`).  The program then leaks it.
+Guard: the same cell as `LOFT_NO_SHARED_OWNER_SLOTS`.

@@ -2869,14 +2869,59 @@ pub fn shapes_return(r: Run, st: State, named: integer) {
   shapes_finish(r, st, out);
 }
 
+fn text_or_scalar(t: ir::TypeT) -> boolean {
+  is_scalar_tp(t) || binds::base(t) is TyText
+}
+
+// `@FR-L-CapOwn` at an exit: a store held by nothing but a closure record that another write of its field
+// displaced (`___oldrec_N`, loft#3803).  The cascade of the struct does not reach that record, and the
+// joined records, which know the record local alone, read the store as ended by it.
+// `LOFT_RECORDS_NO_DISPLACED_LEFT=1` leaves it unjudged.
+fn shape_displaced_left(r: Run, g: Graph, n: integer) {
+  if g.nodes[n]!.freed != ND_LIVE || env_on("LOFT_RECORDS_NO_DISPLACED_LEFT") {
+    return;
+  }
+  // (A name of the store, or a record that is in a field still, has its own release.)
+  displaced = false;
+  for e in g.names {
+    if e.tgt == n {
+      return;
+    }
+  }
+  for nd in g.nodes {
+    if nd.freed == ND_FREED || len([for s in nd.slots if s.tgt == n { 1 }]) == 0 {
+      continue;
+    }
+    if len([for e in g.names if e.tgt == nd#index && var_name(r, e.v).starts_with("___oldrec_") { 1 }]) == 0 {
+      return;
+    }
+    displaced = true;
+  }
+  if displaced {
+    shape_find(r, "leak", "{label_tgt(r, g, n)} is live at the exit, held by a closure that another one replaced");
+  }
+}
+
 pub fn shapes_exit(r: Run, st: State) {
   if st.shapes.mode != SHAPES_SET {
     return;
   }
   shapes_operands_left(r, st, []);
   out: vector<Graph> = [];
+  // What can hold a store: the answer and the parameters, without the numbers and texts.
+  hold: vector<integer> = [];
+  if !text_or_scalar(r.b.data.definitions[r.d_nr]!.returned[0] ?? ir::TyVoid) {
+    hold += [RESULT_VAR];
+  }
+  for p in r.params {
+    if !text_or_scalar(r.b.data.bodies[r.d_nr]!.variables.variables[p]!.type_def[0] ?? ir::TyVoid) {
+      hold += [p];
+    }
+  }
   for g0 in st.shapes.gs {
     g = clone_graph(g0);
+    heap = [for p in hold { g_get(g, p) }];
+    sure = len([for t in heap if t == TGT_UNKNOWN { 1 }]) == 0 && !g_reaches_unknown(g, heap);
     roots: vector<integer> = [g_get(g, RESULT_VAR)];
     for e in g.args {
       roots += [e.tgt];
@@ -2893,6 +2938,9 @@ pub fn shapes_exit(r: Run, st: State) {
           r.shape.exit_unsure = iset_add(r.shape.exit_unsure, site);
         } else {
           r.shape.exit_live = iset_add(r.shape.exit_live, site);
+        }
+        if sure {
+          shape_displaced_left(r, g, n);
         }
       }
     }

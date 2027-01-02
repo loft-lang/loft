@@ -25,7 +25,7 @@ use scope_capture_life;
 pub fn no_capture_builds() -> scope_state::CaptureBuilds {
   scope_state::CaptureBuilds {
     backing: [], backings_at_builds: [], built_backing: [], join_bound_builds: [], reassigned_after_build: [],
-    rebuilt_in_loop: [], records_built_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], never_built: [], stays_beside_a_leaver: [], named_when_displaced: [], handed_at_rebind: [], branch_shared: [], assigned: [],
+    rebuilt_in_loop: [], records_built_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], never_built: [], stays_beside_a_leaver: [], named_when_displaced: [], handed_at_rebind: [], taken_at_build: [], outlives_its_host: [], branch_shared: [], assigned: [],
     built_conditionally: [], adopted: [], relayed: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], branch_bound: [], exit_hands: [], pass_hosts: []
   }
 }
@@ -129,11 +129,12 @@ fn took_a_namesake(f: ir::Function, builds: scope_state::CaptureBuilds, w: integ
 
 // Does a closure record this frame builds carry an owner slot for local `v`, so `v`'s ownership
 // moves to that slot and the capture slot beside it only borrows (`@FR-L-CapOwn`, loft#2131)?
-pub fn has_owner_slot(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+// None where its record takes the value at the build (`at_build`).
+pub fn has_owner_slot(b: ir::Bundle, f: ir::Function, v: integer, at_build: vector<integer>) -> boolean {
   for w in 0..scope_fn::count(f) {
     if scope_capture_life::is_record_local(f, w) {
       rec = scope_capture_life::reference_def(f, w);
-      if rec >= 0 && ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") && scope_capture_life::local_slot(b, f, rec, v, "__own") >= 0 {
+      if rec >= 0 && !scope_fn::has(at_build, rec * 65536 + v) && ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") && scope_capture_life::local_slot(b, f, rec, v, "__own") >= 0 {
         return true;
       }
     }
@@ -1053,6 +1054,7 @@ pub fn capture_build_backings(s: scope_state::Scopes, b: ir::Bundle, set_dbref: 
   if !builds_closures(f) {
     return out;
   }
+  out.taken_at_build = s.ops.at_build;
   builds_records = false;
   for w in 0..scope_fn::count(f) {
     if scope_capture_life::is_record_local(f, w) {
@@ -1076,6 +1078,9 @@ pub fn capture_build_backings(s: scope_state::Scopes, b: ir::Bundle, set_dbref: 
   captures_rebound_in_a_loop(code, set_dbref, fn_closure, out.rebound_in_loop);
   out.pass_confined = scope_closure_keep::pass_confined_records(b, f, code);
   out.handed_host = scope_closure_keep::handed_host_records(s.ops, b, f, code);
+  if len(out.handed_host) > 0 {
+    out.outlives_its_host = scope_capture_life::outlives_its_host(s.ops, b, f, code);
+  }
   if builds_records {
     out.never_built = never_built_records(s.ops, b, f, code);
   }

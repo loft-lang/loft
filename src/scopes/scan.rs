@@ -153,11 +153,18 @@ impl Scopes<'_> {
         Some((own, OwnerHolders { witness, temps }))
     }
 
-    /// `@FR-L-CapOwn` — do all records over capture `c` borrow it, so that its store stays with the
-    /// local's witness, which the frame releases?  A local given another value later is not one of
-    /// these: the witness would end a store that a record still reads.
-    fn witness_keeps_the_store(&self, function: &Function, data: &Data, c: u16) -> bool {
+    /// `@FR-L-CapOwn` — does the record in `rec` borrow capture `c`, so that its store stays with the
+    /// local's witness, which the frame releases?  So where the record ends with a struct that stays
+    /// in the frame, and the local outlives that with the captured value; and where all records over
+    /// `c` borrow it, unless the local is given another value later: the witness would end a store
+    /// that a record still reads.
+    fn witness_keeps_the_store(&self, function: &Function, data: &Data, rec: u16, c: u16) -> bool {
         let builds = &self.capture_build_backing;
+        if matches!(function.tp(rec).base(), Type::Reference(r, _) if builds.handed_host.contains(r))
+            && builds.outlives_its_host.contains(&(rec, c))
+        {
+            return true;
+        }
         !builds.reassigned_after_build.contains(&c)
             && !builds.rebound_in_loop.contains(&c)
             && super::capture_adoption::shared_slot_keeps_frame_release(
@@ -1201,7 +1208,7 @@ impl Scopes<'_> {
                     // A record that only borrows the capture leaves the store with the witness.
                     && !matches!(function.tp(*rec).base(), Type::Reference(r, _)
                         if self.capture_build_backing.stays_beside_a_leaver.contains(&(*r, *c)))
-                    && !self.witness_keeps_the_store(function, data, *c)
+                    && !self.witness_keeps_the_store(function, data, *rec, *c)
                     && !self.capture_build_backing.named_when_displaced.contains(&(*rec, *c))
                 {
                     let (mut ops, ls, postamble) = self.scan_args(args, function, data, *d_nr);

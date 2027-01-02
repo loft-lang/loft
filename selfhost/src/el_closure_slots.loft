@@ -108,6 +108,23 @@ pub fn merge_closure_slots(e: el::El, into: integer, attrs: vector<ir::Attribute
   placed
 }
 
+// The owner slot of lambda `lam`'s capture `name`, of type `tp`, in the union record `united`: beside the
+// capture's slot there.
+pub fn unite_owner_slot(e: el::El, united: integer, lam: integer, name: text, tp: ir::TypeT) {
+  frame = el::lambda_frame(e, lam);
+  by_lambda = "{name}__{lam}";
+  framed = "f{frame}__{name}";
+  slot = if el_types::attr_nr(el::def(e, united), by_lambda) >= 0 { by_lambda } else if el_types::attr_nr(el::def(e, united), framed) >= 0 { framed } else { name };
+  own = "{slot}__own";
+  if el_types::attr_nr(el::def(e, united), own) >= 0 {
+    return;
+  }
+  e.union_slot_frames += [el::SlotFrame { rec: united, slot: own, frame: frame }];
+  o = el::attribute(own, tp);
+  o.hidden = true;
+  e.b.data.definitions[united].attributes += [o];
+}
+
 // `unite_field_closure_records` (loft#1874): lambda `b` takes the closure record lambda `a`
 // shares with any other lambda written into the same fn field, grown by `b`'s captures (by
 // name).  The first union gets a record of its own, `__closure_0u_<a's record>`, so neither

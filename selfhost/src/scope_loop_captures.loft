@@ -26,6 +26,7 @@ use lower;
 use scope_fn;
 use scope_call_writes;
 use scope_capture_builds;
+use scope_capture_life;
 use scope_closure_keep;
 use scope_kept_closure;
 use scope_wrapper_chains;
@@ -72,7 +73,14 @@ struct Copies { at: integer, xs: vector<integer>, confined: boolean }
 // `unread`: the captures a build leaves out, its closure reading nothing that lies in them.
 // `owned`: the parts of a nameless value that a closure shares with a write, and the keyed ones,
 // where a named value would be shared: each is a value of its own from its bind on, as that is.
-struct Plan { copies: vector<Copies>, unread: vector<Copies>, owned: vector<integer>, refused: vector<Refused> }
+struct Plan {
+  copies: vector<Copies>,
+  unread: vector<Copies>,
+  owned: vector<integer>,
+  refused: vector<Refused>,
+  // `record type * 65536 + local`: the one closure over the local takes it at its build.
+  at_build: vector<integer>
+}
 
 struct Placed { build: integer, copied: vector<integer> }
 struct Named { x: integer, c: integer }
@@ -84,9 +92,13 @@ fn off() -> boolean {
   env_variable("LOFT_NO_LOOP_CAPTURE_COPY") != null || env_variable("LOFT_NO_KEPT_CAPTURE_WITNESS") != null || env_variable("LOFT_NO_OWNER_WITNESS") != null
 }
 
-// Give each closure built in a loop a copy of the outer values it captures.
-pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWCache, d_nr: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> ir::Node {
+// Give each closure built in a loop a copy of the outer values it captures.  To `at_build`: the values a
+// record takes at its build, though it has an owner slot.
+pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWCache, d_nr: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, at_build: vector<integer>) -> ir::Node {
   p = plan(b, code, f, vw, d_nr, cw_done, cw_mask);
+  for taken in p.at_build {
+    at_build += [taken];
+  }
   body = code;
   for x in p.owned {
     body = own_from_bind(b, x, body, f);
@@ -181,7 +193,7 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
 
 // Read what the builds of `code` do with the values from outside their pass.
 fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWCache, d_nr: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> Plan {
-  p = Plan { copies: [], unread: [], owned: [], refused: [] };
+  p = Plan { copies: [], unread: [], owned: [], refused: [], at_build: [] };
   if off() || !any_record(f) {
     return p;
   }
@@ -193,7 +205,7 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   // path and another value on another: who ends the value is a fact of the run.  The same holds where
   // two closures in fields read one value that the local then leaves.
   displaced = scope_displaced_owner::displaced_while_named(b, f, code);
-  if !parted && len(displaced.mixed) == 0 && len(displaced.outlived) == 0 && len([for m in w.builds if len(m.loops) > 0 { 1 }]) == 0 {
+  if !parted && len(displaced.mixed) == 0 && len(displaced.outlived) == 0 && len(displaced.replaced) == 0 && len([for m in w.builds if len(m.loops) > 0 { 1 }]) == 0 {
     return p;
   }
   body = scope_kept_closure::read_body(b, code);
@@ -238,6 +250,14 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
     }
     xs: vector<integer> = [];
     for x in m.captures {
+      parted_hosts = apart(b, f, w, displaced, m, x);
+      if parted_hosts {
+        if len([for o in w.builds if over(b, f, o, x) >= 0 && (scope_fn::is_argument(f, x) || refused(b, code, o#index, x, w, f, cw_done, cw_mask) != "") { 1 }]) == 0 {
+          xs += [x];
+          continue;
+        }
+        p.at_build += [record * 65536 + x];
+      }
       held = outlived(displaced, m, x);
       unsettled = (held || scope_fn::has(displaced.mixed, m.record * 65536 + x)) && !scope_fn::is_argument(f, x) && refused(b, code, m#index, x, w, f, cw_done, cw_mask) == "";
       // (Of the closures that hold one value in fields, each takes a copy or none does.)
@@ -254,9 +274,18 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
         continue;
       }
       // (`@C219` keeps the closure's own writes with the closure: no copy either.)
-      if scope_displaced_owner::unsettled(b, f, displaced, m.record, x) && refused(b, code, m#index, x, w, f, cw_done, cw_mask) == "written" {
-        p.refused += [Refused { line: m.line, own: -1, x: x, why: "some paths", field: place_name(b, f, m.place[0] ?? ir::NdNull).name }];
-        continue;
+      if !parted_hosts && scope_displaced_owner::unsettled(b, f, displaced, m.record, x) {
+        united = scope_displaced_owner::is_union_record(b, record);
+        single = len(m.loops) > 0 || len([for o in w.builds if scope_fn::has(o.captures, x) { 1 }]) == 1;
+        why_not = refused(b, code, m#index, x, w, f, cw_done, cw_mask);
+        // In the record that the closures of one field share, the only one over `x` takes what it reads
+        // for good, and so do several that a loop makes.  (A `drop` is named ahead of a write.)
+        if why_not == "written" && united && single {
+          p.at_build += [record * 65536 + x];
+        } else if why_not == "written" || (why_not == "drops" && united && !single && written(b, code, m#index, x, w, f, cw_done, cw_mask)) {
+          p.refused += [Refused { line: m.line, own: -1, x: x, why: "some paths", field: place_name(b, f, m.place[0] ?? ir::NdNull).name }];
+          continue;
+        }
       }
       part = kinds[x#index]! != 0;
       own = kept && own_of_pass(w, m, x, f, lifted);
@@ -296,6 +325,42 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
     }
   }
   p
+}
+
+// The record type that several closures share, of a closure in a field that captures `x`; -1 for none.
+fn over(b: ir::Bundle, f: ir::Function, m: Build, x: integer) -> integer {
+  r = scope_capture_life::reference_def(f, m.record);
+  if m.field && r >= 0 && scope_displaced_owner::is_union_record(b, r) && scope_fn::has(m.captures, x) { r } else { -1 }
+}
+
+// Closures that one record type serves, over one value, in the fields of two structs: which of them is the
+// last to hold it no write of either field tells.  Each takes a copy or none does.
+fn apart(b: ir::Bundle, f: ir::Function, w: Walked, displaced: scope_displaced_owner::Displaced, m: Build, x: integer) -> boolean {
+  r = over(b, f, m, x);
+  if r < 0 || !scope_fn::has(displaced.replaced, x) {
+    return false;
+  }
+  for o in w.builds {
+    if over(b, f, o, x) == r && !same_field(b, m.place[0] ?? ir::NdNull, o.place[0] ?? ir::NdNull) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `a` the field `c`: of one local, through the same fields?  An element is a place of the run.
+fn same_field(b: ir::Bundle, a: ir::Node, c: ir::Node) -> boolean {
+  va = ir_pass_tree::var_of(a);
+  if va != null {
+    return va == ir_pass_tree::var_of(c);
+  }
+  match scope_fn::unspan(a) {
+    NdCall { def_nr: d, args: xs } => match scope_fn::unspan(c) {
+      NdCall { def_nr: e, args: ys } => d == e && d == scope_fn::def_nr(b, "OpGetField") && len(xs) > 1 && len(ys) > 1 && (ir_pass_tree::int_of(xs[1]!) ?? -1) == (ir_pass_tree::int_of(ys[1]!) ?? -2) && same_field(b, xs[0]!, ys[0]!),
+      _ => false
+    },
+    _ => false
+  }
 }
 
 fn outlived(displaced: scope_displaced_owner::Displaced, m: Build, x: integer) -> boolean {
@@ -411,7 +476,7 @@ fn has_a_plan(b: ir::Bundle, code: ir::Node, f: ir::Function) -> boolean {
     return true;
   }
   displaced = scope_displaced_owner::displaced_while_named(b, f, code);
-  if len(displaced.mixed) > 0 || len(displaced.outlived) > 0 {
+  if len(displaced.mixed) > 0 || len(displaced.outlived) > 0 || len(displaced.replaced) > 0 {
     return true;
   }
   parts = if len(w.builds) > 0 { scope_nameless_parts::parts_of_nameless(b, code, f) } else { [] };
@@ -528,11 +593,16 @@ fn refused(b: ir::Bundle, code: ir::Node, at: integer, x: integer, w: Walked, f:
   if type_hooks::owns_droppable(b, scope_fn::tp(f, x)) {
     return "drops";
   }
+  if written(b, code, at, x, w, f, cw_done, cw_mask) { "written" } else { "" }
+}
+
+// Is `x`'s store written by a closure, or after build `at`?
+fn written(b: ir::Bundle, code: ir::Node, at: integer, x: integer, w: Walked, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> boolean {
   same = one_store(x, f);
   for o in w.builds {
     for y in o.captures {
       if scope_fn::has(same, y) && scope_call_writes::lambda_writes_capture(b, o.lambda, o.slots[y#index]!, cw_done, cw_mask) {
-        return "written";
+        return true;
       }
     }
   }
@@ -541,11 +611,11 @@ fn refused(b: ir::Bundle, code: ir::Node, at: integer, x: integer, w: Walked, f:
   for part in s.parts {
     for v in scope_call_writes::written_through_locals(b, part, cw_done, cw_mask) {
       if scope_fn::has(same, v) {
-        return "written";
+        return true;
       }
     }
   }
-  ""
+  false
 }
 
 // The locals that may name `x`'s store or a place in it.

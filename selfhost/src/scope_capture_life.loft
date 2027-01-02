@@ -786,6 +786,10 @@ fn build_leaves_out(f: ir::Function, builds: scope_state::CaptureBuilds, record:
 // store its capture `a` names (its cascade frees it), rather than borrow it?
 pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, record: integer, a: integer) -> boolean {
   at = b.data.definitions[record]!.attributes[a]!;
+  // loft#3803 — a copy made for the build has no other owner, whatever the local it copies holds.
+  if env_variable("LOFT_NO_SHARED_OWNER_SLOTS") == null && captures_only_copies(b, f, builds, record, a) {
+    return true;
+  }
   // loft#2885 — a record built in a fn field of a struct this frame hands to a call borrows:
   // the callee may release it while the frame still names what it captured, a cell included.
   if scope_fn::has(builds.handed_host, record) && env_variable("LOFT_NO_HANDED_HOST_BORROW") == null {
@@ -864,7 +868,7 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_state
     return false;
   }
   if scope_fn::owner_witness(f, v) != scope_fn::NONE && scope_fn::owner_witness(f, v) >= 0
-    && attr(b, record, "{at.name}__own") >= 0 {
+    && !scope_fn::has(builds.taken_at_build, record * 65536 + v) && attr(b, record, "{at.name}__own") >= 0 {
     bk = scope_state::get(builds.backing, v);
     return bk >= 0 && !scope_fn::is_argument(f, bk) && frame_owns_capture_store(f, bk);
   }
@@ -940,7 +944,7 @@ pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_state::Cap
   }
   a = local_slot(b, f, record, c, "");
   w = scope_fn::owner_witness(f, c);
-  a >= 0 && local_slot(b, f, record, c, "__own") >= 0
+  a >= 0 && !scope_fn::has(builds.taken_at_build, record * 65536 + c) && local_slot(b, f, record, c, "__own") >= 0
     && ((w >= 0 && w != scope_fn::NONE) || scope_fn::has(builds.branch_bound, c) || holds_a_copy_in_a_loop(f, builds, c) || len(join_arm_holders(f, builds, c)) > 0)
     && !record_adopts_capture(b, f, builds, record, a)
 }
@@ -1031,6 +1035,43 @@ pub fn captured_a_copy(b: ir::Bundle, f: ir::Function, builds: scope_state::Capt
     }
   }
   false
+}
+
+// Does every build of a `record` in this frame that fills slot `a` put such a copy there?
+fn captures_only_copies(b: ir::Bundle, f: ir::Function, builds: scope_state::CaptureBuilds, record: integer, a: integer) -> boolean {
+  nm = capture_name(b, f, record, a);
+  some = false;
+  for w in 0..scope_fn::count(f) {
+    if reference_def(f, w) != record {
+      continue;
+    }
+    for p in scope_state::list_of(builds.adopted, w) {
+      if goes_by(f, p / 65536, nm) {
+        if !copied_for_a_build(f, p / 65536) {
+          return false;
+        }
+        some = true;
+      }
+    }
+  }
+  some
+}
+
+// `@FR-L-CapOwn` — `record local * 65536 + capture` of the structs that stay in the frame whose local
+// still holds the captured value when the struct ends ("whichever outlives the other").
+pub fn outlives_its_host(o: scope_state::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  if env_variable("LOFT_NO_STAYER_WITNESS") != null {
+    return out;
+  }
+  for hb in handed_host_builds(o, b, f, code) {
+    if !hb.leaves {
+      for c in hb.outlived_by {
+        scope_state::set_add(out, hb.record_local * 65536 + c);
+      }
+    }
+  }
+  out
 }
 
 // loft#3140, `@FR-L-CapOwn` — the local whose value slot `a` of the closure record in

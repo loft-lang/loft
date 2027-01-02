@@ -929,7 +929,7 @@ fn scan_call(s: scope_state::Scopes, b: ir::Bundle, d_nr: integer, args: vector<
       // built in place in a struct's field is no `Set` of a fn-ref local (loft#1867).
       cw = scope_state::get(s.owner_witness, scope_state::mapped(s, c));
       if scope_fn::fn_label(f, scope_state::mapped(s, rec)).starts_with("___clos_") && cw >= 0 && !keeps && !borrows_beside_a_leaver(s, f, rec, c)
-        && !witness_keeps_the_store(s, b, f, c) {
+        && !witness_keeps_the_store(s, b, f, rec, c) {
         ops: vector<ir::Node> = [];
         ls: vector<ir::Node> = [];
         post: vector<ir::Node> = [];
@@ -1143,8 +1143,11 @@ fn borrows_beside_a_leaver(s: scope_state::Scopes, f: ir::Function, rec: integer
 // `@FR-L-CapOwn` — do all records over capture `c` borrow it, so that its store stays with the local's
 // witness, which the frame releases?  A local given another value later is not one of these: the witness
 // would end a store that a record still reads.
-fn witness_keeps_the_store(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, c: integer) -> boolean {
+fn witness_keeps_the_store(s: scope_state::Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c: integer) -> boolean {
   builds = s.capture_build_backing;
+  if scope_fn::has(builds.handed_host, scope_closure_keep::record_type(f, rec)) && scope_fn::has(builds.outlives_its_host, rec * 65536 + c) {
+    return true;
+  }
   !scope_fn::has(builds.reassigned_after_build, c) && !scope_fn::has(builds.rebound_in_loop, c)
     && scope_capture_adoption::shared_slot_keeps_frame_release(s, b, f, builds, c)
 }

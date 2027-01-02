@@ -4419,25 +4419,6 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         true
     }
 
-    /// Does another closure of `lambda`'s own file, read before this, go into the fn field that
-    /// `lambda` goes into?  Their record is a union, which a file built on its own makes only
-    /// between the passes (`settle_field_fills`).
-    fn fills_a_shared_field(&self, lambda: u32) -> bool {
-        if !self.data.per_file {
-            return false;
-        }
-        let fills = &self.deferred_lambda_fields;
-        let source = self.data.def(lambda).source;
-        fills
-            .iter()
-            .filter(|(.., l)| *l == lambda)
-            .any(|(d, f, _)| {
-                fills.iter().any(|(other, field, l)| {
-                    other == d && field == f && *l != lambda && self.data.def(*l).source == source
-                })
-            })
-    }
-
     /// `@FR-L-CapOwn`, `@FR-O-Witness` — give each record-typed capture
     /// of a LOCAL an OWNER slot beside it, `<name>__own`, hidden.
     ///
@@ -4453,8 +4434,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// Added for every such capture, at the parent's pass-1 body end, because only the scope
     /// pass knows which locals carry a witness and the record is laid out before it runs.  A
     /// slot whose local has no witness is never written, and the scope pass marks it borrowed,
-    /// so it leaves the record's cascade.  A fn field's UNION record (loft#1874) is left alone:
-    /// its captures keep the record's static adoption.
+    /// so it leaves the record's cascade.  The closures of one fn field bring their slots into its
+    /// UNION record (loft#1874, `merge_closure_attrs`): which of them the field holds is a fact of
+    /// the run, and the owner slots say what that one releases (loft#3803).
     pub(crate) fn add_capture_owner_slots(&mut self, parent_d: u32) {
         if !self.first_pass
             || parent_d == u32::MAX
@@ -4466,10 +4448,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             return;
         };
         for lam in lambdas {
-            let rec = self.data.def(lam).closure_record();
+            let united = self.data.def(lam).closure_record();
+            // The lambda's own record, where a build that reads the program whole has put it into
+            // the field's union already.
+            let own = self.own_closure_record.get(&lam).copied();
+            let rec = own.unwrap_or(united);
             if rec == u32::MAX
                 || self.data.def(rec).is_union_record()
-                || self.fills_a_shared_field(lam)
+                || crate::keys::shared_owner_slots_off() && self.fills_with_another(lam)
             {
                 continue;
             }
@@ -4536,8 +4522,37 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     Type::Reference(d, Deps::share_sentinel()),
                 );
                 self.data.definitions[rec as usize].attributes[o].hidden = true;
+                if united != rec {
+                    self.unite_owner_slot(united, lam, &name, d);
+                }
             }
         }
+    }
+
+    /// The owner slot of `lam`'s capture `name`, of a `d`, in the union record `united`.
+    fn unite_owner_slot(&mut self, united: u32, lam: u32, name: &str, d: u32) {
+        let spelled = self.spelled_slot(lam, name);
+        let slot = (self.capture_alias.get(&(lam, spelled.clone()))).map_or(name, String::as_str);
+        let own = format!("{slot}__own");
+        self.capture_alias
+            .insert((lam, format!("{spelled}__own")), own.clone());
+        if self.data.attr(united, &own) != usize::MAX {
+            return;
+        }
+        let frame = self.lambda_frames.get(&lam).copied().unwrap_or(u32::MAX);
+        self.union_slot_frames.insert((united, own.clone()), frame);
+        let tp = Type::Reference(d, Deps::share_sentinel());
+        let o = self.data.add_attribute(&mut self.lexer, united, &own, tp);
+        self.data.definitions[united as usize].attributes[o].hidden = true;
+    }
+
+    /// Does another closure go into the fn field that `lambda` goes into?
+    fn fills_with_another(&self, lambda: u32) -> bool {
+        self.own_closure_record.contains_key(&lambda)
+            || self.deferred_lambda_fields.iter().any(|(d, f, l)| {
+                let other = |o: &&(u32, String, u32)| o.0 == *d && o.1 == *f && o.2 != lambda;
+                *l == lambda && self.deferred_lambda_fields.iter().any(|o| other(&o))
+            })
     }
 
     /// Box the capture attribute of every lambda NESTED inside this function's lambdas, for

@@ -491,6 +491,9 @@ pub(crate) fn capture_build_backings(
     captures_rebound_in_a_loop(code, set_dbref, fn_closure, &mut out.rebound_in_loop);
     out.pass_confined = pass_confined_records(data, function, code);
     out.handed_host = super::capture_adoption::handed_host_records(data, function, code);
+    if !out.handed_host.is_empty() {
+        out.outlives_its_host = super::capture_adoption::outlives_its_host(data, function, code);
+    }
     if builds_records {
         out.never_built = super::capture_adoption::never_built_records(data, function, code);
     }
@@ -2631,9 +2634,34 @@ pub(super) fn captured_a_copy(
     })
 }
 
+/// Does every build of a `record` in this frame that fills slot `a` put such a copy there?
+pub(super) fn captures_only_copies(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    record: u32,
+    a: usize,
+) -> bool {
+    let name = capture_name(data, function, record, a);
+    let mut any = false;
+    for (&w, caps) in &builds.adopted {
+        if !matches!(function.tp(w).base(), Type::Reference(r, _) if *r == record) {
+            continue;
+        }
+        for (c, _) in caps.iter().filter(|c| goes_by(function, c.0, &name)) {
+            if !copied_for_a_build(function, *c) {
+                return false;
+            }
+            any = true;
+        }
+    }
+    any
+}
+
 /// The slot of closure record `record` that captures local `c`, or the one beside it that
 /// `suffix` names (`__own`, `__clos`, the exit slot).  A slot bears the captured variable's own
-/// name (`q#300091`); one spelled as the program wrote it is `c`'s where [`goes_by`] says so.
+/// name (`q#300091`); one spelled as the program wrote it is `c`'s where [`goes_by`] says so.  No
+/// owner slot where the record takes the store at the build ([`Function::taken_at_build`]).
 pub(crate) fn local_slot(
     data: &Data,
     function: &Function,
@@ -2641,6 +2669,9 @@ pub(crate) fn local_slot(
     c: u16,
     suffix: &str,
 ) -> usize {
+    if suffix == "__own" && function.taken_at_build(record, c) {
+        return usize::MAX;
+    }
     let of = |name: &str| capture_slot(data, function, record, &format!("{name}{suffix}"));
     match of(function.name(c)) {
         usize::MAX if goes_by(function, c, function.written_name(c)) => {

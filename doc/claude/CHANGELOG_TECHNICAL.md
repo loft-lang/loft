@@ -35,7 +35,7 @@ Checker only, both halves.  `pair_arms` refines the two arms of `OpDistinctStore
 have.  Where the slot is written through a field's record, the relation could have none for either arm; the walk then ended at
 the test, and the double free of loft#3736 behind it went unreported where the loop makes the field's first closure.  Such a
 relation decides nothing now.  A store that an op makes where its local was null also carries that op's own site, not the site
-of the store made again in place on another path, so the graphs can answer for it.  `LOFT_NO_OWNER_SLOT_BESIDE=1` switches the
+of the store made again in place on another path, so the graphs can answer for it.  `LOFT_NO_SHARED_OWNER_SLOTS=1` switches the
 cure of that double free off, and the cell `3736e` is caught with it.  The 3886 suite programs give no report.
 
 ### A choice whose arms differ in who owns the value has one owner (loft#3349)
@@ -67,6 +67,25 @@ the build it still names the value, and a later value has the buffer it was made
 18 of 2208 generated programs and prevented a leak in none; the three cells written for it pass
 without it.  It is gone, with the witness argument of `free_unless_record_built`.
 
+### The record that the closures of a field share has owner slots (loft#3803)
+
+`(L-CapOwn)`, both halves.  A union record had owner slots for the first function's captures alone, and adopted the others
+at the build, so each write of the field let go of a store that another closure or the frame held too.
+`add_capture_owner_slots` gives each lambda's own record its slots and brings them into the union, also where a whole build
+has made it before.  A build that borrows for a struct which ends before the local leaves the store with the local's
+witness (`CaptureBuilds::outlives_its_host`); a copy made for a build is the record's, whatever the local it copies holds
+(`captures_only_copies`).  The walk of `displaced_owner.rs` ends a local with its block, and a write of the field behind
+that block releases the capture slot, which is its last name.  The emitted code compares no more than before: the release
+stands in the arm that recognises the displaced record already, and a hook there runs behind a null test of the slot.
+
+Where the shared record and the local cannot both be right at compile time (a written value, a closure and a rebind on some
+paths only), a closure that is the only one over the value, and those a loop makes, take it at the build as before
+(`Function::take_at_build`).  Two of them outside a loop are refused.  Closures that go into the same field of two structs
+take a copy each, or none does.  The checker reports a store that only a displaced record holds at an exit
+(`shape_displaced_left`).  Still open: a value read through `x = &p`, and one that
+only an arm of a choice made, in a block.  Switches: `LOFT_NO_SHARED_OWNER_SLOTS`, `LOFT_NO_BLOCK_END_RELEASE`,
+`LOFT_NO_STAYER_WITNESS`.
+
 ### A displaced closure releases what its owner slot holds (loft#3736)
 
 `(L-CapOwn)`, both halves.  A frame that replaces a closure record it built skips that record's cascade, since the captures
@@ -74,13 +93,11 @@ are its own to release; what it had handed over at a rebind (`p__own`) was relea
 `src/scopes/displaced_owner.rs` walks the paths of a frame and says of each owner slot whether the local still names the
 value when the record is displaced.  Where it never does, the displaced record's owner slot is released with it; where the
 value is handed over at the rebind, the rebind does it.  A value that some paths still name is copied into the record
-(`loop_captures`), and so are all closures of a union record over a value that is rebound: a union record has owner slots for the
-first function's captures alone, so each of them owns its copy or none does.  A value that cannot be copied waits for the
+(`loop_captures`).  A value that cannot be copied waits for the
 rebind only where its slot has an owner slot beside it, and goes to the record at the build elsewhere.  A hook runs at the release of the last holder, ahead of the copy that a later
 closure takes aside.  No comparison is emitted that was not there.  A written value is refused
 where the closure is built, and the local gets another value, on some paths only (`Why::SomePaths`, `loop_captures`), if the
-record has an owner slot for it; 2026.12.0 compared the stores at run time there.  Still open: a value that cannot be copied
-(it is written, or has a hook) in a union record, or two plain `if`s in a row.  Switch:
+record has an owner slot for it; 2026.12.0 compared the stores at run time there.  Switch:
 `LOFT_NO_DISPLACED_OWNER_RELEASE=1`.
 
 ### An instance built twice ends as one built once

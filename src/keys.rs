@@ -4073,12 +4073,29 @@ pub fn displaced_owner_release_off() -> bool {
     *OFF.get_or_init(|| env_set("LOFT_NO_DISPLACED_OWNER_RELEASE"))
 }
 
-/// `LOFT_NO_OWNER_SLOT_BESIDE=1` — a captured struct stays with the frame where the closure's
-/// record has no owner slot for it (`scopes::displaced_owner`).
+/// `LOFT_NO_SHARED_OWNER_SLOTS=1` — the record that the closures of one function field share has no
+/// owner slots (`Parser::add_capture_owner_slots`), and the scope pass takes any record for one that
+/// has them (`scopes::displaced_owner`).
 #[must_use]
-pub fn owner_slot_beside_off() -> bool {
+pub fn shared_owner_slots_off() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
-    *OFF.get_or_init(|| env_set("LOFT_NO_OWNER_SLOT_BESIDE"))
+    *OFF.get_or_init(|| env_set("LOFT_NO_SHARED_OWNER_SLOTS"))
+}
+
+/// `LOFT_NO_STAYER_WITNESS=1` — a build in a struct that stays in the frame takes the captured
+/// store from the local's witness, though its record only borrows it (`scopes::scan`).
+#[must_use]
+pub fn stayer_witness_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_STAYER_WITNESS"))
+}
+
+/// `LOFT_NO_BLOCK_END_RELEASE=1` — a write of a field leaves behind what the displaced closure took
+/// over where the captured local's block ended (`scopes::displaced_owner`).
+#[must_use]
+pub fn block_end_release_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_BLOCK_END_RELEASE"))
 }
 
 /// `LOFT_NO_RECORD_SNAPSHOT_RELEASES=1` — a closure build releases a displaced capture slot

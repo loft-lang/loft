@@ -685,6 +685,9 @@ pub(crate) struct CaptureBuilds {
     /// the field again and release the record it replaces, so that record ends before the frame
     /// that owns what it captured: it BORROWS its captures and the frame keeps their release.
     pub(crate) handed_host: crate::fxhash::FxHashSet<u32>,
+    /// The `(record local, capture)` pairs where the local outlives a record of [`Self::handed_host`]
+    /// with the value it captured: the struct that holds the record ends first.
+    pub(crate) outlives_its_host: crate::fxhash::FxHashSet<(u16, u16)>,
     /// loft#3642 — the closure record LOCALS the body never builds a record in: what the first
     /// reading of a literal the parser reads twice left behind.  They took no store over.
     pub(crate) never_built: crate::fxhash::FxHashSet<u16>,
@@ -696,6 +699,9 @@ pub(crate) struct CaptureBuilds {
     pub(crate) named_when_displaced: crate::fxhash::FxHashSet<(u16, u16)>,
     /// Those among them that take the store over where the local is given another value.
     pub(crate) handed_at_rebind: crate::fxhash::FxHashSet<(u16, u16)>,
+    /// The captures whose local no write of the field finds still naming the store, as
+    /// `displaced_owner` read it ahead of the scan: that one may take a local out of its block.
+    pub(crate) let_go_when_displaced: crate::fxhash::FxHashSet<(u16, u16)>,
     /// Those of them that borrow because a name of the frame holds them beside a call's closure
     /// (`scopes::mixed_names`).
     pub(crate) named_beside_a_call: crate::fxhash::FxHashSet<u32>,
@@ -808,6 +814,9 @@ pub struct Function {
     /// leak mirrors that read the function after it (`scopes::FrameReleases`).  Absent on a
     /// function restored from the IR cache.
     capture_builds: Option<CaptureBuilds>,
+    /// The `(record type, capture)` pairs whose record takes the store at the build, though it has
+    /// an owner slot for it (`scopes::loop_captures`).
+    taken_at_build: crate::fxhash::FxHashSet<(u32, u16)>,
     /// The literal buffers the scope pass's free emitter left without an exit free because an
     /// owning local assigned more than once releases their store (`Scopes::pair_literal_buffers`),
     /// kept for the static leak mirrors.  Empty on a function restored from the IR cache.
@@ -1323,6 +1332,14 @@ impl Function {
         self.capture_builds = Some(builds);
     }
 
+    pub(crate) fn take_at_build(&mut self, record: u32, c: u16) {
+        self.taken_at_build.insert((record, c));
+    }
+
+    pub(crate) fn taken_at_build(&self, record: u32, c: u16) -> bool {
+        self.taken_at_build.contains(&(record, c))
+    }
+
     pub(crate) fn capture_builds(&self) -> Option<&CaptureBuilds> {
         self.capture_builds.as_ref()
     }
@@ -1341,6 +1358,7 @@ impl Function {
     pub fn new(name: &str, file: &str) -> Self {
         Function {
             capture_builds: None,
+            taken_at_build: crate::fxhash::FxHashSet::default(),
             adopter_released: std::collections::HashSet::new(),
             amp_link_edges: Vec::new(),
             pass2_rebuilt: std::collections::HashSet::new(),
@@ -1804,6 +1822,7 @@ impl Function {
         Function {
             // The build facts belong to one finished scope pass, and a copy starts another.
             capture_builds: None,
+            taken_at_build: other.taken_at_build.clone(),
             adopter_released: std::collections::HashSet::new(),
             amp_link_edges: other.amp_link_edges.clone(),
             pass2_rebuilt: std::collections::HashSet::new(),

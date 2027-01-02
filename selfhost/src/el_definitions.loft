@@ -2535,13 +2535,14 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
     if rec < 0 {
       continue;
     }
-    // A fn field's UNION record (loft#1874) is left alone: its captures keep the record's
-    // static adoption, and the lambda's own record is no longer the one it builds.
+    // The closures of one fn field bring their slots into its UNION record (loft#1874,
+    // `merge_closure_slots`): which of them the field holds is a fact of the run, and the owner slots
+    // say what that one releases (loft#3803).  A build that reads the program whole has made that
+    // record already.
     lam = el::made_nr(e, "n___lambda_{rec_nm[10..]}");
-    if lam >= 0 && el::def(e, lam).closure_record >= 0 && el::def(e, lam).closure_record != el::NONE && starts_with(ir::def_label(el::def(e, el::def(e, lam).closure_record)), "__closure_0u_") {
-      continue;
-    }
-    if lam >= 0 && fills_a_shared_field(e, lam) {
+    held = if lam >= 0 { el::def(e, lam).closure_record } else { -1 };
+    united = if held >= 0 && held != el::NONE && starts_with(ir::def_label(el::def(e, held)), "__closure_0u_") { held } else { -1 };
+    if (united >= 0 || (lam >= 0 && fills_a_shared_field(e, lam))) && env_variable("LOFT_NO_SHARED_OWNER_SLOTS") != null {
       continue;
     }
     slots: vector<el::Capture> = [];
@@ -2583,6 +2584,9 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
         o = el::attribute(own, sl.tp);
         o.hidden = true;
         e.b.data.definitions[rec].attributes += [o];
+        if united >= 0 {
+          el_closure_slots::unite_owner_slot(e, united, lam, sl.name, sl.tp);
+        }
       }
     }
     // `@FR-L-CapOwn`: if a captured fn-ref local was rebound to another closure later in

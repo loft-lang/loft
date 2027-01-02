@@ -155,6 +155,12 @@ pub struct CaptureBuilds {
   pub named_when_displaced: vector<integer>,
   // Those among them that take the store over where the local is given another value.
   pub handed_at_rebind: vector<integer>,
+  // `record type * 65536 + capture`: the record takes the store at the build, though it has an owner
+  // slot for it (`Ops.at_build`).
+  pub taken_at_build: vector<integer>,
+  // `record local * 65536 + capture`: the local outlives a record of `handed_host` with the value it
+  // captured, for the struct that holds the record ends first.
+  pub outlives_its_host: vector<integer>,
   // `record type * 65536 + capture` for each fn-ref capture that borrows because a branch may
   // have given it a closure another record captures as well (loft#2929, `@FR-L-CapOne`).
   pub branch_shared: vector<integer>,
@@ -247,6 +253,9 @@ pub struct Ops {
   pub frames: vector<FrameRecords> = [],
   pub cw_done: vector<boolean> = [],
   pub cw_mask: vector<integer> = [],
+  // `record type * 65536 + capture` of the function being read: the record takes the store at the build,
+  // though it has an owner slot for it (`scope_loop_captures`).
+  pub at_build: vector<integer> = [],
   pub ev: Facts
 }
 
@@ -261,7 +270,12 @@ pub struct FrameRecords {
   // (`scope_mixed_names`): the verdicts read after the pass see its releases in the body.
   pub borrowing: vector<integer>,
   // `CaptureBuilds.handed_at_rebind`.
-  pub handed_late: vector<integer>
+  pub handed_late: vector<integer>,
+  // The pairs whose local no write of the field finds still naming the store, as
+  // `scope_displaced_owner` read it ahead of the scan: that one may take a local out of its block.
+  pub let_go: vector<integer>,
+  // `CaptureBuilds.taken_at_build`.
+  pub at_build: vector<integer>
 }
 
 pub fn ops_of(b: ir::Bundle) -> Ops {
@@ -297,6 +311,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     disturbed: [],
     cw_done: [],
     cw_mask: [],
+    at_build: [],
     ev: no_facts()
   }
 }

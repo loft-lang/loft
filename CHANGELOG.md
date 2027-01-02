@@ -53,7 +53,9 @@ from `b.doc`, in silence.  Give `b` a document of its own, `Bag { doc: Doc { n: 
 `if a { h.f = fn() { p.n } }`, then `p.n += 1`, then `if b { p = P { … } }`, only the run knows whether the closure or `p` holds
 a struct last.  The program is refused now and the message names `h.f` and `p`.  Copy the struct first, `own = p`, and use
 `own` in the closure; it then keeps the value of that moment, where it followed the later `p.n += 1` before.  A struct that
-nothing writes after the closure is made needs no change.  2026.12.0 ran such a program (loft#3736).
+nothing writes after the closure is made needs no change.  2026.12.0 ran such a program (loft#3736).  Two closures that go
+into one field that way without a loop are refused too; 2026.12.0 freed the struct twice there, or left it in memory, on
+most inputs (loft#3803).
 
 **A sandboxed script reads a field that holds a function only where you marked it.**  Which function `b.act` is, is known
 as the program runs, so its effects cannot be judged.  Mark the field (`act: fn(integer) ui#read`) and grant the mark, or
@@ -1473,6 +1475,11 @@ and for a struct whose closure goes into a field that another function fills too
 p = P { n: i }; }` every `P` that the replaced closures had captured stayed in memory, and two such writes one after the
 other freed the value twice and stopped the program.  The `drop` of a captured struct ran twice where a later closure took
 the place of the one that held it, in a local as well as in a field (loft#3736).
+
+**Several closures written into one struct field each let go of what they held.**  `h.f = fn() { p.n }; p = P { n: 10 };
+h.f = fn() { p.n * 100 };` freed the first `P` twice and stopped the program; in a loop a `P` per pass stayed in memory, and
+so did one that a block made for its closure.  The `drop` of such a struct never ran.  2026.12.0 did the same.  A `P` that
+only one closure read, made after `p` had been given another value, stayed in memory too, which 2026.12.0 did not (loft#3803).
 
 **A generic takes the tuple a function answers as it is written.**  `[1, 2].map(z)`, with `fn z(k: integer) -> (R?, integer)`,
 was refused with a message that named one type twice, and so was `z` given to a generic of your own.  And `f: fn(T) -> (A, B)`

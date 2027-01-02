@@ -39,10 +39,13 @@ pub struct Displaced {
   pub named: vector<integer>,
   // Those among them whose local may also be given another value first, on another path.
   pub mixed: vector<integer>,
+  // The locals that get another value after a closure read them.
+  pub replaced: vector<integer>,
   // The closure may hold what it read after the local is given another value, and another closure
-  // holds it too; or the field is one that several closures are written into, whose record has no
-  // owner slots.
+  // holds it too.
   pub outlived: vector<integer>,
+  // Every pair that is not one of `named`.
+  pub let_go: vector<integer>,
   // The `mixed` pairs whose closure is there wherever the local is given another value.
   pub handed_late: vector<integer>
 }
@@ -52,23 +55,38 @@ pub struct Displaced {
 // closure may not have been made?  Without an owner slot for it the record takes the value at the
 // build on every path.
 pub fn unsettled(b: ir::Bundle, f: ir::Function, d: Displaced, w: integer, x: integer) -> boolean {
-  scope_fn::has(d.mixed, w * 65536 + x) && !scope_fn::has(d.handed_late, w * 65536 + x) && owns_beside(b, f, record_of(f, w), x)
+  scope_fn::has(d.mixed, w * 65536 + x) && !scope_fn::has(d.handed_late, w * 65536 + x) && owns_beside(b, f, record_of(f, w), x, [])
 }
 
 // The owner slots that end with each displaced record of local `w`.
 pub struct EndSlot { pub w: integer, pub at: integer, pub held: vector<ir::TypeT> }
 
+// A capture slot of record local `w` that ends where the displaced record `t` is that one.
+pub struct EndCapture { pub t: integer, pub w: integer, pub at: integer, pub held: vector<ir::TypeT> }
+
 // What is armed on a path, on some way there and on each; not `on` where the path does not go on.
 struct Armed { on: boolean, some: vector<integer>, each: vector<integer> }
 
 // What is armed where a loop is left, and where it goes round again.
-struct Ends { out: Armed, again: Armed }
+struct Ends { out: Armed, again: Armed, open: integer }
+
+// The statement lists around every mention of a local, outermost first.  A list is known by its number:
+// the blocks and loops of the body in the order of the text.
+struct Home { x: integer, lists: vector<integer> }
+
+// A count that the steps of a walk share.
+struct Count { n: integer }
 
 // A walk along the paths of the body: a build arms its captures, another value for the local disarms
 // them, and a displaced record of the same type finds the ones still armed.
 struct Paths {
   set_dbref: integer,
   loops: vector<Ends>,
+  // The statement lists around the place the walk is at, and the number of the next one.
+  open: vector<integer>,
+  next: integer,
+  // The captured locals that end with a block: the last of `lists` is the one they are declared in.
+  homes: vector<Home>,
   found: vector<integer>,
   // The pairs whose local is given another value while the closure may still be there.
   rebound: vector<integer>,
@@ -146,15 +164,91 @@ fn leave(p: Paths, out: integer, again: boolean, armed: Armed) {
   if at < 0 {
     return;
   }
+  left = armed;
+  for i in p.loops[at]!.open..len(p.open) {
+    left = ended(p, p.open[i]!, left);
+  }
   if again {
-    p.loops[at].again = join(p.loops[at]!.again, armed);
+    p.loops[at].again = join(p.loops[at]!.again, left);
   } else {
-    p.loops[at].out = join(p.loops[at]!.out, armed);
+    p.loops[at].out = join(p.loops[at]!.out, left);
+  }
+}
+
+// The locals declared in `list` end: the frame is done with what they name.
+fn ended(p: Paths, list: integer, armed: Armed) -> Armed {
+  gone = [for h in p.homes if h.lists[-1]! == list { h.x }];
+  if !armed.on || len(gone) == 0 {
+    return armed;
+  }
+  Armed { on: true, some: [for a in armed.some if !scope_fn::has(gone, a % 65536) { a }], each: [for a in armed.each if !scope_fn::has(gone, a % 65536) { a }] }
+}
+
+// How many statement lists lie in `n`.
+fn lists_in(n0: ir::Node) -> integer {
+  n = scope_fn::unspan(n0);
+  total = if is_list(n) { 1 } else { 0 };
+  for ch in scope_fn::children(n) {
+    total += lists_in(ch);
+  }
+  total
+}
+
+fn is_list(n: ir::Node) -> boolean {
+  (n is NdBlock) || (n is NdLoop)
+}
+
+// The locals among `of` that are declared in a block of `code`, with its statement list: the
+// innermost one with every mention of the local in it.  One that is mentioned in the body itself
+// lives as long as the frame and is left out.
+fn block_locals(code: ir::Node, of: vector<integer>) -> vector<Home> {
+  homes: vector<Home> = [];
+  at = Count { n: 0 };
+  read_homes(code, [], of, at, homes);
+  // (The first list is the body of the function.)
+  [for h in homes if len(h.lists) > 1 { h }]
+}
+
+fn read_homes(n0: ir::Node, around: vector<integer>, of: vector<integer>, at: Count, homes: vector<Home>) {
+  n = scope_fn::unspan(n0);
+  x = match n {
+    NdSet { var } => var,
+    NdVar { n: v } => v,
+    _ => -1
+  };
+  if x >= 0 && scope_fn::has(of, x) {
+    known = false;
+    for h in homes {
+      if h.x == x {
+        known = true;
+        same = 0;
+        for l in h.lists {
+          if l#index >= len(around) || around[l#index]! != l {
+            break;
+          }
+          same += 1;
+        }
+        homes[h#index].lists = h.lists[..same];
+        break;
+      }
+    }
+    if !known {
+      homes += [Home { x: x, lists: [for l in around { l }] }];
+    }
+  }
+  inside = [for l in around { l }];
+  if is_list(n) {
+    inside += [at.n];
+    at.n += 1;
+  }
+  for ch in scope_fn::children(n) {
+    read_homes(ch, inside, of, at, homes);
   }
 }
 
 fn walk(p: Paths, n0: ir::Node, f: ir::Function, armed: Armed) -> Armed {
   if !armed.on {
+    p.next += lists_in(n0);
     return no_path();
   }
   n = scope_fn::unspan(n0);
@@ -165,17 +259,33 @@ fn walk(p: Paths, n0: ir::Node, f: ir::Function, armed: Armed) -> Armed {
       b = walk(p, other, f, tested);
       join(a, b)
     },
+    NdBlock { block } => {
+      list = p.next;
+      p.next += 1;
+      p.open += [list];
+      now = armed;
+      for op in block[0]!.operators {
+        now = walk(p, op, f, now);
+      }
+      p.open.remove(len(p.open) - 1);
+      ended(p, list, now)
+    },
     NdLoop { block } => {
       // A second pass starts with what the first one armed; a third adds nothing.
       left = no_path();
       now = armed;
+      list = p.next;
       for _ in 0..2 {
-        p.loops += [Ends { out: no_path(), again: no_path() }];
+        p.next = list + 1;
+        p.loops += [Ends { out: no_path(), again: no_path(), open: len(p.open) }];
+        p.open += [list];
         for op in block[0]!.operators {
           now = walk(p, op, f, now);
         }
+        p.open.remove(len(p.open) - 1);
         ends = p.loops[-1]!;
         p.loops.remove(len(p.loops) - 1);
+        now = ended(p, list, now);
         left = join(left, ends.out);
         now = join(now, ends.again);
       }
@@ -266,7 +376,7 @@ fn hosted_in(n0: ir::Node, child_rec: integer, out: vector<integer>) {
 
 // What a write of a field finds of the closures `code` puts there.
 pub fn displaced_while_named(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Displaced {
-  none = Displaced { named: [], mixed: [], outlived: [], handed_late: [] };
+  none = Displaced { named: [], mixed: [], replaced: [], outlived: [], let_go: [], handed_late: [] };
   if off() {
     return none;
   }
@@ -282,29 +392,36 @@ pub fn displaced_while_named(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
   }
   hosted: vector<integer> = [];
   hosted_in(code, scope_fn::def_nr(b, "OpChildRec"), hosted);
-  p = Paths { set_dbref: scope_fn::def_nr(b, "OpSetDbRef"), loops: [], found: [], rebound: [], captured: [], hosted: hosted, together: [], unsure: [] };
+  set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
+  writes: vector<Write> = [];
+  writes_in(code, set_dbref, f, writes);
+  p = Paths { set_dbref: set_dbref, loops: [], open: [], next: 0, homes: block_locals(code, [for cw in writes { cw.x }]), found: [], rebound: [], captured: [], hosted: hosted, together: [], unsure: [] };
   _ = walk(p, code, f, Armed { on: true, some: [], each: [] });
   mixed = [for a in p.found if scope_fn::has(p.rebound, a) { a }];
-  // A record of several closures says nothing of what it owns, so they all own theirs or none does.
-  united = [for a in p.captured if is_union_record(b, record_of(f, a / 65536)) { a }];
-  // (A value the local keeps stays the frame's, and they all borrow it.)
-  left = [for a in united if scope_fn::has(p.rebound, a) { a % 65536 }];
-  outlived = [for a in united if scope_fn::has(left, a % 65536) { a }];
-  for a in p.rebound {
-    if scope_fn::has(p.together, a) {
-      scope_state::set_add(outlived, a);
-    }
-  }
   Displaced {
-    outlived: outlived,
+    outlived: [for a in p.rebound if scope_fn::has(p.together, a) { a }],
+    let_go: [for a in p.captured if !scope_fn::has(p.found, a) { a }],
     handed_late: [for a in mixed if !scope_fn::has(p.unsure, a) { a }],
     mixed: mixed,
+    replaced: [for a in p.rebound { a % 65536 }],
     named: p.found
   }
 }
 
+// The writes of captures in `n`, in the order of the text.
+fn writes_in(n0: ir::Node, set_dbref: integer, f: ir::Function, out: vector<Write>) {
+  n = scope_fn::unspan(n0);
+  cw = capture_write(n, set_dbref, f);
+  if cw != null {
+    out += [cw!];
+  }
+  for ch in scope_fn::children(n) {
+    writes_in(ch, set_dbref, f, out);
+  }
+}
+
 // The one record that every closure written into a fn field shares?
-fn is_union_record(b: ir::Bundle, r: integer) -> boolean {
+pub fn is_union_record(b: ir::Bundle, r: integer) -> boolean {
   r >= 0 && ir::def_label(b.data.definitions[r]!).starts_with("__closure_0u_")
 }
 
@@ -314,7 +431,7 @@ pub fn owned_while_named(b: ir::Bundle, ops: scope_state::Ops, d_nr: integer, f:
   named = displaced_while_named(b, f, code).named;
   for fr in ops.frames {
     if fr.d_nr == d_nr {
-      return [for a in named if !scope_fn::has(fr.handed_late, a) { a }];
+      return [for a in named if !scope_fn::has(fr.handed_late, a) && !scope_fn::has(fr.let_go, a) { a }];
     }
   }
   named
@@ -377,12 +494,13 @@ fn owner_slots_in(b: ir::Bundle, set_dbref: integer, f: ir::Function, n0: ir::No
         own = position(b, r, at.name);
         if own == cw!.at {
           for p in named {
-            if p / 65536 == w && scope_fn::name(f, p % 65536) == read {
+            // By the slot, whose name in a record of several functions says which one's it is.
+            if p / 65536 == w && scope_capture_life::local_slot(b, f, r, p % 65536, "__own") == at#index {
               early += [EndSlot { w: w, at: own, held: [] }];
               break;
             }
           }
-        } else if position(b, r, read) == cw!.at && scope_fn::name(f, cw!.x) == read && !has_end(slots, w, own) {
+        } else if position(b, r, read) == cw!.at && scope_capture_life::local_slot(b, f, r, cw!.x, "__own") == at#index && !has_end(slots, w, own) {
           slots += [EndSlot { w: w, at: own, held: [at.typedef[0] ?? ir::TyVoid] }];
         }
       }
@@ -397,23 +515,26 @@ fn owner_slots_in(b: ir::Bundle, set_dbref: integer, f: ir::Function, n0: ir::No
 // and a write of its field may displace the closure with the local still naming the store.  Where the
 // local may also be given another value first (`handed_late`), the witness hands the store to the
 // closure there (`hand_over_at_rebind`).  A record that closures of several functions share may have
-// no owner slot for it: its store goes at the build.
-pub fn kept_by_the_frame(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Displaced {
+// no owner slot for it, or takes the value at the build (`at_build`): its store goes there.
+pub fn kept_by_the_frame(b: ir::Bundle, f: ir::Function, code: ir::Node, at_build: vector<integer>) -> Displaced {
   found = displaced_while_named(b, f, code);
-  named = [for a in found.named if !scope_fn::has(found.mixed, a) || (scope_fn::has(found.handed_late, a) && owns_beside(b, f, record_of(f, a / 65536), a % 65536)) { a }];
+  named = [for a in found.named if !scope_fn::has(found.mixed, a) || (scope_fn::has(found.handed_late, a) && owns_beside(b, f, record_of(f, a / 65536), a % 65536, at_build)) { a }];
   if len(named) > 0 {
     gone = scope_staying_closures::carried_out(b, f, code);
     named = [for a in named if !scope_fn::has(gone, a / 65536) { a }];
   }
-  Displaced { named: named, mixed: [], outlived: [], handed_late: [for a in named if scope_fn::has(found.handed_late, a) { a }] }
+  Displaced { named: named, mixed: [], replaced: [], outlived: [], let_go: found.let_go, handed_late: [for a in named if scope_fn::has(found.handed_late, a) { a }] }
 }
 
 // Does record `r` have an owner slot beside its slot for local `c`?  One of the same name may be
-// another function's, where the record holds closures of both (`LOFT_NO_OWNER_SLOT_BESIDE=1` takes
-// any record for one that has it).
-fn owns_beside(b: ir::Bundle, f: ir::Function, r: integer, c: integer) -> boolean {
-  if env_variable("LOFT_NO_OWNER_SLOT_BESIDE") != null {
+// another function's, where the record holds closures of both (`LOFT_NO_SHARED_OWNER_SLOTS=1` takes
+// any record for one that has it).  None where the record takes the value at the build (`at_build`).
+fn owns_beside(b: ir::Bundle, f: ir::Function, r: integer, c: integer, at_build: vector<integer>) -> boolean {
+  if env_variable("LOFT_NO_SHARED_OWNER_SLOTS") != null {
     return true;
+  }
+  if scope_fn::has(at_build, r * 65536 + c) {
+    return false;
   }
   slot = if r < 0 { -1 } else { scope_capture_life::local_slot(b, f, r, c, "") };
   slot >= 0 && scope_capture_life::attr(b, r, "{b.data.definitions[r]!.attributes[slot]!.name}__own") >= 0
@@ -434,6 +555,210 @@ pub fn end_slots(b: ir::Bundle, ops: scope_state::Ops, t: integer, w: integer, e
       end = ir::NdInsert { items: [ir::NdCall { def_nr: hooks, args: [slot] }, end] };
     }
     out += [ir::NdIf { cond: ir::NdCall { def_nr: ops.conv_bool_from_ref, args: [slot] }, t: end, f: ir::NdNull }];
+  }
+  if len(out) == 0 {
+    return emptied;
+  }
+  out += [emptied];
+  ir::NdInsert { items: out }
+}
+
+// The capture slots that end where a write of the field displaces their closure behind the block of
+// what it captured.  A closure that is there when that block ends takes the store over (the frame frees
+// it only where no record was built), so no name is left for it but the slot.  Of a record without an
+// owner slot filled for the capture: that one ends by `released_with_record`.
+pub fn released_behind_the_block(b: ir::Bundle, ops: scope_state::Ops, f: ir::Function, code: ir::Node) -> vector<EndCapture> {
+  out: vector<EndCapture> = [];
+  if off() || env_variable("LOFT_NO_BLOCK_END_RELEASE") != null {
+    return out;
+  }
+  all_writes: vector<Write> = [];
+  writes_in(code, ops.set_dbref, f, all_writes);
+  // A copy made for the closure is the record's from the build on (`scope_loop_captures`).
+  // @FR-O-Proxy asks free — the block's own value, not a view of another one.
+  // @FR-O-Override — and not one whose release is another's.
+  writes = [for cw in all_writes if record_of(f, cw.x) >= 0 && !scope_fn::is_argument(f, cw.x) && (scope_capture_life::copied_for_a_build(f, cw.x) || (len(scope_fn::depend(scope_fn::tp(f, cw.x))) == 0 && !scope_fn::is_skip_free(f, cw.x))) { cw }];
+  if len(writes) == 0 {
+    return out;
+  }
+  olds: vector<integer> = [];
+  displaced_in(code, f, olds);
+  skipped = [for cw in writes if scope_capture_life::copied_for_a_build(f, cw.x) { cw.x }];
+  named: vector<integer> = [];
+  if len(skipped) > 0 {
+    other_names(b, code, skipped, named);
+  }
+  for cw in writes {
+    if scope_fn::has(skipped, cw.x) && !scope_fn::has(named, cw.x) {
+      for t in olds {
+        end_capture(f, out, cw, t);
+      }
+    }
+  }
+  sites: vector<integer> = [];
+  own_sites(code, ops.set_dbref, f, sites);
+  rest = [for cw in writes if !scope_fn::has(skipped, cw.x) { cw }];
+  for h in block_locals(code, [for cw in rest { cw.x }]) {
+    inside: vector<integer> = [];
+    outside: vector<integer> = [];
+    at = Count { n: 0 };
+    binds_of_displaced(code, h.lists[-1]!, false, f, at, inside, outside);
+    for cw in rest {
+      if cw.x != h.x || len([for o in rest if o.w == cw.w && o.x == cw.x && o.at != cw.at { 1 }]) > 0 {
+        continue;
+      }
+      for t in outside {
+        if !scope_fn::has(inside, t) {
+          end_capture(f, out, cw, t);
+        }
+      }
+      // The site that builds the record displaces the closure of an earlier pass: what that one read is
+      // not what the local names now, or the slot was emptied ahead of this.
+      if type_hooks::owns_droppable(b, scope_fn::tp(f, cw.x)) {
+        for st in sites {
+          if st / 65536 == cw.w {
+            end_capture(f, out, cw, st % 65536);
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+// Slot `cw.at` ends with the displaced record `t`, where that is of the type of `cw.w`: the slots of one
+// record in the order they lie in.
+fn end_capture(f: ir::Function, out: vector<EndCapture>, cw: Write, t: integer) {
+  if record_of(f, t) != record_of(f, cw.w) {
+    return;
+  }
+  at = len(out);
+  for e in out {
+    if e.t == t && e.w == cw.w {
+      if e.at == cw.at {
+        return;
+      }
+      if e.at > cw.at {
+        at = e#index;
+        break;
+      }
+    }
+  }
+  made = EndCapture { t: t, w: cw.w, at: cw.at, held: [scope_fn::tp(f, cw.x)] };
+  if at == len(out) { out += [made]; } else { out.insert(at, made); }
+}
+
+// The locals of the displaced records that `n` binds.
+fn displaced_in(n0: ir::Node, f: ir::Function, out: vector<integer>) {
+  n = scope_fn::unspan(n0);
+  if displaces(n, f) >= 0 {
+    match n {
+      NdSet { var } => scope_state::set_add(out, var),
+      _ => {}
+    }
+  }
+  for ch in scope_fn::children(n) {
+    displaced_in(ch, f, out);
+  }
+}
+
+// `record local * 65536 + displaced local` of each write of a field: the closure it builds and the one
+// it displaces.
+fn own_sites(n0: ir::Node, set_dbref: integer, f: ir::Function, out: vector<integer>) {
+  n = scope_fn::unspan(n0);
+  match n {
+    NdBlock { block } => if block[0]!.name == "fn_ref_field_replace" {
+      olds: vector<integer> = [];
+      displaced_in(n, f, olds);
+      writes: vector<Write> = [];
+      writes_in(n, set_dbref, f, writes);
+      if len(olds) > 0 {
+        for cw in writes {
+          scope_state::set_add(out, cw.w * 65536 + olds[-1]!);
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    own_sites(ch, set_dbref, f, out);
+  }
+}
+
+// The locals among `of` whose store has another name in `n`, or a release by their own: all but a
+// local that is filled in place, as a copy is, and given to a closure.
+fn other_names(b: ir::Bundle, n0: ir::Node, of: vector<integer>, out: vector<integer>) {
+  n = scope_fn::unspan(n0);
+  match n {
+    NdVar { n: x } => {
+      if scope_fn::has(of, x) {
+        scope_state::set_add(out, x);
+      }
+      return;
+    },
+    NdSet { var: x, inner } => if scope_fn::has(of, x) {
+      if !scope_fn::is_null(scope_fn::unspan(inner)) {
+        scope_state::set_add(out, x);
+      }
+      return;
+    },
+    NdCall { def_nr, args } => {
+      at = match ir::source_name_of_key(b.data.definitions[def_nr]!.name) {
+        "OpDatabase" => 0,
+        "OpConvBoolFromRef" => 0,
+        "OpCopyRecord" => 1,
+        "OpFreeRefIfDistinct" => 1,
+        "OpSetDbRef" => 2,
+        _ => -1
+      };
+      for a in args {
+        x = ir_pass_tree::var_of(a) ?? -1;
+        if a#index != at || x < 0 || !scope_fn::has(of, x) {
+          other_names(b, a, of, out);
+        }
+      }
+      return;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    other_names(b, ch, of, out);
+  }
+}
+
+// The locals of the displaced records that `n` binds inside the statement list `list` and outside.
+fn binds_of_displaced(n0: ir::Node, list: integer, within: boolean, f: ir::Function, at: Count, inside: vector<integer>, outside: vector<integer>) {
+  n = scope_fn::unspan(n0);
+  if displaces(n, f) >= 0 {
+    match n {
+      NdSet { var } => if within { scope_state::set_add(inside, var); } else { scope_state::set_add(outside, var); },
+      _ => {}
+    }
+  }
+  here = within;
+  if is_list(n) {
+    here = within || at.n == list;
+    at.n += 1;
+  }
+  for ch in scope_fn::children(n) {
+    binds_of_displaced(ch, list, here, f, at, inside, outside);
+  }
+}
+
+// `emptied`, with the release of the capture slots of record local `w` ahead of it, read through the
+// displaced record `t`.  A slot may be empty, where no record was ever built: no hook runs then.
+pub fn end_captures(b: ir::Bundle, ops: scope_state::Ops, t: integer, w: integer, ends: vector<EndCapture>, emptied: ir::Node) -> ir::Node {
+  out: vector<ir::Node> = [];
+  for s in ends {
+    if s.w != w || s.t != t {
+      continue;
+    }
+    slot = ir::NdCall { def_nr: ops.get_dbref, args: [ir::NdVar { n: t }, ir::NdInt { n: s.at }] };
+    hooks = store_records_unbuilt::release_cascade_nr(b, s.held[0] ?? ir::TyVoid);
+    if hooks != type_hooks::NONE {
+      out += [ir::NdIf { cond: ir::NdCall { def_nr: ops.conv_bool_from_ref, args: [slot] }, t: ir::NdCall { def_nr: hooks, args: [slot] }, f: ir::NdNull }];
+    }
+    out += [ir::NdCall { def_nr: ops.free_ref, args: [slot] }];
   }
   if len(out) == 0 {
     return emptied;
