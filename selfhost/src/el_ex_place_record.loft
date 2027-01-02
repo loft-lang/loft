@@ -24,6 +24,7 @@ use el_displaced_closures;
 use el_ex_place_type;
 use el_expr::*;
 use el_field_places;
+use el_ir_ask;
 
 // `@FR-G-Mono`, `@FR-L-Null-Tag` — `v[i] = x` over a template's `vector<T?>`: `x` is stored as the
 // `T?` it is, at the row of the element's holder, and each instance says how the slot holds it
@@ -49,13 +50,13 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   rd = el_types::struct_ref(e, pt);
   // (An element of a LINKED vector — any keyed collection over the record exists — is read
   // through `OpVectorRef`: the same place.)
-  if !el_ex_link::is_place_return_call(e, vars, place) && (!(place is NdCall) || !(calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpGetVectorNullable") || calls(e, place, "OpVectorRef") || calls(e, place, "OpVectorRefNullable") || calls(e, place, "OpGetRecord"))) {
+  if !el_ex_link::is_place_return_call(e, vars, place) && (!(place is NdCall) || !(el_ir_ask::calls(e, place, "OpGetField") || el_ir_ask::calls(e, place, "OpGetVector") || el_ir_ask::calls(e, place, "OpGetVectorNullable") || el_ir_ask::calls(e, place, "OpVectorRef") || el_ir_ask::calls(e, place, "OpVectorRefNullable") || el_ir_ask::calls(e, place, "OpGetRecord"))) {
     el::refuse(e, "an assignment to a place that is not a plain local: {el_ex_place_type::place_read(e, place)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   src = el_types::struct_ref(e, el_types::base(x.tp));
   if src < 0 || !el_ex_bind::copies_as(e, rd, src) {
-    if calls(e, place, "OpGetField") && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && el_types::struct_ref(e, el_types::peel_link(x.tp)) == rd) {
+    if el_ir_ask::calls(e, place, "OpGetField") && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && el_types::struct_ref(e, el_types::peel_link(x.tp)) == rd) {
       if !e.first_pass {
         el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       }
@@ -72,7 +73,7 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
     NdCall { def_nr } => {
       d = el::def(e, def_nr);
       d_body = el::body(e, def_nr);
-      if starts_with(d.name, "n_") && !el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !returns_argument_view(d) {
+      if starts_with(d.name, "n_") && !el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !el_ir_ask::returns_argument_view(d) {
         bit = 32768;
       }
     },
@@ -287,7 +288,7 @@ fn staged_leaf(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, 
       reads_through(e, code, place) || (bound && len(el_ir::vars_read(code, [])) > 0)
     } else {
       call = true;
-      returns_argument_view(el::def(e, def_nr)) && (bound || el_ir::reads_var(code, root))
+      el_ir_ask::returns_argument_view(el::def(e, def_nr)) && (bound || el_ir::reads_var(code, root))
     },
     _ => reads_through(e, code, place)
   };

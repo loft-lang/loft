@@ -45,3 +45,4 @@ port	selfhost/src/scope_tuple_members.loft
 registered	tests/layout_alignment.rs	a Rust test of the Rust tuple layout functions; it does not run the port
 registered	@FR-R-Callee	the port's all-scalar-record test is kept beside the write summaries that read it (`all_scalar_record`)	lib/loft_opt/src/opt_writes.loft
 registered	@FR-R-ForwardWalk	the port's all-scalar-record test is kept beside the write summaries that read it (`all_scalar_record`)	lib/loft_opt/src/opt_writes.loft
+port	selfhost/src/el_ir_ask.loft

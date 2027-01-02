@@ -30,7 +30,6 @@ use el_buffer_exits;
 use own;
 use el_ex_substitute;
 use el_ex_tail_view;
-use el_ex_tuple;
 use el_ex_name;
 use el_ex_slot;
 use el_ex_call;
@@ -39,6 +38,8 @@ use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_field_places;
+use el_layout_ask;
+use el_ir_ask;
 
 pub fn ref_tuple_record_ok(elems: vector<ir::TypeT>) -> boolean {
   if len(elems) == 0 {
@@ -198,44 +199,6 @@ pub fn op_on(e: el::El, n: ir::Node, name: text, x: integer) -> boolean {
 pub fn set_of(e: el::El, n: ir::Node, v: integer, db: integer) -> boolean {
   match el_ir::unspan(n) {
     NdSet { var, inner } => var == v && op_on(e, inner, "OpGetField", db),
-    _ => false
-  }
-}
-
-// How many `Set`s target `x` (`set_counts`).
-pub fn sets(n: ir::Node, x: integer) -> integer {
-  match n {
-    NdSet { var, inner } => (if var == x { 1 } else { 0 }) + sets(inner, x),
-    NdSpan { inner } => sets(inner, x),
-    NdBlock { block } => sets_in(block[0].operators, x),
-    NdLoop { block } => sets_in(block[0].operators, x),
-    NdInsert { items } => sets_in(items, x),
-    NdIf { cond, t, f } => sets(cond, x) + sets(t, x) + sets(f, x),
-    NdCall { args } => sets_in(args, x),
-    NdReturn { inner } => sets(inner, x),
-    _ => 0
-  }
-}
-
-pub fn sets_in(l: vector<ir::Node>, x: integer) -> integer {
-  c = 0;
-  for o in l {
-    c += sets(o, x);
-  }
-  c
-}
-
-// Is the type AS IT STANDS a scalar?  `T?` is not: a caller that asks how a value is stored
-// (`@FR-N-Shape`) peels it first.  A value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
-// slot is one byte read and written with the enum ops — so a `&` to one links as a scalar's.
-pub fn is_scalar(t: ir::TypeT) -> boolean {
-  match t {
-    TyInteger { spec: _ } => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyBoolean => true,
-    TyEnum { n: _, is_ref, dep: _ } => !is_ref,
     _ => false
   }
 }
@@ -548,12 +511,6 @@ pub fn text_dest_call(e: el::El, d: integer) -> boolean {
     return true;
   }
   def.c_sig != "" && rt is TyText
-}
-
-// A parameter the compiler added (a promoted return buffer, a text buffer).
-pub fn hidden_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
-  a = el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
-  a >= 0 && el::def(e, e.context).attributes[a].hidden
 }
 
 // The call's hidden `__ref_N` return buffer — its last argument — or -1.
@@ -988,7 +945,7 @@ pub fn stands_for_a_list(e: el::El, vars: el_vars::Vars, v: integer) -> boolean 
     return true;
   }
   linked = match t { TyRefVar { inner } => el_types::base(inner) is TyVector, _ => false };
-  linked && vars.vars[v]!.argument && !hidden_param(e, vars, v) && env_variable("LOFT_NO_LINKED_LIST_COPY") == null
+  linked && vars.vars[v]!.argument && !el_ir_ask::hidden_param(e, vars, v) && env_variable("LOFT_NO_LINKED_LIST_COPY") == null
 }
 
 // `Parser::views_a_parameter`: is `n` a by-value parameter the source names, or a member read
@@ -999,13 +956,13 @@ pub fn views_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean
     NdCall { def_nr } => if def_nr >= 0 && projection_op(el::def(e, def_nr).name) { place_root(e, el_ir::unspan(n)) } else { -1 },
     _ => -1
   };
-  r >= 0 && r < len(vars.vars) && vars.vars[r]!.argument && !hidden_param(e, vars, r)
+  r >= 0 && r < len(vars.vars) && vars.vars[r]!.argument && !el_ir_ask::hidden_param(e, vars, r)
 }
 
 // Is `v` a parameter the program declares as `vector<T>?`?  Its value is copied into a buffer
 // only where it is present (`OpReplaceVector`), so an absent one stays absent.
 pub fn nullable_vector_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
-  v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyOptional && el_types::base(el_vars::tp(vars, v)) is TyVector
+  v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ir_ask::hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyOptional && el_types::base(el_vars::tp(vars, v)) is TyVector
 }
 
 // Is `n` a call of a loft function that answers a vector in a store of its own and takes no buffer
@@ -1018,7 +975,7 @@ pub fn calls_without_a_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> bo
       }
       d = el::def(e, def_nr);
       d_body = el::body(e, def_nr);
-      if !binds::loft_named(d.name) || (el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !starts_with(d.name, "i_")) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyVector) || returns_argument_view(d) || (binds::hidden_return_buffer_attr(d) ?? -1) >= 0 {
+      if !binds::loft_named(d.name) || (el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !starts_with(d.name, "i_")) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyVector) || el_ir_ask::returns_argument_view(d) || (binds::hidden_return_buffer_attr(d) ?? -1) >= 0 {
         return false;
       }
       !takes_hidden_buffer(vars, args)
@@ -1045,12 +1002,6 @@ pub fn answers_beside_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boo
   }
 }
 
-// Is such a list copied into the buffer at the exit that hands it on?
-// `LOFT_NO_MID_FORWARD_DELIVERY=1` hands the call's list on.
-pub fn exits_fill_the_buffer() -> boolean {
-  env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null
-}
-
 // `answers_caller_buffer`: is one of `args` a buffer this frame made for the call's answer?
 pub fn takes_hidden_buffer(vars: el_vars::Vars, args: vector<ir::Node>) -> boolean {
   for a in args {
@@ -1070,7 +1021,7 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
       // under its capability's `?` too) never writes the buffer: its answer is bound to a local
       // the scope frees and copied in, as a returned local is (`r = read_bytes(p); return r;`).
       // `LOFT_NO_MID_FORWARD_DELIVERY=1` returns the call's store again.
-      _ if (answers_beside_buffer(e, vars, inner) || answers_apart(e, vars, inner)) && exits_fill_the_buffer() => {
+      _ if (answers_beside_buffer(e, vars, inner) || answers_apart(e, vars, inner)) && el_ir_ask::exits_fill_the_buffer() => {
         // (Typed by the function's own element, the buffer's: a cast answers a bare `vector`.)
         // (A literal's backing taken for the buffer is typed as its wrapper: the result says it.)
         fwd_elm = match el_types::base(el_vars::tp(vars, buf)) { TyVector { inner: fwe } => fwe, _ => match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyVector { inner: fre } => fre, _ => ir::TyVoid } };
@@ -1425,30 +1376,17 @@ pub fn element_of_path(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// `Parser::reads_a_capture_whole` (loft#1489): `OpGetDbRef(__closure, off)` reading a capture's
-// pointer slot directly off the lambda's closure record: the captured collection a write lands
-// in, as `@PLN93` made a captured collection an append target.  A template lambda's read is stamped
-// `tvcapture` with the capture's name, and closes into that `OpGetDbRef` in each instance: the same
-// whole value, which a plain bind copies (`@FR-B-Copy`).
-pub fn reads_a_capture_whole(e: el::El, code: ir::Node) -> boolean {
-  e.closure_var >= 0 && match el_ir::unspan(code) {
-    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var },
-    NdBlock { block } => block[0].name == "tvcapture",
-    _ => false
-  }
-}
-
 // Is `code` a field or an element, however deep, of a variable the lambda captured?  The variable is
 // the one outside (`@FR-L-CapHeap`), so a part of it is a place as it is there.
 pub fn place_in_a_capture(e: el::El, code: ir::Node) -> boolean {
   match el_ir::unspan(code) {
-    NdCall { def_nr, args } => ["OpGetField", "OpGetVector", "OpVectorRef"].contains(el::def(e, def_nr).name) && len(args) > 0 && (reads_a_capture_whole(e, args[0]!) || place_in_a_capture(e, args[0]!)),
+    NdCall { def_nr, args } => ["OpGetField", "OpGetVector", "OpVectorRef"].contains(el::def(e, def_nr).name) && len(args) > 0 && (el_ir_ask::reads_a_capture_whole(e, args[0]!) || place_in_a_capture(e, args[0]!)),
     _ => false
   }
 }
 
 pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
-  if reads_a_capture_whole(e, code) {
+  if el_ir_ask::reads_a_capture_whole(e, code) {
     return true;
   }
   match el_ir::unspan(code) {
@@ -1490,23 +1428,6 @@ pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> bo
       }
     },
     _ => false
-  }
-}
-
-// Is `n` (through its span) a call of the definition named `name`?
-pub fn calls(e: el::El, n: ir::Node, name: text) -> boolean {
-  match el_ir::unspan(n) {
-    NdCall { def_nr } => el::def(e, def_nr).name == name,
-    _ => false
-  }
-}
-
-// `Type::heap_def_nr`: the record a type names, or -1.
-pub fn heap_def(t: ir::TypeT) -> integer {
-  match el_types::base(t) {
-    TyReference { n } => n,
-    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-    _ => -1
   }
 }
 
@@ -1726,7 +1647,7 @@ pub fn name_buffer_ahead(e: el::El) {
 pub fn param_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   r = place_root(e, n);
   if r >= 0 {
-    return if vars.vars[r]!.argument && !hidden_param(e, vars, r) { r } else { -1 };
+    return if vars.vars[r]!.argument && !el_ir_ask::hidden_param(e, vars, r) { r } else { -1 };
   }
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
@@ -1770,7 +1691,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
     NdSpan { inner } => place_root(e, inner),
     NdVar { n: v } => v,
     NdTupleGet { var } => var,
-    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else if calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_root(e, f) } else { -1 },
+    NdIf { t, f } => if el_ir_ask::calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else if el_ir_ask::calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_root(e, f) } else { -1 },
     NdBlock { block } => {
       bl = block[0]!;
       if (bl.name == "place_ref_call" || bl.name == "place_ref_ret") && len(bl.operators) >= 2 {
@@ -1928,8 +1849,8 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
   }
   // `out_of_line_read` (`@FR-L-OutOfLine`): the child record the field's number names, a view
   // in the host's store — the field's `OpGetField` carrying the content's row.
-  if el_schema::out_of_line(e, d, a) {
-    fd = el_schema::out_of_line_content(e, ft);
+  if el_layout_ask::out_of_line(e, d, a) {
+    fd = el_layout_ask::out_of_line_content(e, ft);
     kt = if e.first_pass || fd < 0 { 65535 } else { el::def(e, fd).known_type };
     return el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: kt }])]);
   }
@@ -1942,10 +1863,10 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       // A vector field of a linked record is its own `array<T>` (laid out by id).
       ak = if e.first_pass || def.known_type == el::NO_TYPE { -1 } else { el_schema::array_field_type(e, def.known_type, def.attributes[a]!.name) };
       i4 = match inner { TyInteger { spec: isp } => el_types::int4(isp), _ => false };
-      fc4 = if i4 && !e.first_pass { el_schema::field_content(e, def.known_type, def.attributes[a]!.name) } else { -1 };
+      fc4 = if i4 && !e.first_pass { el_layout_ask::field_content(e, def.known_type, def.attributes[a]!.name) } else { -1 };
       vk = if e.first_pass { 0 } else if ak >= 0 { ak } else if fc4 >= 0 { fc4 } else { vector_store(e, inner, el_types::elem_name(e, inner)) };
       if vk < 0 && !e.first_pass && def.known_type != el::NO_TYPE {
-        vk = el_schema::field_content(e, def.known_type, def.attributes[a]!.name);
+        vk = el_layout_ask::field_content(e, def.known_type, def.attributes[a]!.name);
       }
       if vk < 0 {
         el::refuse(e, "a field read of a vector the library has no rows for");
@@ -2042,8 +1963,8 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
   items: vector<ir::Node> = [];
   for ta in el::def(e, td).attributes {
     mpos = ir::NdInt { n: base + el_field_places::field_position(e, td, ta.name) };
-    if el_schema::out_of_line(e, td, ta#index) {
-      mfd = el_schema::out_of_line_content(e, ta.typedef[0] ?? ir::TyVoid);
+    if el_layout_ask::out_of_line(e, td, ta#index) {
+      mfd = el_layout_ask::out_of_line_content(e, ta.typedef[0] ?? ir::TyVoid);
       mkt = if e.first_pass || mfd < 0 { 65535 } else { el::def(e, mfd).known_type };
       items += [el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mkt }])])];
       continue;
@@ -2256,15 +2177,6 @@ pub struct DivProof {
   pub then: boolean
 }
 
-// A node with its spans removed, for comparing two spellings of one place.
-pub fn bare(n: ir::Node) -> ir::Node {
-  match n {
-    NdSpan { inner } => bare(inner),
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { bare(a) }] },
-    _ => n
-  }
-}
-
 pub fn truncate_nonzero(vars: el_vars::Vars, n: integer) {
   r: vector<integer> = [];
   for x in vars.nonzero {
@@ -2317,7 +2229,7 @@ fn hands_up_a_part_of(e: el::El, arm: ir::Node, v: integer) -> boolean {
     NdBlock { block } => block[0].name != "Vector" && (tail_hands_up(e, block[0].operators, v, false) || hands_up_a_part_of(e, el_ex_tail_view::first_pass_subject(block[0]!), v)),
     NdInsert { items } => tail_hands_up(e, items, v, false),
     NdIf { cond: _, t, f } => hands_up_a_part_of(e, t, v) || hands_up_a_part_of(e, f, v),
-    NdCall { def_nr, args } => len(args) > 0 && el_ex_tuple::names_a_place(e, def_nr) && is_or_reads(e, args[0]!, v),
+    NdCall { def_nr, args } => len(args) > 0 && el_ir_ask::names_a_place(e, def_nr) && is_or_reads(e, args[0]!, v),
     _ => false
   }
 }
@@ -2404,21 +2316,6 @@ pub fn is_record(e: el::El, t: ir::TypeT) -> boolean {
 }
 
 
-// `Definition::returns_borrowed_view`: the result borrows one of the function's visible
-// parameters (a hidden buffer is no borrow).
-pub fn returns_argument_view(def: ir::Definition) -> boolean {
-  if def.returned_ref {
-    return true;
-  }
-  for x in el_types::deps(def.returned[0]) {
-    a = def.attributes[x];
-    if a == null || !a.hidden {
-      return true;
-    }
-  }
-  false
-}
-
 // Is `x` a call of a function without a loft body that answers a view of a record this frame owns: a
 // local's (`doc.field("p")` on a parsed `JsonValue`) or a temporary's (`json_parse(t).field("p")`)?
 // It takes no return buffer, so a result it is must be copied out before that record's store ends.
@@ -2440,7 +2337,7 @@ pub fn native_view_of_local(e: el::El, vars: el_vars::Vars, x: ir::Node, t: ir::
 }
 
 fn native_view(cd: ir::Definition, cd_body: ir::Body) -> boolean {
-  (starts_with(cd.name, "n_") || starts_with(cd.name, "t_")) && (cd_body.code[0] ?? ir::NdNull) is NdNull && returns_argument_view(cd)
+  (starts_with(cd.name, "n_") || starts_with(cd.name, "t_")) && (cd_body.code[0] ?? ir::NdNull) is NdNull && el_ir_ask::returns_argument_view(cd)
 }
 
 // Is what the native `def_nr` views in `args` made by a call here, with no name to outlive it?
@@ -2453,7 +2350,7 @@ fn views_a_temporary(e: el::El, def_nr: integer, args: vector<ir::Node>) -> bool
           cd_body = el::body(e, inner);
           if native_view(cd, cd_body) {
             if views_a_temporary(e, inner, iargs) { return true; }
-          } else if !starts_with(cd.name, "Op") && !returns_argument_view(cd) {
+          } else if !starts_with(cd.name, "Op") && !el_ir_ask::returns_argument_view(cd) {
             return true;
           }
         },
@@ -2563,11 +2460,6 @@ pub fn slice_elem(e: el::El, elm: ir::TypeT, at: ir::Node) -> ir::Node {
   elem_read(e, elm, at)
 }
 
-pub fn unsettled(t: ir::TypeT) -> boolean {
-  b = el_types::base(t);
-  b is TyVoid || b is TyNull || b is TyNever || el_types::is_unknown(b)
-}
-
 // `Parser::collect_set_targets`: every variable a `Set` in the tree writes.
 pub fn set_targets(n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
@@ -2620,164 +2512,6 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
   lv
 }
 
-// `Parser::const_view_root`: the variable `n` reads out of — a bare variable where `bare` (a
-// loop's elements), the variable a `&` link names, the container a projection reads (`p = ps[0]`,
-// `q = w.p`) — through the one-operator wrappers a right-hand side arrives in; -1 for none.
-pub fn const_view_root(e: el::El, n: ir::Node, bare: boolean) -> integer {
-  node = el_ir::unspan(n);
-  done = false;
-  #ends "each round steps into the only item of an insert or block: the IR is a finite tree, so another node sets `done`"
-  while !done {
-    match node {
-      NdInsert { items } => if len(items) == 1 { node = el_ir::unspan(items[0]!); } else { done = true; },
-      NdBlock { block } => if len(block[0].operators) == 1 { node = el_ir::unspan(block[0].operators[0]!); } else { done = true; },
-      _ => { done = true; }
-    }
-  }
-  match node {
-    NdVar { n: v } => if bare { v } else { -1 },
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      if nm == "OpCreateStack" || nm == "OpVarRef" {
-        return match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n: lv } => lv, _ => -1 };
-      }
-      binds::projection_container_var(e.b, node) ?? -1
-    },
-    _ => -1
-  }
-}
-
-// `@FR-Const-ScalarCollapse` — a local scalar declared `const`: its binding is all there is of it.
-pub fn const_scalar(vars: el_vars::Vars, v: integer) -> boolean {
-  vars.const_bindings.contains(v) && is_scalar(el_types::base(el_vars::tp(vars, v)))
-}
-
-// `mark_const_view`'s type test: only a record, a struct enum, a collection — or a `&` link at
-// any type — can be a view; a scalar or a text read out of one is its own copy.
-pub fn view_type(t: ir::TypeT) -> boolean {
-  if t is TyRefVar {
-    return true;
-  }
-  match el_types::base(t) {
-    TyReference { n: _ } => true,
-    TyEnum { n: _, is_ref } => is_ref,
-    TyVector { inner: _ } => true,
-    TyHash { n: _ } => true,
-    TySorted { n: _ } => true,
-    TyIndex { n: _ } => true,
-    TyRadix { n: _ } => true,
-    TyTrie { n: _ } => true,
-    _ => false
-  }
-}
-
-// `Parser::mark_const_view` (loft#1540): `view` reads out of a value-const place — a projection,
-// a `&` link, a loop's elements (`bare`) — so it is read-only too.  (The foreign-data and the
-// const-field reaches, `@FR-Const-Foreign` and `frozen_through`, are not carried yet.)
-pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_leaf: boolean) -> text {
-  // A field is told by its place in the record, and the first pass has laid out no record.
-  if e.first_pass {
-    return "";
-  }
-  u = el_ir::unspan(n);
-  match u {
-    NdBlock { block } => {
-      if len(block[0].operators) > 0 {
-        return frozen_field_origin(e, vars, block[0].operators[-1]!, include_leaf);
-      }
-      return "";
-    },
-    NdInsert { items } => {
-      if len(items) > 0 {
-        return frozen_field_origin(e, vars, items[-1]!, include_leaf);
-      }
-      return "";
-    },
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      if len(args) > 0 {
-        inner_frz = frozen_field_origin(e, vars, args[0]!, true);
-        if inner_frz != "" {
-          return inner_frz;
-        }
-      }
-      if include_leaf && (nm == "OpGetField" || (nm.starts_with("OpGet") && nm != "OpGetVector" && nm != "OpGetRecord" && nm != "OpGetHash" && nm != "OpGetSorted" && nm != "OpGetIndex" && nm != "OpGetRadix")) && len(args) >= 2 {
-        off = match el_ir::unspan(args[1]!) { NdInt { n: o } => o, _ => -1 };
-        base_n = el_ir::unspan(args[0]!);
-        base_d = -1;
-        match base_n {
-          NdVar { n: bv } => if bv >= 0 && bv < len(vars.vars) {
-            base_d = el_ex_substitute::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, bv))));
-          },
-          NdCall { def_nr: bd, args: ba } => {
-            if el::def(e, bd).name == "OpGetField" && len(ba) == 3 {
-              kt = match el_ir::unspan(ba[2]!) { NdInt { n: k } => k, _ => -1 };
-              for dd in e.b.data.definitions {
-                if (dd.def_type == el::DT_STRUCT || dd.def_type == el::DT_ENUM_VALUE) && dd.known_type == kt {
-                  base_d = dd#index;
-                  break;
-                }
-              }
-            }
-          },
-          _ => {}
-        }
-        // (Before the first pass's end no field has a place: each would equal every other.)
-        if base_d >= 0 && off >= 0 && off != el::NO_TYPE {
-          for fa in el::def(e, base_d).attributes {
-            if fa.value_const && !fa.hidden && el_field_places::field_position(e, base_d, fa.name) == off {
-              if el::def(e, base_d).name.starts_with("__closure_") {
-                return "closure:{fa.name}";
-              }
-              return "value-const field '{el::def(e, base_d).name}.{fa.name}'";
-            }
-            // `@FR-Const-ScalarCollapse` — a binding-const scalar has no inside apart from its
-            // place: a link to it, or a `&` argument of it, is read-only.
-            if fa.const_field && !fa.hidden && is_scalar(el_types::base(fa.typedef[0] ?? ir::TyVoid)) && el_field_places::field_position(e, base_d, fa.name) == off {
-              return "const field '{el::def(e, base_d).name}.{fa.name}'";
-            }
-          }
-        }
-      }
-      ""
-    },
-    _ => ""
-  }
-}
-
-pub fn mark_const_view(e: el::El, vars: el_vars::Vars, view: integer, source: ir::Node, bare: boolean) {
-  if view < 0 || view >= len(vars.vars) || !view_type(el_vars::tp(vars, view)) {
-    return;
-  }
-  frz = frozen_field_origin(e, vars, source, true);
-  if frz != "" && !frz.starts_with("closure:") {
-    el_vars::set_value_const(vars, view, "mark_const_view");
-    if !vars.const_view_vars.contains(view) {
-      vars.const_view_vars += [view];
-      vars.const_view_places += [frz];
-    }
-    return;
-  }
-  root = const_view_root(e, source, bare);
-  if root >= 0 && root < len(vars.vars) && (vars.vars[root].value_const || const_scalar(vars, root)) {
-    el_vars::set_value_const(vars, view, "mark_const_view");
-    if vars.foreign_bound.contains(root) && !vars.foreign_bound.contains(view) {
-      vars.foreign_bound += [view];
-    }
-    rnm = el_vars::written_name_of(vars, root);
-    origin = "{if vars.vars[root].argument { \"const parameter\" } else { \"const variable\" }} '{rnm}'";
-    for cv in vars.const_view_vars {
-      if cv == root {
-        origin = vars.const_view_places[cv#index] ?? origin;
-      }
-    }
-    if !vars.const_view_vars.contains(view) {
-      vars.const_view_vars += [view];
-      vars.const_view_places += [origin];
-    }
-  }
-}
-
 // `@FR-I-Cursor` — a function declared to answer a vector and answering a cursor: refused at the
 // value, written at `at`.  Answers whether it reported.
 pub fn cursor_for_vector(e: el::El, x: Ex, result: ir::TypeT, at: integer) -> boolean {
@@ -2817,7 +2551,7 @@ pub fn int4_rows(e: el::El, t: ir::TypeT) {
 // pushed through) unless a vector of the same name laid the wrapper out first — a full-width
 // `vector<vector<integer>>` before a narrow `vector<vector<i32>>` shares the wrapper and its row.
 pub fn wrapper_row(e: el::El, r: VecRows) -> integer {
-  fk = if r.main_def < 0 { -1 } else { el_schema::field_content(e, r.main_known, "vector") };
+  fk = if r.main_def < 0 { -1 } else { el_layout_ask::field_content(e, r.main_known, "vector") };
   if fk >= 0 { fk } else { r.vec_known }
 }
 
@@ -3014,7 +2748,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
   if sbn == "" && t is TySingle && match e.p.nodes[lit] { SVecLit { items: li } => len(li) > 0, _ => false } {
     sbn = "single";
   }
-  if !e.first_pass && sbn != "" && el::def_nr(e, "vector<{sbn}>") < 0 && el_schema::schema_type(e, "vector<{sbn}>") >= 0 {
+  if !e.first_pass && sbn != "" && el::def_nr(e, "vector<{sbn}>") < 0 && el_layout_ask::schema_type(e, "vector<{sbn}>") >= 0 {
     stok = match e.p.nodes[lit] { SVecLit { at } => at, SComprehension { at } => at, _ => 0 };
     sat = closing_bracket(e, stok);
     // (An append's literal names it at its `]`, as `parse_append_vector` does.)
@@ -3024,7 +2758,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     svd = el::add_def(e, "vector<{sbn}>", el::pos_at(e, sat), el::DT_VECTOR);
     spar = el::source_nr(e, 0, sbn);
     e.b.data.definitions[svd].parent = if spar >= 0 { spar } else { el::def_nr(e, sbn) };
-    e.b.data.definitions[svd].known_type = el_schema::schema_type(e, "vector<{sbn}>");
+    e.b.data.definitions[svd].known_type = el_layout_ask::schema_type(e, "vector<{sbn}>");
   }
   // (A function value's `vector<i32>` definition follows on the second pass, at the literal,
   // its row the four-byte element vector's.)
@@ -3147,7 +2881,7 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
     return null;
   }
   vname = "vector<{e.b.types[tk].name}>";
-  vk = el_schema::schema_type(e, vname);
+  vk = el_layout_ask::schema_type(e, vname);
   if vk < 0 {
     return null;
   }
@@ -3179,7 +2913,7 @@ pub fn vector_def(e: el::El, t: ir::TypeT, nm: text, lit: integer, declared: boo
   // `vector<scalar>` (`float`, `boolean`) its row is made here (`database.vector`).
   bn = el_types::nullable_scalar_elem(e, t);
   if bn != "" && el::def_nr(e, "vector<{bn}>") < 0 {
-    bk = el_schema::schema_type(e, bn);
+    bk = el_layout_ask::schema_type(e, bn);
     if bk >= 0 {
       _ = el_schema::vector_type(e, bk);
     }
@@ -3298,7 +3032,7 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   }
   // (A `vector<u8?>` holds its elements in the nullable row, `vector<byte<0,true>>`.)
   match t {
-    TyOptional { inner: nni } => match nni { TyInteger { spec: nns } => if el_types::narrow_width(nns) > 0 { nc = el_schema::nullable_narrow_element(e, nns); return if nc < 0 { -1 } else { el_schema::schema_type(e, "vector<{e.b.types[nc].name}>") }; }, _ => {} },
+    TyOptional { inner: nni } => match nni { TyInteger { spec: nns } => if el_types::narrow_width(nns) > 0 { nc = el_schema::nullable_narrow_element(e, nns); return if nc < 0 { -1 } else { el_layout_ask::schema_type(e, "vector<{e.b.types[nc].name}>") }; }, _ => {} },
     _ => {}
   }
   // (So is a `vector<C?>` of an enum, plain or of records, as the `vector<C>` it is.)
@@ -3318,17 +3052,17 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   // A `vector<integer?>` (`float?`, `boolean?`) is laid out as the `vector<integer>` it is.
   bn = el_types::nullable_scalar_elem(e, t);
   if bn != "" {
-    return el_schema::schema_type(e, "vector<{bn}>");
+    return el_layout_ask::schema_type(e, "vector<{bn}>");
   }
   match t {
     TyInteger { spec } => {
       if el_types::narrow_width(spec) > 0 || el_types::uint4(spec) {
         // (Looked up, never made here: a row is made at the first push, in append order.)
-        c = if el_types::uint4(spec) { el_schema::schema_type(e, "int_raw<{spec.min},false>") } else { el_schema::narrow_element(e, spec) };
-        return if c < 0 { -1 } else { el_schema::schema_type(e, "vector<{e.b.types[c].name}>") };
+        c = if el_types::uint4(spec) { el_layout_ask::schema_type(e, "int_raw<{spec.min},false>") } else { el_schema::narrow_element(e, spec) };
+        return if c < 0 { -1 } else { el_layout_ask::schema_type(e, "vector<{e.b.types[c].name}>") };
       }
       if spec.forced_size == 0 {
-        return el_schema::schema_type(e, "vector<integer>");
+        return el_layout_ask::schema_type(e, "vector<integer>");
       }
     },
     _ => {}
@@ -3360,7 +3094,7 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   evs = el_schema::elem_vector_store(e, t, nm);
   // (A `vector<S?>` of an enum with fields is stored as the `vector<S>` it is, null the zero tag.)
   match t {
-    TyOptional { inner: re } => match re { TyEnum { n: ren, is_ref } => if is_ref && evs < 0 && !e.first_pass { return el_schema::schema_type(e, "vector<{el::def(e, ren).name}>"); }, _ => {} },
+    TyOptional { inner: re } => match re { TyEnum { n: ren, is_ref } => if is_ref && evs < 0 && !e.first_pass { return el_layout_ask::schema_type(e, "vector<{el::def(e, ren).name}>"); }, _ => {} },
     _ => {}
   }
   evs

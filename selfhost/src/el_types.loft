@@ -2545,3 +2545,103 @@ pub fn source_set(e: el::El, source: integer, name: text) -> integer {
   set = el::source_nr(e, source, name);
   if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC { set } else { -1 }
 }
+
+// `Data::type_def_nr` for the scalar and record types: the definition a type is named by.
+pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyOptional { inner } => type_def_nr(e, inner),
+    TyRewritten { inner } => type_def_nr(e, inner),
+    TyInteger { spec: _ } => el::source_nr(e, 0, "integer"),
+    TyBoolean => el::source_nr(e, 0, "boolean"),
+    TyFloat => el::source_nr(e, 0, "float"),
+    TyText { dep: _ } => el::source_nr(e, 0, "text"),
+    TySingle => el::source_nr(e, 0, "single"),
+    TyCharacter => el::source_nr(e, 0, "character"),
+    TyRoutine { n } => n,
+    TyVector { inner: _ } => el::source_nr(e, 0, "vector"),
+    TySorted { n: _ } => el::source_nr(e, 0, "sorted"),
+    TyIndex { n: _ } => el::source_nr(e, 0, "index"),
+    TyHash { n: _ } => el::source_nr(e, 0, "hash"),
+    TyRadix { n: _ } => el::source_nr(e, 0, "spatial"),
+    TyTrie { n: _ } => el::source_nr(e, 0, "trie"),
+    TyEnum { n } => n,
+    TyReference { n } => n,
+    TyUnknown { n } => n,
+    // A link to a record or struct enum is named by its referent; any other link by `reference` (its layout).
+    TyRefVar { inner } => if base(inner) is TyReference || match base(inner) { TyEnum { is_ref } => is_ref, _ => false } { type_def_nr(e, inner) } else { el::source_nr(e, 0, "reference") },
+    // A function value is its definition number: named by `i32`.
+    TyFunction { args: _ } => el::source_nr(e, 0, "i32"),
+    // A tuple is named by its synthetic `__tuple<…>` record, where the shape has one.
+    TyTuple { elems } => tuple_def_of(e, elems),
+    TyIterator { step: _ } => el::source_nr(e, 0, "iterator"),
+    // (`null` names no definition: a call it stands first in is chosen by its other arguments.)
+    // (Nor does a value already refused.)
+    TyNull => -1,
+    TyNever => -1,
+    _ => {
+      el::refuse(e, "a call whose first argument is a collection, a tuple or a function: {type_kind(t)}");
+      -1
+    }
+  }
+}
+
+// `Data::nullable_payload_struct`.
+pub fn nullable_payload_struct(e: el::El, syn: integer) -> integer {
+  if syn < 0 || !starts_with(el::def(e, syn).name, "__nullable<") {
+    return syn;
+  }
+  for d in e.b.data.definitions {
+    if d.def_type == el::DT_ENUM_VALUE && d.parent == syn && d.name == "Some" {
+      for a in d.attributes {
+        if a.name == "payload" {
+          match a.typedef[0] ?? ir::TyVoid {
+            TyReference { n: sd } => return sd,
+            _ => {}
+          }
+        }
+      }
+    }
+  }
+  syn
+}
+
+pub fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional => true,
+    TyRefVar { inner } => link_nullable(e, inner),
+    _ => is_nullable_wrapper(e, t)
+  }
+}
+
+// The struct-enum whose variants a pattern names when it is written against a slot of type `t`
+// (`@FR-M-Unit`, `@FR-M-Variant` asked of a slot type): a value typed as one variant names its
+// enum.
+// loft#1410: a nullable element's pattern names the element's own enum (`[Id { x }]` on `vector<Tok?>`).
+pub fn struct_enum_of(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    // (`parse_match`: a `reference<E>` over the enum itself — `@FR-L-Ref`, a record pointer — is
+    // matched as the struct enum it points at.)
+    TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE { el::def(e, n).parent } else if el::def(e, n).def_type == el::DT_ENUM { n } else { -1 },
+    _ => -1
+  }
+}
+
+// `Type::peel_link` asked of a vector: a `&vector<T>` link reads as the `vector<T>` it names
+// (`@FR-B-Ref-Uniform`); any other type is answered as it is.
+pub fn linked_vector(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    // (A link to a keyed collection or text is looked up and walked as the value it links.)
+    TyRefVar { inner } => match base(inner) {
+      TyVector { inner: _ } => inner,
+      TyHash { n: _ } => inner,
+      TySorted { n: _ } => inner,
+      TyIndex { n: _ } => inner,
+      TyTrie { n: _ } => inner,
+      TyRadix { n: _ } => inner,
+      TyText { dep: _ } => inner,
+      _ => t
+    },
+    _ => t
+  }
+}

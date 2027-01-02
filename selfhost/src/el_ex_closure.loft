@@ -5,7 +5,6 @@
 // closure record it captures into (`closure_value`), and what the body writes or reads of the
 // names it captures (`writes_a_name`, `captured_names`, `reads_view_of`).
 // A part of `el_ex_assign`.
-use el_given_answers;
 use el_constant_place;
 use el_fn_sources;
 use el_held_defaults;
@@ -42,14 +41,11 @@ use el_ex_proof;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_bind;
-use el_ex_link;
-use el_ex_copy;
 use scope_fn;
 use opt_length;
 use el_vp_census;
 use diagnostics;
 use el_walk_replace;
-use el_ex_substitute;
 use el_ex_slot;
 use el_ex_literal;
 use el_expr::*;
@@ -57,6 +53,7 @@ use el_type_text;
 use el_closure_slots;
 use el_captures;
 use el_field_places;
+use el_ir_ask;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -562,7 +559,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // One the lambda LINKS (`l = &u`) can get another record through the link, so it lives there
         // too; a parameter would hand that record to the caller, where a rebind is local.
         linked_opt = el_cell::nullable_record(e, ct) && links_a_name(e, body!, c);
-        if linked_opt && cv >= 0 && vars.vars[cv].argument && !hidden_param(e, vars, cv) && !rebinds_a_name(e, body!, c) {
+        if linked_opt && cv >= 0 && vars.vars[cv].argument && !el_ir_ask::hidden_param(e, vars, cv) && !rebinds_a_name(e, body!, c) {
           if !e.first_pass {
             el::diag_error(e, -1, "Cannot link the captured parameter '{c}', which may be null, inside a closure — a new record given through the link would reach the caller, where a rebind of a parameter is local to this function. Use '{c}' by its own name in the closure, or copy it into a local first (`own = {c}`) and link that.");
           }
@@ -606,15 +603,15 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if !boxable {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: written by it, of this type {el_types::type_kind(ct)}", ret_at: ret);
           }
-          withdrawn = e.first_pass && hidden_param(e, vars, cv) && !starts_with(el_vars::label(vars, cv), "_") && match el_vars::tp(vars, cv) { TyRefVar { inner: wti } => el_types::base(wti) is TyText, _ => false };
-          if vars.vars[cv].argument && !withdrawn && !hidden_param(e, vars, cv) && (el_vars::tp(vars, cv) is TyRefVar) {
+          withdrawn = e.first_pass && el_ir_ask::hidden_param(e, vars, cv) && !starts_with(el_vars::label(vars, cv), "_") && match el_vars::tp(vars, cv) { TyRefVar { inner: wti } => el_types::base(wti) is TyText, _ => false };
+          if vars.vars[cv].argument && !withdrawn && !el_ir_ask::hidden_param(e, vars, cv) && (el_vars::tp(vars, cv) is TyRefVar) {
             if e.first_pass {
               el::diag_error(e, at, "Cannot write to the `&` parameter '{c}' from a closure — a closure captures a scalar BY VALUE, so the write would not reach the caller. Capture a local copy and write it back after the closure runs: `local = {c}; …; {c} = local;`");
             }
             caps += [el::Capture { name: c, tp: if e.first_pass { ir::TyUnknown { n: 0 } } else { el_types::without_deps(ct) } }];
             continue;
           }
-          if vars.vars[cv].argument && !withdrawn && !hidden_param(e, vars, cv) && !(el_vars::tp(vars, cv) is TyRefVar) && vars.vars[cv].value_const {
+          if vars.vars[cv].argument && !withdrawn && !el_ir_ask::hidden_param(e, vars, cv) && !(el_vars::tp(vars, cv) is TyRefVar) && vars.vars[cv].value_const {
             if e.first_pass {
               el::diag_error(e, at, "Cannot modify const parameter '{c}' from a closure; remove 'const' or capture a local copy");
               el_cell::box_in(e, e.context, el_rebind::own_here(vars, c));
@@ -622,7 +619,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
             continue;
           }
-          if vars.vars[cv].argument && !withdrawn && (vars.vars[cv].value_const || el_vars::tp(vars, cv) is TyRefVar || hidden_param(e, vars, cv)) {
+          if vars.vars[cv].argument && !withdrawn && (vars.vars[cv].value_const || el_vars::tp(vars, cv) is TyRefVar || el_ir_ask::hidden_param(e, vars, cv)) {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a parameter written by it", ret_at: ret);
           }
           if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") && env_variable("LOFT_NO_LAMBDA_CLOSURE_PARENT") != null {
@@ -1385,7 +1382,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
         continue;
       }
       if el_types::struct_enum(el_types::base(c.tp)) {
-        iek = el::def(e, heap_def(el_types::base(c.tp))).known_type;
+        iek = el::def(e, el_ir_ask::heap_def(el_types::base(c.tp))).known_type;
         ops += [el::cl(e, "OpCopyRecord", [el::cl(e, "OpGetField", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }, ir::NdInt { n: iek }]), el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: el_field_places::field_position(e, rd, cslot) }, ir::NdInt { n: iek }]), ir::NdInt { n: iek }])];
         continue;
       }
@@ -1609,7 +1606,7 @@ pub fn heap_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: inte
     NdCall { def_nr } => {
       d = el::def(e, def_nr);
       d_body = el::body(e, def_nr);
-      if starts_with(d.name, "n_") && !el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !returns_argument_view(d) {
+      if starts_with(d.name, "n_") && !el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !el_ir_ask::returns_argument_view(d) {
         bit = 32768;
       }
     },
@@ -1692,7 +1689,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
     if (cap_tp is TyOptional) && (x.tp is TyNull) {
       return ex(ir::NdInsert { items: [el::cl(e, "OpClearKeyed", [place, ir::NdInt { n: kt }]), el::cl(e, "OpSetInt4", [place, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }])] }, ir::TyVoid);
     }
-    kbit = if (el_ir::unspan(x.code) is NdCall) && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
+    kbit = if (el_ir::unspan(x.code) is NdCall) && el_ir_ask::gives_away_its_store(e, x.code) { 32768 } else { 0 };
     return ex(el::cl(e, "OpReplaceKeyed", [x.code, place, ir::NdInt { n: kt + kbit }]), ir::TyVoid);
   }
   if op == "=" && (cap_base is TyVector) {
@@ -1981,13 +1978,13 @@ fn type_elm(e: el::El, t: ir::TypeT) -> integer {
     TyOptional { inner } => type_elm(e, inner),
     TyRewritten { inner } => type_elm(e, inner),
     TyRefVar { inner } => type_elm(e, inner),
-    TyVector { inner } => match inner { TyReference { n } => n, _ => el_ex_substitute::type_def_nr(e, inner) },
+    TyVector { inner } => match inner { TyReference { n } => n, _ => el_types::type_def_nr(e, inner) },
     TySorted { n: _ } => el::source_nr(e, 0, "reference"),
     TyIndex { n: _ } => el::source_nr(e, 0, "reference"),
     TyHash { n: _ } => el::source_nr(e, 0, "reference"),
     TyRadix { n: _ } => el::source_nr(e, 0, "reference"),
     TyTrie { n: _ } => el::source_nr(e, 0, "reference"),
-    _ => el_ex_substitute::type_def_nr(e, t)
+    _ => el_types::type_def_nr(e, t)
   }
 }
 
@@ -2242,72 +2239,6 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
   }
 }
 
-// `Parser::value_body`: the body a function value of `d` calls when `d`'s record or vector
-// answer may be one of its parameters' stores.  `scope_variants::fill_value_bodies` gives it
-// `d`'s body with each such exit copied (`copy_body`), or a forwarder that calls `d` and copies
-// the answer into the call's buffer, so a call through the value answers a store its caller
-// owns (`@FR-O-Opaque`, loft#2922).  `d` itself on the first pass, for a lambda (its own body is its value body), a
-// closure, a place return, and under `LOFT_NO_VALUE_BODY=1` or
-// `LOFT_NO_VECTOR_VALUE_BODY=1`.  It is placed `at` the site that makes the value: the token
-// after the value, where the Rust parser's lexer stands when it calls `value_body`.
-pub fn value_body(e: el::El, d: integer, at: ir::Position) -> integer {
-  el_given_answers::note_function_value(e, d, at);
-  def = el::def(e, d);
-  if e.first_pass || env_variable("LOFT_NO_VALUE_BODY") != null {
-    return d;
-  }
-  ret = def.returned[0] ?? ir::TyVoid;
-  vector = el_types::base(ret) is TyVector;
-  if vector && own::vector_value_body_off() {
-    return d;
-  }
-  if !own::answers_a_store(el_types::base(ret)) || ir_vr_shape::hidden_return_buffer_attr(def) < 0 {
-    return d;
-  }
-  borrows = false;
-  for x in el_types::deps(ret) {
-    if x >= 0 && x < len(def.attributes) && !def.attributes[x]!.hidden {
-      borrows = true;
-    }
-  }
-  links = len([for a in def.attributes if !a.hidden && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
-  links_off = env_variable("LOFT_NO_LINK_VALUE_BODY") != null;
-  if links && links_off {
-    return d;
-  }
-  if !borrows || def.name.starts_with("n___lambda") || def.closure_record != el::NONE || def.returned_ref {
-    return d;
-  }
-  nm = "__vb_{def.name}";
-  known = el::def_nr(e, nm);
-  if known >= 0 {
-    return known;
-  }
-  // `Parser::forwarding_twin`: `d`'s parameters and return, its body `return d(params…)`;
-  // the scope pass gives it `d`'s body with each borrowed exit copied
-  // (`scope_variants::fill_value_bodies`).
-  t = el::add_def(e, nm, at, el::DT_FUNCTION);
-  tvars = el_vars::new_vars(nm, at.file);
-  args: vector<ir::Node> = [];
-  for a in def.attributes {
-    pt = a.typedef[0] ?? ir::TyVoid;
-    ta = el::attribute(a.name, pt);
-    ta.hidden = a.hidden;
-    ta.name_made = a.name_made;
-    ta.value = a.value;
-    e.b.data.definitions[t].attributes += [ta];
-    v = el_vars::add_variable(tvars, a.name, pt, el_vars::kind_of(a.name_made));
-    el_vars::become_argument(tvars, v);
-    el_vars::set_defined(tvars, v);
-    args += [ir::NdVar { n: v }];
-  }
-  el::set_returned(e, t, ret);
-  e.b.data.definitions[t].synthetic = "value_body";
-  e.b.data.bodies[t].code = [el_ir::v_block([ir::NdReturn { inner: ir::NdCall { def_nr: d, args: args } }], ret, "value_body")];
-  e.b.data.bodies[t].variables = el_vars::stored(tvars);
-  t
-}
-
 // `answers_its_buffer`: a lambda answering a record into its return buffer answers a copy of
 // each parameter it hands back (`scope_variants::fill_value_bodies`), so the caller owns it.
 fn answers_its_buffer(def: ir::Definition) -> boolean {
@@ -2443,7 +2374,7 @@ pub fn mentions_name(e: el::El, n: integer, name: text) -> boolean {
 // `views_of`: does `code` read a local whose borrows name `v` (a view of it)?
 pub fn reads_view_of(vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean {
   for w in 0..len(vars.vars) {
-    if w != v && el_ex_copy::dep_closure(vars, w).contains(v) && el_ir::reads_var(code, w) {
+    if w != v && el_ir_ask::dep_closure(vars, w).contains(v) && el_ir::reads_var(code, w) {
       return true;
     }
   }
@@ -2773,7 +2704,7 @@ pub fn tuple_declared_type(x: Ex, want: vector<ir::TypeT>) -> ir::TypeT {
       },
       _ => {}
     }
-    if !(is_scalar(wb) || wb is TyText) && len(el_types::deps(hv)) > 0 {
+    if !(el_ir_ask::is_scalar(wb) || wb is TyText) && len(el_types::deps(hv)) > 0 {
       wd = el_types::with_deps(wb, el_types::deps(hv));
       out += [if w is TyOptional { ir::TyOptional { inner: wd } } else { wd }];
     } else {
@@ -2836,7 +2767,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
   // a keyed member a literal must be built as (`__kvb_N`), it is not carried.
   for w in want {
     wb = el_types::base(w);
-    if !(is_scalar(wb) || wb is TyText) {
+    if !(el_ir_ask::is_scalar(wb) || wb is TyText) {
       hv = have[w#index]!;
       nested_ok = match wb {
         TyTuple { elems: sub_w0 } => (el_types::base(hv) is TyTuple) && !(w is TyOptional),
@@ -2873,7 +2804,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
           },
           _ => {}
         }
-        if (is_scalar(wb0) || wb0 is TyText) && !(ht0 is TyNull) {
+        if (el_ir_ask::is_scalar(wb0) || wb0 is TyText) && !(ht0 is TyNull) {
           if !el_types::is_equal(e, ht0, w) && stored(e, vars, ex(ir::NdVar { n: 0 }, ht0), w) == null {
             e.nstore_what = prev_tw;
             return null;
@@ -2899,7 +2830,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     wb2 = el_types::base(w);
     e.nstore_what = "element {i} of {base_tw}";
     nested_sub = match wb2 { TyTuple { elems: sub_w2 } => if el_types::base(ht) is TyTuple { tuple_declared(e, vars, ex(src, el_types::base(ht)), sub_w2) } else { null }, _ => null };
-    heap_member = !(is_scalar(wb2) || wb2 is TyText);
+    heap_member = !(el_ir_ask::is_scalar(wb2) || wb2 is TyText);
     c = if nested_sub != null { nested_sub } else if wb2 is TyTuple { null } else if heap_member && ht is TyNull {
       if !(w is TyOptional) && !e.first_pass { _ = el_convert::nstore_null_report(e, w, e.nstore_what, e.at); }
       if el_types::type_var(e, wb2) >= 0 {
@@ -2912,7 +2843,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       src
     } else if ht is TyNull {
       if !(w is TyOptional) && !e.first_pass { _ = el_convert::nstore_null_report(e, w, e.nstore_what, e.at); }
-      el_convert::null_of(e, el_types::without_deps(el_types::base(w)))
+      el_expr::null_of(e, el_types::without_deps(el_types::base(w)))
     } else { stored(e, vars, ex(src, ht), w) };
     e.nstore_what = prev_tw;
     if c == null {

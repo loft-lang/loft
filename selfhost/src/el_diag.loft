@@ -24,11 +24,11 @@ use ir_tail_frame;
 use el_amp_advice;
 use el_groups;
 use el_own_files;
-use el_def_fields;
 use el_default;
-use el_ex_base;
 use el_registry_hint;
 use el_type_text;
+use el_ir_ask;
+use el_syntax_text;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
 // write `const` forbids (`@FR-Const-ConstructExempt`).
@@ -2829,7 +2829,7 @@ fn fn_body_writes_var(e: el::El, n: ir::Node, x: integer) -> boolean {
 fn param_read_by_default(e: el::El, params: vector<integer>, pnm: text) -> boolean {
   for pi in params {
     match e.p.nodes[pi]! {
-      syntax::SParam { init } => if init != null && el_def_fields::names_any(e, init!, [pnm]) {
+      syntax::SParam { init } => if init != null && el_syntax_text::names_any(e, init!, [pnm]) {
         return true;
       },
       _ => {}
@@ -3506,18 +3506,18 @@ fn peel_caller_value_root(e: el::El, n: ir::Node) -> integer {
 }
 
 fn const_place_of(e: el::El, vars: el_vars::Vars, arg_node: ir::Node) -> text {
-  frz = el_ex_base::frozen_field_origin(e, vars, arg_node, true);
+  frz = el_ir_ask::frozen_field_origin(e, vars, arg_node, true);
   if frz.starts_with("closure:") {
     return "'{frz[size("closure:")..size(frz)]}', which the closure captured read-only,";
   }
   if frz != "" {
     return frz;
   }
-  rv = el_ex_base::const_view_root(e, arg_node, true);
+  rv = el_ir_ask::const_view_root(e, arg_node, true);
   if rv < 0 {
     rv = peel_caller_value_root(e, arg_node);
   }
-  if rv < 0 || rv >= len(vars.vars) || !(vars.vars[rv]!.value_const || el_ex_base::const_scalar(vars, rv)) {
+  if rv < 0 || rv >= len(vars.vars) || !(vars.vars[rv]!.value_const || el_ir_ask::const_scalar(vars, rv)) {
     return "";
   }
   for cv in vars.const_view_vars {

@@ -36,6 +36,8 @@ use el_tret;
 use el_ex_substitute;
 use el_expr::*;
 use el_closure_slots;
+use el_layout_ask;
+use el_overloads;
 
 // `argument_hint` of `callee_param_hint(d, i)`, for a short lambda: the `fn(…)` parameter `i` of
 // `d` declares types a `|…|` argument there.  A template's parameter (closed over its bindings,
@@ -52,7 +54,7 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
     if gb != null {
       el_variant_answers::by_answers(e, d, gb!, given, first);
       ab = el_dispatch::associated_bindings(e, d, gb!);
-      fb = el_ex_generic::Binding { vars: gb!.vars + ab.vars, types: gb!.types + ab.types, ok: true };
+      fb = el_overloads::Binding { vars: gb!.vars + ab.vars, types: gb!.types + ab.types, ok: true };
       el_schema::open_instance_bindings(e, d, fb.vars, fb.types);
       tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
       if !bound_over_holders(e, fb.vars, fb.types) {
@@ -234,7 +236,7 @@ pub fn bound_over_holders(e: el::El, hs: vector<integer>, bounds: vector<ir::Typ
 
 pub fn over_foreign_type_var(e: el::El, t: ir::TypeT) -> boolean {
   tvs: vector<integer> = [];
-  el_dispatch::collect_type_vars(e, t, tvs);
+  el_overloads::collect_type_vars(e, t, tvs);
   for tv in tvs {
     if len([for ctv in e.type_vars if ctv.holder == tv { 1 }]) == 0 {
       return true;
@@ -416,7 +418,7 @@ pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> bo
     NdCall { def_nr } => {
       kr_stub = el_ex_substitute::key_rest(el::def(e, def_nr).name);
       is_to_text = el_ex_substitute::stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && kr_stub == "#to_text" && (el_ex_substitute::visible_count(el::def(e, def_nr)) == 1 || el_ex_substitute::visible_count(el::def(e, def_nr)) == 2);
-      is_content_eq = el_ex_substitute::stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (el_ex_substitute::type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, el_ex_substitute::type_def_nr(e, el_types::base(bound)))));
+      is_content_eq = el_ex_substitute::stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (el_types::type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, el_types::type_def_nr(e, el_types::base(bound)))));
       if el_ex_substitute::stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_substitute::bound_op_member(e, def_nr, h, bound) < 0 && el_ex_substitute::re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_substitute::enum_order_stub(e, def_nr, bound) < 0 && el_ex_substitute::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_instance::order_form(el::def(e, def_nr).name) != "" && el_ex_operator::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
@@ -429,201 +431,6 @@ pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> bo
     }
   }
   true
-}
-
-pub struct Binding { pub vars: vector<integer>, pub types: vector<ir::TypeT>, pub ok: boolean }
-
-// Each type variable of `p` bound to the part of `a` it stands for, in the order the variables
-// first appear; a second meeting must agree, and a shape the two do not share fails the bind.
-// The binding half of `@FR-G-Mono`, and the read twin of the declaration check `@FR-G-Gen` asks.
-#long "inherited"
-pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: boolean = true) {
-  // A `&` link argument or parameter binds on the referent shape (`@FR-F-ParamRef`, `@FR-G-Mono`;
-  // a `&τ` is accepted wherever a `τ` is, `@FR-C-Ref`).
-  match a {
-    TyRefVar { inner: linked } => {
-      bind_type_vars(e, p, linked, b, value);
-      return;
-    },
-    _ => {}
-  }
-  // A tagged nullable record field (`__nullable<S>`) binds the declared `S?` type (loft#2729) —
-  // a VALUE's type only: a part of one (an element, a member) keeps its storage spelling, so an
-  // instance's `vector<T?>` names the `vector<__nullable<S>>` its twin declares
-  // (`resolve_type_var_in`'s `value`).
-  // `@FR-L-Null`: a `__nullable<S>` value binds a type variable to the `S?` its author wrote.
-  if value && el_types::is_nullable_wrapper(e, a) {
-    npay = el_types::nullable_payload(e, el_types::struct_enum_def(a));
-    if npay >= 0 {
-      bind_type_vars(e, p, ir::TyOptional { inner: ir::TyReference { n: npay, dep: [] } }, b, value);
-      return;
-    }
-  }
-  match p {
-    TyRefVar { inner: plinked } => {
-      bind_type_vars(e, plinked, a, b, value);
-      return;
-    },
-    _ => {}
-  }
-  tv0 = el_types::type_var(e, el_types::base(p));
-  tvp = if tv0 >= 0 { el::def(e, tv0).parent } else { -1 };
-  tv = if tvp >= 0 && tvp < len(e.b.data.definitions) && el::def(e, tvp).def_type == el::DT_INTERFACE { -1 } else { tv0 };
-  if tv >= 0 {
-    // `resolve_type_var`: `null`, an untyped `[]`, a call answering nothing and a value poisoned
-    // by its own report name no type — they bind nothing (`firstd(g, null)` against `d: T?`,
-    // `fold(n, [], addi)` against `init: U`).
-    if a is TyNull || a is TyVoid || a is TyNever || el_types::is_unknown(a) {
-      return;
-    }
-    // The element of a `vector<T?>` binds `T` to what the argument's element may lack.
-    ev = el_types::element_holder_var(e, tv);
-    if ev >= 0 {
-      pay = if el_types::is_nullable_wrapper(e, a) { el_types::nullable_payload(e, el_types::struct_enum_def(a)) } else { -1 };
-      held = match el_types::base(a) { TyReference { n: ahn } => el_types::element_holder_var(e, ahn), _ => -1 };
-      bind_type_vars(e, ir::TyReference { n: ev, dep: [] }, if pay >= 0 { ir::TyReference { n: pay, dep: [] } } else if held >= 0 { ir::TyReference { n: held, dep: [] } } else { el_types::base(a) }, b, value);
-      return;
-    }
-    picked = if p is TyOptional { el_types::base(a) } else { a };
-    // `resolve_type_var`: the argument's borrows are the caller's, not part of the shape —
-    // every bound type strips deps via `without_deps` (and unboxes `__tuple<…>` to `TyTuple`: a
-    // tuple a callback returns arrives boxed, loft#1349).  A member `S?` is stored behind its tag and
-    // is `S?` in that tuple (`@FR-L-Null-Tag`, loft#3712).
-    at = match picked {
-      TyReference { n: btd } => if btd >= 0 && btd < len(e.b.data.definitions) && starts_with(el::def(e, btd).name, "__tuple<") {
-        ir::TyTuple { elems: [for bta in el::def(e, btd).attributes { el_types::untagged(e, el_types::without_deps(bta.typedef[0] ?? ir::TyVoid)) }] }
-      } else {
-        el_types::without_deps(picked)
-      },
-      _ => el_types::without_deps(picked)
-    };
-    for v in b.vars {
-      if v == tv {
-        cur = b.types[v#index] ?? ir::TyVoid;
-        if el_types::is_equal(e, cur, at) {
-          return;
-        }
-        // `τ?` and `τ` meet at `τ?` (the optional unify): a nullable argument beside a plain
-        // one of its type binds the variable to the nullable.
-        if cur is TyOptional && !(at is TyOptional) && el_types::is_equal(e, el_types::base(cur), el_types::base(at)) {
-          return;
-        }
-        if at is TyOptional && !(cur is TyOptional) && el_types::is_equal(e, el_types::base(cur), el_types::base(at)) {
-          b.types[v#index] = at;
-          return;
-        }
-        // A variant's literal beside a value of its enum: both are the enum.
-        at_enum = el_types::variant_parent(e, at);
-        if at_enum >= 0 && at_enum == el_types::struct_enum_def(cur) {
-          return;
-        }
-        cur_enum = el_types::variant_parent(e, cur);
-        if cur_enum >= 0 && cur_enum == el_types::struct_enum_def(at) {
-          b.types[v#index] = at;
-          return;
-        }
-        b.ok = false;
-        return;
-      }
-    }
-    b.vars += [tv];
-    b.types += [at];
-    return;
-  }
-  // A nullable shape binds through what it holds (`vector<T>?` against `vector<integer>`): an
-  // absent value (`null`) names no type and binds nothing.
-  if p is TyOptional {
-    if !(a is TyNull || a is TyVoid || a is TyNever || el_types::is_unknown(a)) {
-      bind_type_vars(e, el_types::base(p), el_types::base(a), b, value && !(a is TyOptional));
-    }
-    return;
-  }
-  // The parts are the parameters' own, so the recursion is a jump.
-  match p {
-    TyVector { inner: pi } => {
-      match a {
-        // `@FR-L-Null-Tag` — the tag is how a list STORES the `S?` its author wrote, so a variable
-        // that names the list's element is `S?`; inside a template the element is a holder.
-        TyVector { inner: ai } => bind_type_vars(e, pi, if (pi is TyReference) && el_types::type_var(e, pi) >= 0 { el_types::element_value_type(e, ai) } else { ai }, b, false),
-        // (An untyped `[]` or a nullable `vector<τ>?` names no element here: another argument says what the variable is.)
-        _ => { b.ok = b.ok && (a is TyNull || el_types::is_unknown(a) || (a is TyOptional && el_types::base(a) is TyVector)); }
-      }
-    },
-    // `@FR-G-Mono` — a cursor parameter binds through what it steps and what it walks
-    // (`iterator<T>` against `iterator<integer>`), as `zip_children` pairs them; a cursor
-    // against anything else relates to nothing and binds nothing.
-    TyIterator { step: ps, inner: pin } => {
-      match a {
-        TyIterator { step: ast, inner: ain } => {
-          bind_type_vars(e, ps, ast, b, false);
-          bind_type_vars(e, pin, ain, b, false);
-        },
-        _ => {}
-      }
-    },
-    // A tuple parameter binds through its members, pairwise (`vector<(T, U)>` against
-    // `vector<(integer, text)>` binds both): a boxed tuple's `__tuple<…>` record by its members.
-    // loft#1868: a tuple of type variables binds member by member against a stack or stored tuple.
-    TyTuple { elems: pe } => {
-      ae: vector<ir::TypeT> = match a {
-        TyTuple { elems: te } => te,
-        TyReference { n: tr } => if tr >= 0 && tr < len(e.b.data.definitions) && starts_with(el::def(e, tr).name, "__tuple<") { [for ta in el::def(e, tr).attributes { el_types::untagged(e, ta.typedef[0] ?? ir::TyVoid) }] } else { [] },
-        _ => []
-      };
-      if len(ae) != len(pe) {
-        b.ok = false;
-        return;
-      }
-      for x in pe {
-        bind_type_vars(e, x, ae[x#index] ?? ir::TyVoid, b, false);
-      }
-    },
-    // A function parameter binds through its own parameters and its result (`fn(T) -> U`
-    // against `fn(integer) -> text`).
-    TyFunction { args: pa, result: pr } => {
-      match a {
-        TyFunction { args: aa, result: ar } => {
-          if len(pa) != len(aa) {
-            b.ok = false;
-            return;
-          }
-          for x in pa {
-            bind_type_vars(e, x, aa[x#index] ?? ir::TyVoid, b, false);
-          }
-          bind_type_vars(e, pr, ar, b, false);
-        },
-        _ => {}
-      }
-    },
-    TyReference { n: pn } => {
-      // (A `&(T, U)` parameter is held as its `__tuple<…>` record: it binds as the tuple it is.)
-      if pn >= 0 && pn < len(e.b.data.definitions) && starts_with(el::def(e, pn).name, "__tuple<") {
-        bind_type_vars(e, ir::TyTuple { elems: [for pa in el::def(e, pn).attributes { pa.typedef[0] ?? ir::TyVoid }] }, a, b, value);
-        return;
-      }
-      an = match el_types::base(a) { TyReference { n: rn } => rn, TyEnum { n: en } => en, _ => -1 };
-      if pn >= 0 && pn < len(e.b.data.definitions) && an >= 0 && an < len(e.b.data.definitions) && el::def(e, pn).instance_of >= 0 && el::def(e, pn).instance_of == el::def(e, an).instance_of && len(el::def(e, pn).instance_args) == len(el::def(e, an).instance_args) {
-        pargs = el::def(e, pn).instance_args;
-        aargs = el::def(e, an).instance_args;
-        for px in pargs {
-          bind_type_vars(e, px, aargs[px#index] ?? ir::TyVoid, b, false);
-        }
-      }
-    },
-    // A variant of an instance (`Yes { v: 5 }` of `Opt<integer>`) satisfies its enum, so it binds
-    // through that enum's arguments (`@FR-G-Type`).
-    TyEnum { n: pn } => {
-      an = match el_types::base(a) { TyEnum { n: en } => en, TyReference { n: rn } => if rn >= 0 && rn < len(e.b.data.definitions) && el::def(e, rn).def_type == el::DT_ENUM_VALUE { el::def(e, rn).parent } else { rn }, _ => -1 };
-      if pn >= 0 && pn < len(e.b.data.definitions) && an >= 0 && an < len(e.b.data.definitions) && el::def(e, pn).instance_of >= 0 && el::def(e, pn).instance_of == el::def(e, an).instance_of && len(el::def(e, pn).instance_args) == len(el::def(e, an).instance_args) {
-        pargs = el::def(e, pn).instance_args;
-        aargs = el::def(e, an).instance_args;
-        for px in pargs {
-          bind_type_vars(e, px, aargs[px#index] ?? ir::TyVoid, b, false);
-        }
-      }
-    },
-    _ => {}
-  }
 }
 
 pub fn generic_instance(e: el::El, d: integer, types: vector<ir::TypeT>) -> integer {
@@ -642,22 +449,22 @@ pub fn generic_instance(e: el::El, d: integer, types: vector<ir::TypeT>) -> inte
 
 // What the template's variables bind to at a call with these argument types (`bind_template`),
 // or null where a variable is met by no argument or two meet it differently.
-pub fn template_binding(e: el::El, d: integer, types: vector<ir::TypeT>) -> Binding? {
-  b = Binding { vars: [], types: [], ok: true };
+pub fn template_binding(e: el::El, d: integer, types: vector<ir::TypeT>) -> el_overloads::Binding? {
+  b = el_overloads::Binding { vars: [], types: [], ok: true };
   vis = 0;
   for a in el::def(e, d).attributes {
     if !a.hidden && !a.work_buffer {
       vis += 1;
     }
     if a#index < len(types) {
-      bind_type_vars(e, a.typedef[0], types[a#index] ?? ir::TyUnknown { n: 0 }, b);
+      el_overloads::bind_type_vars(e, a.typedef[0], types[a#index] ?? ir::TyUnknown { n: 0 }, b);
     }
   }
   if b.ok && len(types) >= vis {
     tvs: vector<integer> = [];
     for a in el::def(e, d).attributes {
       if !a.hidden && !a.work_buffer {
-        el_dispatch::collect_type_vars(e, a.typedef[0] ?? ir::TyVoid, tvs);
+        el_overloads::collect_type_vars(e, a.typedef[0] ?? ir::TyVoid, tvs);
       }
     }
     ord_vars: vector<integer> = [];
@@ -706,10 +513,10 @@ pub fn template_binding(e: el::El, d: integer, types: vector<ir::TypeT>) -> Bind
 // joined by `#` — "" for a bound type this port spells no identity for.  The template is named
 // by its own definition (`n_head`, `t_6vector_head`), so a method template and a free one bound
 // at the same types never share an instance (loft#1539).
-pub fn instance_name(e: el::El, d: integer, b: Binding, open: boolean = false) -> text {
+pub fn instance_name(e: el::El, d: integer, b: el_overloads::Binding, open: boolean = false) -> text {
   spelling = "";
   for t in b.types {
-    sp = if open { el_dispatch::open_identity(e, t) } else { el_dispatch::identity(e, t) };
+    sp = if open { el_dispatch::open_identity(e, t) } else { el_overloads::identity(e, t) };
     if sp == "" {
       return "";
     }
@@ -1000,7 +807,7 @@ pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, hs: vec
   }
   if wtd_tup >= 0 && el::def(e, wtd_tup).known_type != el::NO_TYPE {
     wtv_nm = "vector<{e.b.types[el::def(e, wtd_tup).known_type].name}>";
-    wtv_k = el_schema::schema_type(e, wtv_nm);
+    wtv_k = el_layout_ask::schema_type(e, wtv_nm);
     if wtv_k >= 0 && el::def_nr(e, wtv_nm) < 0 {
       wcv = el::add_def(e, wtv_nm, wpos, el::DT_VECTOR);
       e.b.data.definitions[wcv].parent = wtd_tup;
@@ -1035,8 +842,8 @@ pub fn note_open_struct_vec_tuple_rows(e: el::El, gsd: integer, gcd: integer, wr
               if otk != ctk && !wrap_rows.contains(otk) {
                 wrap_rows += [otk, ctk];
               }
-              ovk = el_schema::schema_type(e, "vector<{e.b.types[otk].name}>");
-              cvk = el_schema::schema_type(e, "vector<{e.b.types[ctk].name}>");
+              ovk = el_layout_ask::schema_type(e, "vector<{e.b.types[otk].name}>");
+              cvk = el_layout_ask::schema_type(e, "vector<{e.b.types[ctk].name}>");
               if ovk >= 0 && cvk >= 0 && ovk != cvk && !wrap_rows.contains(ovk) {
                 wrap_rows += [ovk, cvk];
               }

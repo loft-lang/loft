@@ -44,8 +44,6 @@ use opt_length;
 use el_ex_proof;
 use el_ex_tuple;
 use el_ex_instance;
-use el_ex_text_return;
-use el_ex_substitute;
 use el_ex_slot;
 use diagnostics;
 use el_ex_closure;
@@ -53,6 +51,8 @@ use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_captures;
+use el_ir_ask;
+use el_tret;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
@@ -109,8 +109,8 @@ pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT,
     // `@C101`: where one of the pair is the standard library's, the error adds the cure, write `std::X`.
     have_nr = snp[1]!;
     want_s = el_type_text::display_type_name(e, want_tp);
-    named_s = if want_nr == el_ex_substitute::type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
-    former_s = if want_nr == el_ex_substitute::type_def_nr(e, want_tp) { "" } else { "`{want_s}` with " };
+    named_s = if want_nr == el_types::type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
+    former_s = if want_nr == el_types::type_def_nr(e, want_tp) { "" } else { "`{want_s}` with " };
     std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
       "; the program's `{named_s}` shadows the standard library's — write `std::{named_s}` where the standard library's is meant"
     } else {
@@ -169,7 +169,7 @@ pub fn omitted_argument(e: el::El, vars: el_vars::Vars, callee: integer, nr: int
   // fresh "default ref" of the caller's, as a hidden one does.
   if pt == ir::TyRefVar { inner: ir::TyText { dep: [] } } {
     if el_ir::is_null(dv) {
-      return ex(el_ex_text_return::default_text_ref(e, vars), pt);
+      return ex(el_tret::default_text_ref(e, vars), pt);
     }
     wv_d = el_vars::caller_text_buf(vars);
     return ex(el_ir::v_block([el_ir::v_set(wv_d, ir::NdText { s: "" }), el::cl(e, "OpAppendText", [ir::NdVar { n: wv_d }, dv]), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv_d }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv_d] }, "default ref"), pt);
@@ -330,7 +330,7 @@ fn record_arg_copy(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT,
     NdBlock { block } => el_types::base(block[0].result[0] ?? at),
     NdIf => el_types::base(at),
     // A captured variable read whole is the closure's borrow of it.
-    NdCall => if reads_a_capture_whole(e, arg) { el_types::base(at) } else { ir::TyVoid },
+    NdCall => if el_ir_ask::reads_a_capture_whole(e, arg) { el_types::base(at) } else { ir::TyVoid },
     _ => ir::TyVoid
   };
   ops: vector<ir::Node> = [];
@@ -685,7 +685,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           t2 += [el_types::with_deps(el_types::without_deps(a.typedef[0] ?? ir::TyVoid), [wb_vr])];
         } else {
           // Minted on both passes, as `add_defaults` mints it, so the buffers number alike.
-          g2 += [el_ex_text_return::default_text_ref(e, vars)];
+          g2 += [el_tret::default_text_ref(e, vars)];
           t2 += [a.typedef[0]];
         }
       }
@@ -850,7 +850,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       // `@FR-L-CapHeap`, @C185 (P17-G6) — a whole write into a nullable place gives it a fresh
       // record, which would land in the closure's slot and not in the variable outside: the
       // closure shares the record the variable held at the build, and there was none.
-      if reads_a_capture_whole(e, arg) && el_types::unlink(pt) is TyOptional {
+      if el_ir_ask::reads_a_capture_whole(e, arg) && el_types::unlink(pt) is TyOptional {
         if !e.first_pass {
           cn_c = el_type_text::original_name(def.name);
           el::diag_error(e, -1, "a captured variable cannot be passed to the nullable `&` parameter `{a.name}` of `{cn_c}` inside its closure — `{cn_c}` may give it a new record, which the variable outside the closure would not hold; pass it outside the closure, or give it a record before the closure is built");
@@ -1028,8 +1028,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         want_nr = snp[0]!;
         have_nr = snp[1]!;
         want_s = el_type_text::display_type_name(e, pt);
-        named_s = if want_nr == el_ex_substitute::type_def_nr(e, pt) { want_s } else { el::def(e, want_nr).name };
-        former_s = if want_nr == el_ex_substitute::type_def_nr(e, pt) { "" } else { "`{want_s}` with " };
+        named_s = if want_nr == el_types::type_def_nr(e, pt) { want_s } else { el::def(e, want_nr).name };
+        former_s = if want_nr == el_types::type_def_nr(e, pt) { "" } else { "`{want_s}` with " };
         std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
           "; the program's `{named_s}` shadows the standard library's — write `std::{named_s}` where the standard library's is meant"
         } else {
@@ -1318,7 +1318,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if e.first_pass && match el_types::base(ret) { TyUnknown { n: un } => un > 0, TyTuple { elems: ues } => el_types::any_unresolved(ues), _ => false } {
     return ex(ir::NdCall { def_nr: d, args: list }, ret);
   }
-  if !scalar(el_types::base(ret)) && !(ret is TyIterator) && !plain_fn && !plain_tuple {
+  if !el_ir_ask::scalar(el_types::base(ret)) && !(ret is TyIterator) && !plain_fn && !plain_tuple {
     el::refuse(e, "a call returning a heap value: {el_types::type_kind(el_types::base(ret))}");
     return null;
   }
@@ -1485,19 +1485,6 @@ pub fn takes(e: el::El, param: ir::TypeT, arg: ir::TypeT) -> boolean {
   }
 }
 
-pub fn scalar(t: ir::TypeT) -> boolean {
-  match t {
-    TyVoid => true,
-    TyEnum { n: _, is_ref } => !is_ref,
-    TyInteger { spec: _ } => true,
-    TyBoolean => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    _ => false
-  }
-}
-
 // `Parser::width32_call_result` (`@FR-W-Call`, the answer's side, and `@FR-W-Count`): in a file
 // under the 32-bit regime the answer of a callee whose body is 64-bit — an integer inside the
 // `i32` range by its type (not an `i64` or a `u32`) — is narrowed where the call returns
@@ -1586,29 +1573,6 @@ pub fn fresh_native_call(e: el::El, n: ir::Node) -> boolean {
     NdCall { def_nr } => {
       def = el::def(e, def_nr);
       (def.rust != "" || (binds::native_callee(e.b, def_nr) && (starts_with(def.name, "n_") || starts_with(def.name, "t_")))) && def.def_type == el::DT_FUNCTION && !starts_with(def.name, "Op")
-    },
-    _ => false
-  }
-}
-
-pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdCall { def_nr, args } => {
-      def = el::def(e, def_nr);
-      if def.rust != "" || def.def_type != el::DT_FUNCTION || !el::bodied(e, def_nr) || len(args) == 0 || len(def.attributes) != len(args) {
-        return false;
-      }
-      last = def.attributes[len(args) - 1]!;
-      last.hidden && !last.work_buffer && el_types::base(last.typedef[0] ?? ir::TyVoid) is TyVector
-    },
-    NdCallRef { var, args: _ } => {
-      if e.context < 0 || var < 0 || var >= len(el::body(e, e.context).variables.variables) {
-        return true;
-      }
-      match el_types::base(el::body(e, e.context).variables.variables[var].type_def[0] ?? ir::TyVoid) {
-        TyFunction { result, consts } => el_types::base(result) is TyVector && ((consts >> 32) & 1) == 0,
-        _ => true
-      }
     },
     _ => false
   }

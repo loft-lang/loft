@@ -23,16 +23,16 @@ use scope_par_writes;
 use el_closure_flow;
 use opt_length;
 use el_vp_census;
-use el_ex_closure;
 use el_ex_walk;
 use el_dispatch;
-use el_ex_iter_attr;
 use el_ex_substitute;
 use el_ex_literal;
 use el_ex_vector;
 use ir_vr_shape;
 use el_type_text;
 use el_expr;
+use el_overloads;
+use el_function_names;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -73,7 +73,7 @@ fn worker_takes_element(e: el::El, p0: ir::TypeT, elem: ir::TypeT) -> boolean {
   }
   // A slot of `S?` reaches a worker of the dense `S` through its wrapper (`maybe_wrap_par_elem_worker`).
   slot = match eb { TyEnum { n } => n, TyReference { n } => n, _ => -1 };
-  payload = el_ex_iter_attr::nullable_payload_struct(e, slot);
+  payload = el_types::nullable_payload_struct(e, slot);
   if payload != slot && payload == struct_of(pb) {
     return true;
   }
@@ -834,7 +834,7 @@ fn par_worker_beside(e: el::El, name: text, types: vector<ir::TypeT>) -> integer
 fn as_given(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match el_types::base(t) {
     TyEnum { n } => {
-      sd = el_ex_iter_attr::nullable_payload_struct(e, n);
+      sd = el_types::nullable_payload_struct(e, n);
       if sd != n { ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } } } else { t }
     },
     _ => t
@@ -1373,7 +1373,7 @@ fn par_worker_value(e: el::El, d: integer, ret: ir::TypeT, at: ir::Position) -> 
   if d < 0 || e.first_pass || !own::answers_a_store(ret) {
     return d;
   }
-  el_ex_closure::value_body(e, d, at)
+  el_function_names::value_body(e, d, at)
 }
 
 fn par_result_borrows(vars: el_vars::Vars, b_type: ir::TypeT, elem_var: integer, extras: vector<ir::Node>) -> ir::TypeT {
@@ -1741,10 +1741,10 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
 fn predict_worker_ret(e: el::El, d: integer, arg_tps: vector<ir::TypeT>) -> ir::TypeT {
   ret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 };
   vis = visible_params(e, d);
-  b = el_ex_generic::Binding { vars: [], types: [], ok: true };
+  b = el_overloads::Binding { vars: [], types: [], ok: true };
   for k in 0..len(vis) {
     if k < len(arg_tps) {
-      el_ex_generic::bind_type_vars(e, el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid, arg_tps[k]!, b);
+      el_overloads::bind_type_vars(e, el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid, arg_tps[k]!, b);
     }
   }
   for h in b.vars {

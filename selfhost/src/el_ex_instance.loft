@@ -49,13 +49,15 @@ use el_ex_tuple;
 use el_ex_binary;
 use el_ex_instance_rewrite;
 use param_walk;
-use el_ex_text_return;
 use el_ex_substitute;
 use el_ex_slot;
 use el_place_write;
 use el_ex_report;
 use el_type_text;
 use el_expr::*;
+use el_ir_ask;
+use el_overloads;
+use el_tret;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -91,12 +93,12 @@ pub fn instance_for(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer 
 // template (`instantiate_template`)?  A call `g` makes to itself is one only where it hands its own
 // variables over in another order (`f(b, a)`): any other would ask for an instance of an instance,
 // without end.
-fn binds_apart(e: el::El, g: integer, b: el_ex_generic::Binding) -> boolean {
+fn binds_apart(e: el::El, g: integer, b: el_overloads::Binding) -> boolean {
   (g != e.context || reorders_variables(b)) && len([for v in b.vars if match b.types[v#index] ?? ir::TyVoid { TyReference { n } => n != v, _ => true } { v }]) > 0
 }
 
 // Is every variable of the binding bound to one of its variables, each used once?
-fn reorders_variables(b: el_ex_generic::Binding) -> boolean {
+fn reorders_variables(b: el_overloads::Binding) -> boolean {
   taken: vector<integer> = [];
   for t in b.types {
     d = match t { TyReference { n } => n, _ => -1 };
@@ -187,8 +189,8 @@ pub fn fill_all(e: el::El, d: integer, g: integer, hs: vector<integer>, bounds: 
 // (@PLN125 A2c), and the open instances it closes (`Box<T>` ↦ `Box<integer>`) are minted before
 // the signature is substituted (@PLN165 D5).
 fn resolve_tv_in_param(e: el::El, param_tp: ir::TypeT, tv: integer, arg_tp: ir::TypeT) -> ir::TypeT {
-  tb = el_ex_generic::Binding { vars: [], types: [], ok: true };
-  el_ex_generic::bind_type_vars(e, param_tp, arg_tp, tb);
+  tb = el_overloads::Binding { vars: [], types: [], ok: true };
+  el_overloads::bind_type_vars(e, param_tp, arg_tp, tb);
   for bv in tb.vars {
     if bv == tv {
       return tb.types[bv#index] ?? ir::TyUnknown { n: 0 };
@@ -216,7 +218,7 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
   tvars_clash: vector<integer> = [for tp_c in tmpl.type_params { tp_c }];
   if len(tvars_clash) == 0 {
     for vp_c in vis_tps {
-      el_dispatch::collect_type_vars(e, vp_c, tvars_clash);
+      el_overloads::collect_type_vars(e, vp_c, tvars_clash);
     }
   }
   for tv in tvars_clash {
@@ -269,9 +271,9 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
       } else if el_ex_call::takes(e, expected, types[pi2]!) || el_convert::converts(e, types[pi2]!, expected) {
         continue;
       }
-      spelled = el_dispatch::type_var_spelling(el::def(e, tv2).name);
+      spelled = el_overloads::type_var_spelling(el::def(e, tv2).name);
       fnm = el_type_text::original_name(tmpl.name);
-      el::diag_error(e, -1, "`{fnm}` binds {spelled} to {el_dispatch::source_type_name(e, b0)} through `{vis_names[f0]!}` and to {el_dispatch::source_type_name(e, other)} through `{vis_names[pi2]!}` — a type variable is one type at a call; pass `{vis_names[pi2]!}` a value of the same type, or give the two parameters a variable each");
+      el::diag_error(e, -1, "`{fnm}` binds {spelled} to {el_overloads::source_type_name(e, b0)} through `{vis_names[f0]!}` and to {el_overloads::source_type_name(e, other)} through `{vis_names[pi2]!}` — a type variable is one type at a call; pass `{vis_names[pi2]!}` a value of the same type, or give the two parameters a variable each");
       return true;
     }
   }
@@ -279,7 +281,7 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
 }
 
 // The type variables `b` holds a type for.
-fn named_by(b: el_ex_generic::Binding) -> vector<integer> {
+fn named_by(b: el_overloads::Binding) -> vector<integer> {
   [for v in b.vars if !el_types::is_unknown(b.types[v#index] ?? ir::TyUnknown { n: 0 }) { v }]
 }
 
@@ -287,10 +289,10 @@ fn named_by(b: el_ex_generic::Binding) -> vector<integer> {
 fn unnamed_vars(e: el::El, tmpl: ir::Definition, known: vector<integer>) -> vector<text> {
   named: vector<integer> = [];
   for a in tmpl.attributes {
-    if !a.hidden && !a.work_buffer { el_dispatch::collect_type_vars(e, a.typedef[0] ?? ir::TyVoid, named); }
+    if !a.hidden && !a.work_buffer { el_overloads::collect_type_vars(e, a.typedef[0] ?? ir::TyVoid, named); }
   }
   // (A type an interface names beside its own follows from the variable: it is not asked for.)
-  spelled = [for v in named if !known.contains(v) && (len(tmpl.type_params) == 0 || tmpl.type_params.contains(v)) { el_dispatch::type_var_spelling(el::def(e, v).name) }];
+  spelled = [for v in named if !known.contains(v) && (len(tmpl.type_params) == 0 || tmpl.type_params.contains(v)) { el_overloads::type_var_spelling(el::def(e, v).name) }];
   // (Only a companion's name has a point: `Source.Item`.)
   [for n in spelled if !n.contains(".") { n }]
 }
@@ -316,9 +318,9 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     }
     // (An argument with a mistake of its own names none either, and that one was told; two that name different
     // types are no silence.)
-    met = el_ex_generic::Binding { vars: [], types: [], ok: true };
+    met = el_overloads::Binding { vars: [], types: [], ok: true };
     for a in tmpl.attributes {
-      if a#index < len(types) { el_ex_generic::bind_type_vars(e, a.typedef[0] ?? ir::TyVoid, types[a#index] ?? ir::TyUnknown { n: 0 }, met); }
+      if a#index < len(types) { el_overloads::bind_type_vars(e, a.typedef[0] ?? ir::TyVoid, types[a#index] ?? ir::TyUnknown { n: 0 }, met); }
     }
     mistaken = len([for ty in types if (ty is TyNever) || el_types::is_unknown(ty) { 1 }]) > 0;
     silent0 = unnamed_vars(e, tmpl, named_by(met));
@@ -390,7 +392,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   // it names, and the `T?` around them takes `T`.)
   held = [for ah in ab.vars if el_types::element_holder_var(e, ah) >= 0 { ah#index }];
   rest = [for ah in ab.vars if el_types::element_holder_var(e, ah) < 0 { ah#index }];
-  fb = el_ex_generic::Binding { vars: [for i in held { ab.vars[i]! }] + b!.vars + [for i in rest { ab.vars[i]! }], types: [for i in held { ab.types[i]! }] + b!.types + [for i in rest { ab.types[i]! }], ok: true };
+  fb = el_overloads::Binding { vars: [for i in held { ab.vars[i]! }] + b!.vars + [for i in rest { ab.vars[i]! }], types: [for i in held { ab.types[i]! }] + b!.types + [for i in rest { ab.types[i]! }], ok: true };
   if has_body(e, g) {
     for sh in fb.vars {
       if !el_ex_generic::stubs_resolve(e, code_of(tmpl_body), sh, fb.types[sh#index] ?? ir::TyVoid) {
@@ -484,7 +486,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
 // result, each variable replaced by what `b` binds it to (`instantiate_template`'s `add_def`
 // and its signature); its body is not filled here.  The result keeps the template's return deps
 // (`@FR-F-Ret`): the substitution drops them, and they say which argument the answer borrows.
-fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text) -> integer {
+fn signature_instance(e: el::El, g: integer, b: el_overloads::Binding, nm: text) -> integer {
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
   e.instance_origins += [el::InstanceOrigin { d: d, template: g, vars: b.vars, types: b.types }];
   // `@FR-Cap-Call` — the instance is the template at these types, behind the same gate.
@@ -772,7 +774,7 @@ fn bound_rows(e: el::El, types: vector<ir::TypeT>) {
     }
     // (`S?` of a struct that links to itself is stored as its record's number: `child_rec<S>`.)
     blw = el_schema::link_word_row(e, el_types::without_deps(bt));
-    btd = el_ex_substitute::type_def_nr(e, el_types::without_deps(el_types::base(bt)));
+    btd = el_types::type_def_nr(e, el_types::without_deps(el_types::base(bt)));
     if blw >= 0 {
       _ = el_schema::vector_type(e, blw);
     } else if btd >= 0 {
@@ -1717,7 +1719,7 @@ fn patch_short_tret_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, promoted:
       if needs_tret {
         for at in cd_p.attributes {
           if at#index >= len(na) {
-            na += [el_ex_text_return::default_text_ref(e, vars)];
+            na += [el_tret::default_text_ref(e, vars)];
           }
         }
       }
@@ -2130,7 +2132,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
         // (So is a stored reference read out of a record, a captured `S`: a record whatever the
         // variable stands for.)
-        cb = if still_ref || calls(e, el_ir::unspan(a2[0]!), "OpGetDbRef") { ir::TyVoid } else { el_types::base(bound) };
+        cb = if still_ref || el_ir_ask::calls(e, el_ir::unspan(a2[0]!), "OpGetDbRef") { ir::TyVoid } else { el_types::base(bound) };
         conv = match cb {
           TyInteger { spec: _ } => "OpConvBoolFromInt",
           TyText { dep: _ } => "OpConvBoolFromText",
@@ -2404,7 +2406,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           er_out = (el_ex_slot::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp))), src_tp: er_tp) ?? ex(ops[0]!, er_tp)).code;
         } else if el_types::struct_enum_def(er_slot) >= 0 {
           er_kt = el::def(e, el_types::struct_enum_def(er_slot)).known_type;
-          er_place = if calls(e, el_ir::unspan(ops[0]!), "OpGetField") { ops[0]! } else { el::cl(e, "OpGetField", [ops[0]!, ir::NdInt { n: 0 }, ir::NdInt { n: er_kt }]) };
+          er_place = if el_ir_ask::calls(e, el_ir::unspan(ops[0]!), "OpGetField") { ops[0]! } else { el::cl(e, "OpGetField", [ops[0]!, ir::NdInt { n: 0 }, ir::NdInt { n: er_kt }]) };
           er_out = el_ex_slot::enum_slot_read(e, er_place, er_tp, vars);
         }
         e.first_pass = saved_fp_er;
@@ -2468,7 +2470,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         } else if el_types::is_collection(tb0) || ((tb0 is TyReference) && el_types::type_var(e, tb0) < 0) || el_types::struct_enum(tb0) {
           el::cl(e, "OpNullRefSentinel", [])
         } else {
-          el_convert::null_of(e, el_types::without_deps(tb0))
+          el_expr::null_of(e, el_types::without_deps(tb0))
         };
         if tnl != null {
           return tnl!;

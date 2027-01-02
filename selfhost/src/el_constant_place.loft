@@ -4,7 +4,6 @@
 // Which top-level constant a place lies in (heap.md `@FR-H-WriteLocked-Static`): the one question a
 // write, a list method that changes its receiver, `#remove` and the copy a writing parameter gets all
 // ask.  Part of the parser (`@I58`).
-use el_ex_base::*;
 use ir;
 use syntax::*;
 use el;
@@ -12,7 +11,7 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_captured_slot;
-use el_ex_tuple;
+use el_ir_ask;
 
 // `LOFT_NO_CONSTANT_PLACE=1` knows only the constant itself and an element read off it.
 fn wide() -> boolean {
@@ -39,11 +38,11 @@ pub fn of_code(e: el::El, vars: el_vars::Vars, code: ir::Node) -> text {
       if el::def(e, def_nr).name == "OpConstRef" {
         return match el_ir::unspan(args[0] ?? ir::NdNull) { NdInt { n: c } => el::def(e, c).name, _ => "" };
       }
-      if wide() && reads_a_capture_whole(e, code) {
+      if wide() && el_ir_ask::reads_a_capture_whole(e, code) {
         c = el_captured_slot::slot_capture(e, code);
         return if c == null { "" } else { c!.of_constant };
       }
-      if len(args) > 0 && el_ex_tuple::names_a_place(e, def_nr) { of_code(e, vars, args[0]!) } else { "" }
+      if len(args) > 0 && el_ir_ask::names_a_place(e, def_nr) { of_code(e, vars, args[0]!) } else { "" }
     },
     NdVar { n: v } => if wide() { view_of(vars, v) } else { "" },
     NdIf { t, f } => {
@@ -112,7 +111,7 @@ pub fn of_place(e: el::El, vars: el_vars::Vars, n: integer) -> text {
         }
       }
       d = el::def_nr(e, name);
-      if d < 0 || el::def(e, d).def_type != el::DT_CONSTANT || !view_type(el_types::unrewritten(el::def(e, d).returned[0] ?? ir::TyVoid)) { "" } else { name }
+      if d < 0 || el::def(e, d).def_type != el::DT_CONSTANT || !el_ir_ask::view_type(el_types::unrewritten(el::def(e, d).returned[0] ?? ir::TyVoid)) { "" } else { name }
     },
     SMember { e: re, call } => if re == null || call { "" } else { of_place(e, vars, re!) },
     SIndex { e: ie, range } => if ie == null || range { "" } else { of_place(e, vars, ie!) },
@@ -156,9 +155,9 @@ pub fn mark(vars: el_vars::Vars, view: integer, name: text) {
 // What the walk or the `match` of `code` reads.
 pub fn walked_place(e: el::El, vars: el_vars::Vars, code: ir::Node) -> el_vars::WalkedPlace {
   read = match el_ir::unspan(code) { NdIter { create } => create, _ => code };
-  root = const_view_root(e, read, true);
+  root = el_ir_ask::const_view_root(e, read, true);
   kept = if root >= 0 && root < len(vars.vars) && vars.vars[root].value_const { root } else { -1 };
-  field = if kept < 0 { frozen_field_origin(e, vars, read, true) } else { "" };
+  field = if kept < 0 { el_ir_ask::frozen_field_origin(e, vars, read, true) } else { "" };
   el_vars::WalkedPlace { root: kept, field: if field.starts_with("closure:") { "" } else { field }, constant: of_code(e, vars, code) }
 }
 
@@ -171,7 +170,7 @@ pub fn constant_walked(e: el::El, vars: el_vars::Vars, code: ir::Node) -> el_var
 // or a constant.
 pub fn mark_view(vars: el_vars::Vars, view: integer, w: el_vars::WalkedPlace) {
   mark(vars, view, w.constant);
-  if w.root < 0 && w.field == "" || view < 0 || !view_type(el_vars::tp(vars, view)) {
+  if w.root < 0 && w.field == "" || view < 0 || !el_ir_ask::view_type(el_vars::tp(vars, view)) {
     return;
   }
   el_vars::set_value_const(vars, view, "mark_const_view");

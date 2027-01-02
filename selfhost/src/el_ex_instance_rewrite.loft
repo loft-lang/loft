@@ -17,18 +17,18 @@ use el_schema;
 use el_ex_object;
 use el_ex_generic;
 use el_ex_store;
-use el_ex_link;
 use el_ex_literal;
 use el_ex_vector;
 use el_ex_name;
 use binds;
 use el_ex_append;
 use el_ex_text_return;
-use el_ex_substitute;
 use ir_pass_tree;
 use scope_fn;
 use el_ex_slot;
 use el_expr::*;
+use el_ir_ask;
+use el_tret;
 
 // `Parser::mark_copies_fresh`: every record copy in `n` flagged as writing a fresh destination
 // (`COPY_FRESH_DEST`): the slot the construction just minted has no previous value to release.
@@ -92,7 +92,7 @@ pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, s
       if set == null { [] } else { [set!.code] }
     },
     TyReference { n: _ } => {
-      taken = if el_ir::unspan(value) is NdCall && el_ex_link::gives_away_its_store(e, value) { 32768 } else { 0 };
+      taken = if el_ir::unspan(value) is NdCall && el_ir_ask::gives_away_its_store(e, value) { 32768 } else { 0 };
       if fresh {
         last = el::cl(e, "OpMinInt", [el::cl(e, "OpLengthVector", [slot]), ir::NdInt { n: 1 }]);
         word = el::cl(e, "OpGetVector", [slot, ir::NdInt { n: 4 }, last]);
@@ -114,7 +114,7 @@ pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, s
       source = value;
       if !(el_ir::unspan(value) is NdVar) && !el_ex_name::repeatable_place(e, el_ir::unspan(value)) {
         nw = el_vars::work_ref(vars, b);
-        if !(el_ir::unspan(value) is NdCall && el_ex_link::gives_away_its_store(e, value)) {
+        if !(el_ir::unspan(value) is NdCall && el_ir_ask::gives_away_its_store(e, value)) {
           el_vars::set_skip_free(vars, nw, "maybe_absent_source");
         }
         el_vars::mark_inline(vars, nw, "maybe_absent_source");
@@ -168,7 +168,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
         // (An element that may be absent reads as a pick, its payload or nothing: the write is of
         // the slot the pick reads, `@FR-L-Null-Tag`.)
         dst = match picked {
-          NdIf { cond: _, t: pt, f: pf } => if calls(e, pf, "OpNullRefSentinel") { el_ir::unspan(pt) } else if calls(e, pt, "OpNullRefSentinel") { el_ir::unspan(pf) } else { picked },
+          NdIf { cond: _, t: pt, f: pf } => if el_ir_ask::calls(e, pf, "OpNullRefSentinel") { el_ir::unspan(pt) } else if el_ir_ask::calls(e, pt, "OpNullRefSentinel") { el_ir::unspan(pf) } else { picked },
           _ => picked
         };
         // (A function element's read is the pair of its number and no closure: the write is of the
@@ -242,7 +242,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
 // `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
 pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src_in: ir::Node) -> ir::Node {
   zero = ir::NdInt { n: 0 };
-  src = if calls(e, el_ir::unspan(src_in), "OpNullRefSentinel") {
+  src = if el_ir_ask::calls(e, el_ir::unspan(src_in), "OpNullRefSentinel") {
     match el_types::base(t) {
       TyInteger { spec: _ } => el::cl(e, "OpConvIntFromNull", []),
       TyFloat => el::cl(e, "OpConvFloatFromNull", []),
@@ -362,7 +362,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     el_vars::set_var_type(vars, elm, if tagged { el_types::with_deps(concrete, lend) } else { match cb {
       TyVector { inner: ci } => ir::TyVector { inner: ci, dep: lend },
       TyTuple { elems: te } => ir::TyReference { n: el_types::tuple_def_of(e, te), dep: lend },
-      _ => ir::TyReference { n: el_ex_substitute::type_def_nr(e, cb), dep: lend }
+      _ => ir::TyReference { n: el_types::type_def_nr(e, cb), dep: lend }
     } });
     // (It REPLACES the template's own reservation of `out` directly in front, sized for the
     // parameter's placeholder: kept, the instance reserved twice, `@FR-H-Stride`.)
@@ -382,7 +382,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     } else if cb is TyReference || el_types::struct_enum_def(cb) >= 0 {
       // (The copy keeps the template's word on its destination, `COPY_FRESH_DEST`: the minted slot
       // has no value to release.)
-      out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, el_ex_substitute::type_def_nr(e, cb)).known_type | fresh }])];
+      out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, el_types::type_def_nr(e, cb)).known_type | fresh }])];
     } else if cb is TyTuple { elems } {
       tw_el = el_ex_object::tuple_field_set(e, vars, elems, at, 0, src, concrete, "tuple_elem_set");
       if tw_el != null {
@@ -669,7 +669,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
       ops += [el_ir::v_set(tv, tail), ir::NdVar { n: tv }];
     }
     bl.operators = ops;
-    el_ex_text_return::text_return(e, vars, ir::TyText { dep: [tv] });
+    el_tret::text_return(e, vars, ir::TyText { dep: [tv] });
   } else if monomorph_if_acc_ok(ret, l, bl.result[0] ?? ir::TyVoid) {
     av = el_vars::create_unique(vars, "__acc", if ret is TyOptional { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
     is_ret = el_ir::unspan(tail) is NdReturn;
@@ -678,7 +678,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
     }
     tail = push_text_arms(e, tail, av);
     bl.operators = l[0..n - 1] + [el_ir::v_set(av, ir::NdText { s: "" }), tail, if is_ret { ir::NdReturn { inner: ir::NdVar { n: av } } } else { ir::NdVar { n: av } }];
-    el_ex_text_return::text_return(e, vars, ir::TyText { dep: [av] });
+    el_tret::text_return(e, vars, ir::TyText { dep: [av] });
     bl.result = [ir::TyText { dep: [av] }];
   } else {
     e.context = ctx;

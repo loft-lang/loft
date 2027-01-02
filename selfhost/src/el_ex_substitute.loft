@@ -14,48 +14,10 @@ use el_vars;
 use el_types;
 use el_schema;
 use binds;
-use el_dispatch;
 use el_ex_name;
 use own;
-
-// `Data::type_def_nr` for the scalar and record types: the definition a type is named by.
-pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
-  match t {
-    TyOptional { inner } => type_def_nr(e, inner),
-    TyRewritten { inner } => type_def_nr(e, inner),
-    TyInteger { spec: _ } => el::source_nr(e, 0, "integer"),
-    TyBoolean => el::source_nr(e, 0, "boolean"),
-    TyFloat => el::source_nr(e, 0, "float"),
-    TyText { dep: _ } => el::source_nr(e, 0, "text"),
-    TySingle => el::source_nr(e, 0, "single"),
-    TyCharacter => el::source_nr(e, 0, "character"),
-    TyRoutine { n } => n,
-    TyVector { inner: _ } => el::source_nr(e, 0, "vector"),
-    TySorted { n: _ } => el::source_nr(e, 0, "sorted"),
-    TyIndex { n: _ } => el::source_nr(e, 0, "index"),
-    TyHash { n: _ } => el::source_nr(e, 0, "hash"),
-    TyRadix { n: _ } => el::source_nr(e, 0, "spatial"),
-    TyTrie { n: _ } => el::source_nr(e, 0, "trie"),
-    TyEnum { n } => n,
-    TyReference { n } => n,
-    TyUnknown { n } => n,
-    // A link to a record or struct enum is named by its referent; any other link by `reference` (its layout).
-    TyRefVar { inner } => if el_types::base(inner) is TyReference || match el_types::base(inner) { TyEnum { is_ref } => is_ref, _ => false } { type_def_nr(e, inner) } else { el::source_nr(e, 0, "reference") },
-    // A function value is its definition number: named by `i32`.
-    TyFunction { args: _ } => el::source_nr(e, 0, "i32"),
-    // A tuple is named by its synthetic `__tuple<…>` record, where the shape has one.
-    TyTuple { elems } => el_types::tuple_def_of(e, elems),
-    TyIterator { step: _ } => el::source_nr(e, 0, "iterator"),
-    // (`null` names no definition: a call it stands first in is chosen by its other arguments.)
-    // (Nor does a value already refused.)
-    TyNull => -1,
-    TyNever => -1,
-    _ => {
-      el::refuse(e, "a call whose first argument is a collection, a tuple or a function: {el_types::type_kind(t)}");
-      -1
-    }
-  }
-}
+use el_ir_ask;
+use el_overloads;
 
 // `Data::is_type_var_placeholder`: the definition a type variable reads as — a struct with no
 // fields that is its own type — or -1.
@@ -244,7 +206,7 @@ pub fn bound_stub_default_fn(e: el::El, stub_nr: integer) -> integer {
   if !key_spelling(sd.name).contains("#g") || len(sd.attributes) == 0 {
     return -1;
   }
-  holder_nr = type_def_nr(e, el_types::base(sd.attributes[0]!.typedef[0] ?? ir::TyVoid));
+  holder_nr = el_types::type_def_nr(e, el_types::base(sd.attributes[0]!.typedef[0] ?? ir::TyVoid));
   if holder_nr < 0 || holder_nr >= len(e.b.data.definitions) {
     return -1;
   }
@@ -308,7 +270,7 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   }
   raw_arg = el_types::base(substitute(sd.attributes[0].typedef[0] ?? ir::TyVoid, h, bound));
   arg = el_types::base(el_types::peel_link(raw_arg));
-  tn = type_def_nr(e, arg);
+  tn = el_types::type_def_nr(e, arg);
   if tn < 0 {
     return -1;
   }
@@ -321,7 +283,7 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   }
   // The type's own method, in its nullability spellings, taking this receiver; a program's
   // `fn Op…` is never a bound's operator (`@FR-Op-Std`, @C132).
-  kname = el_dispatch::identity(e, arg);
+  kname = el_overloads::identity(e, arg);
   pname = if el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent >= 0 { el::def(e, el::def(e, tn).parent).name } else { tname };
   keys = if kname != "" && kname != tname { ["t_{len(kname)}{kname}_{fname}", "t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}", "t_{len(pname)}{pname}_{fname}"] } else { ["t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}", "t_{len(pname)}{pname}_{fname}"] };
   for key in keys {
@@ -411,7 +373,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   if !(first is TyReference || first is TyEnum) {
     return -1;
   }
-  receiver = type_def_nr(e, first);
+  receiver = el_types::type_def_nr(e, first);
   if receiver < 0 {
     return -1;
   }
@@ -424,7 +386,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
       match ma.typedef[0] ?? ir::TyVoid {
         TyRoutine { n: rn } => {
           rvis = [for ra in el::def(e, rn).attributes if !ra.hidden { ra.typedef[0] ?? ir::TyVoid }];
-          rh = if len(rvis) > 0 { type_def_nr(e, el_types::peel_link(rvis[0]!)) } else { -1 };
+          rh = if len(rvis) > 0 { el_types::type_def_nr(e, el_types::peel_link(rvis[0]!)) } else { -1 };
           if rh >= 0 && (rh == receiver || variant_of_enum(e, rh, receiver) || variant_of_enum(e, receiver, rh)) {
             candidates += [rn];
           }
@@ -460,8 +422,8 @@ fn variant_of_enum(e: el::El, v: integer, en: integer) -> boolean {
 fn op_params_fit(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>) -> boolean {
   for hp in have {
     wp = want[hp#index] ?? ir::TyVoid;
-    hn = type_def_nr(e, hp);
-    wn = type_def_nr(e, wp);
+    hn = el_types::type_def_nr(e, hp);
+    wn = el_types::type_def_nr(e, wp);
     if hn < 0 || wn < 0 {
       if !el_types::is_same(el_types::base(hp), el_types::base(wp)) {
         return false;
@@ -1397,7 +1359,7 @@ pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::No
     if !vars.vars[p]!.argument || starts_with(el_vars::label(vars, p), "__") || !(el_types::base(el_vars::tp(vars, p)) is TyText) {
       continue;
     }
-    if sets(out, p) == 0 && !creates_stack_of(e, out, p) {
+    if el_ir_ask::sets(out, p) == 0 && !creates_stack_of(e, out, p) {
       continue;
     }
     nm = el_vars::name_of(vars, p);
@@ -1470,6 +1432,6 @@ pub fn receives(e: el::El, m: integer, tn: integer) -> boolean {
   if len(d.attributes) == 0 {
     return true;
   }
-  declared = type_def_nr(e, el_types::peel_link(d.attributes[0].typedef[0]));
+  declared = el_types::type_def_nr(e, el_types::peel_link(d.attributes[0].typedef[0]));
   declared < 0 || declared == tn || (tn >= 0 && el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent == declared) || (declared >= 0 && tn >= 0 && el::method_family(e, declared) == el::method_family(e, tn))
 }

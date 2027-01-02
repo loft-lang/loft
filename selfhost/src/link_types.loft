@@ -13,6 +13,7 @@ use el;
 use el_schema;
 use cgen_link;
 use cgen_names;
+use el_layout_ask;
 
 struct KnownType {
   ident: text,
@@ -122,7 +123,7 @@ fn made_record(e: el::El, seed: cgen_link::LinkSeed, kind: text, words: vector<t
   }
   // A row of this name the program has is another type: two can share a name only under different
   // keys, and this one is not the program's to rename.
-  if el_schema::schema_type(e, name) >= 0 {
+  if el_layout_ask::schema_type(e, name) >= 0 {
     return -1;
   }
   s = el_schema::structure(e, name, 0);

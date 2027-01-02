@@ -28,6 +28,7 @@ use el_ex_pattern;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_layout_ask;
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other
@@ -67,7 +68,7 @@ pub fn has_method_slot(e: el::El, recv: ir::TypeT, name: text) -> boolean {
   if el_types::type_var(e, rb) >= 0 {
     return true;
   }
-  tn = el_ex_substitute::type_def_nr(e, el_types::peel_link(recv));
+  tn = el_types::type_def_nr(e, el_types::peel_link(recv));
   if tn < 0 {
     return false;
   }
@@ -275,7 +276,7 @@ pub fn group_member(e: el::El, n: ir::Node) -> boolean {
       // (The read's third operand is the FIELD's type: the record is any that holds a field
       // of that type at that offset.)
       for s in 0..len(e.b.types) {
-        for f in el_schema::struct_fields(e, s) {
+        for f in el_layout_ask::struct_fields(e, s) {
           if f.position == off && f.content == k && len(f.other_indexes) > 0 {
             return true;
           }

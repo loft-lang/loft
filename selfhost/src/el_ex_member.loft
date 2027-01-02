@@ -65,6 +65,8 @@ use el_syntax_text;
 use el_expr::*;
 use el_fn_sources;
 use el_field_places;
+use el_ir_ask;
+use el_overloads;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -530,7 +532,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // the record present here (`@FR-N-Guard`).  (A guarded PROJECTION — `b.mid != null` — is
   // narrowed on the second pass alone, as Rust's `narrowed_non_null_exprs` is: an inferred local
   // keeps the `τ?` its first-pass read gave it, a block tail reads `τ`.)
-  proven = match el_ir::unspan(slot_code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(el_ex_report::silence_all(e, bare(slot_code))) };
+  proven = match el_ir::unspan(slot_code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(el_ex_report::silence_all(e, el_ir_ask::bare(slot_code))) };
   // A tagged `S?` slot spells its own absence (`wrap_projection_nullable`, `@FR-N-Opt`: `has_null`).
   if rt is TyOptional && !(t is TyOptional) && !proven && !el_types::is_nullable_wrapper(e, t) && !(el_types::base(t) is TyFunction || el_types::base(t) is TyTuple) {
     t = ir::TyOptional { inner: t };
@@ -1840,7 +1842,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
     return rf;
   }
-  if e.first_pass && source < 0 && name != "" && el_vars::var(vars, name) >= 0 && el_types::is_unknown(el_vars::tp(vars, el_vars::var(vars, name))) && el::named_fn(e, name) < 0 && el_dispatch::own_set(e, name) < 0 && len(el::possible(e, name)) == 0 && !el_dispatch::file_has_pending_fn(e, name) && !(name == "type_of" || name == "field_value" || name == "type_name" || name == "typedef" || name == "clear" || name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "par_fold" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") {
+  if e.first_pass && source < 0 && name != "" && el_vars::var(vars, name) >= 0 && el_types::is_unknown(el_vars::tp(vars, el_vars::var(vars, name))) && el::named_fn(e, name) < 0 && el_overloads::own_set(e, name) < 0 && len(el::possible(e, name)) == 0 && !el_dispatch::file_has_pending_fn(e, name) && !(name == "type_of" || name == "field_value" || name == "type_name" || name == "typedef" || name == "clear" || name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "par_fold" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") {
     lv_unk = el_vars::var(vars, name);
     el_vars::in_use(vars, lv_unk, true);
     for ua in args {
@@ -1954,7 +1956,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         // `free_call_hint`, asked per argument with the types read so far: its parameter's
         // `fn(…)` types a short lambda argument.  A qualified call asks the library alone.
         hd = if source >= 0 { look(e, source, "n_{name}") } else { el_dispatch::free_call_hint(e, name, types) };
-        if hd < 0 && source < 0 && el_dispatch::own_set(e, name) < 0 {
+        if hd < 0 && source < 0 && el_overloads::own_set(e, name) < 0 {
           vis_dflts = el_ex_substitute::visible_iface_defaults(e, -1, name);
           if len(vis_dflts) == 1 {
             hd = vis_dflts[0]!;
@@ -2116,7 +2118,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   // `@FR-I-Reduce` (@C212): a fold over the chain a `map` or `filter` just collected walks the
   // chain's cursor, as a `for` over it does — no vector stands between the stages and the fold.
-  if source < 0 && name == "reduce" && !e.first_pass && len(list) == 3 && len(types) == 3 && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
+  if source < 0 && name == "reduce" && !e.first_pass && len(list) == 3 && len(types) == 3 && el_overloads::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
     folded = el_ex_chain::collected_cursor(e, list[0]!);
     if folded != null {
       list[0] = folded!.code;
@@ -2449,7 +2451,7 @@ pub fn null_transparent(e: el::El, vars: el_vars::Vars, call: ir::Node, types: v
   }
   for held in rev(checks) {
     test = el_convert::convert(e, vars, ir::NdVar { n: held }, el_types::base(el_vars::tp(vars, held)), ir::TyBoolean, false);
-    nl = el_convert::null_of(e, ret);
+    nl = el_expr::null_of(e, ret);
     if test == null || nl == null {
       el::refuse(e, "a null-transparent call of this type: {el_types::type_kind(ret)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2816,7 +2818,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   hint_nr = -1;
   built: vector<ir::TypeT> = [];
   if !el_types::is_unknown(x.tp) {
-    tn = el_ex_substitute::type_def_nr(e, match x.tp { TyRefVar { inner } => inner, _ => x.tp });
+    tn = el_types::type_def_nr(e, match x.tp { TyRefVar { inner } => inner, _ => x.tp });
     slot = -1;
     if tn >= 0 {
       for at2 in el::def(e, tn).attributes {
@@ -2838,7 +2840,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         hint_nr = find_fn(e, name, ir::TyVector { inner: el_types::list_element(e, cse!), dep: [] });
       }
     }
-    if hint_nr < 0 && el_dispatch::own_set(e, name) < 0 {
+    if hint_nr < 0 && el_overloads::own_set(e, name) < 0 {
       vis_dflts = el_ex_substitute::visible_iface_defaults(e, -1, name);
       if len(vis_dflts) == 1 {
         hint_nr = vis_dflts[0]!;
@@ -3009,7 +3011,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   // `@FR-I-Reduce` (@C212): a fold over the chain a `map` or `filter` just collected walks the
   // chain's cursor, as a `for` over it does — no vector stands between the stages and the fold.
-  if name == "reduce" && !e.first_pass && len(list) == 3 && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
+  if name == "reduce" && !e.first_pass && len(list) == 3 && el_overloads::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
     folded = el_ex_chain::collected_cursor(e, list[0]!);
     if folded != null {
       x = folded!;
@@ -3163,7 +3165,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   c = r!;
   // `@FR-N-Chain`: a method on a receiver that may be absent may answer absent too — unless a
   // guard proved the receiver present here (`@FR-N-Guard`).
-  proven = match el_ir::unspan(x.code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(el_ex_report::silence_all(e, bare(x.code))) };
+  proven = match el_ir::unspan(x.code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(el_ex_report::silence_all(e, el_ir_ask::bare(x.code))) };
   if (orig_opt || x.tp is TyOptional || el_types::is_nullable_wrapper(e, x.tp)) && !proven && chain_lifts(e, c.tp) {
     c.tp = ir::TyOptional { inner: c.tp };
   }
@@ -3252,7 +3254,7 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
   if el_types::is_unknown(first) || first is TyNull {
     return -1;
   }
-  tn = el_ex_substitute::type_def_nr(e, first);
+  tn = el_types::type_def_nr(e, first);
   // (A generic type's method is its template's: `g.at(5)` with `g: gridlib::Grid<integer>`.)
   #ends "at most three rounds: an enum value steps to its parent enum, an instance to its template, and that steps to -1"
   while tn >= 0 {
@@ -3276,7 +3278,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   // `t_1D_OpNot`, which `OpNot(a)` and `a.OpNot()` both reach — `Data::candidates`.)
   if len(name) >= 3 && starts_with(name, "Op") && "{name[2]}" >= "A" && "{name[2]}" <= "Z" {
     ofirst = match receiver { TyRefVar { inner } => inner, _ => receiver };
-    otn = if el_types::is_unknown(ofirst) || ofirst is TyNull { -1 } else { el_ex_substitute::type_def_nr(e, ofirst) };
+    otn = if el_types::is_unknown(ofirst) || ofirst is TyNull { -1 } else { el_types::type_def_nr(e, ofirst) };
     if otn >= 0 {
       otd = el::def(e, otn).name;
       om = look(e, source, "t_{len(otd)}{otd}_{name}");
@@ -3304,7 +3306,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
     im = look(e, source, "t_8iterator_{name}");
     return if im >= 0 { im } else { free };
   }
-  tn = el_ex_substitute::type_def_nr(e, first);
+  tn = el_types::type_def_nr(e, first);
   if tn < 0 {
     return free;
   }
@@ -3578,7 +3580,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
     members = match el_types::base(step) { TyTuple { elems } => elems, _ => [] };
     nulls: vector<ir::Node> = [];
     for m in members {
-      mn = el_convert::null_of(e, el_types::base(m));
+      mn = el_expr::null_of(e, el_types::base(m));
       if mn == null {
         el::refuse(e, "a `next` of a generator of this element type: {el_types::type_kind(step)}");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -3774,7 +3776,7 @@ fn member_is_no_field(e: el::El, t: ir::TypeT, name: text) -> text {
 // Type `t` has no member `name`: told with the member of nearly that name, where there is one.
 fn unknown_member(e: el::El, at: integer, t: ir::TypeT, name: text) {
   held = el_types::base(el_types::peel_link(t));
-  d = el_ex_substitute::type_def_nr(e, held);
+  d = el_types::type_def_nr(e, held);
   like = if d < 0 { "" } else { diagnostics::suggest_similar_capped(name, [for a in el::def(e, d).attributes if !a.name.starts_with("_") && !a.name.starts_with("#") { a.name }]) };
   shown = el_type_text::source_type_name(e, held);
   // (A call's place is the dot before the name, which the name follows.)

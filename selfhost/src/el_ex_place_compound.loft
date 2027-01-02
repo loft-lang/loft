@@ -15,9 +15,7 @@ use el_types;
 use el_schema;
 use el_convert;
 use el_length;
-use el_dispatch;
 use el_ex_assign;
-use el_ex_call;
 use el_ex_binary;
 use el_ex_null;
 use el_ex_operator;
@@ -27,7 +25,6 @@ use el_ex_vector;
 use el_ex_assign_link;
 use el_ex_into;
 use el_ex_append;
-use el_ex_link;
 use el_vp_census;
 use el_ex_text_return;
 use el_ex_substitute;
@@ -38,6 +35,8 @@ use el_type_text;
 use el_expr::*;
 use el_syntax_text;
 use el_field_places;
+use el_ir_ask;
+use el_overloads;
 
 pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
   pl = match el_types::base(place_tp) { TyRefVar { inner } => inner, _ => place_tp };
@@ -53,12 +52,12 @@ pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: 
     || (cb is TyCharacter && pb is TyCharacter)
     || match cb { TyReference { n: a } => match pb { TyReference { n: b } => a == b, _ => false }, _ => false }
     || match cb { TyEnum { n: a } => match pb { TyEnum { n: b } => a == b, _ => false }, _ => false }
-    || (el_dispatch::identity(e, cb) != "" && el_dispatch::identity(e, cb) == el_dispatch::identity(e, pb));
+    || (el_overloads::identity(e, cb) != "" && el_overloads::identity(e, cb) == el_overloads::identity(e, pb));
   if !fits {
     p_name = el_type_text::source_type_name(e, pl);
     r_name = el_type_text::source_type_name(e, rhs_tp);
     c_name = el_type_text::source_type_name(e, composed);
-    cure = if el_ex_call::scalar(pb) {
+    cure = if el_ir_ask::scalar(pb) {
       "write it out and convert the result (`x = (x {bin} e) as {p_name}`)"
     } else {
       "declare the operator on {p_name} to return {p_name}"
@@ -109,7 +108,7 @@ pub fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Nod
     return el_ex_place_record::record_place_write(e, vars, place, pb, c);
   }
   kt = el::def(e, pb_def).known_type;
-  bit = if (el_ir::unspan(c.code) is NdCall) && el_ex_link::gives_away_its_store(e, c.code) { 32768 } else { 0 };
+  bit = if (el_ir::unspan(c.code) is NdCall) && el_ir_ask::gives_away_its_store(e, c.code) { 32768 } else { 0 };
   ex(ir::NdInsert { items: setup + [el::cl(e, "OpCopyRecord", [c.code, at, ir::NdInt { n: kt + bit }])] }, ir::TyVoid)
 }
 
@@ -120,7 +119,7 @@ pub fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Nod
 // `parse_assign`'s text arm: a write to a text PARAMETER (`=` or `+=`) promotes it on the
 // first pass (`promote_text_param`).
 pub fn promotes_text_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
-  e.first_pass && v >= 0 && vars.vars[v]!.argument && el_types::base(el_vars::tp(vars, v)) is TyText && !hidden_param(e, vars, v)
+  e.first_pass && v >= 0 && vars.vars[v]!.argument && el_types::base(el_vars::tp(vars, v)) is TyText && !el_ir_ask::hidden_param(e, vars, v)
 }
 
 #long "inherited"
@@ -384,7 +383,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   }
   // A slice of a plain scalar vector appended to a vector local is that range appended
   // (`OpSliceVector`), after the slice's own preamble.
-  if (vt is TyVector || linked_vec) && bin == "+" && el_ex_vector::slice_target(e, rhs) == rhs && is_scalar(match el_types::peel_link(vt) { TyVector { inner: vi } => vi, _ => ir::TyVoid }) {
+  if (vt is TyVector || linked_vec) && bin == "+" && el_ex_vector::slice_target(e, rhs) == rhs && el_ir_ask::is_scalar(match el_types::peel_link(vt) { TyVector { inner: vi } => vi, _ => ir::TyVoid }) {
     outer_slice = vars.slice_node;
     vars.slice_node = rhs;
     sx = el_ex_assign::expression(e, vars, rhs);
@@ -423,7 +422,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     if snm != "" && selem is TyInteger {
       srec = el_schema::content_type(e, selem);
     }
-    if slo < 0 || shi < 0 || srec < 0 || !is_scalar(selem) {
+    if slo < 0 || shi < 0 || srec < 0 || !el_ir_ask::is_scalar(selem) {
       el::refuse(e, "a slice appended to a vector of this element type: {el_types::type_kind(selem)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -620,7 +619,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
     return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
   }
-  if !el_ex_call::scalar(sv) || sv is TyVoid {
+  if !el_ir_ask::scalar(sv) || sv is TyVoid {
     el::refuse(e, "a compound assignment to a local of this type: {el_types::type_kind(sv)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -677,7 +676,7 @@ pub fn compound_slot_holds_null(e: el::El, vars: el_vars::Vars, code: ir::Node, 
   rd = el_ir::unspan(code);
   match rd {
     NdCall { args } => {
-      field_place = len(args) > 0 && !(el_ir::unspan(args[0]!) is NdCall && calls(e, el_ir::unspan(args[0]!), "OpGetVector")) && !calls(e, rd, "OpGetVector") && !calls(e, rd, "OpVectorRef");
+      field_place = len(args) > 0 && !(el_ir::unspan(args[0]!) is NdCall && el_ir_ask::calls(e, el_ir::unspan(args[0]!), "OpGetVector")) && !el_ir_ask::calls(e, rd, "OpGetVector") && !el_ir_ask::calls(e, rd, "OpVectorRef");
       field_place || el_ex_place_type::place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional
     },
     _ => false
@@ -745,7 +744,7 @@ pub fn copy_keeping_keys(e: el::El, vars: el_vars::Vars, place: ir::Node, answer
   kt = el::def(e, d).known_type;
   keys: vector<integer> = if el_types::struct_enum(rt) { [] } else { key_fields(e, d) };
   if len(keys) == 0 {
-    return el::cl(e, "OpCopyRecord", [answer, place, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, answer) { 32768 } else { 0 }) }]);
+    return el::cl(e, "OpCopyRecord", [answer, place, ir::NdInt { n: kt + (if el_ir_ask::gives_away_its_store(e, answer) { 32768 } else { 0 }) }]);
   }
   tmp = el_vars::create_unique(vars, "__vp_ans", el_types::without_deps(rt));
   el_vars::set_defined(vars, tmp);

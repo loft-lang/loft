@@ -33,6 +33,8 @@ use el_ex_report;
 use diagnostics;
 use el_type_text;
 use el_expr::*;
+use el_ir_ask;
+use el_overloads;
 
 // `handle_operator`'s `as`: the target read as a type, the value converted the way an implicit
 // store converts it (`convert` in its explicit-cast mode: a narrowing that a constant provably
@@ -135,7 +137,7 @@ fn tuple_cast(e: el::El, x: Ex, to: ir::TypeT, elems: vector<ir::TypeT>, cast_at
   from = el_types::base(el_types::peel_link(x.tp));
   if !(from is TyText) {
     if !e.first_pass && !el_types::is_unknown(from) && !(from is TyNever) {
-      el::diag_error(e, cast_at, "only a text is read as a tuple: `as {el_dispatch::source_type_name(e, to)}` stands after a {el_dispatch::source_type_name(e, x.tp)}");
+      el::diag_error(e, cast_at, "only a text is read as a tuple: `as {el_overloads::source_type_name(e, to)}` stands after a {el_overloads::source_type_name(e, x.tp)}");
     }
     return ex(ir::NdNull, to);
   }
@@ -150,7 +152,7 @@ fn tuple_cast(e: el::El, x: Ex, to: ir::TypeT, elems: vector<ir::TypeT>, cast_at
   el_schema::lay_out_late(e, td);
   why = el_ex_member::parse_unfillable(e, record);
   if why != "" {
-    el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {el_dispatch::source_type_name(e, to)}` asserts the text fills every member, and it cannot: {why}");
+    el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {el_overloads::source_type_name(e, to)}` asserts the text fills every member, and it cannot: {why}");
   }
   ex(el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, td).known_type }, ir::NdInt { n: 0 }]), record)
 }
@@ -201,7 +203,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     _ => {}
   }
   x = el_ex_assign::expression(e, vars, ae!);
-  tps_name = el_dispatch::source_type_name(e, to);
+  tps_name = el_overloads::source_type_name(e, to);
   match to {
     TyTuple { elems: tuple_elems } => { return tuple_cast(e, x, to, tuple_elems, cast_at); },
     _ => {}
@@ -232,8 +234,8 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
       plain_fn = el_ex_member::find_fn(e, "to_{cname_op}", el_types::base(el_types::peel_link(x.tp)));
       if plain_fn >= 0 && !el::def(e, plain_fn).operator_form {
         if !e.first_pass {
-          src_nm_op = el_dispatch::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
-          dst_nm_op = el_dispatch::source_type_name(e, el_types::base(to));
+          src_nm_op = el_overloads::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
+          dst_nm_op = el_overloads::source_type_name(e, el_types::base(to));
           el::diag_error(e, cast_at, "`{src_nm_op}` has a method `to_{cname_op}`, but `as {dst_nm_op}` reaches only one written with `operator`: declare it `operator to_{cname_op}(self: {src_nm_op}) -> {dst_nm_op}`");
         }
         return ex(ir::NdNull, to);
@@ -276,7 +278,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
       if x.tp is TyNull {
         el::diag_error(e, cast_at, "cannot cast `null` to the non-null `{tps_name}` — cast to `{tps_name}?` (a typed null), or use a real value");
       } else {
-        src_nm = el_dispatch::source_type_name(e, x.tp);
+        src_nm = el_overloads::source_type_name(e, x.tp);
         el::diag_error(e, cast_at, "cannot cast a possibly-null `{src_nm}` to the non-null `{tps_name}` — it may be null; use `as {tps_name}?` for a checked cast (value or null), or discharge first with `?` (the type's default) or `?? <default>`");
       }
     }
@@ -396,7 +398,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
         return ex(fx.code, ir::TyOptional { inner: fx.tp });
       }
       if el_types::plain_scalar(inner) && x.tp is TyNull {
-        n = el_convert::null_of(e, inner);
+        n = el_expr::null_of(e, inner);
         if n != null {
           return ex(if e.first_pass { ir::NdNull } else { n! }, to);
         }
@@ -767,7 +769,7 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
   }
   if !el_types::plain_scalar(x.tp) || !el_types::plain_scalar(to) {
     if !e.first_pass && !(x.tp is TyNever) && !(to is TyNever) {
-      el::diag_error(e, at_pos, "Unknown cast from {el_dispatch::source_type_name(e, x.tp)} to {el_dispatch::source_type_name(e, to)}");
+      el::diag_error(e, at_pos, "Unknown cast from {el_overloads::source_type_name(e, x.tp)} to {el_overloads::source_type_name(e, to)}");
     }
     return ex(ir::NdNull, to);
   }
@@ -795,7 +797,7 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
   }
   if c == null {
     if !(x.tp is TyNever) && !(to is TyNever) {
-      el::diag_error(e, at_pos, "Unknown cast from {el_dispatch::source_type_name(e, x.tp)} to {el_dispatch::source_type_name(e, to)}");
+      el::diag_error(e, at_pos, "Unknown cast from {el_overloads::source_type_name(e, x.tp)} to {el_overloads::source_type_name(e, to)}");
     }
     return ex(ir::NdNull, to);
   }
@@ -813,7 +815,7 @@ fn with_cursor_keep_tp(tp: ir::TypeT, bit: integer) -> ir::TypeT {
 }
 
 fn cursor_can_remove(e: el::El, vars: el_vars::Vars, arg: ir::Node) -> boolean {
-  clr = el_ex_base::const_view_root(e, arg, true);
+  clr = el_ir_ask::const_view_root(e, arg, true);
   !(clr >= 0 && clr < len(vars.vars) && vars.vars[clr].value_const)
 }
 
@@ -939,7 +941,7 @@ fn build_cursor_lambda(e: el::El, vars: el_vars::Vars, snippet: text, snip_tps: 
 fn call_stdlib_cursor(e: el::El, vars: el_vars::Vars, fn_name: text, args: vector<ir::Node>, arg_tps: vector<ir::TypeT>) -> Ex? {
   d = el::def_nr(e, "n_{fn_name}");
   if d < 0 {
-    set = el_dispatch::own_set(e, fn_name);
+    set = el_overloads::own_set(e, fn_name);
     if set >= 0 {
       d = el_dispatch::select(e, set, fn_name, arg_tps, el::pos_at(e, e.at));
     }
@@ -1017,7 +1019,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           cd = build_cursor_lambda(e, vars, snip, [ir::TyInteger { spec: wide_spec() }, item]);
           if !el_types::is_equal(e, el_types::without_deps(item), el_types::without_deps(want)) && !el_types::is_unknown(want) {
             if !e.first_pass {
-              inm = el_dispatch::source_type_name(e, item);
+              inm = el_overloads::source_type_name(e, item);
               el::diag_error(e, cast_at, "a `{enm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
             }
             return ex(ir::NdNull, to0);
@@ -1064,13 +1066,13 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
         TyEnum { n: ren, is_ref: rse } => {
           if rse {
             if !e.first_pass {
-              el::diag_error(e, cast_at, "a cursor walks the variants of an enum without fields, and `{el_dispatch::source_type_name(e, pfb)}`'s variants carry fields — `type_of(x).variants` lists their names");
+              el::diag_error(e, cast_at, "a cursor walks the variants of an enum without fields, and `{el_overloads::source_type_name(e, pfb)}`'s variants carry fields — `type_of(x).variants` lists their names");
             }
             return ex(ir::NdNull, ir::TyNever);
           }
           if !open_end && !el_types::is_unknown(tx.tp) && !(match el_types::base(tx.tp) { TyEnum { n: ten2 } => ten2 == ren, _ => false }) {
             if !e.first_pass {
-              el::diag_error(e, cast_at, "a range of `{el_dispatch::source_type_name(e, pfb)}` ends at a `{el_dispatch::source_type_name(e, el_types::base(tx.tp))}`: both ends are variants of one enum");
+              el::diag_error(e, cast_at, "a range of `{el_overloads::source_type_name(e, pfb)}` ends at a `{el_overloads::source_type_name(e, el_types::base(tx.tp))}`: both ends are variants of one enum");
             }
             return ex(ir::NdNull, ir::TyNever);
           }
@@ -1088,7 +1090,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
             }
           } else {
             if !e.first_pass {
-              el::diag_error(e, cast_at, "Cannot form a range cursor over `{el_dispatch::source_type_name(e, fx.tp)}`");
+              el::diag_error(e, cast_at, "Cannot form a range cursor over `{el_overloads::source_type_name(e, fx.tp)}`");
             }
             return ex(ir::NdNull, ir::TyNever);
           }
@@ -1100,7 +1102,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
             if !e.first_pass {
               // Cast (`@FR-I-Range`, `@FR-I-Enum`) — the loop's answer
               // for the same start.
-              why = el_ex_for::range_start_refusal(e, fx.tp) ?? "Cannot form a range cursor over `{el_dispatch::source_type_name(e, fx.tp)}`";
+              why = el_ex_for::range_start_refusal(e, fx.tp) ?? "Cannot form a range cursor over `{el_overloads::source_type_name(e, fx.tp)}`";
               el::diag_error(e, cast_at, why);
             }
             return ex(ir::NdNull, ir::TyNever);
@@ -1124,7 +1126,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
       rcd = build_cursor_lambda(e, vars, rsnip, rstps);
       if !el_types::is_equal(e, el_types::without_deps(item), el_types::without_deps(want)) && !el_types::is_unknown(want) && !el_types::is_unknown(item) {
         if !e.first_pass {
-          inm = el_dispatch::source_type_name(e, item);
+          inm = el_overloads::source_type_name(e, item);
           el::diag_error(e, cast_at, "a range of `{inm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
         }
         return ex(ir::NdNull, to0);
@@ -1175,8 +1177,8 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           }
           if !el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(want)) && !el_types::is_unknown(want) && !el_types::is_unknown(inner) {
             if !e.first_pass {
-              fnm = el_dispatch::source_type_name(e, sx.tp);
-              inm = el_dispatch::source_type_name(e, inner);
+              fnm = el_overloads::source_type_name(e, sx.tp);
+              inm = el_overloads::source_type_name(e, inner);
               el::diag_error(e, cast_at, "a `{fnm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
             }
             return ex(ir::NdNull, to0);
@@ -1214,7 +1216,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           sx_full = el_ex_assign::expression(e, vars, ae_src);
           if !(el_types::base(want) is TyCharacter) && !el_types::is_unknown(want) {
             if !e.first_pass {
-              fnm = el_dispatch::source_type_name(e, sx.tp);
+              fnm = el_overloads::source_type_name(e, sx.tp);
               el::diag_error(e, cast_at, "a `{fnm}` walks `character`, so its cursor is `iterator<character>`");
             }
             return ex(ir::NdNull, to0);
@@ -1289,8 +1291,8 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
       kitem = keyed_item!;
       if !el_types::is_equal(e, el_types::without_deps(kitem), el_types::without_deps(want)) && !el_types::is_unknown(want) {
         if !e.first_pass {
-          fnm = el_dispatch::source_type_name(e, x.tp);
-          inm = el_dispatch::source_type_name(e, kitem);
+          fnm = el_overloads::source_type_name(e, x.tp);
+          inm = el_overloads::source_type_name(e, kitem);
           el::diag_error(e, cast_at, "a `{fnm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
         }
         return ex(ir::NdNull, to0);
@@ -1378,8 +1380,8 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
   }
   if !el_types::is_equal(e, el_types::without_deps(citem), el_types::without_deps(want)) && !el_types::is_unknown(want) && !el_types::is_unknown(citem) {
     if !e.first_pass {
-      fnm = el_dispatch::source_type_name(e, x.tp);
-      inm = el_dispatch::source_type_name(e, citem);
+      fnm = el_overloads::source_type_name(e, x.tp);
+      inm = el_overloads::source_type_name(e, citem);
       el::diag_error(e, cast_at, "a `{fnm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
     }
     return ex(ir::NdNull, to0);

@@ -39,6 +39,7 @@ use el_ex_report;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_ir_ask;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
@@ -579,7 +580,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
         rj = if e.first_pass || res_t is TyVoid {
           ex(ir::NdReturn { inner: ir::NdNull }, ir::TyNever)
         } else {
-          rnl = el_convert::null_of(e, el_types::base(res_t)) ?? el::cl(e, "OpNullRefSentinel", []);
+          rnl = el_expr::null_of(e, el_types::base(res_t)) ?? el::cl(e, "OpNullRefSentinel", []);
           ex(ir::NdReturn { inner: rnl }, ir::TyNever)
         };
         return coalesce_jump(e, vars, x, rj);
@@ -1024,7 +1025,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   arm_tp = if owned { el_types::without_deps(res_base) } else { res_base };
   // (A callee handing back a view of an argument made no store: its answer needs no owner,
   // `materialise_owned_call`.)
-  lends = match el_ir::unspan(d.code) { NdCall { def_nr: ldc } => returns_argument_view(el::def(e, ldc)), _ => false };
+  lends = match el_ir::unspan(d.code) { NdCall { def_nr: ldc } => el_ir_ask::returns_argument_view(el::def(e, ldc)), _ => false };
   // Nor does one beside a subject that borrows nothing: the join is no view, and the call's buffer
   // is reset behind the bind that takes its store (loft#3208).
   views = owned || len(el_types::deps(res_base)) > 0;
@@ -1079,7 +1080,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   dbref_slot = false;
   // (A subject `coalesce` has read through its slot is held as it is, a view of what it borrows.)
   was_read = match ux {
-    NdIf { t: rt0, f: rf } => calls(e, el_ir::unspan(rt0), "OpNullRefSentinel") && ((el_ir::unspan(rf) is NdVar) || calls(e, el_ir::unspan(rf), "OpGetField")),
+    NdIf { t: rt0, f: rf } => el_ir_ask::calls(e, el_ir::unspan(rt0), "OpNullRefSentinel") && ((el_ir::unspan(rf) is NdVar) || el_ir_ask::calls(e, el_ir::unspan(rf), "OpGetField")),
     NdBlock { block: rb0 } => rb0[0]!.name == "enum_slot_read_named",
     _ => false
   };
@@ -1221,7 +1222,7 @@ pub fn callee_result_borrows(e: el::El, code: ir::Node) -> boolean {
     // (A callee of the program: its first pass bound its tail (`Bind`, `Rename`), or merged a
     // visible parameter into its result (`MergeAttr`: the parameter's attribute among its
     // returned deps, `evens(self) -> … { if … { self } else { null } }`).)
-    NdCall { def_nr: cd } => el_ex_call::buffered_loft_call(e, code) && if el::is_active_source(e, el::def(e, cd).source) { e.p1_bind.contains(cd) || merges_visible_attr(el::def(e, cd)) } else { len(el_types::deps(el_types::base(el::def(e, cd).returned[0] ?? ir::TyVoid))) > 0 },
+    NdCall { def_nr: cd } => el_ir_ask::buffered_loft_call(e, code) && if el::is_active_source(e, el::def(e, cd).source) { e.p1_bind.contains(cd) || merges_visible_attr(el::def(e, cd)) } else { len(el_types::deps(el_types::base(el::def(e, cd).returned[0] ?? ir::TyVoid))) > 0 },
     _ => false
   }
 }

@@ -23,7 +23,6 @@ use el_ex_place_literal;
 use el_ex_place_type;
 use el_place_node;
 use el_ex_object;
-use el_ex_call;
 use el_ex_null;
 use el_ex_if;
 use el_ex_return;
@@ -33,7 +32,6 @@ use el_ex_loop;
 use el_ex_vector;
 use el_ex_deliver_syntax;
 use el_ex_into;
-use el_ex_iter_attr;
 use el_ex_for;
 use el_ex_closure;
 use el_ex_tuple;
@@ -48,6 +46,8 @@ use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_captures;
+use el_layout_ask;
+use el_ir_ask;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).
@@ -714,7 +714,7 @@ pub fn name_anonymous(e: el::El, n: integer, t: ir::TypeT) {
     SStructLit { at, name, member, fields, base } => {
       if name == "" && member == "" && base == null {
         // (The item of a collection of nullable records is that record.)
-        sd = el_ex_iter_attr::nullable_payload_struct(e, match el_types::base(t) { TyReference { n: rn } => rn, TyEnum { n: en } => en, _ => -1 });
+        sd = el_types::nullable_payload_struct(e, match el_types::base(t) { TyReference { n: rn } => rn, TyEnum { n: en } => en, _ => -1 });
         if sd >= 0 && el::def(e, sd).def_type == el::DT_STRUCT && el::def_nr(e, el::def(e, sd).name) == sd {
           e.p.nodes[n] = SStructLit { at: at, name: el::def(e, sd).name, member: "", fields: fields, base: base };
           name_fields(e, sd, fields);
@@ -943,7 +943,7 @@ pub fn written_members(e: el::El, item: integer, x: Ex) -> vector<ir::Node> {
 // member has no such write, reported.
 pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, td: integer, at: ir::Node, parts: vector<ir::Node>, tp: ir::TypeT) -> vector<ir::Node>? {
   ls: vector<ir::Node> = [];
-  fs = el_schema::struct_fields(e, el::def(e, td).known_type);
+  fs = el_layout_ask::struct_fields(e, el::def(e, td).known_type);
   xts = match tp { TyTuple { elems: xe } => xe, _ => [] };
   for m in parts {
     // A tuple member is written FLATTENED at its own offsets in the element
@@ -981,7 +981,7 @@ pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::Ty
           m_val = ir::NdEnum { ord: 0, tp: el::def(e, pen_e).known_type };
         }
       } else {
-        mnl_e = el_convert::null_of(e, mt_b);
+        mnl_e = el_expr::null_of(e, mt_b);
         if mnl_e != null {
           m_val = mnl_e!;
         }
@@ -1000,7 +1000,7 @@ pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::Ty
     // eight-byte `OpSetInt` spilled over the members packed behind it.)
     narrow = match el_types::base(mt_el) { TyInteger { spec: ns } => el_types::narrow_width(ns) > 0 || ns.forced_size == 4, _ => false };
     // (A generator handle member is its 12-byte `DbRef`, `OpSetDbRef` through the field write.)
-    if el_types::struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_types::base(mt_el) is TyIterator || el_types::keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_types::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
+    if el_types::struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_types::base(mt_el) is TyIterator || el_types::keyed_kind(el_types::base(mt_el)) || el_layout_ask::out_of_line(e, td, m#index) || el_types::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
       ls += [el_ex_object::set_field(e, td, m#index, at, m_val)];
     } else {
       ls += [el::cl(e, el_ex_object::tuple_set_op(mt_el), [at, ir::NdInt { n: fs[m#index]!.position }, m_val])];
@@ -1178,7 +1178,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   }
   // (…and the return buffer renamed onto the local, emptied by `v = []`, borrows itself on the
   // first pass too: `vector<T>["v"]`.)
-  if e.first_pass && !append && !value && !typed && v >= 0 && vars.vars[v].argument && len(items) == 0 && el_types::base(el_vars::tp(vars, v)) is TyVector && hidden_param(e, vars, v) {
+  if e.first_pass && !append && !value && !typed && v >= 0 && vars.vars[v].argument && len(items) == 0 && el_types::base(el_vars::tp(vars, v)) is TyVector && el_ir_ask::hidden_param(e, vars, v) {
     el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [v]));
   }
   xs: vector<Ex> = [];
@@ -1518,7 +1518,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // typed as borrowing that buffer (`vector<vector<integer>["__ref_1"]>`).  Nothing observes
     // it — the elements are copies (judged by the tester) — and it is typed on the first pass
     // already: a later pass keeps a local's element type where the shapes are equal.
-    if el_types::base(in_t) is TyVector && len(el_types::deps(in_t)) == 0 && el_ex_call::buffered_loft_call(e, xs[0].code) {
+    if el_types::base(in_t) is TyVector && len(el_types::deps(in_t)) == 0 && el_ir_ask::buffered_loft_call(e, xs[0].code) {
       match el_ir::unspan(xs[0].code) {
         NdCall { args: fa } => {
           match el_ir::unspan(fa[-1] ?? ir::NdNull) { NdVar { n: fb } => { in_t = el_types::with_deps(in_t, [fb]); }, _ => {} }
@@ -1697,7 +1697,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     if el_types::plain_scalar(in_t) || el_types::base(in_t) is TyText {
       if x.tp is TyNull {
-        nl = el_convert::null_of(e, el_types::base(in_t));
+        nl = el_expr::null_of(e, el_types::base(in_t));
         if nl != null {
           // `@FR-N-Store`: the element is a slot, and a bare `null` into a non-null one is asked.
           _ = el_convert::n_store_violation(e, x.tp, in_t, "element {raw_x#index} of this vector literal", e.at);
@@ -1926,7 +1926,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     loop_staged = true;
     if !scalar_elem {
       for x in xs {
-        called = match el_ir::unspan(x.code) { NdCall { def_nr: lcd } => !starts_with(el::def(e, lcd).name, "Op") && (!(el_types::base(in_t) is TyVector) || el_ex_call::buffered_loft_call(e, x.code)), _ => false };
+        called = match el_ir::unspan(x.code) { NdCall { def_nr: lcd } => !starts_with(el::def(e, lcd).name, "Op") && (!(el_types::base(in_t) is TyVector) || el_ir_ask::buffered_loft_call(e, x.code)), _ => false };
         if !called && el_ex_loop::loop_build_reads(e, vars, [x.code]) {
           loop_staged = false;
         }
@@ -2181,7 +2181,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     ls += [el::cl(e, "OpClearVector", [w])];
     // (The return buffer renamed onto the local, emptied by `v = []`, keeps the store it is: the
     // local borrows itself from here on, `vector<T>["v"]`.)
-    if len(items) == 0 && !typed && el_types::base(el_vars::tp(vars, v)) is TyVector && hidden_param(e, vars, v) {
+    if len(items) == 0 && !typed && el_types::base(el_vars::tp(vars, v)) is TyVector && el_ir_ask::hidden_param(e, vars, v) {
       el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [v]));
     }
   } else if append_init_store {
@@ -2191,7 +2191,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   }
   items_from = len(ls);
   // A struct enum, nullable or not, is an element of its enum's record (null the zero tag).
-  senum = el_ex_match::struct_enum_of(e, match in_t { TyOptional { inner } => inner, _ => in_t });
+  senum = el_types::struct_enum_of(e, match in_t { TyOptional { inner } => inner, _ => in_t });
   // (Function values are made record by record, no pre-allocation.)
   if len(xs) > 0 && !(el_types::base(in_t) is TyFunction) {
     size = elem_size(in_t);
@@ -2483,7 +2483,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         fills += [len(ls)];
         copied_items += [len(ls)];
         nested_may_write = nested_may_write || (el_ir::reads_var(nx.code, v) && hands_to_writer(e, nx.code, v));
-        ngive = el_ex_link::gives_away_its_store(e, nx.code, vars: vars);
+        ngive = el_ir_ask::gives_away_its_store(e, nx.code, vars: vars);
         ncopy = el::cl(e, "OpCopyRecord", [nx.code, at, ir::NdInt { n: ivt + 16384 + (if ngive { 32768 } else { 0 }) }]);
         ls += [if in_t is TyOptional && nx.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [nx.code]), el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), ncopy) } else { ncopy }];
       }
@@ -2528,7 +2528,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if in_t is TyTuple && len(xs) > 0 {
     elems = match in_t { TyTuple { elems: es } => es, _ => [] };
     td = el_types::tuple_def_of(e, [for em in elems { el_types::without_deps(em) }]);
-    fs = el_schema::struct_fields(e, el::def(e, td).known_type);
+    fs = el_layout_ask::struct_fields(e, el::def(e, td).known_type);
     at = ir::NdVar { n: elm };
     // loft#1868 — a tuple of a type variable has no member offsets yet: each instance writes its members.
     if td >= 0 && el_types::is_open_instance(e, td) {
@@ -2710,7 +2710,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
         ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: if in_t is TyOptional { -1 } else { 0 } }])];
       } else {
-        vgive = el_ex_link::gives_away_its_store(e, x.code, vars: vars);
+        vgive = el_ir_ask::gives_away_its_store(e, x.code, vars: vars);
         vcopy = el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 + (if vgive { 32768 } else { 0 }) }]);
         ls += [if in_t is TyOptional && x.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [x.code]), el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), vcopy) } else { vcopy }];
       }
@@ -3533,7 +3533,7 @@ fn seeded_member(seed: vector<ir::Node>) -> ir::Node {
 
 // `call_retbuf`: the local whose list the call `code` fills with its answer, or -1.
 pub fn answer_buffer(e: el::El, code: ir::Node) -> integer {
-  if !el_ex_call::buffered_loft_call(e, code) {
+  if !el_ir_ask::buffered_loft_call(e, code) {
     return -1;
   }
   match el_ir::unspan(code) {
