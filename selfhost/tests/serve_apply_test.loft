@@ -18,9 +18,11 @@ const TOKEN = "00112233445566778899aabbccddeeff";
 
 // `tell <file>` sends the request that file holds, `until <text>` hears the page until it is told that, `game <n> <text>`
 // says and hears; `built` waits until the build beside the game is over.
-const MORE = `tell() {{ n=$(wc -c <"$1"); printf "\\\\x81\\\\xfe\\\\x$(printf %02x $((n / 256)))\\\\x$(printf %02x $((n % 256)))\\\\x00\\\\x00\\\\x00\\\\x00" >&3; cat "$1" >&3; }}
-heard() {{ for k in $(seq 60); do R=$(hear 3); case $R in *"$1"*) return ;; esac; done; echo "never told $1"; }}
-save() {{ tell "$1.write"; heard '"id":7,'; case $R in *'"ok":true'*) ;; *) echo "not saved: $R" ;; esac; tell compile; heard '"event":"diagnostics"'; }}
+// The page's text that ends a wait is named with the step the script had come to, and nothing is waited for behind it.
+const MORE = `STEP=launch
+tell() {{ n=$(wc -c <"$1"); printf "\\\\x81\\\\xfe\\\\x$(printf %02x $((n / 256)))\\\\x$(printf %02x $((n % 256)))\\\\x00\\\\x00\\\\x00\\\\x00" >&3; cat "$1" >&3; }}
+heard() {{ for k in $(seq 60); do R=$(hear 3); case $R in *"$1"*) return ;; '') break ;; esac; done; echo "never told $1, step $STEP"; exit; }}
+save() {{ STEP="save $1"; tell "$1.write"; heard '"id":7,'; case $R in *'"ok":true'*) ;; *) echo "not saved: $R" ;; esac; tell compile; heard '"event":"diagnostics"'; }}
 built() {{ ask 4 'D!:rebuild'; for k in $(seq 1200); do R=$(ask 4 'D!:rebuild?'); case $R in 'D:rebuild 1'*) sleep 0.2 ;; *) return ;; esac; done; }}
 `;
 
@@ -59,7 +61,7 @@ ask 5 f; ask 4 'D!:swap auto'; ask 4 'D!:quit'`.replace("@P", "{port}").replace(
   c: process::Command = "x";
   c.argv = [shell::bash(), "-c", "{kernel::KNOWS}\n{MORE}\n{script}", "sh", d, said::beside(), "{source_dir()}/../../lib"];
   c.refused = "";
-  r = c.run(timeout: 280000);
+  r = c.run(timeout: 100000);
   said::clear_dir(d);
   got = "{r.stdout}{r.stderr}";
   edited = "got 1 1 i1\nD:flip true\ngot 2 2 i1\nD:apply queued\ngot 300 3 i1\nD:rebuild started\n";
