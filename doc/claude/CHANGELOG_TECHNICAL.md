@@ -31,6 +31,13 @@ its own list of last steps and lacked the newest, the copies of `own_handed_valu
 shared the caller's list on a warm start and copied it on a cold one.  Both paths end in `finish_instance` now.  A library
 compiled apart was right: its template's body is final.
 
+### A boxed tuple binds as the tuple that was written (loft#3712)
+
+`(G-Mono)`, `(L-Null-Tag)`, both halves.  A function answers a tuple with a heap member in its `__tuple<…>` record, where a member
+`S?` is the tagged slot `__nullable<S>`.  The unifier bound `U` to the members as stored, so the instance asked for a second record
+of the same tuple; it reads them through `Data::untagged_members` now, as a written tuple is read.  And a parameter's `(A, B)`,
+which stays a tuple where `A` is a variable, is paired with the members of such a record.
+
 ### A list item that is a function is its four-byte number, for every writer (loft#3737)
 
 An item of `vector<fn(…)>` is the function's number (`@FR-H-Stride`, `@C116`); the value in a local also has a closure.
