@@ -21,7 +21,6 @@ use el_trace;
 use own;
 use binds;
 use el_ex_assign;
-use el_ex_operator;
 use el_ex_if;
 use el_ex_return;
 use el_ex_link;
@@ -32,7 +31,6 @@ use el_ex_deliver_syntax;
 use el_ex_deliver_arms;
 use el_ex_tuple;
 use el_materialize;
-use el_ex_closure;
 use el_ex_object;
 use el_retpromo;
 use el_ex_tail_view;
@@ -52,6 +50,8 @@ use el_field_write;
 use el_return_buffer;
 use el_deliver_ask;
 use el_tuple_copy;
+use el_fit;
+use el_tuple_read;
 
 // `Parser::parse_code`: the body of the current definition, its result its declared return.
 
@@ -263,7 +263,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
             // (A nested generic call is still aimed at its template here, whose answer is written
             // in type variables: the record's own members say what it is in this instance, as they are
             // declared (`@FR-L-Null-Tag`), not as a tagged slot holds them.)
-            own_members = match el_ex_tuple::tuple_hint_type(e, ir::TyReference { n: td, dep: [] }) { TyTuple { elems: declared } => declared, _ => cel };
+            own_members = match el_tuple_read::tuple_hint_type(e, ir::TyReference { n: td, dep: [] }) { TyTuple { elems: declared } => declared, _ => cel };
             elems = if el_types::any_names_type_var(e, cel) { [for own_member in own_members { el_types::without_deps(own_member) }] } else { cel };
             tup_tp = ir::TyTuple { elems: elems };
             tmp = el_vars::work_ref(vars, tup_tp);
@@ -475,7 +475,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
     if absent_v >= 0 {
       match el_types::base(el_vars::tp(vars, absent_v)) {
         TyTuple { elems: ae } => {
-          present = el_ex_operator::tuple_not_null(e, vars, absent_v, ae);
+          present = el_fit::tuple_not_null(e, vars, absent_v, ae);
           if present != null {
             return el_ir::v_if(present!, built, el::cl(e, "OpNullRefSentinel", []));
           }
@@ -876,7 +876,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         if len(bl.operators) > 0 {
           if tuple_if_tail {
             twant = match result { TyTuple { elems: twe } => twe, _ => [] };
-            tconv = el_ex_closure::tuple_declared(e, vars, ex(bl.operators[-1]!, b.tp), twant);
+            tconv = el_fit::tuple_declared(e, vars, ex(bl.operators[-1]!, b.tp), twant);
             if tconv != null {
               bl.operators[len(bl.operators) - 1] = tconv!;
             }
@@ -911,7 +911,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // `if` over calls: the buffer is renamed onto the local, which the second pass meets as that
   // hidden parameter.)
   boxed_local_tail = btd >= 0 && match el_ir_ask::body_tail(code) {
-    NdVar { n: blv } => (!vars.vars[blv].argument || el_ir_ask::hidden_param(e, vars, blv)) && el_ex_tuple::record_tuple_def(e, el_vars::tp(vars, blv)) == btd,
+    NdVar { n: blv } => (!vars.vars[blv].argument || el_ir_ask::hidden_param(e, vars, blv)) && el_tuple_read::record_tuple_def(e, el_vars::tp(vars, blv)) == btd,
     _ => false
   };
   if boxed_call_tail || boxed_call_arms || boxed_local_tail {
@@ -926,7 +926,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         ubl = ubb[0];
         if len(ubl.operators) > 0 && (el_types::base(b.tp) is TyTuple) {
           ublast = ubl.operators[-1]!;
-          ubx = el_ex_tuple::unbox_tuple_element(e, vars, ex(el_ir::unspan(ublast), b.tp));
+          ubx = el_tuple_read::unbox_tuple_element(e, vars, ex(el_ir::unspan(ublast), b.tp));
           if ubx != null {
             ubl.operators[len(ubl.operators) - 1] = el_ir::respan(ublast, ubx!.code);
             code = ir::NdBlock { block: [ubl] };

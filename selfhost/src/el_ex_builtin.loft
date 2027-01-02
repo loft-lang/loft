@@ -20,7 +20,6 @@ use el_group_several;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_call;
-use el_ex_tuple;
 use el_group_ask::(CLEAR_KEYED_VIEW);
 use el_ex_frame_release;
 use el_ex_pattern;
@@ -29,6 +28,7 @@ use el_syntax_text;
 use el_expr::*;
 use el_layout_ask;
 use el_ex_substitute;
+use el_tuple_read;
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other
@@ -143,7 +143,7 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
   boxed = match init_bare { TyReference { n: bn } => if bn >= 0 && starts_with(el::def(e, bn).name, "__tuple<") { bn } else { -1 }, _ => -1 };
   if boxed >= 0 && acc is TyTuple {
     held = [for ta in el::def(e, boxed).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
-    read = el_ex_tuple::unbox_tuple_dbref(e, vars, init_code, boxed, held);
+    read = el_tuple_read::unbox_tuple_dbref(e, vars, init_code, boxed, held);
     if read != null {
       out_init = read!.code;
       init_bare = el_types::without_deps(read!.tp);

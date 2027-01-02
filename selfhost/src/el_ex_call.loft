@@ -45,7 +45,6 @@ use el_ex_tuple;
 use el_ex_instance;
 use el_ex_slot;
 use diagnostics;
-use el_ex_closure;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
@@ -53,6 +52,9 @@ use el_captures;
 use el_ir_ask;
 use el_tret;
 use el_field_read;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
@@ -72,57 +74,6 @@ pub fn plain_kind(t: ir::TypeT) -> boolean {
   }
 }
 
-fn collect_declared_defs(t: ir::TypeT, out: &vector<integer>) {
-  match t {
-    TyReference { n } => { out += [n]; },
-    TyEnum { n } => { out += [n]; },
-    TyHash { n } => { out += [n]; },
-    TySorted { n } => { out += [n]; },
-    TyIndex { n } => { out += [n]; },
-    TyRadix { n } => { out += [n]; },
-    TyTrie { n } => { out += [n]; },
-    TyOptional { inner } => collect_declared_defs(inner, out),
-    TyVector { inner } => collect_declared_defs(inner, out),
-    TyRefVar { inner } => collect_declared_defs(inner, out),
-    TyRewritten { inner } => collect_declared_defs(inner, out),
-    TyIterator { step, inner } => { collect_declared_defs(step, out); collect_declared_defs(inner, out); },
-    TyTuple { elems } => { for m in elems { collect_declared_defs(m, out); } },
-    TyFunction { args, result } => { for m in args { collect_declared_defs(m, out); } collect_declared_defs(result, out); },
-    _ => {}
-  }
-}
-
-// loft#2435 / @C101 (`@FR-G-Key`): report two different declared types that `want_tp` and
-// `have_tp` hold at the same position under one display name.
-// loft#2435: the pair may sit inside a former (`vector<Fill>`); the message names both declarations.
-// loft#1094: two definitions that render one name are told apart by where each is declared.
-pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT, ctx_s: text, sn_tok: integer) -> boolean {
-  if el_type_text::display_type_name(e, want_tp) != el_type_text::display_type_name(e, have_tp) {
-    return false;
-  }
-  snp = same_named_pair(e, want_tp, have_tp);
-  if len(snp) != 2 {
-    return false;
-  }
-  if !e.first_pass {
-    want_nr = snp[0]!;
-    // `@C101`: where one of the pair is the standard library's, the error adds the cure, write `std::X`.
-    have_nr = snp[1]!;
-    want_s = el_type_text::display_type_name(e, want_tp);
-    named_s = if want_nr == el_types::type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
-    former_s = if want_nr == el_types::type_def_nr(e, want_tp) { "" } else { "`{want_s}` with " };
-    std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
-      "; the program's `{named_s}` shadows the standard library's — write `std::{named_s}` where the standard library's is meant"
-    } else {
-      ""
-    };
-    pw = el::def(e, want_nr).position;
-    ph = el::def(e, have_nr).position;
-    el::diag_error(e, sn_tok, "expected {former_s}the `{named_s}` declared at {pw.file}:{pw.line}:{pw.pos}, got the one declared at {ph.file}:{ph.line}:{ph.pos} — two different types share this name on {ctx_s}{std_cure}");
-  }
-  true
-}
-
 pub fn refuse_const_lhs_assign(e: el::El, vars: el_vars::Vars, target: integer) -> boolean {
   match e.p.nodes[target] {
     SName { at: tat, name, member } => if member == "" && el_vars::var(vars, name) < 0 {
@@ -137,25 +88,6 @@ pub fn refuse_const_lhs_assign(e: el::El, vars: el_vars::Vars, target: integer) 
     _ => {}
   }
   false
-}
-
-// loft#2435 (`@FR-G-Key`): first two different declared types that `a` and `b` hold at the same
-// position under one name (`[want_nr, have_nr]`, or `[]`).
-fn same_named_pair(e: el::El, a: ir::TypeT, b: ir::TypeT) -> vector<integer> {
-  da: vector<integer> = [];
-  db: vector<integer> = [];
-  collect_declared_defs(a, da);
-  collect_declared_defs(b, db);
-  if len(da) != len(db) {
-    return [];
-  }
-  for x in da {
-    y = db[x#index]!;
-    if x != y && x >= 0 && y >= 0 && x < len(e.b.data.definitions) && y < len(e.b.data.definitions) && el::def(e, x).name == el::def(e, y).name {
-      return [x, y];
-    }
-  }
-  []
 }
 
 // `add_defaults` for parameter `nr` of `callee`, one a call of `n` parameters leaves out, `given` its
@@ -936,7 +868,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         conv += [arg];
         continue;
       }
-      rx = el_ex_slot::read_through_tag(e, vars, ex(arg, at));
+      rx = el_tag_read::read_through_tag(e, vars, ex(arg, at));
       if rx == null {
         return null;
       }
@@ -963,7 +895,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if ubtd >= 0 && el_types::base(pt) is TyTuple {
       dste = match el_types::base(pt) { TyTuple { elems: dte } => dte, _ => [] };
       if el_types::tuple_def_of(e, [for m in dste { el_types::without_deps(m) }]) == ubtd {
-        ub = el_ex_tuple::unbox_tuple_dbref(e, vars, arg, ubtd, dste);
+        ub = el_tuple_read::unbox_tuple_dbref(e, vars, arg, ubtd, dste);
         if ub != null {
           conv += [ub!.code];
           types[a#index] = ub!.tp;
@@ -976,7 +908,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     if el_types::base(at) is TyTuple && el_types::base(pt) is TyTuple {
-      ube = el_ex_tuple::unbox_tuple_element(e, vars, ex(arg, at));
+      ube = el_tuple_read::unbox_tuple_element(e, vars, ex(arg, at));
       if ube != null {
         arg = ube!.code;
         at = ube!.tp;
@@ -1006,7 +938,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_types::plain_scalar(pt) && el_types::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && !(el_type_text::display_type_name(e, pt) == el_type_text::display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_types::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_types::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(el_types::base(pt)))) {
+    } else if !e.first_pass && !(el_type_text::display_type_name(e, pt) == el_type_text::display_type_name(e, at) && len(el_type_text::same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_types::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_types::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(el_types::base(pt)))) {
       // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
@@ -1020,11 +952,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       }
       el::diag_error(e, -1, "expected {el_type_text::source_type_name(e, pt)}, got {el_type_text::source_type_name(e, at)} on {ctx}{el_type_text::enum_number_cure(e, at, pt)}{el_convert::present_list_cure(e, at, pt)}");
       conv += [arg];
-    } else if el_type_text::display_type_name(e, pt) == el_type_text::display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2 {
+    } else if el_type_text::display_type_name(e, pt) == el_type_text::display_type_name(e, at) && len(el_type_text::same_named_pair(e, pt, at)) == 2 {
       // (`validate_convert`: two different types that render alike — `vector<Fill>` against
       // `vector<Fill>` — are told apart by where each is declared, before the plain message.)
       if !e.first_pass {
-        snp = same_named_pair(e, pt, at);
+        snp = el_type_text::same_named_pair(e, pt, at);
         want_nr = snp[0]!;
         have_nr = snp[1]!;
         want_s = el_type_text::display_type_name(e, pt);
@@ -1056,7 +988,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     } else if (at is TyTuple) && (pt is TyTuple) {
       want_te = match pt { TyTuple { elems: wte } => wte, _ => [] };
       td_errs0 = len([for de0 in e.diags.entries if de0.level >= diagnostics::DG_ERROR { 1 }]);
-      td_arg = el_ex_closure::tuple_declared(e, vars, ex(arg, at), want_te);
+      td_arg = el_fit::tuple_declared(e, vars, ex(arg, at), want_te);
       td_errs1 = len([for de1 in e.diags.entries if de1.level >= diagnostics::DG_ERROR { 1 }]);
       if td_arg != null {
         conv += [td_arg!];

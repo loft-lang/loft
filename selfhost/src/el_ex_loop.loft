@@ -29,7 +29,6 @@ use el_ex_null;
 use el_ex_literal;
 use el_ex_for;
 use el_ex_vector;
-use el_ex_closure;
 use el_ex_into;
 use el_ex_instance_rewrite;
 use el_ex_generic;
@@ -54,10 +53,12 @@ use el_captures;
 use el_layout_ask;
 use el_ir_ask;
 use el_overloads;
-use el_ex_operator;
 use el_field_read;
 use el_group_ask;
 use el_tuple_copy;
+use el_fit;
+use el_tag_read;
+use el_tuple_read;
 
 STEP_ITEM = "tvstepitem";
 
@@ -1195,7 +1196,7 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
     stelems = match step { TyTuple { elems: ste } => ste, _ => [] };
     ytn = match el_types::peel_link(x.tp) { TyReference { n: rn } => if starts_with(el::def(e, rn).name, "__tuple<") { rn } else { -1 }, _ => -1 };
     if ytn >= 0 {
-      ux = el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, ytn, stelems);
+      ux = el_tuple_read::unbox_tuple_dbref(e, vars, x.code, ytn, stelems);
       if ux != null {
         x = ux!;
       }
@@ -1209,7 +1210,7 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
   prev_from = e.nstore_at;
   e.nstore_what = "the yielded value";
   e.nstore_at = el_ex_null::value_start(e, ye!);
-  v = el_ex_operator::stored(e, vars, x, step);
+  v = el_fit::stored(e, vars, x, step);
   e.nstore_what = prev_what;
   e.nstore_at = prev_from;
   if v == null {
@@ -2280,7 +2281,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         bte = match el_types::base(declared) { TyTuple { elems: dws } => if el_types::tuple_def_of(e, [for dw in dws { el_types::without_deps(dw) }]) == btd { dws } else { bws }, _ => bws };
         // (`@FR-C-Tuple`: another tuple's record goes into the declared one member by member.)
         other = el_ex_tuple::as_other_tuple(e, vars, b, el_types::base(declared));
-        bub = if e.first_pass || other != null { other } else { el_ex_tuple::boxed_value_read(e, vars, b, btd, bte) };
+        bub = if e.first_pass || other != null { other } else { el_tuple_read::boxed_value_read(e, vars, b, btd, bte) };
         b = if bub == null { ex(b.code, ir::TyTuple { elems: bte }) } else { bub! };
         from_record = true;
       },
@@ -2295,7 +2296,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     wide = el_ex_literal::widen_tuple_variant_members(e, in_t);
     if !el_types::is_equal(e, wide, in_t) {
       in_t = wide;
-      conv_body = el_ex_operator::stored(e, vars, b, in_t) ?? b.code;
+      conv_body = el_fit::stored(e, vars, b, in_t) ?? b.code;
     }
   }
   // (A body whose value is converted is no constant fill: what is pushed is not what is written.)
@@ -2305,19 +2306,19 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       in_t = el_types::without_deps(declared);
       // (`@FR-I-Narrow-Opt`: a nullable narrow element is checked against its range, null outside it.)
       if declared is TyOptional {
-        conv_body = el_ex_operator::stored(e, vars, b, in_t) ?? b.code;
+        conv_body = el_fit::stored(e, vars, b, in_t) ?? b.code;
       }
     } else if (el_types::base(declared) is TyFloat || el_types::base(declared) is TySingle) && el_types::base(in_t) is TyInteger {
       in_t = el_types::without_deps(declared);
-      conv_body = el_ex_operator::stored(e, vars, b, in_t) ?? b.code;
+      conv_body = el_fit::stored(e, vars, b, in_t) ?? b.code;
       converted = true;
     } else if declared is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(declared)), in_t) {
       in_t = el_types::without_deps(declared);
     } else if el_types::base(declared) is TyTuple && el_types::base(in_t) is TyTuple && !el_types::is_equal(e, el_types::without_deps(declared), in_t) {
       // `@FR-C-Tuple`: a tuple whose member may be absent in the list the result declares is
       // converted member by member, as a list literal's item is.
-      wide_ms = match el_ex_tuple::tuple_hint_type(e, declared) { TyTuple { elems: wms } => wms, _ => [] };
-      wide_code = el_ex_closure::tuple_declared(e, vars, ex(conv_body, b.tp), wide_ms);
+      wide_ms = match el_tuple_read::tuple_hint_type(e, declared) { TyTuple { elems: wms } => wms, _ => [] };
+      wide_code = el_fit::tuple_declared(e, vars, ex(conv_body, b.tp), wide_ms);
       if wide_code != null {
         in_t = el_types::without_deps(declared);
         conv_body = wide_code!;
@@ -2330,7 +2331,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       // (A body that answers nothing but `null`: the element is the declared one, absent.)
       in_t = el_types::without_deps(declared);
       if !e.first_pass && (el_types::plain_scalar(el_types::base(declared)) || el_types::base(declared) is TyText) {
-        conv_body = el_ex_operator::stored(e, vars, b, in_t) ?? b.code;
+        conv_body = el_fit::stored(e, vars, b, in_t) ?? b.code;
         converted = true;
       }
     }
@@ -3247,7 +3248,7 @@ fn walked_type(src: ir::Node, t: ir::TypeT) -> ir::TypeT {
 // A combinator's callback over a TUPLE element: the element is unboxed from its record into the
 // stack tuple the callee declares (loft#1074).
 fn tuple_callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v: integer, ttd: integer, elems: vector<ir::TypeT>) -> ir::Node? {
-  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, ttd, elems);
+  ub = el_tuple_read::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, ttd, elems);
   if ub == null {
     return null;
   }
@@ -3695,13 +3696,13 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   };
   // A tuple element reaches the fold unboxed, as the callee declares it by value (loft#1074).
   is_tup_elem = (in_b is TyVector) && !(slot_elem is TyOptional) && (slot_elem is TyTuple);
-  rtub: Ex? = if is_tup_elem { el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, el_types::tuple_def_of(e, match slot_elem { TyTuple { elems: rte2 } => rte2, _ => [] }), match slot_elem { TyTuple { elems: rte3 } => rte3, _ => [] }) } else { null };
+  rtub: Ex? = if is_tup_elem { el_tuple_read::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, el_types::tuple_def_of(e, match slot_elem { TyTuple { elems: rte2 } => rte2, _ => [] }), match slot_elem { TyTuple { elems: rte3 } => rte3, _ => [] }) } else { null };
   // `@FR-L-Null-Tag` — a callback takes the value `S?`, which the slot holds tagged.
   whole_arg = ex(ir::NdVar { n: elm_v }, elm_t);
-  value_arg = if rtub != null { rtub! } else if (in_b is TyVector) && el_types::is_nullable_wrapper(e, elm_t) { el_ex_slot::read_through_tag(e, vars, whole_arg) ?? whole_arg } else { whole_arg };
+  value_arg = if rtub != null { rtub! } else if (in_b is TyVector) && el_types::is_nullable_wrapper(e, elm_t) { el_tag_read::read_through_tag(e, vars, whole_arg) ?? whole_arg } else { whole_arg };
   elem_arg = value_arg.code;
   acc_arg: ir::Node = if boxed_td >= 0 {
-    el_ex_tuple::read_stored_tuple_var(e, vars, acc, boxed_td, boxed_elems) ?? ir::NdVar { n: acc }
+    el_tuple_read::read_stored_tuple_var(e, vars, acc, boxed_td, boxed_elems) ?? ir::NdVar { n: acc }
   } else {
     ir::NdVar { n: acc }
   };
@@ -3825,7 +3826,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   ops += [ir::NdVar { n: acc }];
   if boxed_td >= 0 {
     reduce_block = el_ir::v_block(ops, acc_store_tp, "reduce");
-    ub_red = el_ex_tuple::unbox_tuple_dbref(e, vars, reduce_block, boxed_td, boxed_elems, pass2_only: true);
+    ub_red = el_tuple_read::unbox_tuple_dbref(e, vars, reduce_block, boxed_td, boxed_elems, pass2_only: true);
     if ub_red == null {
       el::refuse(e, "a `reduce` whose boxed tuple accumulator cannot be unboxed");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -4510,7 +4511,7 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   test: ir::Node = ir::NdNull;
   // `@FR-L-Null-Tag` — a callback takes the value `S?`, which the slot holds tagged.
   whole = ex(ir::NdVar { n: elm }, elm_t);
-  one = if in_tup { if fv >= 0 { el_ex_tuple::unbox_tuple_dbref(e, vars, whole.code, in_tup_def, in_tup_elems) ?? whole } else { whole } } else if el_types::is_nullable_wrapper(e, elm_t) { el_ex_slot::read_through_tag(e, vars, whole) ?? whole } else { whole };
+  one = if in_tup { if fv >= 0 { el_tuple_read::unbox_tuple_dbref(e, vars, whole.code, in_tup_def, in_tup_elems) ?? whole } else { whole } } else if el_types::is_nullable_wrapper(e, elm_t) { el_tag_read::read_through_tag(e, vars, whole) ?? whole } else { whole };
   if fv >= 0 {
     test = ir::NdCallRef { var: fv, args: [one.code] };
   } else if in_tup {

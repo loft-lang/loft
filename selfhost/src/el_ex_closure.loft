@@ -38,7 +38,6 @@ use el_cell;
 use el_ex_deliver_syntax;
 use el_ex_assign;
 use el_ex_proof;
-use el_ex_tuple;
 use el_ex_name;
 use el_ex_bind;
 use scope_fn;
@@ -59,7 +58,6 @@ use el_field_read;
 use el_group_ask;
 use el_syntax_text;
 use el_field_write;
-use el_tuple_copy;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -2713,154 +2711,6 @@ pub fn converted_tuple_type(made: ir::Node, x: Ex, want: vector<ir::TypeT>) -> i
     NdBlock { block } => if block[0].name == "tuple_convert" && len(block[0].result) > 0 { block[0].result[0]! } else { tuple_declared_type(x, want) },
     _ => tuple_declared_type(x, want)
   }
-}
-
-fn tuple_literal_tails(n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdTuple { items: _ } => true,
-    NdIf { cond: _, t, f } => tuple_literal_tails(t) && tuple_literal_tails(f),
-    NdBlock { block } => block[0].name != "ncc" && len(block[0].operators) > 0 && tuple_literal_tails(block[0].operators[-1]!),
-    _ => false
-  }
-}
-
-fn tuple_needs_rebuild(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>, lit_tails: boolean) -> boolean {
-  for w in want {
-    ht0 = have[w#index]!;
-    sb0 = el_types::base(ht0);
-    db0 = el_types::base(w);
-    nested_rb = match db0 {
-      TyTuple { elems: sub_w } => match sb0 {
-        TyTuple { elems: sub_h } => len(sub_h) == len(sub_w) && tuple_needs_rebuild(e, sub_h, sub_w, lit_tails),
-        _ => false
-      },
-      _ => false
-    };
-    widens = (sb0 is TyInteger && (db0 is TyFloat || db0 is TySingle)) || (sb0 is TySingle && db0 is TyFloat);
-    owes_guard = !lit_tails && !(db0 is TyTuple) && el_convert::guard_range(e, ir::NdVar { n: 0 }, w, ht0, w is TyOptional) != ir::NdVar { n: 0 };
-    if nested_rb || widens || owes_guard || el_convert::member_converts(sb0, db0) {
-      return true;
-    }
-  }
-  false
-}
-
-pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::TypeT>) -> ir::Node? {
-  have = match x.tp { TyTuple { elems } => elems, _ => return null };
-  if len(have) != len(want) {
-    return null;
-  }
-  lit = match el_ir::unspan(x.code) { NdTuple { items } => items, _ => [] };
-  rebuilt = !e.first_pass && len(lit) != len(want) && el_convert::changes_representation(e, x.tp, ir::TyTuple { elems: want });
-  // A heap member of a tuple LITERAL is its declared type where it stands: `null` beside a
-  // nullable record the reference sentinel, a value of the declared base (a call's record, a
-  // vector built in its own store) as it is.  A held tuple rebuilt from its members copies it
-  // (`tuple_member_owned_copy`).  Through any other held tuple (`tuple_member_move`), and
-  // a keyed member a literal must be built as (`__kvb_N`), it is not carried.
-  for w in want {
-    wb = el_types::base(w);
-    if !(el_ir_ask::is_scalar(wb) || wb is TyText) {
-      hv = have[w#index]!;
-      nested_ok = match wb {
-        TyTuple { elems: sub_w0 } => (el_types::base(hv) is TyTuple) && !(w is TyOptional),
-        _ => false
-      };
-      // (One read off a tuple that is no literal is the same value in a slot that may be absent.)
-      as_is = len(lit) != len(want) && !e.first_pass && !(hv is TyNull) && el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)));
-      ok = nested_ok || as_is || ((rebuilt || len(lit) == len(want)) && ((hv is TyNull && w is TyOptional && (wb is TyReference || wb is TyVector || el_types::keyed_kind(wb) || el_types::struct_enum(wb))) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
-      if !ok {
-        return null;
-      }
-    }
-  }
-  pw = el_convert::nstore_place_what(e);
-  base_tw = if pw != "the slot" { pw } else { "this tuple" };
-  prev_tw = e.nstore_what;
-  held = -1;
-  value = x.code;
-  if len(lit) != len(want) {
-    lit_tails = tuple_literal_tails(x.code);
-    needs_rebuild = tuple_needs_rebuild(e, have, want, lit_tails);
-    if !needs_rebuild || e.first_pass {
-      for w in want {
-        ht0 = have[w#index]!;
-        wb0 = el_types::base(w);
-        e.nstore_what = "element {w#index} of {base_tw}";
-        match wb0 {
-          TyTuple { elems: sub_w0 } => {
-            ok_sub0 = (el_types::base(ht0) is TyTuple) && tuple_declared(e, vars, ex(ir::NdVar { n: 0 }, el_types::base(ht0)), sub_w0) != null;
-            if !ok_sub0 {
-              e.nstore_what = prev_tw;
-              return null;
-            }
-          },
-          _ => {}
-        }
-        if (el_ir_ask::is_scalar(wb0) || wb0 is TyText) && !(ht0 is TyNull) {
-          if !el_types::is_equal(e, ht0, w) && el_ex_operator::stored(e, vars, ex(ir::NdVar { n: 0 }, ht0), w) == null {
-            e.nstore_what = prev_tw;
-            return null;
-          }
-        } else if !e.first_pass && !(wb0 is TyTuple) && ht0 is TyOptional && !(w is TyOptional) {
-          _ = el_convert::n_store_violation(e, ht0, w, e.nstore_what, e.at);
-        }
-        e.nstore_what = prev_tw;
-      }
-      return x.code;
-    }
-    // (A list's element is a place: it is read into its members before it is converted.)
-    value = (el_ex_tuple::unbox_tuple_element(e, vars, x) ?? x).code;
-    held = el_vars::create_unique(vars, "_tconv", x.tp);
-    el_vars::set_var_type(vars, held, x.tp);
-  }
-  out: vector<ir::Node> = [];
-  tps: vector<ir::TypeT> = [];
-  for w in want {
-    i = w#index;
-    src = if held >= 0 { ir::NdTupleGet { var: held, idx: i } } else { lit[i]! };
-    ht = have[i]!;
-    wb2 = el_types::base(w);
-    e.nstore_what = "element {i} of {base_tw}";
-    nested_sub = match wb2 { TyTuple { elems: sub_w2 } => if el_types::base(ht) is TyTuple { tuple_declared(e, vars, ex(src, el_types::base(ht)), sub_w2) } else { null }, _ => null };
-    heap_member = !(el_ir_ask::is_scalar(wb2) || wb2 is TyText);
-    c = if nested_sub != null { nested_sub } else if wb2 is TyTuple { null } else if heap_member && ht is TyNull {
-      if !(w is TyOptional) && !e.first_pass { _ = el_convert::nstore_null_report(e, w, e.nstore_what, e.at); }
-      if el_types::type_var(e, wb2) >= 0 {
-        el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(w), "tvnull")
-      } else {
-        el::cl(e, "OpNullRefSentinel", [])
-      }
-    } else if heap_member {
-      if ht is TyOptional && !(w is TyOptional) && !e.first_pass { _ = el_convert::n_store_violation(e, ht, w, e.nstore_what, e.at); }
-      src
-    } else if ht is TyNull {
-      if !(w is TyOptional) && !e.first_pass { _ = el_convert::nstore_null_report(e, w, e.nstore_what, e.at); }
-      el_expr::null_of(e, el_types::without_deps(el_types::base(w)))
-    } else { el_ex_operator::stored(e, vars, ex(src, ht), w) };
-    e.nstore_what = prev_tw;
-    if c == null {
-      return null;
-    }
-    // The member is READ out of the held tuple, so its type names it: a heap member takes the
-    // copy a hand-written `(t.0, …)` gets (`tuple_member_owned_copy`).
-    ct = w;
-    if held >= 0 && nested_sub == null && !(ht is TyNull) {
-      oc = el_tuple_copy::member_owned_copy(e, vars, held, c!, el_types::with_deps(w, [held]));
-      if oc == null {
-        return null;
-      }
-      // `@FR-H-Move`: the temporary ends here, so its member moves.
-      c = el_ex_tuple::named_move(oc!.code);
-      ct = oc!.tp;
-    }
-    out += [c!];
-    tps += [ct];
-  }
-  if held < 0 {
-    return ir::NdTuple { items: out };
-  }
-  wt = ir::TyTuple { elems: tps };
-  el_ir::v_block([el_ir::v_set(held, value), ir::NdTuple { items: out }], wt, "tuple_convert")
 }
 
 // A bare name in the syntax at `n` that names a local of the enclosing body (`vars`) and no

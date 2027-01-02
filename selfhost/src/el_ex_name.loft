@@ -54,10 +54,11 @@ use el_layout_ask;
 use el_ir_ask;
 use el_overloads;
 use el_function_names;
-use el_ex_operator;
 use el_definitions;
 use el_field_read;
 use el_field_write;
+use el_fit;
+use el_tag_read;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -547,7 +548,7 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
   }
   read = el_field_read::field_get(e, vd, a, stable);
   if !e.first_pass && el_types::is_nullable_wrapper(e, ft) && read != null {
-    rtag = el_ex_slot::read_through_tag(e, vars, ex(read!, ft));
+    rtag = el_tag_read::read_through_tag(e, vars, ex(read!, ft));
     if rtag == null {
       return null;
     }
@@ -2152,7 +2153,7 @@ pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer
   if !el_types::is_nullable_wrapper(e, ft) {
     return read;
   }
-  tagged = el_ex_slot::read_through_tag(e, vars, ex(read, ft));
+  tagged = el_tag_read::read_through_tag(e, vars, ex(read, ft));
   if tagged == null { read } else { tagged!.code }
 }
 
@@ -2364,7 +2365,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               } else if el_types::is_pointer(at) {
                 list += [el::cl(e, "OpSetDbRef", [r, ir::NdInt { n: fpos }, if ftp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { fval }])];
               } else if el_types::base(at) is TyText {
-                conv_t = el_ex_operator::stored(e, vars, ex(fval, ftp), at) ?? fval;
+                conv_t = el_fit::stored(e, vars, ex(fval, ftp), at) ?? fval;
                 list += [el::cl(e, "OpSetTextReplace", [r, ir::NdInt { n: fpos }, conv_t])];
               } else if el_types::is_nullable_wrapper(e, at) {
                 nsed0 = el_types::struct_enum_def(at);
@@ -2387,7 +2388,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                   list += [tw0!];
                 }
               } else {
-                conv_s = el_ex_operator::stored(e, vars, ex(fval, ftp), at) ?? fval;
+                conv_s = el_fit::stored(e, vars, ex(fval, ftp), at) ?? fval;
                 list += [el_field_write::set_field(e, cd, a, r, conv_s)];
               }
             } else if el_types::keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
@@ -2426,7 +2427,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 } else if (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
                   fval
                 } else {
-                  el_ex_operator::stored(e, vars, ex(fval, ftp), at) ?? fval
+                  el_fit::stored(e, vars, ex(fval, ftp), at) ?? fval
                 };
                 list += [el_field_write::set_field(e, cd, a, r, conv)];
               }

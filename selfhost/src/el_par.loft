@@ -32,6 +32,7 @@ use el_overloads;
 use el_function_names;
 use el_field_read;
 use el_tuple_copy;
+use el_fit;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -393,7 +394,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
           if !is_gen_w && !el_types::is_unknown(at) {
             converted = true;
             if !el_types::is_equal(e, at, pt) {
-              c = el_convert::convert_store(e, vars, extras[j]!, at, pt);
+              c = el_fit::convert_store(e, vars, extras[j]!, at, pt);
               if c == null {
                 el::diag_error(e, w_at, "par worker '{w_label}': argument for '{pname}' expected {el_diag::diag_type_name(e, pt)}, got {el_diag::diag_type_name(e, at)}");
                 worker_invalid = true;
@@ -1687,7 +1688,7 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
         return -1;
       }
       if !el_types::is_unknown(arg_tp) && !el_types::is_equal(e, arg_tp, ptp) {
-        ec = el_convert::convert_store(e, vars, arg, arg_tp, ptp);
+        ec = el_fit::convert_store(e, vars, arg, arg_tp, ptp);
         if ec == null {
           el::diag_error(e, w_at, "par worker '{work_id}': argument for '{pname}' expected {el_diag::diag_type_name(e, ptp)}, got {el_diag::diag_type_name(e, arg_tp)}");
           return -1;

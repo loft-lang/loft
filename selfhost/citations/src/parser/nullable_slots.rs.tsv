@@ -14,3 +14,4 @@ registered	loft#2447	The port names the case in this file.	lib/loft_ir/src/own.l
 registered	loft#2577	The port names the case in this file.	selfhost/src/el_ex_binary.loft
 registered	loft#896	The port names the case in this file.	lib/loft_ir/src/binds.loft
 port	selfhost/src/el_field_read.loft
+port	selfhost/src/el_tag_read.loft

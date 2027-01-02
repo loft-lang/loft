@@ -24,7 +24,6 @@ use el_ex_vector;
 use el_ex_name;
 use el_ex_into;
 use el_ex_call;
-use el_ex_operator;
 use el_compare;
 use el_ex_instance;
 use el_type_text;
@@ -33,6 +32,7 @@ use el_layout_ask;
 use el_ir_ask;
 use el_overloads;
 use el_field_read;
+use el_fit;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.  A nullable one is no target:
 // `c: Cmd? = "b{n}"` is refused, as Rust refuses it.
@@ -838,7 +838,7 @@ fn tuple_to_render(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, val
   if may_miss && !e.first_pass && !el_types::is_open_instance(e, td) {
     tuple = ir::TyTuple { elems: elems };
     held = match el_ir::unspan(val) { NdVar { n } => n, _ => el_compare::bind_tuple_operand(e, vars, val, tuple, elems, "__shown", list) };
-    there = el_ex_operator::tuple_not_null(e, vars, held, elems) ?? ir::NdBoolean { b: true };
+    there = el_fit::tuple_not_null(e, vars, held, elems) ?? ir::NdBoolean { b: true };
     fill += tuple_written(e, vars, elems, w, ir::NdVar { n: held }, tuple);
     // (In a loop the record of an earlier round is still there.)
     none = [el::cl(e, "OpFreeRef", [ir::NdVar { n: w }]), el_ir::v_set(w, el::cl(e, "OpNullRefSentinel", []))];
